@@ -76,6 +76,7 @@ class GPUTRDTracker_t : public GPUProcessor
     float mTimeAddMax = 0.f; // max. time that can be added to this track seed in us
     float mTimeSubMax = 0.f; // max. time that can be subtracted to this track seed in us
     int16_t mSide = 0;       // -1 : A-side, +1 : C-side (relevant only for TPC-only tracks)
+    float mDEdxTotTPC = 0.f; // dEdx tot from TPC
     GPUd() float GetTimeMin() const { return mTime - mTimeSubMax; }
     GPUd() float GetTimeMax() const { return mTime + mTimeAddMax; }
   };
