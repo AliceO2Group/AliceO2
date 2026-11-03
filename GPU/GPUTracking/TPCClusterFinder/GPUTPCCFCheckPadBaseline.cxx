@@ -195,7 +195,6 @@ static GPUdi() void ScanCachedCharges(Kernel::GPUSharedMemory& smem, uint16_t ti
       if (acc.HIPtb < 0 && isSaturated) {
         acc.HIPtb = acc.aboveThresholdStart; // start of rising edge, not first sat TB
         acc.satStart = acc.plateauStart;     // Plateau may have started in the previous chunk if it crosses the chunk boundary
-        smem.tails[pad] = {acc.HIPtb, 0};    // Broadcast HIP start TB to neighboring pads / threads
       }
       if (isSaturated && acc.satStart > -1 && acc.satStart == acc.plateauStart) {
         acc.satEnd = curTB;
@@ -241,6 +240,8 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineGPU(int32_t nBlocks, int32_t 
   const bool hipFilterOn = clusterer.Param().rec.tpc.hipTailFilter;
   const Charge hipTailThreshold = clusterer.Param().rec.tpc.hipTailFilterThreshold;
   const Charge hipTailFilterAlpha = clusterer.Param().rec.tpc.hipTailFilterAlpha;
+  const int16_t hipTailFanoutPads = clusterer.Param().rec.tpc.hipTailFilterFanoutPads;
+  const int16_t hipTailFanoutTime = clusterer.Param().rec.tpc.hipTailFilterFanoutTime;
   CfArray2D<PackedCharge> chargeMap(reinterpret_cast<PackedCharge*>(clusterer.mPchargeMap));
 
   constexpr GPUTPCGeometry geo;
@@ -312,6 +313,9 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineGPU(int32_t nBlocks, int32_t 
         } else {
           ScanCachedCharges<true, true>(smem, t, iPadHandle, hipTailThreshold, hipTailFilterAlpha, acc);
         }
+        if (acc.HIPtb > -1) {
+          smem.tails[iPadHandle] = {acc.HIPtb, acc.satEnd}; // Broadcast HIP start TB and end of its saturated plateau to neighboring pads / threads
+        }
       }
     }
 
@@ -321,20 +325,23 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineGPU(int32_t nBlocks, int32_t 
 
       DPRINTB("%d: Trigger!\n", iBlock);
 
+      int16_t neighborSatEnd = -1;
       if (handlePad && acc.HIPtb < 0) {
 
         // Search neighboring pads for trigger
-        for (int16_t i = -SSClusterPadWidth; i < 0; i++) {
+        for (int16_t i = -hipTailFanoutPads; i < 0; i++) {
           const auto p = iPadHandle + i;
           if (p > -1) {
             acc.HIPtb = CAMath::Max(smem.tails[p].start, acc.HIPtb);
+            neighborSatEnd = CAMath::Max(smem.tails[p].end, neighborSatEnd);
           }
         }
 
-        for (int16_t i = 1; i <= SSClusterPadWidth; i++) {
+        for (int16_t i = 1; i <= hipTailFanoutPads; i++) {
           const auto p = iPadHandle + i;
           if (p < MaxNPadsPerRow) {
             acc.HIPtb = CAMath::Max(smem.tails[p].start, acc.HIPtb);
+            neighborSatEnd = CAMath::Max(smem.tails[p].end, neighborSatEnd);
           }
         }
       }
@@ -371,6 +378,10 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineGPU(int32_t nBlocks, int32_t 
         acc.tailFilterCharge = Charge(MaxADC);
         acc.activeSatStart = newSatStart;
         acc.activeSatEnd = newSatEnd;
+        // Tails without a saturated plateau only cover a fixed window after the plateau of the neighboring trigger
+        if (hipTailFanoutTime >= 0 && newSatStart < 0) {
+          acc.activeHIPTail.end = CAMath::Min<int16_t>(neighborSatEnd + hipTailFanoutTime + 1, lastTB);
+        }
       }
 
       // Clear smem between iterations to prevent stale entries
@@ -423,6 +434,8 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineCPU(int32_t nBlocks, int32_t 
   const bool hipFilterOn = clusterer.Param().rec.tpc.hipTailFilter;
   const Charge hipTailThreshold = clusterer.Param().rec.tpc.hipTailFilterThreshold;
   const Charge hipTailFilterAlpha = clusterer.Param().rec.tpc.hipTailFilterAlpha;
+  const int16_t hipTailFanoutPads = clusterer.Param().rec.tpc.hipTailFilterFanoutPads;
+  const int16_t hipTailFanoutTime = clusterer.Param().rec.tpc.hipTailFilterFanoutTime;
   auto* nHIPTails = clusterer.mPnHIPTails;
   auto* hipTails = GetHIPTails(clusterer, row);
 
@@ -439,6 +452,7 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineCPU(int32_t nBlocks, int32_t 
 
   std::vector<Short8> localHipTbV(nVecPads, -1);
   std::vector<Short8> broadcastHipTbV(nVecPads, -1);
+  std::vector<Short8> broadcastSatEndV(nVecPads, -1); // end of the saturated plateau of the neighboring triggers, only used by pads without a local trigger
   std::vector<Short8> localSatStartV(nVecPads, -1); // start of the saturated plateau that triggered in the current chunk, only set for pads with a local trigger
   std::vector<Short8> localSatEndV(nVecPads, -1);   // end of that plateau as far as seen in the current chunk
   std::vector<Short8> plateauStartV(nVecPads, -1);  // first TB of the current / last saturated plateau on this pad
@@ -549,6 +563,7 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineCPU(int32_t nBlocks, int32_t 
 
     if (hasAnyTrigger) {
       broadcastHipTbV = localHipTbV;
+      broadcastSatEndV = localSatEndV;
     }
 
     // Broadcast trigger times to neighboring pads across the whole
@@ -563,8 +578,8 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineCPU(int32_t nBlocks, int32_t 
         for (uint16_t p = 0; p < PadsPerCacheline; p++) {
           if (hasHipTrigger[p]) {
             const int16_t pad = iVecPad * PadsPerCacheline + p;
-            const int16_t neighborSt = CAMath::Max(0, pad - SSClusterPadWidth);
-            const int16_t neighborEnd = CAMath::Min(nPads, pad + SSClusterPadWidth + 1);
+            const int16_t neighborSt = CAMath::Max(0, pad - hipTailFanoutPads);
+            const int16_t neighborEnd = CAMath::Min(nPads, pad + hipTailFanoutPads + 1);
             for (int16_t np = neighborSt; np < neighborEnd; np++) {
               if (np == pad) {
                 continue;
@@ -574,6 +589,7 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineCPU(int32_t nBlocks, int32_t 
               // GPU keeps a pad's own trigger time; only pads without a local trigger inherit from neighbors.
               if (localHipTbV[pv][pi] < 0) {
                 broadcastHipTbV[pv][pi] = CAMath::Max<int16_t>(hipTb[p], broadcastHipTbV[pv][pi]);
+                broadcastSatEndV[pv][pi] = CAMath::Max<int16_t>(localSatEndV[iVecPad][p], broadcastSatEndV[pv][pi]);
               }
             } // for (int16_t np = neighborSt; np < neighborEnd; np++)
           } // if (hasHipTrigger[p]) {
@@ -653,6 +669,12 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineCPU(int32_t nBlocks, int32_t 
       activeHIPTailSatStart(hipTb > -1) = newSatStart;
       activeHIPTailSatEnd(hipTb > -1) = newSatEnd;
       tailFilterCharge(hipTb > -1) = MaxADC;
+      // Tails without a saturated plateau only cover a fixed window after the plateau of the neighboring trigger
+      if (hipTailFanoutTime >= 0) {
+        auto fanoutEnd = broadcastSatEndV[iVecPad] + Short8(hipTailFanoutTime + 1);
+        fanoutEnd(fanoutEnd > frag.length) = frag.length;
+        activeHIPTailEnd(hipTb > -1 && newSatStart < 0) = fanoutEnd;
+      }
 
       aboveThresholdStartV[iVecPad] = aboveThresholdStart;
       activeHIPTailStartV[iVecPad] = activeHIPTailStart;
@@ -786,6 +808,10 @@ GPUd() void GPUTPCCFHIPTailConnector::Thread<0>(int32_t nBlocks, int32_t nThread
   nThreads = 1;
 #endif
 
+  // TODO: Fixed pad window for linking tails into one HIP cluster.
+  // Revisit and refine the tail linking, e.g. derive the window from the actual fanout of the trigger.
+  constexpr int16_t TailLinkPadWindow = 5;
+
   for (uint32_t iTail = iThread + 1; iTail <= nTails; iTail += nThreads) {
     auto* tail = &tails[iTail];
 
@@ -800,7 +826,7 @@ GPUd() void GPUTPCCFHIPTailConnector::Thread<0>(int32_t nBlocks, int32_t nThread
         continue;
       }
 
-      const bool overlapPad = tailNext->pad >= tail->pad - GPUTPCCFCheckPadBaseline::SSClusterPadWidth && tailNext->pad <= tail->pad + GPUTPCCFCheckPadBaseline::SSClusterPadWidth;
+      const bool overlapPad = tailNext->pad >= tail->pad - TailLinkPadWindow && tailNext->pad <= tail->pad + TailLinkPadWindow;
       const bool overlapTime = tailNext->tailStart >= overlapWindowStart && tailNext->tailStart < overlapWindowEnd;
 
       if (overlapPad && overlapTime) {

@@ -124,6 +124,8 @@ AddOptionRTC(hipTailFilterMinimum, uint16_t, 1023, "", 0, "Treat signal above th
 AddOptionRTC(hipTailFilterThreshold, uint16_t, 100, "", 0, "Threshold that must be exceeded for a timebin to be counted towards Highly Ionising Particle tail")
 AddOptionRTC(hipTailFilterAlpha, float, 0.5f, "", 0, "Smoothing factor for the exponential Highly Ionising Particle tail filter")
 AddOptionRTC(hipTailFwdAsCluster, uint8_t, 0, "", 0, "Forward Highly Ionising Particle tail as single pad clusters and don't attempt to merge neighboring tails")
+AddOptionRTC(hipTailFilterFanoutPads, uint8_t, 2, "", 0, "Number of neighboring pads on each side of a saturated pad that also get a Highly Ionising Particle tail (0 = only saturated pads)")
+AddOptionRTC(hipTailFilterFanoutTime, int8_t, 2, "", 0, "Tails on neighboring pads end this many timebins after the saturated plateau of the trigger (-1 = end them with the tail filter)")
 AddOptionRTC(occupancyMapTimeBins, uint16_t, 16, "", 0, "Number of timebins per histogram bin of occupancy map (0 = disable occupancy map)")
 AddOptionRTC(occupancyMapTimeBinsAverage, uint16_t, 0, "", 0, "Number of timebins +/- to use for the averaging")
 AddOptionRTC(trackFitCovLimit, uint16_t, 1000, "", 0, "Abort fit when y/z cov exceed the limit")
