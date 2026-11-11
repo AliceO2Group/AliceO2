@@ -500,6 +500,48 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
     if (trdTrack.getChi2() / trdTrack.getNtracklets() > mTracker->Param().rec.trd.maxChi2Red) {
       continue;
     }
+
+    // Find most probable BCs and RMS for pile-up correction and error. Same BC is assumed for all tracklets
+    float maxProb = 0.f;
+    // The uncertainty is the RMS wrt the default correction of all possible corrections weighted by their probability
+    float sumCorr = 0.f;
+    float sumCorr2 = 0.f;
+    float sumProb = 0.f;
+    mTCorrPileUp_weightedMean = 0.f;
+    for (int iBC = 0; iBC < mTriggeredBCFT0.size(); iBC++) {
+      int deltaBC = roundf(mTriggeredBCFT0[iBC] - mChainTracking->mIOPtrs.trdTriggerTimes[trdTrack.getCollisionId()] / o2::constants::lhc::LHCBunchSpacingMUS);
+      if (deltaBC <= mRecoParam.getPileUpRangeBefore() || deltaBC >= mRecoParam.getPileUpRangeAfter()) {
+        continue;
+      }
+      // collect the charges
+      std::array<int, 6> q0;
+      std::array<int, 6> q1;
+      for (int iLy = 0; iLy < NLAYER; iLy++) {
+        int trkltId = trdTrack.getTrackletIndex(iLy);
+        if (trkltId < 0) {
+          q0[iLy] = -1;
+          q1[iLy] = -1;
+        } else {
+          q0[iLy] = mTrackletsRaw[trkltId].getQ0();
+          q1[iLy] = mTrackletsRaw[trkltId].getQ1();
+        }
+      }
+      // get pile-up probability
+      float probBC = mRecoParam.getPileUpProbTrack(deltaBC, q0, q1);
+      sumCorr += probBC * deltaBC;
+      sumCorr2 += probBC * deltaBC * deltaBC;
+      sumProb += probBC;
+      mTCorrPileUp_weightedMean -= deltaBC * probBC;
+      if (probBC > maxProb) {
+        maxProb = probBC;
+        mTCorrPileUp = -deltaBC;
+      }
+    }
+    if (sumProb > 1e-6) {
+      mTErrPileUp2 = sumCorr2 / sumProb - 2 * mTCorrPileUp * sumCorr / sumProb + mTCorrPileUp * mTCorrPileUp;
+      mTCorrPileUp_weightedMean /= sumProb;
+    }
+
     nTrackletsAttached += trdTrack.getNtracklets();
     auto trackGID = trdTrack.getRefGlobalTrackId();
     if (trackGID.includesDet(GTrackID::Source::ITS)) {
@@ -891,8 +933,10 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
 
     // conversion from slope in pad per time bin to slope in cm per BC = tracklets[trkltIdx].getSlopeFloat() * padWidth / BCperTimeBin
     float slopeFactor = mTrackletsRaw[trkltId].getSlopeFloat() * pad->getWidthIPad() / 4.f;
-    float yCorrPileUp = tCorrPileUp * slopeFactor;
-    float yAddErrPileUp2 = tErrPileUp2 * slopeFactor * slopeFactor;
+    // float yCorrPileUp = mTCorrPileUp * slopeFactor;
+    float yCorrPileUp = mTCorrPileUp_weightedMean * slopeFactor;
+    float yAddErrPileUp2 = mTErrPileUp2 * slopeFactor * slopeFactor;
+    float yPosCorrUp = mTrackletsCalib[trkltId].getY() - tiltCorrUp + yCorrPileUp;
 
     int nTrackletsChamber = mTracker->GetNtrackletsChamber(trk.getCollisionId(), trkltDet);
     float angularPull = (mTrackletsCalib[trkltId].getDy() + dyTiltCorr - mRecoParam.convertAngleToDy(trkParam->getSnp())) / std::sqrt(mRecoParam.getDyRes(trkParam->getSnp(), nTrackletsChamber));
