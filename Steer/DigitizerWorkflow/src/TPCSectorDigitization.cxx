@@ -329,6 +329,8 @@ std::optional<TPCDigitizerConditions::VDrift> TPCDigitizerConditions::update(fra
     LOG(info) << "TPC: Using gain map from 'GainMap.root'" << (mUseGainMapMC ? ", TPCuseGainMapMC has no effect" : "");
     cdb.setGainMapFromFile("GainMap.root");
   }
+  // all reads of the CDBInterface for the digitizers happen here, in one thread
+  mCalibrations = DigitizerCalibrations::fetch(mUseGainMapMC);
   return vdrift;
 }
 
