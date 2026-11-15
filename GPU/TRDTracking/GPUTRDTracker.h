@@ -142,7 +142,7 @@ class GPUTRDTracker_t : public GPUProcessor
   GPUd() float GetMaxEta() const { return mMaxEta; }
   GPUd() int32_t GetNCandidates() const { return mNCandidates; }
   GPUd() float GetRoadZ() const { return mRoadZ; }
-  GPUd() bool GetIsMCMMasked(int chamber, int row, int col) { return (mMCMStatus[kNMCMRowsPerChamber * chamber + row] & (uint8_t(1) << col)); }
+  GPUd() bool GetIsMCMMasked(int chamber, int row, int col) const { return (mMCMStatus[kNMCMRowsPerChamber * chamber + row] & (uint8_t(1) << col)); }
 
   // output
   GPUd() int32_t NTracks() const { return mNTracks; }

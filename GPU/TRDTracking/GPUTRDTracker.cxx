@@ -328,8 +328,7 @@ GPUd() int32_t GPUTRDTracker_t<TRDTRK, PROP>::GetCollisionIDs(int32_t iTrk, int3
     int32_t nBCFwd = 0;
 
     for (int32_t iBC = currentBCID; iBC < mNFT0BC; iBC++) {
-      int32_t deltaBC = CAMath::Round(mFT0TriggeredBC[iBC] - GetConstantMem()->ioPtrs.trdTriggerTimes[collisionId] / o2::constants::lhc::LHCBunchSpacingMUS);
-      LOGF(info, "trigger time %d  current bc %d deltaBC %d", CAMath::Round(GetConstantMem()->ioPtrs.trdTriggerTimes[collisionId] / o2::constants::lhc::LHCBunchSpacingMUS), mFT0TriggeredBC[iBC], deltaBC);
+      int32_t deltaBC = CAMath::Round(mFT0TriggeredBC[iBC] - GetConstantMem()->ioPtrs.trdTriggerTimes[iColl] / o2::constants::lhc::LHCBunchSpacingMUS);
       if (nBCBwd == 0 && deltaBC > mRecoParam->getPileUpRangeBefore() && deltaBC < 0) {
         nBCBwd = deltaBC;
       }
@@ -341,8 +340,7 @@ GPUd() int32_t GPUTRDTracker_t<TRDTRK, PROP>::GetCollisionIDs(int32_t iTrk, int3
         break;
       }
     }
-    LOGF(info, "backward %d forward %d", nBCBwd, nBCFwd);
-    if ((GetConstantMem()->ioPtrs.trdTriggerTimes[iColl] + nBCFwd * o2::constants::lhc::LHCBunchSpacingMUS > mTrackAttribs[iTrk].GetTimeMin()) && (GetConstantMem()->ioPtrs.trdTriggerTimes[iColl] + nBCBwd * o2::constants::lhc::LHCBunchSpacingMUS < mTrackAttribs[iTrk].GetTimeMax())) {
+    if ((GetConstantMem()->ioPtrs.trdTriggerTimes[iColl] + nBCFwd * o2::constants::lhc::LHCBunchSpacingMUS >= mTrackAttribs[iTrk].GetTimeMin()) && (GetConstantMem()->ioPtrs.trdTriggerTimes[iColl] + nBCBwd * o2::constants::lhc::LHCBunchSpacingMUS <= mTrackAttribs[iTrk].GetTimeMax())) {
       if (nColls == 20) {
         GPUError("Found too many collision candidates for track with tMin(%f) and tMax(%f)", mTrackAttribs[iTrk].GetTimeMin(), mTrackAttribs[iTrk].GetTimeMax());
         return nColls;
@@ -557,6 +555,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
   int sectorTPC = GetSector(trkWork->getAlpha());
 
   mDebug->SetGeneralInfo(mNEvents, mNTracks, iTrk, t->getPt());
+  bool hasCrossedSector = false;
 
   for (int32_t iLayer = 0; iLayer < kNLayers; ++iLayer) {
     nCurrHypothesis = 0;
@@ -566,6 +565,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
     pad = mGeo->GetPadPlane(iLayer, 0);
     float tilt = CAMath::Tan(CAMath::Pi() / 180.f * pad->GetTiltingAngle()); // tilt is signed!
     const float zMaxTRD = pad->GetRow0();
+    
+    bool hasCrossedSectorTrklt = false;
 
     // --------------------------------------------------------------------------------
     //
@@ -604,13 +605,20 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         continue;
       }
       
-      if (Param().rec.trd.skipAfterCrossingSector == 1 && GetSector(trkWork->getAlpha()) != sectorTPC) {
-        // in this case, we skip the candidate and it remains non-findable
-        // we insert the no update hypothesis
-        Hypothesis hypoNoUpdate(trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2() + Param().rec.trd.penaltyChi2);
-        InsertHypothesis(hypoNoUpdate, nCurrHypothesis, hypothesisIdxOffset);
-        isOK = true;
-        continue;
+      if (Param().rec.trd.skipAfterCrossingSector >= 2 && GetSector(trkWork->getAlpha()) != sectorTPC) {
+        if (Param().rec.trd.skipAfterCrossingSector <= 3 || CAMath::Sqrt(trkWork->getSigmaY2()) < 1.f) {
+          // we keep in mind that there was sector crossing, will be used in case there is ambiguity (several compatible tracklets)
+          hasCrossedSectorTrklt = true;
+          hasCrossedSector = true;
+        }
+        if (Param().rec.trd.skipAfterCrossingSector == 2) {
+          // in this case, we skip the candidate and it remains non-findable
+          // we insert the no update hypothesis
+          Hypothesis hypoNoUpdate(trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2() + Param().rec.trd.penaltyChi2);
+          InsertHypothesis(hypoNoUpdate, nCurrHypothesis, hypothesisIdxOffset);
+          isOK = true;
+          continue;
+        }
       }
 
       // check if track is findable
@@ -672,6 +680,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
           }
           
           if (Param().rec.trd.tagBadTrackletCharges == 1) {
+            // In this case we reject tracklet if charge correlations say it is probably a fake/overlap
             if (mTrackAttribs[iTrk].mDEdxTotTPC <= 1e-6f) {
               LOGF(warn, "This track has no dEdxTot from TPC, cannot do tagging based on charge: %f", mTrackAttribs[iTrk].mDEdxTotTPC);
             }
@@ -748,7 +757,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
               if (InvertCov(trkltCovTmpWithDy)) {
                 float deltaDy = spacePoints[trkltIdx].getDy() + dyTiltCorr - mRecoParam->convertAngleToDy(trkWork->getSnp());
                 if (Param().rec.trd.addDeflectionInChi2 == 2 || Param().rec.trd.addDeflectionInChi2 == 3) {
-      getIsGoodTrackletCharges            // In this case we take into account the full likelihood, so we replace (deltaDy/sigmaDy)^2 by -2*ln(likelihood), which is the same in the default Gaussian case
+                  // In this case we take into account the full likelihood, so we replace (deltaDy/sigmaDy)^2 by -2*ln(likelihood), which is the same in the default Gaussian case
                   double likelihood = mRecoParam->getDyLikelihood(trkWork->getSnp(), spacePoints[trkltIdx].getDy() + dyTiltCorr, nTrackletsChamber);
                   if (likelihood < 1e-6f) {
                     continue; // likelihood of 1e-6 is equivalent to 5 sigma deviation, so we can safely cut it to avoid numerical instability in log calculation
@@ -791,6 +800,30 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
     // --------------------------------------------------------------------------------
     // GPUInfo("nCurrHypothesis=%i, nCandidates=%i", nCurrHypothesis, nCandidates);
     // for (int32_t idx=0; idx<10; ++idx) { GPUInfo("mHypothesis[%i]: candidateId=%i, nLayers=%i, trackletId=%i, chi2=%f", idx, mHypothesis[idx].mCandidateId,  mHypothesis[idx].mLayers, mHypothesis[idx].mTrackletId, mHypothesis[idx].mChi2); }
+    
+    // In these case, we reject the candidates if it has crossed sectors and there are several compatible tracklets  (with chi2 lower than the default chi2 for no update)
+    bool hasAmbiguity = false;
+    if ((Param().rec.trd.skipAfterCrossingSector == 3 || Param().rec.trd.skipAfterCrossingSector == 4) && hasCrossedSectorTrklt) {
+      int32_t firstTrkltIdx = -1;
+      for (int32_t iUpdate = 0; iUpdate < nCurrHypothesis && iUpdate < mNCandidates; iUpdate++) {
+        if (mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId == -1) {
+          // This is the default hypothesis without updates, we don't check tracklets with larger chi2
+          break;
+        }
+        else {
+          if (firstTrkltIdx == -1 || firstTrkltIdx == mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId) {
+            firstTrkltIdx = mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId;
+          }
+          else {
+            // we find a second possible tracklet
+            hasAmbiguity = true;
+            break;
+          }
+        }
+      }
+    }
+    
+    
     for (int32_t iUpdate = 0; iUpdate < nCurrHypothesis && iUpdate < mNCandidates; iUpdate++) {
       if (mHypothesis[iUpdate + hypothesisIdxOffset].mCandidateId == -1) {
         // no more candidates
@@ -804,8 +837,11 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         mCandidates[2 * iUpdate + nextIdx] = mCandidates[2 * mHypothesis[iUpdate + hypothesisIdxOffset].mCandidateId + currIdx];
         trkWork = &mCandidates[2 * iUpdate + nextIdx];
       }
-      if (mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId == -1) {
+      if (mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId == -1 || hasAmbiguity) {
         // no matching tracklet found
+        if (hasAmbiguity) {
+          trkWork->setIsNotFindable(iLayer);
+        }
         if (trkWork->getIsFindable(iLayer)) {
           if (trkWork->getNmissingConsecLayers(iLayer) >= Param().rec.trd.stopTrkAfterNMissLy) {
             trkWork->setIsStopped();
@@ -978,6 +1014,20 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
   if (nCurrHypothesis > 1) {
     if (CAMath::Abs(mHypothesis[hypothesisIdxOffset + 1].GetReducedChi2() - mHypothesis[hypothesisIdxOffset].GetReducedChi2()) < Param().rec.trd.chi2SeparationCut) {
       t->setIsAmbiguous();
+    }
+    // if there is ambiguity and sector crossing, we reject all tracklets after sector crossing
+    if (t->getIsAmbiguous() && (Param().rec.trd.skipAfterCrossingSector == 5 || Param().rec.trd.skipAfterCrossingSector == 6) && hasCrossedSector) {
+      for (int ilayer = 0; ilayer < kNLayers; ilayer++) {
+        int32_t trkltIdx = t->getTrackletIndex(ilayer);
+        if (trkltIdx == -1) {
+          continue;
+        }
+        int32_t trkltSec = mGeo->GetSector(tracklets[trkltIdx].GetDetector());
+        if (trkltSec != sectorTPC) {
+          t->addTracklet(ilayer, -1);
+          t->setIsNotFindable(ilayer);
+        }
+      }
     }
   }
   return true;

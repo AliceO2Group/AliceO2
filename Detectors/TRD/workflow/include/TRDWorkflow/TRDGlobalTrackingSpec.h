@@ -62,9 +62,10 @@ class TRDGlobalTracking : public o2::framework::Task
   void fillTrackTriggerRecord(const std::vector<TrackTRD>& tracks, std::vector<TrackTriggerRecord>& trigRec, const gsl::span<const o2::trd::TriggerRecord>& trackletTrigRec) const;
   void run(o2::framework::ProcessingContext& pc) final;
   void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) final;
+  bool isTrackSelected(const TrackTRD& trdTrack);
   bool refitITSTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globaltracking::RecoContainer* recoCont);
   bool refitTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globaltracking::RecoContainer* recoCont);
-  bool refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, bool tpcSA, int sectorTPC);
+  bool refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, bool tpcSA, int sectorTPC, float dEdxTotTPC);
   void endOfStream(o2::framework::EndOfStreamContext& ec) final;
 
  private:

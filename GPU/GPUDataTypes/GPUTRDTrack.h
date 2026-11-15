@@ -94,6 +94,7 @@ class GPUTRDTrack_t : public T
   GPUd() void setRefGlobalTrackId(o2::dataformats::GlobalTrackID id);
   GPUd() void setCollisionId(int16_t id) { mCollisionId = id; }
   GPUd() void setIsFindable(int32_t iLayer) { mFlags |= (1U << iLayer); }
+  GPUd() void setIsNotFindable(int32_t iLayer) { mFlags &= (~(1U << iLayer)); }
   GPUd() void setIsStopped() { mFlags |= (1U << kStopFlag); }
   GPUd() void setIsAmbiguous() { mFlags |= (1U << kAmbiguousFlag); }
   GPUd() void setChi2(float chi2) { mChi2 = chi2; }

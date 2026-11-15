@@ -74,12 +74,12 @@ class GPUTRDRecoParam
   float mRPhiATgp{1.f}; ///< parameterization for tracklet position resolution
   float mRPhiC2{0.f};   ///< parameterization for tracklet position resolution
   // angle
-  float mDyA2{6e-3f}; ///< parameterization for tracklet angular resolution
-  float mDyC2{0.3f};  ///< parameterization for tracklet angular resolution
+  float mDyA2{6e-3f};   ///< parameterization for tracklet angular resolution
+  float mDyC2{0.3f};    ///< parameterization for tracklet angular resolution
   // variation in y when dy variates by one sigma (= cov / sigma_dy = corr * sigma_y) for tracklet (valid within ~[-0.6,0.6] of dy_trklt-dy_trk)
   float mCorrYDyA{9e-4f};
-  float mCorrYDyCM{1.1e-2f};
-  float mCorrYDyCP{2.8e-2f};
+  float mCorrYDyCM{1.1e-2f};     ///< parametrization for negative snp
+  float mCorrYDyCP{2.8e-2f};     ///< parametrization for positive snp
   // error parametrization vs angular pull (pol2)
   float mPullA{2.8e-3f};
   float mPullB{0.040f};
@@ -280,7 +280,7 @@ GPUdi() bool GPUTRDRecoParam::getIsGoodTrackletCharges(int Q0, int Q1, int Q2, f
   if (Q0ratio > 2.f && Q1 != 0 && Q1ratio < 1.5f) {
     return false;
   }
-  if (((Q0 != 0 && Q0ratio < 0.8f) || (Q1ratio > 0.1f && Q1ratio < 0.7f)) && Q1ratio > 2.f) {
+  if (((Q0 != 0 && Q0ratio < 0.8f) || (Q2ratio > 0.1f && Q2ratio < 0.7f)) && Q1ratio > 2.f) {
     return false;
   }
   if (((Q0ratio > 0.3f && Q0ratio < 1.5f) || (Q1ratio > 0.3f && Q1ratio < 2.5f)) && Q2ratio > 1.1f) {

@@ -450,11 +450,40 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
       }
     }
     auto trackGID = GTrackID(iTrk, GTrackID::TPC);
+    if (mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks > 0. && trkAttribs.mSide != 0) {
+      // For tracks which are already close to the basic hypothesis, we don't need to do refit  
+      trkAttribs.mTimeAddMax = mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks;
+      trkAttribs.mTimeSubMax = mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks;
+    }
     if (mTracker->LoadTrack(trkLoad, trackGID.getRaw(), true, &trkAttribs)) {
       continue;
     }
     ++nTracksLoadedTPC;
     LOGF(debug, "Loaded TPC track %i with time %f. Window from %f to %f", nTracksLoadedTPC, trkAttribs.mTime, trkAttribs.mTime - trkAttribs.mTimeSubMax, trkAttribs.mTime + trkAttribs.mTimeAddMax);
+    if (mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks > 0. && trkAttribs.mSide != 0) {
+      // In this case, we load several tracks after refitting corresponding to several time hypothesis
+      // We don't do full refit (keep only z shift) if TPC track is already close to TRD time hypothesis, this parameter should be optimized to avoid large running time
+      // TODO: should be necessary to disambiguate after matching
+      float timeLastLoaded = - mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks - 1.;
+      for (unsigned int iColl = 0; iColl < mChainTracking->mIOPtrs.nTRDTriggerRecords; ++iColl) {
+        // remove triggers which are too close to the default track time or to the trigger from previously loaded track
+        if ((std::abs(trkAttribs.mTime - mChainTracking->mIOPtrs.trdTriggerTimes[iColl]) > mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks) && (iColl == 0 || mChainTracking->mIOPtrs.trdTriggerTimes[iColl] - timeLastLoaded > mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks) && (mChainTracking->mIOPtrs.trdTriggerTimes[iColl] > (trkAttribs.mTime - trkTpc.getDeltaTBwd() * mTPCTBinMUS)) && (mChainTracking->mIOPtrs.trdTriggerTimes[iColl] < (trkAttribs.mTime + trkTpc.getDeltaTBwd() * mTPCTBinMUS))) {
+          GPUTRDTrack trkLoadRefit(trkTpc);
+          GPUTRDTracker::HelperTrackAttributes trkAttribsRefit(trkAttribs);
+          trkAttribsRefit.mTime = mChainTracking->mIOPtrs.trdTriggerTimes[iColl];
+          // very precise time from the FT0 trigger, we only keep a safety margin
+          trkAttribsRefit.mTimeAddMax = mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks;
+          trkAttribsRefit.mTimeSubMax = 0.1;
+          if (!mTPCRefitter->RefitTrackAsTrackParCov(trkLoadRefit, trkTpc.getClusterRef(), mChainTracking->mIOPtrs.trdTriggerTimes[iColl] * mTPCTBinMUSInv, nullptr, true, true)) {
+            continue;
+          }
+          if (mTracker->LoadTrack(trkLoadRefit, trackGID.getRaw(), true, &trkAttribsRefit)) {
+            break;
+          }
+          timeLastLoaded = mChainTracking->mIOPtrs.trdTriggerTimes[iColl];
+        }
+      }
+    }
   }
   LOGF(info, "%i tracks are loaded into the TRD tracker. Out of those %i ITS-TPC tracks and %i TPC tracks", nTracksLoadedITSTPC + nTracksLoadedTPC, nTracksLoadedITSTPC, nTracksLoadedTPC);
 
@@ -533,24 +562,49 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
   auto start_refit_time = std::chrono::high_resolution_clock::now();
   int ITSTPC_refit_time = 0;
   int TPC_refit_time = 0;
+  
+  // In case we refit several TPC only tracks, we need to disambiguate from the chi2
+  if (mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks > 0.) {
+    std::map<int, float> trkChi2;
+    std::map<int, int> idxMap;
+    for (int iTrk = 0; iTrk < mTracker->NTracks(); ++iTrk) {
+      auto& trdTrack = mTracker->Tracks()[trackIdxArray[iTrk]];
+      if (!isTrackSelected(trdTrack)) {
+        continue;
+      }
+      auto trackGID = trdTrack.getRefGlobalTrackId();
+      int trackTPCIdx = (int) trackGID;
+      if (trackGID.includesDet(GTrackID::Source::ITS)) {
+        continue;
+      }
+      if (trkChi2.contains(trackTPCIdx)) {
+        if (trdTrack.getReducedChi2() < trkChi2[trackTPCIdx]) {
+          // remove the previous track
+          auto& previousTrdTrack = mTracker->Tracks()[trackIdxArray[idxMap[trackTPCIdx]]];
+          previousTrdTrack.setCollisionId(-1);
+          trkChi2[trackTPCIdx] = trdTrack.getReducedChi2();
+          idxMap[trackTPCIdx] = iTrk;
+        }
+        else {
+          // remove current track
+          trdTrack.setCollisionId(-1);
+        }
+      }
+      else {
+        trkChi2[trackTPCIdx] = trdTrack.getReducedChi2();
+        idxMap[trackTPCIdx] = iTrk;
+      }
+    }
+    trkChi2.clear();
+    idxMap.clear();
+  }
 
   int nTrackletsAttached = 0; // only used for debug information
   int nTracksFailedTPCTRDRefit = 0;
   int nTracksFailedITSTPCTRDRefit = 0;
   for (int iTrk = 0; iTrk < mTracker->NTracks(); ++iTrk) {
     const auto& trdTrack = mTracker->Tracks()[trackIdxArray[iTrk]];
-    if (trdTrack.getCollisionId() < 0) {
-      // skip tracks without TRD tracklets (the collision ID for the TRD tracks is initialized to -1 and only changed if a tracklet is attached to the track)
-      continue;
-    }
-    if (mStrict && (trdTrack.getIsAmbiguous() || trdTrack.getReducedChi2() > mTracker->Param().rec.trd.chi2StrictCut)) {
-      // skip tracks which have another hypothesis close to the best one or which do are above strict chi2 threshold
-      continue;
-    }
-    if (trdTrack.getNtracklets() < mTracker->Param().rec.trd.nTrackletsMin && (trdTrack.getNtracklets() != trdTrack.getNlayersFindable() || trdTrack.getNtracklets() < mTracker->Param().rec.trd.nTrackletsMinIfAllFindable)) {
-      continue;
-    }
-    if (trdTrack.getChi2() / trdTrack.getNtracklets() > mTracker->Param().rec.trd.maxChi2Red) {
+    if (!isTrackSelected(trdTrack)) {
       continue;
     }
 
@@ -689,6 +743,25 @@ void TRDGlobalTracking::storeConfigs(ProcessingContext& pc)
   }
 }
 
+bool TRDGlobalTracking::isTrackSelected(const TrackTRD& trdTrack)
+{
+  if (trdTrack.getCollisionId() < 0) {
+    // skip tracks without TRD tracklets (the collision ID for the TRD tracks is initialized to -1 and only changed if a tracklet is attached to the track)
+    return false;
+  }
+  if (mStrict && (trdTrack.getIsAmbiguous() || trdTrack.getReducedChi2() > mTracker->Param().rec.trd.chi2StrictCut)) {
+    // skip tracks which have another hypothesis close to the best one or which do are above strict chi2 threshold
+    return false;
+  }
+  if (trdTrack.getNtracklets() < mTracker->Param().rec.trd.nTrackletsMin && (trdTrack.getNtracklets() != trdTrack.getNlayersFindable() || trdTrack.getNtracklets() < mTracker->Param().rec.trd.nTrackletsMinIfAllFindable)) {
+    return false;
+  }
+  if (trdTrack.getChi2() / trdTrack.getNtracklets() > mTracker->Param().rec.trd.maxChi2Red) {
+    return false;
+  }
+  return true;
+}
+
 bool TRDGlobalTracking::refitITSTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globaltracking::RecoContainer* recoCont)
 {
   auto propagator = o2::base::Propagator::Instance();
@@ -743,21 +816,23 @@ bool TRDGlobalTracking::refitITSTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::gl
     return false;
   }
   int retVal = mTPCRefitter->RefitTrackAsTrackParCov(outerParam, mTPCTracksArray[detRefs[GTrackID::TPC]].getClusterRef(), timeTRD * mTPCTBinMUSInv, &chi2Out, true, false); // outward refit
+
   int sectorTPC = o2::math_utils::angle2Sector(outerParam.getAlpha());
-  
+  float dEdxTotTPC = mTPCTracksArray[detRefs[GTrackID::TPC]].getdEdx().dEdxTotTPC;
+
   if (retVal < 0) {
     LOG(debug) << "TPC refit outwards failed";
     return false;
   }
 
-  if (!refitTRDTrack(trk, chi2Out, false, false, sectorTPC)) {
+  if (!refitTRDTrack(trk, chi2Out, false, false, sectorTPC, dEdxTotTPC)) {
     LOG(debug) << "TRD refit outwards failed";
     return false;
   }
   // refit ITS-TPC-TRD track inwards to innermost ITS cluster
   // here we also calculate the LT integral for matching to TOF
   float chi2In = 0.f;
-  if (!refitTRDTrack(trk, chi2In, true, false, sectorTPC)) {
+  if (!refitTRDTrack(trk, chi2In, true, false, sectorTPC, dEdxTotTPC)) {
     LOG(debug) << "TRD refit inwards failed";
     return false;
   }
@@ -835,6 +910,8 @@ bool TRDGlobalTracking::refitTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globa
   bool pileUpOn = trk.hasPileUpInfo();                                                                                                                                      // distance to farthest collision within the pileup integration time is set
   int retVal = mTPCRefitter->RefitTrackAsTrackParCov(outerParam, mTPCTracksArray[detRefs[GTrackID::TPC]].getClusterRef(), timeTRD * mTPCTBinMUSInv, &chi2Out, true, false); // outward refit
   int sectorTPC = o2::math_utils::angle2Sector(outerParam.getAlpha());
+  
+  float dEdxTotTPC = mTPCTracksArray[detRefs[GTrackID::TPC]].getdEdx().dEdxTotTPC;
 
   if (retVal < 0) {
     LOG(debug) << "TPC refit outwards failed";
@@ -845,14 +922,14 @@ bool TRDGlobalTracking::refitTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globa
     timeZErr = mTPCVdrift * mTPCVdrift * mTErrPileUp2;
     outerParam.updateCov(timeZErr, o2::track::CovLabels::kSigZ2);
   }
-  if (!refitTRDTrack(trk, chi2Out, false, true, sectorTPC)) {
+  if (!refitTRDTrack(trk, chi2Out, false, true, sectorTPC, dEdxTotTPC)) {
     LOG(debug) << "TRD refit outwards failed";
     return false;
   }
 
   // refit TPC-TRD track inwards toward inner TPC radius
   float chi2In = 0.f;
-  if (!refitTRDTrack(trk, chi2In, true, true, sectorTPC)) {
+  if (!refitTRDTrack(trk, chi2In, true, true, sectorTPC, dEdxTotTPC)) {
     LOG(debug) << "TRD refit inwards failed";
     return false;
   }
@@ -892,7 +969,7 @@ bool TRDGlobalTracking::refitTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globa
   return true;
 }
 
-bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, bool tpcSA, int sectorTPC)
+bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, bool tpcSA, int sectorTPC, float dEdxTotTPC)
 {
   auto propagator = o2::base::Propagator::Instance();
 
@@ -902,7 +979,6 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
   o2::track::TrackParCov* trkParam = nullptr;
   o2::track::TrackLTIntegral* tofL = nullptr;
   auto matCorr = o2::base::Propagator::MatCorrType(mRec->GetParam().rec.trd.matCorrType);
-
 
   if (inwards) {
     trkParam = &trk;
@@ -939,7 +1015,7 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
     }
     int trkltDet = mTrackletsRaw[trkltId].getDetector();
     int trkltSec = trkltDet / (NLAYER * NSTACK);
-    if (inwards && mTracker->Param().rec.trd.skipAfterCrossingSector == 2 && trkltSec != sectorTPC) {
+    if (inwards && mTracker->Param().rec.trd.skipAfterCrossingSector == 1 && trkltSec != sectorTPC) {
       // skip tracklets after sector crossing
       continue;
     }
@@ -983,6 +1059,19 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
     std::array<float, 3> trkltCovUp;
     mRecoParam.recalcTrkltCov(tilt, trkParam->getSnp(), pad->getRowSize(mTrackletsRaw[trkltId].getPadRow()), trkltCovUp, (mRec->GetParam().rec.trd.useAngularPull != 0 ? angularPull : 0.), nTrackletsChamber);
     trkltCovUp[0] += yAddErrPileUp2;
+    
+    if (mRec->GetParam().rec.trd.tagBadTrackletCharges == 2) {
+      // In this case, we add additional 1cm error to overlap candidates
+      if (dEdxTotTPC <= 1e-6f) {
+        LOGF(warn, "This track has no dEdxTot from TPC, cannot do tagging based on charge: %f", dEdxTotTPC);
+      }
+      else {
+        if (!mRecoParam.getIsGoodTrackletCharges(mTrackletsRaw[trkltId].getQ0(), mTrackletsRaw[trkltId].getQ1(), mTrackletsRaw[trkltId].getQ2(), dEdxTotTPC)) {
+          float addErrorOverlap = 1.;
+          trkltCovUp[0] += addErrorOverlap * addErrorOverlap;
+        }
+      }
+    }
 
     chi2 += trkParam->getPredictedChi2(trkltPosUp, trkltCovUp);
     if (!trkParam->update(trkltPosUp, trkltCovUp)) {
