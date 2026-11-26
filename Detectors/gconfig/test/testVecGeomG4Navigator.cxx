@@ -12,10 +12,9 @@
 /// The relocating VecGeom navigator against TGeo on a geometry of coinciding faces: two copies of a tower
 /// side by side that fill their mother, each a stack of tiles that reach the tower's faces, as in a sampling
 /// calorimeter. A ray has to visit the same volumes in the same order, and never stop for a zero-length step
-/// in a mother it only touches. Every case runs with the default locate and with the lean one. The propagating
-/// navigator has to answer a zero safety only on the face it crossed. A parallel world node far from a point
-/// must not change its safety, and the step after a crossing that ends short of the face must not be a zero-step
-/// exit.
+/// in a mother it only touches. Every case runs with the previous locate and with the lean one. After a crossing
+/// the safety is zero only on the face crossed. A parallel world node far from a point must not change its
+/// safety, and the step after a crossing that ends short of the face must not be a zero-step exit.
 
 #define BOOST_TEST_MODULE Test SimSetup VecGeomG4Navigator
 #define BOOST_TEST_MAIN
@@ -27,7 +26,6 @@
 
 #include "../src/VecGeomG4Map.h"
 #include "../src/VecGeomG4Navigator.h"
-#include "../src/VecGeomG4PropagatingNavigator.h"
 #include "../src/VecGeomParallelWorld.h"
 
 #include "TG4RootDetectorConstruction.h"
@@ -57,7 +55,6 @@
 
 using o2::simsetup::VecGeomG4Map;
 using o2::simsetup::VecGeomG4Navigator;
-using o2::simsetup::VecGeomG4PropagatingNavigator;
 using o2::simsetup::VecGeomParallelWorld;
 
 namespace
@@ -66,8 +63,7 @@ struct Fixture {
   std::unique_ptr<TG4RootDetectorConstruction> construction;
   VecGeomG4Map map;
   std::unique_ptr<VecGeomG4Navigator> navigator;
-  std::unique_ptr<VecGeomG4Navigator> lean; // the same with G4.vecgeomLeanLocate
-  std::unique_ptr<VecGeomG4PropagatingNavigator> propagating;
+  std::unique_ptr<VecGeomG4Navigator> lean;         // the same with G4.vecgeomLeanLocate
   VecGeomParallelWorld parallelWorld;               // one node: the first lead tile of module 3
   std::unique_ptr<VecGeomG4Navigator> leanParallel; // the lean navigator with that parallel world
 
@@ -106,8 +102,6 @@ struct Fixture {
     navigator->SetWorldVolume(world);
     lean = std::make_unique<VecGeomG4Navigator>(map, 1.e-9, false, nullptr, true);
     lean->SetWorldVolume(world);
-    propagating = std::make_unique<VecGeomG4PropagatingNavigator>(map, false);
-    propagating->SetWorldVolume(world);
     vecgeom::NavigationState node;
     node.Clear();
     vecgeom::GlobalLocator::LocateGlobalPoint(vecgeom::GeoManager::Instance().GetWorld(),
@@ -135,12 +129,6 @@ std::vector<std::pair<std::string, VecGeomG4Navigator*>> navigators()
 VecGeomG4Navigator& withSetup(VecGeomG4Navigator& nav)
 {
   o2::base::GeometryManager::setVecGeomBvhForSmallMothers(nav.leanLocate());
-  return nav;
-}
-
-VecGeomG4PropagatingNavigator& withSetup(VecGeomG4PropagatingNavigator& nav)
-{
-  o2::base::GeometryManager::setVecGeomBvhForSmallMothers(false);
   return nav;
 }
 
@@ -513,38 +501,53 @@ BOOST_AUTO_TEST_CASE(a_track_pushed_from_place_to_place_is_aborted_after_its_fou
   }
 }
 
-BOOST_AUTO_TEST_CASE(the_propagating_navigator_has_a_zero_safety_only_on_the_face_it_crossed)
+BOOST_AUTO_TEST_CASE(the_safety_is_zero_only_on_the_face_crossed)
 {
-  auto& nav = withSetup(*fixture().propagating);
-  const G4ThreeVector down(0., 0., -1.);
-  const G4ThreeVector face = enterLead(nav);
-  BOOST_CHECK_EQUAL(nav.ComputeSafety(face), 0.);
-  // a 0.2 mm step into the lead; Geant4 asks for the safety at its end before the next locate
-  G4double safety = 0.;
-  BOOST_REQUIRE_GT(nav.ComputeStep(face, down, 0.2 * mm, safety), 0.2 * mm);
-  BOOST_CHECK_CLOSE(nav.ComputeSafety(face + 0.2 * mm * down), 0.2 * mm, 1.e-4);
+  for (auto& [name, navp] : navigators()) {
+    auto& nav = withSetup(*navp);
+    BOOST_TEST_CONTEXT(name)
+    {
+      const G4ThreeVector down(0., 0., -1.);
+      const G4ThreeVector face = enterLead(nav);
+      BOOST_CHECK_EQUAL(nav.ComputeSafety(face), 0.);
+      // a 0.2 mm step into the lead; Geant4 asks for the safety at its end before the next locate
+      G4double safety = 0.;
+      BOOST_REQUIRE_GT(nav.ComputeStep(face, down, 0.2 * mm, safety), 0.2 * mm);
+      BOOST_CHECK_CLOSE(nav.ComputeSafety(face + 0.2 * mm * down), 0.2 * mm, 1.e-4);
+    }
+  }
 }
 
 BOOST_AUTO_TEST_CASE(a_new_track_after_a_crossing_is_not_on_a_boundary)
 {
-  auto& nav = withSetup(*fixture().propagating);
-  enterLead(nav);
-  const G4ThreeVector up(0., 0., 1.);
-  nav.LocateGlobalPointAndSetup(inPaper, &up, false, false);
-  BOOST_CHECK(!nav.EnteredDaughterVolume());
-  BOOST_CHECK(!nav.ExitedMotherVolume());
-  BOOST_CHECK_CLOSE(nav.ComputeSafety(inPaper), 0.5 * mm, 1.e-4);
+  for (auto& [name, navp] : navigators()) {
+    auto& nav = withSetup(*navp);
+    BOOST_TEST_CONTEXT(name)
+    {
+      enterLead(nav);
+      const G4ThreeVector up(0., 0., 1.);
+      nav.LocateGlobalPointAndSetup(inPaper, &up, false, false);
+      BOOST_CHECK(!nav.EnteredDaughterVolume());
+      BOOST_CHECK(!nav.ExitedMotherVolume());
+      BOOST_CHECK_CLOSE(nav.ComputeSafety(inPaper), 0.5 * mm, 1.e-4);
+    }
+  }
 }
 
 BOOST_AUTO_TEST_CASE(a_resumed_track_after_a_crossing_is_not_on_a_boundary)
 {
-  auto& nav = withSetup(*fixture().propagating);
-  const G4ThreeVector up(0., 0., 1.);
-  nav.LocateGlobalPointAndSetup(inPaper, &up, false, false);
-  std::unique_ptr<G4TouchableHistory> touchable(nav.CreateTouchableHistory());
-  enterLead(nav);
-  nav.ResetHierarchyAndLocate(inPaper, up, *touchable);
-  BOOST_CHECK_CLOSE(nav.ComputeSafety(inPaper), 0.5 * mm, 1.e-4);
+  for (auto& [name, navp] : navigators()) {
+    auto& nav = withSetup(*navp);
+    BOOST_TEST_CONTEXT(name)
+    {
+      const G4ThreeVector up(0., 0., 1.);
+      nav.LocateGlobalPointAndSetup(inPaper, &up, false, false);
+      std::unique_ptr<G4TouchableHistory> touchable(nav.CreateTouchableHistory());
+      enterLead(nav);
+      nav.ResetHierarchyAndLocate(inPaper, up, *touchable);
+      BOOST_CHECK_CLOSE(nav.ComputeSafety(inPaper), 0.5 * mm, 1.e-4);
+    }
+  }
 }
 
 BOOST_AUTO_TEST_CASE(a_far_parallel_world_node_does_not_change_the_safety)
