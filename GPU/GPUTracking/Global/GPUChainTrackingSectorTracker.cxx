@@ -35,11 +35,11 @@
 
 using namespace o2::gpu;
 
-int32_t GPUChainTracking::ExtrapolationTracking(uint32_t sectorLeft, uint32_t sectorRight, uint32_t stream)
+int32_t GPUChainTracking::ExtrapolationTracking(int32_t leftSector, int32_t rightSector, int32_t stream)
 {
-  runKernel<GPUTPCExtrapolationTracking>({GetGridBlk(256, stream), {sectorLeft}}, sectorRight);
-  TransferMemoryResourceLinkToHost(RecoStep::TPCSectorTracking, processors()->tpcTrackers[sectorLeft].MemoryResCommon(), stream);
-  TransferMemoryResourceLinkToHost(RecoStep::TPCSectorTracking, processors()->tpcTrackers[sectorRight].MemoryResCommon(), stream);
+  runKernel<GPUTPCExtrapolationTracking>({GetGridBlk(256, stream)}, leftSector, rightSector);
+  TransferMemoryResourceLinkToHost(RecoStep::TPCSectorTracking, processors()->tpcTrackers[leftSector].MemoryResCommon(), stream);
+  TransferMemoryResourceLinkToHost(RecoStep::TPCSectorTracking, processors()->tpcTrackers[rightSector].MemoryResCommon(), stream);
   return (0);
 }
 

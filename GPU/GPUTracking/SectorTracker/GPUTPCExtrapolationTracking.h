@@ -29,14 +29,14 @@ class GPUTPCExtrapolationTracking : public GPUKernelTemplate
     GPUCA_SHARED_STORAGE(GPUTPCRow mRows[GPUTPCGeometry::NROWS]);
   };
 
-  typedef GPUconstantref() GPUTPCTracker processorType;
+  typedef GPUconstantref() GPUConstantMem processorType;
   GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::TPCSectorTracking; }
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
-    return processors.tpcTrackers;
+    return &processors;
   }
   template <int32_t iKernel = GPUKernelTemplate::defaultKernel>
-  GPUd() static void Thread(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& leftSector, int32_t iRightSector);
+  GPUd() static void Thread(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& processors, int32_t iSectorLeft, int32_t iSectorRight);
 
  private:
   GPUd() static int32_t PerformExtrapolationTrackingRun(GPUTPCTracker& tracker, GPUsharedref() GPUSharedMemory& smem, const GPUTPCTracker& sectorSource, int32_t iTrack, int32_t rowIndex, float angle, int32_t direction);

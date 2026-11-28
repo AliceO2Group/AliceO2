@@ -119,9 +119,10 @@ GPUd() int32_t GPUTPCExtrapolationTracking::PerformExtrapolationTrackingRun(GPUT
 }
 
 template <>
-GPUdii() void GPUTPCExtrapolationTracking::Thread<0>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() leftSector, int32_t iRightSector)
+GPUdii() void GPUTPCExtrapolationTracking::Thread<0>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors, int32_t iSectorLeft, int32_t iSectorRight)
 {
-  GPUTPCTracker& GPUrestrict() rightSector = leftSector.GetConstantMem()->tpcTrackers[iRightSector];
+  GPUTPCTracker& GPUrestrict() leftSector = processors.tpcTrackers[iSectorLeft];
+  GPUTPCTracker& GPUrestrict() rightSector = processors.tpcTrackers[iSectorRight];
   uint32_t leftToRightCandidates = *leftSector.NExtrapolationCandidatesRight();
   uint32_t leftToRightCandidatesPadded = ((leftToRightCandidates + nThreads - 1) / nThreads) * nThreads;
 
