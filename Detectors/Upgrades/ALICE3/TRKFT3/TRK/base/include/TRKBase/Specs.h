@@ -136,7 +136,8 @@ constexpr int nCols{static_cast<int>(length / moduleMLOT::chip::pitchZ)}; // num
 constexpr int nModulesPerRow{11};                                         // modules along z per row
 constexpr double interModuleGap{0.2 * mm};                                // z-gap between module FPCs
 
-// Component dimensions of the simplified-realistic OT stave
+// Component dimensions of the simplified-realistic OT stave: outer dimensions and placement of the parts,
+// their inner structure is in TRKLayer.cxx
 constexpr double interChipGap{0.2 * mm}; // gap between chips within a module
 namespace fpc
 {
@@ -144,46 +145,86 @@ constexpr double wireBondMargin{2.1 * mm};                                      
 constexpr double length{116.8 * mm};                                                     // z-extent
 constexpr double width{2 * moduleMLOT::chip::width + interChipGap + 2 * wireBondMargin}; // phi-extent
 constexpr double thickness{0.200 * mm};                                                  // r-extent, Kapton+Cu stack
+constexpr int nCopperLayers{2};                                                          // as in the module CAD, both fully filled
+constexpr double copperThickness{18 * mu};                                               // per layer (module CAD); the rest is polyimide
 } // namespace fpc
-namespace coldPlate
+namespace coldPlate // carbon fibre grid behind the chips (module CAD)
 {
-constexpr double length{116.8 * mm};  // z-extent
-constexpr double width{47.2 * mm};    // phi-extent
-constexpr double thickness{0.4 * mm}; // r-extent
+constexpr double length{116.2 * mm};   // z-extent
+constexpr double width{46.4 * mm};     // phi-extent
+constexpr double thickness{0.25 * mm}; // r-extent
 } // namespace coldPlate
-namespace connector
+namespace lug // PEEK clevis lugs, two per module on the cold plate, pinned to the holders (module CAD)
 {
-constexpr double width{25.0 * mm};    // phi-extent
-constexpr double length{10.0 * mm};   // z-extent
-constexpr double thickness{2.0 * mm}; // r-extent
+constexpr double zOffset{29.2 * mm}; // |z| from the module centre
+constexpr double height{5.9 * mm};   // r-extent from the cold plate
+} // namespace lug
+namespace connector // Hirose FH29DJ-120S-0.2SHW, one per module, centred in phi (two side by side clash with the neighbouring stave in L5, L7)
+{
+constexpr double width{25.82 * mm};       // phi-extent, fittings included
+constexpr double length{4.55 * mm};       // z-extent
+constexpr double thickness{2 * 1.2 * mm}; // r-extent: twice the 1.2 mm body, so that it carries the material of the two connectors
+                                          // of the module design (also on the end-of-stave card)
 } // namespace connector
-namespace capacitor
+namespace flap // each module's FPC continues under the next module towards mid-rapidity, into its connector (module CAD)
+{
+constexpr double width{25.26 * mm};   // phi-extent
+constexpr double thickness{0.2 * mm}; // r-extent
+} // namespace flap
+namespace capacitor // 0402 decoupling capacitors at the chip corners
 {
 constexpr double width{1.0 * mm};     // phi-extent
 constexpr double length{0.5 * mm};    // z-extent
 constexpr double thickness{0.3 * mm}; // r-extent
-constexpr int perChip{5};
+constexpr int perChip{4};
 } // namespace capacitor
-namespace bracket
+namespace smallCapacitor // 0201 DC-blocking capacitors of the serial powering, a row along the chip read-out edge
 {
-constexpr double length{10.0 * mm};   // z-extent
-constexpr double width{5.0 * mm};     // phi-extent
-constexpr double thickness{8.0 * mm}; // r-extent
-} // namespace bracket
-namespace coolingPipe
+constexpr double width{0.6 * mm};     // phi-extent
+constexpr double length{0.3 * mm};    // z-extent
+constexpr double thickness{0.3 * mm}; // r-extent
+constexpr int perChip{12};
+} // namespace smallCapacitor
+
+// Stave support after the barrel CAD (KP_ALICE3_OTR_ASS_961001 V7): two PEEK holders per module slot on a
+// triangular carbon fibre space frame, closed by two PEEK end pieces
+namespace holder
+{
+constexpr double width{64.5 * mm};        // phi-extent of the base bar
+constexpr double length{5.1 * mm};        // z-extent
+constexpr double baseThickness{2.0 * mm}; // r-extent of the base bar on the space frame
+constexpr double zOffset{lug::zOffset};   // |z| from the module centre: at the lugs (32.2 mm in the V7 CAD)
+} // namespace holder
+namespace spaceFrame // apex away from the modules, where the cooling pipe takes the place of a chord
+{
+constexpr double halfBase{30.25 * mm};   // |phi| of the two chords on the module side
+constexpr double height{25.5 * mm};      // chord plane to the apex
+constexpr double chipToChord{10.7 * mm}; // back of the nearer row's chips to the chord axis
+constexpr double chordROuter{0.75 * mm};
+constexpr double chordRInner{0.5 * mm};
+} // namespace spaceFrame
+namespace endPiece // triangular end plate and flange, interface to the support ring
+{
+constexpr double halfWidth{35.0 * mm};      // |phi| of the flange and of the top of the end plate
+constexpr double topOffset{4.7 * mm};       // flange top beyond the chord axis, towards the modules
+constexpr double bottomOffset{29.1 * mm};   // end plate bottom beyond the chord axis, towards the apex
+constexpr double bottomHalfWidth{3.0 * mm}; // |phi| of the flat at the bottom of the end plate
+constexpr double length{10.0 * mm};         // z-extent
+} // namespace endPiece
+namespace coolingPipe // air-cooled, the apex member of the space frame; runs on over the end-of-stave card
 {
 constexpr double rInner{0.4 * cm};
 constexpr double rOuter{0.5 * cm};
-constexpr double rLocalOffset{3.5 * cm}; // chip mid-plane to pipe axis, local r
 } // namespace coolingPipe
-namespace eosCard // end-of-stave readout card, one per stave
+namespace eosCard // end-of-stave card: the serial-powering card EOS_F_SP of the EoS card design (2026-11-19), simplified
 {
-constexpr double length{120 * mm};          // z-extent
-constexpr double width{80 * mm};            // phi-extent
-constexpr double thickness{1.5 * mm};       // r-extent, FR4 + copper planes
-constexpr int nCopperLayers{4};             // copper planes, spread over the thickness
-constexpr double copperThickness{122 * mu}; // per copper plane; sets the card to 4.0 % x/X0, default of TRKBase.otEosCardCuThickness
-constexpr double zGap{2.0 * mm};            // z-clearance from the last module
+constexpr double length{97 * mm};            // z-extent
+constexpr double width{80 * mm};             // phi-extent
+constexpr double thickness{1.035 * mm};      // r-extent of the 8-layer board
+constexpr int nCopperLayers{8};              // spread over the thickness
+constexpr double copperThickness{47.6 * mu}; // per layer, default of TRKBase.otEosCardCuThickness: inflated so that the card
+                                             // averages 4.0 % x/X0, as the old one did (the design stack-up gives 2.0 %)
+constexpr double zGap{25.0 * mm};            // z from the last module
 } // namespace eosCard
 
 namespace supportRing // carbon fibre half-rings the stave space frames mount on
@@ -200,8 +241,7 @@ constexpr double rowRadialStagger{2.0 * mm};                      // radial step
 constexpr double halfBarrelChipGap{1.0 * mm};                     // gap between the two azimuthal half-barrels
 constexpr double barrelWallClearance{1.0 * mm};                   // clearance between a separation wall and the nearest stave
 constexpr double barrelWallSlotMargin{0.1 * mm};                  // clearance between a separation wall and its envelope slot
-constexpr double connectorZDepth{3.0 * cm};                       // connector inset from module short edge in z
-constexpr double bracketZDepth{3.0 * cm};                         // bracket inset from cold-plate short edge in z
+constexpr double connectorZDepth{2.92 * cm};                      // connector centre from the module +z edge (between the capacitor rows)
 constexpr double barrelHalvesZGap{0.8 * cm};                      // z-gap between the two eta half-barrels
 } // namespace OT
 
