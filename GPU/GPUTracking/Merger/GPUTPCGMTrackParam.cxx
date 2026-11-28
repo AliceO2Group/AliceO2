@@ -1507,8 +1507,7 @@ GPUdi() void GPUTPCGMTrackParam::FindAdjacentClustersLooperMirror(const GPUTPCGM
     // printf("count %d: At X %f Y %f Z %f SinPhi %f\n", maxTries, mP[2] > 0 ? -Y : Y, mP[2] > 0 ? X : -X, Z, SinPhi);
     const float paramX = mP[2] > 0 ? -Y : Y;
     const int8_t step = up ? 1 : -1;
-    const int8_t found = 0;
-    for (int16_t j = iRow; j >= 0 && j < (int16_t)GPUTPCGeometry::NROWS && found < 3; j += step) {
+    for (int16_t j = iRow; j >= 0 && j < (int16_t)GPUTPCGeometry::NROWS; j += step) {
       const float rowX = mX + GPUTPCGeometry::Row2X(j) - myRowX;
       if (CAMath::Abs(rowX - paramX) < 1.5f) {
         // printf("Attempt row %d at y %f\n", j, X);

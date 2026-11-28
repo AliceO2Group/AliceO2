@@ -1118,7 +1118,7 @@ int32_t main(int argc, char** argv)
       }
       nEventsProcessed++;
 
-      if (configStandalone.timeFrameTime) {
+      if (configStandalone.timeFrameTime) { // TODO: Update output and computation
         double nClusters = chainTracking->GetProcessors()->tpcMerger.NClusters();
         if (nClusters > 0) {
           const int32_t nOrbits = 32;
