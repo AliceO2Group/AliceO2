@@ -151,39 +151,39 @@ class GPUTPCGMTrackParam
 
   GPUd() void ResetCovariance();
 
-  GPUd() bool CheckNumericalQuality(float overrideCovYY = -1.f) const;
+  GPUd() bool CheckNumericalQuality(const float overrideCovYY = -1.f) const;
   GPUd() bool CheckCov() const;
 
   template <bool rebuiltKernel, bool retryAttempt>
-  GPUd() bool Fit(GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, int32_t iTrk, int32_t& N, int32_t& NTolerated, float& Alpha, GPUTPCGMMergedTrack& track);
-  GPUd() void DodEdx(GPUdEdx& dEdx, GPUdEdx& dEdxAlt, GPUTPCGMMerger& merger, bool finalFit, int ihit, int ihitMergeFirst, int wayDirection, const GPUTPCGMMergedTrackHit* clusters, uint8_t clusterState, float zz, uint8_t dEdxSubThresholdRow GPUCA_DEBUG_STREAMER_CHECK(, int32_t iTrk));
-  GPUd() int32_t FitHit(GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, const int32_t iTrk, const GPUTPCGMMergedTrack& track, const float xx, const float yy, const float zz, const uint8_t clusterState, const float clAlpha, const int8_t iWay, const bool inFlyDirection, float& deltaZ, float& lastUpdateX, GPUTPCGMMergedTrackHit* clusters, GPUTPCGMPropagator& prop, gputpcgmmergertypes::InterpolationErrorHit& inter, GPUdEdx& dEdx, GPUdEdx& dEdxAlt, float& sumInvSqrtCharge, int16_t& nAvgCharge, const int32_t ihit, const int32_t ihitMergeFirst, const bool allowChangeClusters, const bool refit, const bool finalFit, int16_t& nMissed, int16_t& nMissedHard, float uncorrectedY, bool retryAttempt);
+  GPUd() bool Fit(GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, const int32_t iTrk, int32_t& N, int32_t& NTolerated, float& Alpha, GPUTPCGMMergedTrack& track);
+  GPUd() void DodEdx(GPUdEdx& dEdx, GPUdEdx& dEdxAlt, GPUTPCGMMerger& merger, const bool finalFit, const int ihit, const int ihitMergeFirst, const int wayDirection, const GPUTPCGMMergedTrackHit* clusters, const uint8_t clusterState, const float zz, const uint8_t dEdxSubThresholdRow GPUCA_DEBUG_STREAMER_CHECK(, const int32_t iTrk));
+  GPUd() int32_t FitHit(GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, const int32_t iTrk, const GPUTPCGMMergedTrack& track, const float xx, const float yy, const float zz, const uint8_t clusterState, const float clAlpha, const int8_t iWay, const bool inFlyDirection, const float deltaZ, float& lastUpdateX, GPUTPCGMMergedTrackHit* clusters, GPUTPCGMPropagator& prop, gputpcgmmergertypes::InterpolationErrorHit& inter, GPUdEdx& dEdx, GPUdEdx& dEdxAlt, float& sumInvSqrtCharge, int16_t& nAvgCharge, const int32_t ihit, const int32_t ihitMergeFirst, const bool allowChangeClusters, const bool refit, const bool finalFit, int16_t& nMissed, int16_t& nMissedHard, const float uncorrectedY, const bool retryAttempt);
   GPUd() void FitAddRow(const int32_t iRow, const uint8_t sector, const int32_t iTrk, const GPUTPCGMMergedTrack& track, GPUTPCGMPropagator& prop, const bool inFlyDirection, GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, uint8_t* dEdxSubThresholdRow, const bool dodEdx, const bool doAttach, const uint8_t doInterpolate, gputpcgmmergertypes::InterpolationErrorHit& inter, const float deltaZ, const float sumInvSqrtCharge, const int16_t nAvgCharge);
   GPUd() void HandleCrossCE(const GPUParam& param, const uint8_t sector, const uint8_t& lastSector);
-  GPUd() static void MarkAdjacentSearch(const GPUParam& param, int8_t iWay, gputpcgmmergertypes::InterpolationErrorHit& inter);
+  GPUd() static void MarkAdjacentSearch(const GPUParam& param, const int8_t iWay, gputpcgmmergertypes::InterpolationErrorHit& inter);
   template <bool rebuiltKernel, bool retryAttempt>
-  GPUd() static void RefitTrack(GPUTPCGMMergedTrack& track, int32_t iTrk, GPUTPCGMMerger& merger);
+  GPUd() static void RefitTrack(GPUTPCGMMergedTrack& track, const int32_t iTrk, GPUTPCGMMerger& merger);
   GPUd() void MoveToReference(GPUTPCGMPropagator& prop, const GPUParam& param, float& alpha);
-  GPUd() void MirrorTo(GPUTPCGMPropagator& prop, float toY, float toZ, bool inFlyDirection, const GPUParam& param, uint8_t row, uint8_t clusterState, bool mirrorParameters, int8_t sector);
-  GPUd() int32_t MergeDoubleRowClusters(int32_t& ihit, int32_t wayDirection, GPUTPCGMMergedTrackHit* clusters, const GPUTPCGMMerger& merger, GPUTPCGMPropagator& prop, float& xx, float& yy, float& zz, int32_t maxN, float clAlpha, uint8_t& clusterState, const bool markReject);
-  GPUd() int32_t InterpolateReject(const GPUTPCGMMerger& merger, const GPUTPCGMPropagator& prop, float posY, float posZ, int16_t clusterState, gputpcgmmergertypes::InterpolationErrorHit* inter, float err2Y, float err2Z, float deltaZ, uint8_t sector, uint8_t row, int32_t iTrk, int8_t doAttach);
+  GPUd() void MirrorTo(GPUTPCGMPropagator& prop, const float toY, const float toZ, const bool inFlyDirection, const GPUParam& param, const uint8_t row, const uint8_t clusterState, const bool mirrorParameters, const int8_t sector);
+  GPUd() int32_t MergeDoubleRowClusters(int32_t& ihit, const int32_t wayDirection, GPUTPCGMMergedTrackHit* clusters, const GPUTPCGMMerger& merger, GPUTPCGMPropagator& prop, float& xx, float& yy, float& zz, const int32_t maxN, const float clAlpha, uint8_t& clusterState, const bool markReject);
+  GPUd() int32_t InterpolateReject(const GPUTPCGMMerger& merger, const GPUTPCGMPropagator& prop, const float posY, const float posZ, const int16_t clusterState, const gputpcgmmergertypes::InterpolationErrorHit* inter, const float err2Y, const float err2Z, const float deltaZ, const uint8_t sector, const uint8_t row, const int32_t iTrk, const int8_t doAttach);
   template <bool follow = false, class... C>
-  GPUd() float FindBestInterpolatedHit(GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, gputpcgmmergertypes::InterpolationErrorHit& inter, const uint8_t sector, const uint8_t row, const float deltaZ, const float sumInvSqrtCharge, const int16_t nAvgCharge, const GPUTPCGMPropagator& prop, const int32_t iTrk, bool interOnly, int8_t doAttach, bool extrapolation = false, C*... followCandidate);
+  GPUd() float FindBestInterpolatedHit(GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, const gputpcgmmergertypes::InterpolationErrorHit& inter, const uint8_t sector, const uint8_t row, const float deltaZ, const float sumInvSqrtCharge, const int16_t nAvgCharge, const GPUTPCGMPropagator& prop, const int32_t iTrk, const bool interOnly, const int8_t doAttach, const bool extrapolation = false, C*... followCandidate);
   struct ExtrapolationState;
   template <bool followOnly>
   GPUd() uint8_t ExtrapolateRows(GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, GPUTPCGMPropagator& prop, ExtrapolationState& s, int8_t& sector, const uint8_t startRow, const int8_t up, const bool inFlyDirection, const bool refit, float& sumInvSqrtCharge, int16_t& nAvgCharge, const float deltaZ, const int32_t iTrk, const int8_t doAttach, const float maxCov, const float qPtStart);
-  GPUd() void InterpolateMissingRows(GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, gputpcgmmergertypes::InterpolationErrors& interpolation, GPUTPCGMMergedTrackHit* clusters, int32_t ihit, int32_t interpolationIndex, int32_t lastRow, const float deltaZ, const float sumInvSqrtCharge, const int16_t nAvgCharge, const GPUTPCGMPropagator& prop, const int32_t iTrk, const int8_t doAttach);
+  GPUd() void InterpolateMissingRows(GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, const gputpcgmmergertypes::InterpolationErrors& interpolation, const GPUTPCGMMergedTrackHit* clusters, int32_t ihit, int32_t interpolationIndex, int32_t lastRow, const float deltaZ, const float sumInvSqrtCharge, const int16_t nAvgCharge, const GPUTPCGMPropagator& prop, const int32_t iTrk, const int8_t doAttach);
 
-  GPUd() float FindAdjacentClusters(const GPUTPCGMMerger& GPUrestrict() merger, int32_t sector, int32_t iRow, int32_t iTrack, bool goodLeg, GPUTPCGMPropagator& prop); // Returns uncorrectedY for later use
-  GPUd() float FindAdjacentClusters(const GPUTPCGMMerger& GPUrestrict() merger, int32_t sector, int32_t iRow, int32_t iTrack, bool goodLeg, float Y, float Z);
-  GPUd() void FindAdjacentClustersUncorrectedPos(const GPUTPCGMMerger& GPUrestrict() merger, int32_t sector, int32_t iRow, int32_t iTrack, bool goodLeg, float uncorrectedY, float uncorrectedZ, float Z, float err2Y, float err2Z);
-  GPUd() void FindAdjacentClustersLooperMirror(const GPUTPCGMMerger& GPUrestrict() merger, int32_t sector, int32_t iRow, const int32_t iTrack, const bool up, const GPUTPCGMPropagator& prop);
+  GPUd() float FindAdjacentClusters(const GPUTPCGMMerger& GPUrestrict() merger, const int32_t sector, const int32_t iRow, const int32_t iTrack, const bool goodLeg, GPUTPCGMPropagator& prop); // Returns uncorrectedY for later use
+  GPUd() float FindAdjacentClusters(const GPUTPCGMMerger& GPUrestrict() merger, const int32_t sector, const int32_t iRow, const int32_t iTrack, const bool goodLeg, const float Y, const float Z);
+  GPUd() void FindAdjacentClustersUncorrectedPos(const GPUTPCGMMerger& GPUrestrict() merger, const int32_t sector, const int32_t iRow, const int32_t iTrack, const bool goodLeg, const float uncorrectedY, const float uncorrectedZ, const float Z, const float err2Y, const float err2Z);
+  GPUd() void FindAdjacentClustersLooperMirror(const GPUTPCGMMerger& GPUrestrict() merger, const int32_t sector, const int32_t iRow, const int32_t iTrack, const bool up, const GPUTPCGMPropagator& prop);
   GPUd() void FindAdjacentClustersLooperFollow(const GPUTPCGMMerger& GPUrestrict() merger, GPUTPCGMPropagator& prop, int8_t sector, const int32_t iTrack, const bool up, const bool inFlyDirection);
-  GPUd() int32_t StoreLoopPropagation(const GPUTPCGMMerger& GPUrestrict() merger, int32_t sector, int32_t iRow, int32_t iTrack, bool outwards, bool inFlyDirection, float alpha);
-  GPUd() void StoreFollowExtrapolation(const GPUTPCGMMerger& GPUrestrict() merger, int32_t sector, int32_t iRow, int32_t iTrack, bool outwards, bool inFlyDirection, float alpha);
-  GPUd() static void FollowExtrapolation(GPUTPCGMMerger& merger, int32_t idx);
-  GPUd() void StoreOuter(gputpcgmmergertypes::GPUTPCOuterParam* outerParam, float alpha);
-  GPUd() static void PropagateLooper(const GPUTPCGMMerger& merger, int32_t loopIdx);
+  GPUd() int32_t StoreLoopPropagation(const GPUTPCGMMerger& GPUrestrict() merger, const int32_t sector, const int32_t iRow, const int32_t iTrack, const bool outwards, const bool inFlyDirection, const float alpha);
+  GPUd() void StoreFollowExtrapolation(const GPUTPCGMMerger& GPUrestrict() merger, const int32_t sector, const int32_t iRow, const int32_t iTrack, const bool outwards, const bool inFlyDirection, const float alpha);
+  GPUd() static void FollowExtrapolation(GPUTPCGMMerger& merger, const int32_t idx);
+  GPUd() void StoreOuter(gputpcgmmergertypes::GPUTPCOuterParam* outerParam, const float alpha);
+  GPUd() static void PropagateLooper(const GPUTPCGMMerger& merger, const int32_t loopIdx);
 
   GPUd() void AddCovDiagErrors(const float* errors2);
   GPUd() void AddCovDiagErrorsWithCorrelations(const float* errors2);
@@ -211,10 +211,10 @@ class GPUTPCGMTrackParam
     }
   }
 
-  GPUd() void Rotate(float alpha);
-  GPUd() float ShiftZ(const GPUTPCGMMerger& merger, uint32_t sector, float cltmax, float cltmin, float clx);
+  GPUd() void Rotate(const float alpha);
+  GPUd() float ShiftZ(const GPUTPCGMMerger& merger, const uint32_t sector, const float cltmax, const float cltmin, const float clx);
   GPUd() float ShiftZ(const GPUTPCGMMergedTrackHit* clusters, const GPUTPCGMMerger& merger, int32_t N);
-  GPUd() float ConstrainZ(const GPUTPCGMMerger& merger, uint32_t sector, float cltmax, float cltmin, float deltaZ = 0.f); // Shift Z / TOffset such that the clusters are within the TPC drift volume, applies in addition the pending shift deltaZ to Z, returns the total shift
+  GPUd() float ConstrainZ(const GPUTPCGMMerger& merger, const uint32_t sector, const float cltmax, const float cltmin, float deltaZ = 0.f); // Shift Z / TOffset such that the clusters are within the TPC drift volume, applies in addition the pending shift deltaZ to Z, returns the total shift
 
   GPUd() static float Reciprocal(float x) { return 1.f / x; }
   GPUdi() static void Assign(float& x, bool mask, float v)
