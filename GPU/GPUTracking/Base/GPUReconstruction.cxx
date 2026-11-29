@@ -337,6 +337,11 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
     mNStreams = std::max<int32_t>(GetProcessingSettings().nStreams, 3);
   }
 
+  if ((int32_t)GetProcessingSettings().nStreamsTPCSectorTracking > GetProcessingSettings().nStreams || GetProcessingSettings().nStreamsTPCSectorTracking < 1) {
+    GPUError("Invalid value for nStreamsTPCSectorTracking: %d (must not exceed nStreams: %d)", GetProcessingSettings().nStreamsTPCSectorTracking, (int32_t)GetProcessingSettings().nStreams);
+    mProcessingSettings->nStreamsTPCSectorTracking = std::max<int8_t>(GetProcessingSettings().nStreams, 1);
+  }
+
   if (GetProcessingSettings().nTPCClustererLanes == -1) {
     mProcessingSettings->nTPCClustererLanes = (GetRecoStepsGPU() & RecoStep::TPCClusterFinding) ? 3 : std::max<int32_t>(1, std::min<int32_t>(GPUTPCGeometry::NSECTORS, GetProcessingSettings().inKernelParallel ? (mMaxHostThreads >= 4 ? std::min<int32_t>(mMaxHostThreads / 2, mMaxHostThreads >= 32 ? GPUTPCGeometry::NSECTORS : 4) : 1) : mMaxHostThreads));
   }
@@ -477,16 +482,6 @@ int32_t GPUReconstruction::Exit()
 
 void GPUReconstruction::RegisterGPUDeviceProcessor(GPUProcessor* proc, GPUProcessor* slaveProcessor) { proc->InitGPUProcessor(this, GPUProcessor::PROCESSOR_TYPE_DEVICE, slaveProcessor); }
 void GPUReconstruction::ConstructGPUProcessor(GPUProcessor* proc) { proc->mConstantMem = proc->mGPUProcessorType == GPUProcessor::PROCESSOR_TYPE_DEVICE ? mDeviceConstantMem : mHostConstantMem.get(); }
-
-uint32_t GPUReconstruction::StreamForSector(uint32_t sector) const
-{
-  if (mNStreams % 2 == 0 && mNStreams > 1) {
-    uint32_t nStreamsHalf = mNStreams / 2;
-    return sector % nStreamsHalf + (2 * sector < NSECTORS ? 0 : nStreamsHalf);
-  } else {
-    return sector % mNStreams;
-  }
-}
 
 void GPUReconstruction::ComputeReuseMax(GPUProcessor* proc)
 {
