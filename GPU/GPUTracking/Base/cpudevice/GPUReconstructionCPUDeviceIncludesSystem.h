@@ -23,5 +23,8 @@
 #include <atomic>
 #include <cassert>
 #include <climits>
+#if __cplusplus >= 202302L && __has_include(<stdfloat>)
+#include <stdfloat>
+#endif
 
 #endif // O2_GPU_GPURECONSTRUCTIONCPUDEVICEINCLUDESSYSTEM_H
