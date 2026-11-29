@@ -21,6 +21,9 @@
 
 #include <hip/hip_runtime.h>
 #include <hip/hip_ext.h>
+#if __cplusplus >= 202302L
+#include <mdspan> // BUG: hipcub uses std::extents with C++23 without including <mdspan>
+#endif
 #include <hipcub/hipcub.hpp>
 #include <thrust/sort.h>
 #include <thrust/execution_policy.h>
