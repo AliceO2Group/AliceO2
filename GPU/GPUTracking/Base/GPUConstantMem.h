@@ -99,7 +99,7 @@ GPUconstant() GPUConstantMemCopyable gGPUConstantMemBuffer;
 #endif
 
 // Must be placed here, to avoid circular header dependency
-GPUdi() GPUconstantref() const GPUConstantMem* GPUProcessor::GetConstantMem() const
+GPUdi() GPUCA_RTC_CONSTEXPR GPUconstantref() const GPUConstantMem* GPUProcessor::GetConstantMem() const
 {
 #if defined(GPUCA_GPUCODE_DEVICE) && defined(GPUCA_HAS_GLOBAL_SYMBOL_CONSTANT_MEM)
   return &GPUCA_CONSMEM;
@@ -108,7 +108,7 @@ GPUdi() GPUconstantref() const GPUConstantMem* GPUProcessor::GetConstantMem() co
 #endif
 }
 
-GPUdi() GPUconstantref() const GPUParam& GPUProcessor::Param() const
+GPUdi() GPUCA_RTC_CONSTEXPR GPUconstantref() const GPUParam& GPUProcessor::Param() const
 {
   return GetConstantMem()->param;
 }
