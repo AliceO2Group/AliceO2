@@ -101,6 +101,8 @@ GPUReconstruction::~GPUReconstruction()
   if (mInitialized) {
     GPUError("GPU Reconstruction not properly deinitialized!");
   }
+  mChains.clear();
+  mHostConstantMem.reset();
 }
 
 void GPUReconstruction::GetITSTraits(std::unique_ptr<o2::its::TrackerTraits<7>>* trackerTraits, std::unique_ptr<o2::its::VertexerTraits<7>>* vertexerTraits, std::unique_ptr<o2::its::TimeFrame<7>>* timeFrame)
