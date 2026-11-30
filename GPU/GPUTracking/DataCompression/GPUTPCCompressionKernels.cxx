@@ -610,7 +610,8 @@ GPUdii() void GPUTPCCompressionGatherKernels::Thread<GPUTPCCompressionGatherKern
 
     uint32_t tracksOffset = calculateWarpOffsets(smem, compressor.mPtrs.nTrackClusters, trackStart, trackEnd, nWarps, iWarp, nLanes, iLane);
 
-    for (uint32_t i = trackStart; i < trackEnd; i += nLanes) {
+    for (uint32_t iTrk = 0; iTrk < tracksPerWarp; iTrk += nLanes) {
+      const uint32_t i = trackStart + iTrk;
       uint32_t nTrackClusters = 0;
       uint32_t srcOffset = 0;
 
@@ -620,8 +621,9 @@ GPUdii() void GPUTPCCompressionGatherKernels::Thread<GPUTPCCompressionGatherKern
       }
       smem.unbuffered.sizes[iWarp][iLane] = nTrackClusters;
       smem.unbuffered.srcOffsets[iWarp][iLane] = srcOffset;
+      GPUbarrierWarp();
 
-      uint32_t elems = (i + nLanes < trackEnd) ? nLanes : (trackEnd - i);
+      uint32_t elems = i < trackEnd ? CAMath::Min<uint32_t>(nLanes, trackEnd - i) : 0;
 
       for (uint32_t j = 0; j < elems; j++) {
         nTrackClusters = smem.unbuffered.sizes[iWarp][j];
@@ -641,6 +643,7 @@ GPUdii() void GPUTPCCompressionGatherKernels::Thread<GPUTPCCompressionGatherKern
 
         tracksOffset += nTrackClusters;
       }
+      GPUbarrierWarp();
     }
   }
 }
