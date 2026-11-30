@@ -39,9 +39,7 @@ GPUReconstructionCPUDevice::GPUReconstructionCPUDevice(const GPUSettingsDeviceBa
 {
   if (mMaster == nullptr) {
     mInternals = new GPUReconstructionCPUDeviceInternals;
-    *mParDevice = *mParCPU;                     // We run the CPU kernels on the "device", so we use the CPU kernel parameters
-    mParDevice->par_ALTERNATE_BORDER_SORT = 1;  // Required by the GPU code path without RTC
-    mParDevice->par_CF_SCAN_WORKGROUP_SIZE = 1; // No block-wide scan with 1 thread per block, the clusterizer uses the CPU stream compaction
+    *mParDevice = *mParCPU; // We run the host-compiled CPU kernels on the "device", so the device parameters must be the CPU kernel parameters. Other values are possible only with RTC (genRTC), checked in InitDevice_Runtime
     for (auto& v : mParDevice->par_LB_maxThreads) {
       v = 1;
     }
@@ -72,6 +70,14 @@ int32_t GPUReconstructionCPUDevice::InitDevice_Runtime()
     exit(0);
   }
 
+  if (mProcessingSettings->alternateBorderSort == -1) {
+    mProcessingSettings->alternateBorderSort = 1; // Required by the GPU code path without RTC
+  }
+  if (!GetProcessingSettings().rtc.enable && memcmp(&mParDevice->par_LB_forceBlocks + 1, &mParCPU->par_LB_forceBlocks + 1, (const char*)(mParCPU + 1) - (const char*)(&mParCPU->par_LB_forceBlocks + 1))) { // All members behind the launch bounds
+    GPUError("CPUDevice kernel parameters differ from the parameters the host kernels were compiled with, this is possible only with RTC");
+    return 1;
+  }
+
   if (mMaster == nullptr) {
     mMultiprocessorCount = std::max<int32_t>(1, mMaxHostThreads); // One device block runs as one TBB task
     mThreadCount = 1;
@@ -95,7 +101,7 @@ int32_t GPUReconstructionCPUDevice::InitDevice_Runtime()
       GPUError("CPUDevice memory allocation error (trying %ld bytes device / %ld bytes host memory)", (int64_t)mDeviceMemorySize, (int64_t)mHostMemorySize);
       return 1;
     }
-    mDeviceMemoryBase = mInternals->deviceMemory;
+    mDeviceMemoryBase = mDeviceMemoryHostView = mInternals->deviceMemory;
     mHostMemoryBase = mInternals->hostMemory;
     mDeviceConstantMem = (GPUConstantMem*)mInternals->constantMemory;
     if (GetProcessingSettings().debugLevel >= 1) {
@@ -152,7 +158,7 @@ int32_t GPUReconstructionCPUDevice::ExitDevice_Runtime()
     mInternals->deviceMemory = mInternals->hostMemory = mInternals->constantMemory = nullptr;
     GPUInfo("CPUDevice Uninitialized");
   }
-  mDeviceMemoryBase = nullptr;
+  mDeviceMemoryBase = mDeviceMemoryHostView = nullptr;
   mHostMemoryBase = nullptr;
   mDeviceConstantMem = nullptr;
 
@@ -333,7 +339,7 @@ int32_t GPUReconstructionCPUDevice::GPUDebug(const char* state, int32_t stream, 
     GPUError("CPUDevice Error while synchronizing (%s) (Stream %d)", state, stream);
     return 1;
   }
-  if (GetProcessingSettings().debugLevel >= 3) {
+  if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent) {
     GPUInfo("GPU Sync Done");
   }
   return 0;
@@ -439,8 +445,9 @@ template void GPUReconstructionProcessing::KernelInterface<GPUReconstructionCPUD
     }                                                                                                                                                                                                                                                 \
   }
 
-void GPUReconstructionCPUDevice::getRTCKernelCalls(std::vector<std::string>& kernels)
+void GPUReconstructionCPUDevice::getGPURTCBackendCode(std::vector<std::string>& kernels, std::vector<std::string>& macroDefinitions)
 {
+  internal::rtchelpers::getRTCMacroDefinitions(macroDefinitions);
 #define GPUCA_KRNL(...) kernels.emplace_back(GPUCA_M_STR(GPUCA_CPUDEVICE_KRNL_RTC(__VA_ARGS__)));
 #include "GPUReconstructionKernelList.h"
 #undef GPUCA_KRNL

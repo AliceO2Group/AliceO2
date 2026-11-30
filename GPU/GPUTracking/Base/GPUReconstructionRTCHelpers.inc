@@ -36,15 +36,19 @@
 #include <unistd.h>
 #include <oneapi/tbb.h>
 
-namespace o2::gpu::internal::rtc
+namespace o2::gpu::internal::rtchelpers
 {
 
-static std::string paramCode(const GPUSettingsProcessing& proc, const GPUParam& param) // RTC defines and parameters, common to all compilations
+static std::string paramCode(const GPUSettingsProcessing& proc, const GPUParam& param, const std::vector<std::string>& macroDefinitions, bool gpuConstexprArrayInConstantMem) // RTC defines and parameters, common to all compilations; macroDefinitions: device macros used by the generated code (the embedded source is already preprocessed), stringified by the backend
 {
-  return std::string("#define GPUCA_RTC_CODE\n") +
+  std::string defines;
+  for (const auto& def : macroDefinitions) {
+    defines += "#define " + def + "\n";
+  }
+  return defines + "#define GPUCA_RTC_CODE\n" +
          (proc.rtc.optSpecialCode ? "#define GPUCA_RTC_SPECIAL_CODE(...) __VA_ARGS__\n" : "#define GPUCA_RTC_SPECIAL_CODE(...)\n") +
          (proc.rtc.optConstexpr ? "#define GPUCA_RTC_CONSTEXPR constexpr\n" : "#define GPUCA_RTC_CONSTEXPR\n") +
-         GPUParamRTC::generateRTCCode(param, proc.rtc.optConstexpr);
+         GPUParamRTC::generateRTCCode(param, proc.rtc.optConstexpr, gpuConstexprArrayInConstantMem);
 }
 
 static void tmpFilename(std::string& filename, const char* defaultPrefix)
@@ -69,30 +73,40 @@ static std::string baseCommand(const GPUSettingsProcessing& proc, std::string_vi
 
 static void loadLaunchBounds(const GPUSettingsProcessing& proc, GPUDefParameters& par)
 {
-  if (proc.rtctech.loadLaunchBoundsFromFile.size() == 0) {
-    return;
+  if (proc.rtctech.loadLaunchBoundsFromFile.size()) {
+    FILE* fp = fopen(proc.rtctech.loadLaunchBoundsFromFile.c_str(), "rb");
+    if (fp == nullptr) {
+      throw std::runtime_error("Cannot open launch bounds parameter module file");
+    }
+    fseek(fp, 0, SEEK_END);
+    size_t size = ftell(fp);
+    if (size != sizeof(par)) {
+      throw std::runtime_error("launch bounds parameter file has incorrect size");
+    }
+    fseek(fp, 0, SEEK_SET);
+    if (fread(&par, 1, size, fp) != size) {
+      throw std::runtime_error("Error reading launch bounds parameter file");
+    }
+    fclose(fp);
   }
-  FILE* fp = fopen(proc.rtctech.loadLaunchBoundsFromFile.c_str(), "rb");
-  if (fp == nullptr) {
-    throw std::runtime_error("Cannot open launch bounds parameter module file");
+  std::vector<std::string> overrides; // Split at ;, trim spaces, skip empty entries
+  const std::string& str = proc.rtctech.overrideRTCParameters;
+  for (size_t pos = 0; pos < str.size();) {
+    const size_t end = std::min(str.find(';', pos), str.size()), first = str.find_first_not_of(' ', pos);
+    if (first < end) {
+      overrides.emplace_back(str.substr(first, str.find_last_not_of(' ', end - 1) - first + 1));
+    }
+    pos = end + 1;
   }
-  fseek(fp, 0, SEEK_END);
-  size_t size = ftell(fp);
-  if (size != sizeof(par)) {
-    throw std::runtime_error("launch bounds parameter file has incorrect size");
-  }
-  fseek(fp, 0, SEEK_SET);
-  if (fread(&par, 1, size, fp) != size) {
-    throw std::runtime_error("Error reading launch bounds parameter file");
-  }
-  fclose(fp);
+  o2::gpu::internal::GPUDefParametersOverride(par, overrides);
 }
 
 static std::string launchBoundsCode(const GPUSettingsProcessing& proc, const GPUDefParameters& par, int32_t minBlockFactor, uint32_t warpSize) // Prints the launch bounds if requested
 {
   std::string retVal = GPUDefParametersExport(par, true, minBlockFactor) + "#define GPUCA_WARP_SIZE " + std::to_string(warpSize) + "\n";
-  if (proc.rtctech.printLaunchBounds || proc.debugLevel >= 3) {
+  if (proc.rtctech.printLaunchBounds || (proc.debugLevel >= 3 && !proc.debugSilent)) {
     GPUInfo("RTC Launch Bounds:\n%s", retVal.c_str());
+    fflush(stdout); // printLaunchBounds == 2 ends the process via an exception, which would lose buffered output
   }
   return retVal;
 }
@@ -124,7 +138,7 @@ static void runCommand(const GPUSettingsProcessing& proc, std::string command, c
   } else if (proc.debugLevel < 2) {
     command += " > /dev/null";
   }
-  if (proc.debugLevel >= 3) {
+  if (proc.debugLevel >= 3 && !proc.debugSilent) {
     printf("Running command %s\n", command.c_str());
   }
   if (system(command.c_str())) {
@@ -218,7 +232,7 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
     bool retVal = read(fp, filename, binExtension, nCompile);
     fclose(fp);
     if (retVal) {
-      GPUInfo("Using RTC cache file");
+      GPUInfo("Using RTC cache file %s", mFileName.c_str());
       std::error_code ec;
       std::filesystem::last_write_time(mFile, std::filesystem::file_time_type::clock::now(), ec); // Mark as recently used for removeOldFiles()
     }
@@ -234,7 +248,7 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
     if (fp == nullptr) {
       throw std::runtime_error("Cannot open cache file for writing");
     }
-    GPUInfo("Storing RTC compilation result in cache file");
+    GPUInfo("Storing RTC compilation result in cache file %s", mFileName.c_str());
     for (uint32_t i = 0; i < N_SHA; i++) {
       if (fwrite(mSHA[i], 1, 20, fp) != 20) {
         throw std::runtime_error("Error writing cache file");
@@ -347,4 +361,4 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
   int32_t mFd = -1;
 };
 
-} // namespace o2::gpu::internal::rtc
+} // namespace o2::gpu::internal::rtchelpers

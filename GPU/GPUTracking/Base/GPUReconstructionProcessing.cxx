@@ -62,7 +62,7 @@ void GPUReconstructionProcessing::SetNActiveThreads(int32_t n)
 {
   mActiveHostKernelThreads = std::max(1, n < 0 ? mMaxHostThreads : std::min(n, mMaxHostThreads));
   mThreading->activeThreads = std::make_unique<tbb::task_arena>(mActiveHostKernelThreads);
-  if (GetProcessingSettings().debugLevel >= 3) {
+  if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent) {
     GPUInfo("Set number of active parallel kernels threads on host to %d (%d requested)", mActiveHostKernelThreads, n);
   }
 }
@@ -140,8 +140,8 @@ std::unique_ptr<GPUReconstructionProcessing::threadContext> GPUReconstructionPro
   return std::make_unique<threadContext>();
 }
 
-gpu_reconstruction_kernels::threadContext::threadContext() = default;
-gpu_reconstruction_kernels::threadContext::~threadContext() = default;
+GPUReconstruction::threadContext::threadContext() = default;
+GPUReconstruction::threadContext::~threadContext() = default;
 
 const std::vector<std::string> GPUReconstructionProcessing::mKernelNames = {
 #define GPUCA_KRNL(x_class, ...) GPUCA_M_STR(GPUCA_M_KRNL_NAME(x_class)),

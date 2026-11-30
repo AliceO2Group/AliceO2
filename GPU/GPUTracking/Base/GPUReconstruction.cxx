@@ -94,13 +94,6 @@ GPUReconstruction::GPUReconstruction(const GPUSettingsDeviceBackend& cfg) : mHos
   }
   param().SetDefaults(mGRPSettings.get());
   mMemoryScalers.reset(new GPUMemorySizeScalers);
-  for (uint32_t i = 0; i < NSECTORS; i++) {
-    processors()->tpcTrackers[i].SetSector(i); // TODO: Move to a better place
-    processors()->tpcClusterer[i].mISector = i;
-#ifdef GPUCA_HAS_ONNX
-    processors()->tpcNNClusterer[i].mISector = i;
-#endif
-  }
 }
 
 GPUReconstruction::~GPUReconstruction()
@@ -149,7 +142,7 @@ int32_t GPUReconstruction::Init()
       return retVal;
     }
     mNStreams = std::max(mNStreams, mSlaves[i]->mNStreams);
-    mHostMemorySize = std::max(mHostMemorySize, mSlaves[i]->mHostMemorySize);
+    mHostMemorySize += mSlaves[i]->mHostMemorySize;
     mDeviceMemorySize = std::max(mDeviceMemorySize, mSlaves[i]->mDeviceMemorySize);
   }
   if (InitDevice()) {
@@ -166,6 +159,7 @@ int32_t GPUReconstruction::Init()
   }
   for (uint32_t i = 0; i < mSlaves.size(); i++) {
     mSlaves[i]->mDeviceMemoryBase = mDeviceMemoryPermanent;
+    mSlaves[i]->mDeviceMemoryHostView = mDeviceMemoryHostView ? (char*)mDeviceMemoryHostView + ptrDiff(mSlaves[i]->mDeviceMemoryBase, mDeviceMemoryBase) : nullptr;
     mSlaves[i]->mHostMemoryBase = mHostMemoryPermanent;
     mSlaves[i]->mDeviceMemorySize = mDeviceMemorySize - ptrDiff(mSlaves[i]->mDeviceMemoryBase, mDeviceMemoryBase);
     mSlaves[i]->mHostMemorySize = mHostMemorySize - ptrDiff(mSlaves[i]->mHostMemoryBase, mHostMemoryBase);
@@ -233,6 +227,10 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
     }
     GPUConfigDump::dumpConfig(&param().rec, mProcessingSettings.get(), chTrk ? chTrk->GetQAConfig() : nullptr, chTrk ? chTrk->GetEventDisplayConfig() : nullptr, mDeviceBackendSettings.get(), &mRecoSteps);
   }
+  if (GPUConfigDump::checkConfig(GetProcessingSettings(), *mDeviceBackendSettings)) {
+    GPUError("Invalid settings");
+    return 1;
+  }
   mRecoSteps.stepsGPUMask &= mRecoSteps.steps;
   mRecoSteps.stepsGPUMask &= AvailableGPURecoSteps();
   if (!IsGPU()) {
@@ -271,7 +269,7 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
   detMode = true;
 #endif
   if (GetProcessingSettings().deterministicGPUReconstruction == -1) {
-    mProcessingSettings->deterministicGPUReconstruction = detMode ? 1 : (GetProcessingSettings().debugLevel >= 6);
+    mProcessingSettings->deterministicGPUReconstruction = detMode ? 1 : GetProcessingSettings().debugLevel >= 6;
   }
   if (GetProcessingSettings().deterministicGPUReconstruction) {
     if (!detMode) {
@@ -282,7 +280,7 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
     if (mProcessingSettings->debugLevel >= 6 && ((mProcessingSettings->debugMask + 1) & mProcessingSettings->debugMask)) {
       GPUError("WARNING: debugMask %d - debug output might not be deterministic with intermediate steps missing", mProcessingSettings->debugMask);
     }
-    mProcessingSettings->overrideClusterizerFragmentLen = TPC_MAX_FRAGMENT_LEN_GPU;
+    mProcessingSettings->overrideClusterizerFragmentLen = tpccf::TPC_MAX_FRAGMENT_LEN_GPU;
     if (GetProcessingSettings().createO2Output > 1) {
       mProcessingSettings->createO2Output = 1;
     }
@@ -295,16 +293,13 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
   if (GetProcessingSettings().deterministicGPUReconstruction && GetProcessingSettings().debugLevel >= 6) {
     mProcessingSettings->nTPCClustererLanes = 1;
   }
-  if (GetProcessingSettings().createO2Output > 1 && GetProcessingSettings().runQA && GetProcessingSettings().qcRunFraction == 100.f) {
+  if (GetProcessingSettings().createO2Output > 1 && ((GetProcessingSettings().runQA && GetProcessingSettings().qcRunFraction == 100.f) || GetProcessingSettings().debug.mergerDumpTrackNCl)) {
     mProcessingSettings->createO2Output = 1;
   }
   if (!GetProcessingSettings().createO2Output || !IsGPU()) {
     mProcessingSettings->clearO2OutputFromGPU = false;
   }
-  if (!(mRecoSteps.stepsGPUMask & gpudatatypes::RecoStep::TPCMerging)) {
-    mProcessingSettings->mergerSortTracks = false;
-  }
-  if (GetProcessingSettings().debugLevel > 3 || !IsGPU() || GetProcessingSettings().deterministicGPUReconstruction) {
+  if (GetProcessingSettings().debugLevel > 3 || !IsGPU() || GetProcessingSettings().deterministicGPUReconstruction || GetProcessingSettings().tpcSortClusters) {
     mProcessingSettings->delayedOutput = false;
   }
   if (!GetProcessingSettings().rtc.enable) {
@@ -351,7 +346,7 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
     mProcessingSettings->nTPCClustererLanes = (GetRecoStepsGPU() & RecoStep::TPCClusterFinding) ? 3 : std::max<int32_t>(1, std::min<int32_t>(GPUTPCGeometry::NSECTORS, GetProcessingSettings().inKernelParallel ? (mMaxHostThreads >= 4 ? std::min<int32_t>(mMaxHostThreads / 2, mMaxHostThreads >= 32 ? GPUTPCGeometry::NSECTORS : 4) : 1) : mMaxHostThreads));
   }
   if (GetProcessingSettings().overrideClusterizerFragmentLen == -1) {
-    mProcessingSettings->overrideClusterizerFragmentLen = ((GetRecoStepsGPU() & RecoStep::TPCClusterFinding) || (mMaxHostThreads / GetProcessingSettings().nTPCClustererLanes >= 3)) ? TPC_MAX_FRAGMENT_LEN_GPU : TPC_MAX_FRAGMENT_LEN_HOST;
+    mProcessingSettings->overrideClusterizerFragmentLen = ((GetRecoStepsGPU() & RecoStep::TPCClusterFinding) || (mMaxHostThreads / GetProcessingSettings().nTPCClustererLanes >= 3)) ? tpccf::TPC_MAX_FRAGMENT_LEN_GPU : tpccf::TPC_MAX_FRAGMENT_LEN_HOST;
   }
   if ((uint32_t)GetProcessingSettings().nTPCClustererLanes > GPUTPCGeometry::NSECTORS) {
     GPUError("Invalid value for nTPCClustererLanes: %d", GetProcessingSettings().nTPCClustererLanes);
@@ -380,7 +375,7 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
       return 1;
     }
     mChains[i]->RegisterPermanentMemoryAndProcessors();
-    size_t memPrimary, memPageLocked;
+    size_t memPrimary = 0, memPageLocked = 0;
     mChains[i]->MemorySize(memPrimary, memPageLocked);
     if (!IsGPU() || mOutputControl.useInternal()) {
       memPageLocked = memPrimary;
@@ -441,7 +436,7 @@ int32_t GPUReconstruction::InitPhaseAfterDevice()
 void GPUReconstruction::WriteConstantParams(int32_t stream)
 {
   if (IsGPU()) {
-    const auto threadContext = GetThreadContext();
+    const auto holdContext = GetThreadContext();
     WriteToConstantMemory(ptrDiff(&processors()->param, processors()), &param(), sizeof(param()), stream);
   }
 }
@@ -589,7 +584,7 @@ size_t GPUReconstruction::AllocateRegisteredMemoryHelper(GPUMemoryResource* res,
       GPUError("Insufficient reuse memory %lu < %lu (%s) (%s)", mMemoryResources[res->mReuse].mSize, retVal, res->mName, device);
       throw std::bad_alloc();
     }
-    if (GetProcessingSettings().allocDebugLevel >= 2) {
+    if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
       std::cout << "Reused (" << device << ") " << res->mName << ": " << retVal << "\n";
     }
     return retVal;
@@ -624,7 +619,7 @@ size_t GPUReconstruction::AllocateRegisteredMemoryHelper(GPUMemoryResource* res,
     std::cerr << "Memory pool size exceeded (" << device << ") (" << res->mName << ": " << (memorypoolend ? (memorysize + ptrDiff(memorypool, memorypoolend)) : ptrDiff(memorypool, memorybase)) << " > " << memorysize << "\n";
     throw std::bad_alloc();
   }
-  if (GetProcessingSettings().allocDebugLevel >= 2) {
+  if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
     std::cout << "Allocated (" << device << ") " << res->mName << ": " << retVal << " - available: " << (memorypoolend ? ptrDiff(memorypoolend, memorypool) : (memorysize - ptrDiff(memorypool, memorybase))) << "\n";
   }
   return retVal;
@@ -649,7 +644,7 @@ void GPUReconstruction::AllocateRegisteredMemoryInternal(GPUMemoryResource* res,
       }
       res->mPtr = GPUProcessor::alignPointer<constants::GPU_BUFFER_ALIGNMENT>(res->mPtrDevice);
       res->SetPointers(res->mPtr);
-      if (GetProcessingSettings().allocDebugLevel >= 2) {
+      if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
         std::cout << (res->mReuse >= 0 ? "Reused " : "Allocated ") << res->mName << ": " << res->mSize << " (individual" << ((res->mType & GPUMemoryResource::MEMORY_STACK) ? " stack" : "") << ")\n";
       }
       if (res->mType & GPUMemoryResource::MEMORY_STACK) {
@@ -675,7 +670,7 @@ void GPUReconstruction::AllocateRegisteredMemoryInternal(GPUMemoryResource* res,
           res->mSize = std::max((size_t)res->SetPointers((void*)1) - 1, res->mOverrideSize);
           res->mPtr = control->allocator(CAMath::nextMultipleOf<constants::GPU_BUFFER_ALIGNMENT>(res->mSize));
           res->mSize = std::max<size_t>(ptrDiff(res->SetPointers(res->mPtr), res->mPtr), res->mOverrideSize);
-          if (GetProcessingSettings().allocDebugLevel >= 2) {
+          if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
             std::cout << "Allocated (from callback) " << res->mName << ": " << res->mSize << "\n";
           }
         } else {
@@ -756,20 +751,23 @@ void* GPUReconstruction::AllocateDirectMemory(size_t size, int32_t type)
   void*& pool = (type & GPUMemoryResource::MEMORY_GPU) ? mDeviceMemoryPool : mHostMemoryPool;
   void*& poolend = (type & GPUMemoryResource::MEMORY_GPU) ? mDeviceMemoryPoolEnd : mHostMemoryPoolEnd;
   char* retVal;
-  if ((type & GPUMemoryResource::MEMORY_STACK)) {
-    poolend = (char*)poolend - size; // TODO: Implement overflow check
+  if (size > (size_t)((char*)poolend - (char*)pool)) {
+    GPUError("Insufficient direct memory: requested %zu, available %td bytes", size, ptrDiff(poolend, pool));
+    throw std::bad_alloc();
+  } else if ((type & GPUMemoryResource::MEMORY_STACK)) {
+    poolend = (char*)poolend - size;
     poolend = (char*)poolend - GPUProcessor::getAlignmentMod<constants::GPU_MEMALIGN>(poolend);
     retVal = (char*)poolend;
   } else {
     GPUProcessor::computePointerWithAlignment(pool, retVal, size);
   }
   if (pool > poolend) {
-    GPUError("Insufficient unmanaged memory: missing %ld bytes", ptrDiff(pool, poolend));
+    GPUError("Insufficient direct memory: missing %td bytes", ptrDiff(pool, poolend));
     throw std::bad_alloc();
   }
   UpdateMaxMemoryUsed();
-  if (GetProcessingSettings().allocDebugLevel >= 2) {
-    std::cout << "Allocated (unmanaged " << ((type & GPUMemoryResource::MEMORY_GPU) ? "gpu" : "host") << "): " << size << " - available: " << ptrDiff(poolend, pool) << "\n";
+  if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
+    std::cout << "Allocated (direct " << ((type & GPUMemoryResource::MEMORY_GPU) ? "gpu" : "host") << "): " << size << " - available: " << ptrDiff(poolend, pool) << "\n";
   }
   return retVal;
 }
@@ -790,7 +788,7 @@ void* GPUReconstruction::AllocateVolatileDeviceMemory(size_t size)
     throw std::bad_alloc();
   }
   UpdateMaxMemoryUsed();
-  if (GetProcessingSettings().allocDebugLevel >= 2) {
+  if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
     std::cout << "Allocated (volatile GPU): " << size << " - available: " << ptrDiff(mDeviceMemoryPoolEnd, mDeviceMemoryPool) << "\n";
   }
   return retVal;
@@ -820,7 +818,7 @@ void GPUReconstruction::ReturnVolatileDeviceMemory()
     mDeviceMemoryPool = mVolatileMemoryStart;
     mVolatileMemoryStart = nullptr;
   }
-  if (GetProcessingSettings().allocDebugLevel >= 2) {
+  if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
     std::cout << "Freed (volatile GPU) - available: " << ptrDiff(mDeviceMemoryPoolEnd, mDeviceMemoryPool) << "\n";
   }
 }
@@ -877,7 +875,7 @@ void GPUReconstruction::FreeRegisteredMemory(int16_t ires)
 
 void GPUReconstruction::FreeRegisteredMemory(GPUMemoryResource* res)
 {
-  if (GetProcessingSettings().allocDebugLevel >= 2 && (res->mPtr || res->mPtrDevice)) {
+  if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent && (res->mPtr || res->mPtrDevice)) {
     std::cout << "Freeing " << res->mName << ": size " << res->mSize << " (reused " << res->mReuse << ")\n";
   }
   if (GetProcessingSettings().memoryAllocationStrategy == GPUMemoryResource::ALLOCATION_INDIVIDUAL && res->mReuse < 0) {
@@ -906,7 +904,7 @@ void GPUReconstruction::PopNonPersistentMemory(RecoStep step, uint64_t tag, cons
   if (tag != 0 && std::get<4>(mNonPersistentMemoryStack.back()) != tag) {
     GPUFatal("Tag mismatch when popping non persistent memory from stack : pop %s vs on stack %s", qTag2Str(tag).c_str(), qTag2Str(std::get<4>(mNonPersistentMemoryStack.back())).c_str());
   }
-  if (!proc && (GetProcessingSettings().debugLevel >= 3 || GetProcessingSettings().allocDebugLevel) && (IsGPU() || GetProcessingSettings().forceHostMemoryPoolSize)) {
+  if (!proc && (GetProcessingSettings().debugLevel >= 3 || GetProcessingSettings().allocDebugLevel) && !GetProcessingSettings().debugSilent && (IsGPU() || GetProcessingSettings().forceHostMemoryPoolSize)) {
     printf("Allocated memory after %30s (%8s) (Stack %zu): ", gpudatatypes::RECO_STEP_NAMES[getRecoStepNum(step, true)], qTag2Str(std::get<4>(mNonPersistentMemoryStack.back())).c_str(), mNonPersistentMemoryStack.size());
     PrintMemoryOverview();
     printf("%76s", "");
@@ -917,7 +915,7 @@ void GPUReconstruction::PopNonPersistentMemory(RecoStep step, uint64_t tag, cons
     if (proc && res->mProcessor != proc) {
       continue;
     }
-    if (GetProcessingSettings().allocDebugLevel >= 2 && (res->mPtr || res->mPtrDevice)) {
+    if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent && (res->mPtr || res->mPtrDevice)) {
       std::cout << "Freeing NonPersistent " << res->mName << ": size " << res->mSize << " (reused " << res->mReuse << ")\n";
     }
     if (res->mReuse < 0) {
@@ -933,6 +931,9 @@ void GPUReconstruction::PopNonPersistentMemory(RecoStep step, uint64_t tag, cons
     mNonPersistentIndividualAllocations.resize(std::get<2>(mNonPersistentMemoryStack.back()));
     mNonPersistentIndividualDirectAllocations.resize(std::get<3>(mNonPersistentMemoryStack.back()));
     mNonPersistentMemoryStack.pop_back();
+  }
+  if (!proc && GetProcessingSettings().queryHostMemoryUSS) { // Outside of the lock above
+    QueryHostMemoryUSS(("pop " + qTag2Str(tag)).c_str());
   }
 }
 
@@ -993,6 +994,40 @@ void GPUReconstruction::UpdateMaxMemoryUsed()
 void GPUReconstruction::PrintMemoryMax()
 {
   printf("Maximum Memory Allocation: Host %'zu / Device %'zu\n", mHostMemoryUsedMax, mDeviceMemoryUsedMax);
+}
+
+void GPUReconstruction::QueryHostMemoryUSS(const char* where)
+{
+#ifdef __linux__
+  size_t uss = 0;
+  if (FILE* fp = fopen("/proc/self/smaps_rollup", "r")) {
+    char line[256];
+    while (fgets(line, sizeof(line), fp)) {
+      size_t val;
+      if (sscanf(line, "Private_Clean: %zu kB", &val) == 1 || sscanf(line, "Private_Dirty: %zu kB", &val) == 1 || sscanf(line, "Private_Hugetlb: %zu kB", &val) == 1) {
+        uss += val * 1024;
+      }
+    }
+    fclose(fp);
+  }
+  stdspinlock spinlock(mMemoryMutex);
+  if (uss > mHostMemoryUSSMax) {
+    mHostMemoryUSSMax = uss;
+    mHostMemoryUSSMaxWhere = where;
+  }
+  if (GetProcessingSettings().queryHostMemoryUSS >= 2) {
+    printf("Host Memory USS after %s: %'zu\n", where, uss);
+  }
+#endif
+}
+
+void GPUReconstruction::PrintHostMemoryUSSMax()
+{
+#ifdef __linux__
+  printf("Maximum Host Memory USS: %'zu (after %s)\n", mHostMemoryUSSMax, mHostMemoryUSSMaxWhere.c_str());
+#else
+  printf("Host Memory USS query not supported on this platform\n");
+#endif
 }
 
 void GPUReconstruction::PrintMemoryOverview()
@@ -1111,10 +1146,13 @@ void GPUReconstruction::RunPipelineWorker()
     {
       std::lock_guard<std::mutex> lk(q->m);
       q->done = true;
+      q->c.notify_one();
     }
-    q->c.notify_one();
-    mPipelineContext->workerRunning = false;
-    mPipelineContext->cond.notify_one();
+    {
+      std::lock_guard<std::mutex> lk(mPipelineContext->mutex);
+      mPipelineContext->workerRunning = false;
+      mPipelineContext->cond.notify_one();
+    }
   }
   if (GetProcessingSettings().debugLevel >= 3) {
     GPUInfo("Pipeline worker ended");
@@ -1210,12 +1248,12 @@ int32_t GPUReconstruction::GPUChkErrA(const int64_t retval, const char* file, in
   return 1;
 }
 
-void GPUReconstruction::DumpSettings(const char* dir)
+void GPUReconstruction::DumpSettings(const char* dir, const GPUSettingsGRP* grp)
 {
   std::string f;
   f = dir;
   f += "settings.dump";
-  DumpStructToFile(mGRPSettings.get(), f.c_str());
+  DumpStructToFile(grp ? grp : mGRPSettings.get(), f.c_str());
   for (uint32_t i = 0; i < mChains.size(); i++) {
     mChains[i]->DumpSettings(dir);
   }
@@ -1307,10 +1345,19 @@ void GPUReconstruction::SetInputControl(void* ptr, size_t size) { mInputControl.
 GPUReconstruction::DeviceType GPUReconstruction::GetDeviceType() const { return (DeviceType)GetDeviceBackendSettings().deviceType; }
 const GPUParam& GPUReconstruction::GetParam() const { return mHostConstantMem->param; }
 void GPUReconstruction::SetResetTimers(bool reset) { mProcessingSettings->resetTimers = reset; }
-void GPUReconstruction::SetDebugLevelTmp(int32_t level) { mProcessingSettings->debugLevel = level; }
 GPUParam& GPUReconstruction::param() { return mHostConstantMem->param; }
 const GPUTrackingInOutPointers GPUReconstruction::GetIOPtrs() const { return mHostConstantMem->ioPtrs; }
 const GPUCalibObjectsConst& GPUReconstruction::GetCalib() const { return processors()->calibObjects; }
+
+void GPUReconstruction::SetDebugLevelTmp(int32_t level, int32_t silent)
+{
+  if (level > -100) {
+    mProcessingSettings->debugLevel = level;
+  }
+  if (silent > -100) {
+    mProcessingSettings->debugSilent = silent;
+  }
+}
 
 ThrustVolatileAllocator::ThrustVolatileAllocator(GPUReconstruction* r)
 {
