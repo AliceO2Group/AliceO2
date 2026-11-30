@@ -66,15 +66,15 @@ class InteractionSampler
 
   void print() const;
 
-  /// Poisson number >= 1 for mean mu, drawn by inverting its cumulative distribution
+  /// Poisson number >= 1 for mean mu
   static int drawZeroTruncatedPoisson(double mu);
 
  protected:
   virtual int simulateInteractingBC();
   void nextCollidingBC(int n);
   int drawBCJump() const;         ///< random jump in colliding BCs to the next interacting one
-  int drawNCollInBC() const;      ///< random number of collisions in an interacting BC (>= 1)
   float drawCollTimeInBC() const; ///< random collision time within a BC
+  void fillTimesInBC(int ncoll);  ///< random collision times of ncoll collisions, in decreasing order
 
   o2::InteractionTimeRecord mIR{{0, 0}, 0.};
   o2::InteractionTimeRecord mFirstIR{{4, 0}, 0.};

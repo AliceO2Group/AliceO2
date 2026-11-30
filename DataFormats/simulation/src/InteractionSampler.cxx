@@ -13,6 +13,7 @@
 #include <fairlogger/Logger.h>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 using namespace o2::steer;
 
@@ -65,24 +66,15 @@ void InteractionSampler::init()
 //_________________________________________________
 int InteractionSampler::drawBCJump() const
 {
-  // prob. of not having interaction in N consecutive BCs is P(N) = mu*exp(-(N-1)*mu), hence its cumulative distribution
-  // is T(N) = integral_1^N {P(N)} = 1. - exp(-(N-1)*mu)
-  // We generate random N using its inverse, N = 1 - log(1 - Rndm)/mu
+  // the jump N to the next interacting BC is geometric, P(N) = exp(-(N-1)*mu) * (1 - exp(-mu)), N >= 1;
+  // N = int(1 - log(1 - Rndm)/mu) has exactly this distribution
   return int(1. - std::log(1. - gRandom->Rndm()) / mMuBC);
-}
-
-//_________________________________________________
-int InteractionSampler::drawNCollInBC() const
-{
-  // Poisson distribution of number of collisions in the bunch excluding 0
-  return drawZeroTruncatedPoisson(mMuBC);
 }
 
 //_________________________________________________
 int InteractionSampler::drawZeroTruncatedPoisson(double mu)
 {
-  // inverse of the cumulative distribution of P(k) = mu^k exp(-mu) / k! / (1 - exp(-mu)), k >= 1;
-  // one uniform number per call; above mu = 30, P(0) < 1e-13 and the plain Poisson draw is used
+  // above mu = 30, P(0) < 1e-13 and the plain Poisson draw is cheaper than the O(mu) inversion below
   if (mu > 30.) {
     int n = 0;
     while ((n = gRandom->Poisson(mu)) == 0) {
@@ -90,6 +82,7 @@ int InteractionSampler::drawZeroTruncatedPoisson(double mu)
     }
     return n;
   }
+  // inverse of the cumulative distribution of P(k) = mu^k exp(-mu) / k! / (1 - exp(-mu)), k >= 1
   const double u = gRandom->Rndm() * -std::expm1(-mu);
   double p = mu * std::exp(-mu);
   double cumulative = p;
@@ -110,6 +103,15 @@ float InteractionSampler::drawCollTimeInBC() const
     ;
   }
   return t;
+}
+
+//_________________________________________________
+void InteractionSampler::fillTimesInBC(int ncoll)
+{
+  for (int i = ncoll; i--;) {
+    mTimeInBC.push_back(drawCollTimeInBC());
+  }
+  std::sort(mTimeInBC.begin(), mTimeInBC.end(), std::greater<>{}); // decreasing, the vector is read from the end
 }
 
 //_________________________________________________
@@ -149,15 +151,9 @@ int InteractionSampler::simulateInteractingBC()
   nextCollidingBC(drawBCJump());
 
   // once BC is decided, enforce at least one interaction
-  int ncoll = drawNCollInBC();
+  int ncoll = drawZeroTruncatedPoisson(mMuBC);
 
-  // assign random time withing a bunch
-  for (int i = ncoll; i--;) {
-    mTimeInBC.push_back(drawCollTimeInBC());
-  }
-  if (ncoll > 1) { // sort in DECREASING time order (we are reading vector from the end)
-    std::sort(mTimeInBC.begin(), mTimeInBC.end(), [](const float a, const float b) { return a > b; });
-  }
+  fillTimesInBC(ncoll);
   return ncoll;
 }
 
@@ -169,13 +165,7 @@ int FixedSkipBC_InteractionSampler::simulateInteractingBC()
   nextCollidingBC(mEveryN);  // we jump regular intervals
   int ncoll = mMultiplicity; // well defined pileup
 
-  // assign random time withing a bunch
-  for (int i = ncoll; i--;) {
-    mTimeInBC.push_back(drawCollTimeInBC());
-  }
-  if (ncoll > 1) { // sort in DECREASING time order (we are reading vector from the end)
-    std::sort(mTimeInBC.begin(), mTimeInBC.end(), [](const float a, const float b) { return a > b; });
-  }
+  fillTimesInBC(ncoll);
   return ncoll;
 }
 
@@ -278,12 +268,6 @@ int NonUniformMuInteractionSampler::simulateInteractingBC()
   double mu_chosen = muFunc(mCurrBCIdx); // or does it need to be mCurrBCIdx
   int ncoll = drawZeroTruncatedPoisson(mu_chosen);
 
-  // assign random time withing a bunch
-  for (int i = ncoll; i--;) {
-    mTimeInBC.push_back(drawCollTimeInBC());
-  }
-  if (ncoll > 1) { // sort in DECREASING time order (we are reading vector from the end)
-    std::sort(mTimeInBC.begin(), mTimeInBC.end(), [](const float a, const float b) { return a > b; });
-  }
+  fillTimesInBC(ncoll);
   return ncoll;
 }
