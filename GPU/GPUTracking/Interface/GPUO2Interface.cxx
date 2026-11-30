@@ -126,9 +126,7 @@ void GPUO2Interface::Deinitialize()
       mCtx[0].mRec->TerminatePipelineWorker();
       mInternals->pipelineThread->join();
     }
-    for (uint32_t i = 0; i < mNContexts; i++) {
-      mCtx[i].mRec->Finalize();
-    }
+    mCtx[0].mRec->Finalize();
     mCtx[0].mRec->Exit();
     for (int32_t i = mNContexts - 1; i >= 0; i--) {
       mCtx[i].mRec.reset();
