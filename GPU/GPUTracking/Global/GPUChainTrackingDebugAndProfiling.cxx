@@ -266,10 +266,23 @@ void GPUChainTracking::PrintOutputStat()
   GPUInfo("Output Tracks (%s): %d - Clusters: %d / %d / %d / %d / %d (attached / total / compressed / fitted / adjacent)%s", outputType, nTracks, nAttachedClusters, nCls, nCompressedClusters, nAttachedClustersFitted, nAdjacentClusters, trdText);
 }
 
+void GPUChainTracking::DumpOccupancyMap(std::ostream& out)
+{
+  const uint32_t* map = mInputsHost->mTPCClusterOccupancyMap;
+  out << "\nTPC Occupancy Map: total " << map[0] << ", bins " << (map[1] >> 16) << ", average " << (map[1] & 0xFFFF) << ", entries " << mInputsHost->mTPCClusterOccupancyMapSize << "\n";
+  for (uint32_t i = 0; i < mInputsHost->mTPCClusterOccupancyMapSize; i++) {
+    out << map[2 + i] << (i % 100 == 99 ? "\n" : " ");
+  }
+  out << "\n";
+}
+
 void GPUChainTracking::DumpFinalOutput()
 {
   std::ostream& out = *mDebugFile;
   out << "\n\nFinal Output\n";
+  if (mSubOutputControls[GPUTrackingOutputs::getIndex(&GPUTrackingOutputs::tpcOccupancyMap)] && mInputsHost->mTPCClusterOccupancyMap) {
+    DumpOccupancyMap(out);
+  }
   if (mIOPtrs.clustersNative) {
     DumpClusters(out, mIOPtrs.clustersNative);
   }

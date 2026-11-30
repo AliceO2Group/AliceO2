@@ -137,6 +137,10 @@ int32_t GPUChainTracking::RunTPCTrackingSectors_internal()
     uint32_t& occupancyTotal = *mInputsHost->mTPCClusterOccupancyMap;
     occupancyTotal = CAMath::Float2UIntRn(mRec->MemoryScalers()->nTPCHits / (mIOPtrs.settingsTF && mIOPtrs.settingsTF->hasNHBFPerTF ? mIOPtrs.settingsTF->nHBFPerTF : 128));
     mRec->UpdateParamOccupancyMap(param().rec.tpc.occupancyMapTimeBins ? mInputsHost->mTPCClusterOccupancyMap + 2 : nullptr, doGPU && param().rec.tpc.occupancyMapTimeBins ? mInputsShadow->mTPCClusterOccupancyMap + 2 : nullptr, occupancyTotal, mInputsHost->mTPCClusterOccupancyMapSize, streamInitAndOccMap, &mEvents->init);
+    if (GetProcessingSettings().debugLevel >= 6 && (GetProcessingSettings().debugMask & GPUChainTrackingDebugFlags::TPCOccupancyMap)) {
+      SynchronizeStream(streamInitAndOccMap);
+      DumpOccupancyMap(*mDebugFile);
+    }
   }
 
   int32_t streamMap[NSECTORS];
