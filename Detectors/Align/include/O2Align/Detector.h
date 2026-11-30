@@ -33,7 +33,7 @@ namespace o2::dataformats
 struct TrackCosmicsExtended;
 }
 
-namespace o2::alignrs
+namespace o2::align
 {
 struct Track;
 struct FrameInfoExt;
@@ -152,6 +152,6 @@ class Detector
   int mSlotID{-1};                          // calibration slot of the processed TF, -1 before the 1st one
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

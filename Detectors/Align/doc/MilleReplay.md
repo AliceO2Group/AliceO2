@@ -1,13 +1,13 @@
-# Validating a pede solution on the Mille data (`o2-dev-mille-replay`)
+# Validating a pede solution on the Mille data (`o2-barrel-mille-replay`)
 
-`o2-dev-mille-replay` ([src/milleReplay.cxx](../src/milleReplay.cxx), built and installed with the package) replays the Mille binaries written by `--output MilleData`, with a pede solution applied, and reports how
+`o2-barrel-mille-replay` ([src/milleReplay.cxx](../src/milleReplay.cxx), built and installed with the package) replays the Mille binaries written by `--output MilleData`, with a pede solution applied, and reports how
 the data take it, per input file. It links against nothing but the standard library (no O2, ROOT or pede at run time) and needs no new data pass: all the TRD/TOF collision and cosmic
 binaries of a fit (about 9 M records) take about 3 minutes on 28 threads. Regenerating the `gbltrack` debug trees for the
 same check takes hours.
 
 ## What it computes
 
-For every record, `o2-dev-mille-replay`:
+For every record, `o2-barrel-mille-replay`:
 1. subtracts the solution from the residuals, r → r − Σ g·p, using the global derivatives stored in the record;
 2. refits the local (track) parameters as pede does in its final iteration: pass 1 without down-weighting, passes 2–3
    Huber, then Cauchy, each from the residuals of the previous pass (`-dw`, default 4 passes as `outlierdownweighting 4`);
@@ -71,8 +71,8 @@ the sum as one parameter: the common radial shift of the chambers of a TRD layer
 ## Running
 
 ```bash
-source install/init.sh   # puts install/bin on PATH
-o2-dev-mille-replay -tree <recording>/mp2tree.txt -res <fit>/millepede.res -groups groups.txt \
+# the O2 environment (with this O2 build) must be loaded
+o2-barrel-mille-replay -tree <recording>/mp2tree.txt -res <fit>/millepede.res -groups groups.txt \
     -sel 'TRD.*|TOF.*|PVT.*|ITS|ITS/ITSULayer[0-6]/ITSUHalfBarrel[0-1]' -j 28 -o rB0 B0/mp2data_*.bin B0Bis/mp2data_*.bin
 ```
 

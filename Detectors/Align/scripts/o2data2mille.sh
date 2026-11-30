@@ -1,16 +1,16 @@
 #!/bin/bash
-source ${O2Align_ROOT}/share/scripts/setenv_align.sh
+source ${O2_ROOT}/share/Detectors/Align/scripts/setenv_align.sh
 
 require_env ALGDataList ALGDetList ALGTrackSrc ALGConfig ALGWFScript
 
 if [[ -f ./$ALGWFScript ]] ; then
   script=$(realpath ./$ALGWFScript)
   echo "Using local workflow script $script"
-elif [[ -f ${O2Align_ROOT}/share/scripts/$ALGWFScript ]] ; then
-  script=${O2Align_ROOT}/share/scripts/$ALGWFScript
+elif [[ -f ${O2_ROOT}/share/Detectors/Align/scripts/$ALGWFScript ]] ; then
+  script=${O2_ROOT}/share/Detectors/Align/scripts/$ALGWFScript
   echo "Using workflow script $script"
 else
-  echo "Workflow script $ALGWFScript is found neither in $(pwd) nor in ${O2Align_ROOT}/share/scripts/"
+  echo "Workflow script $ALGWFScript is found neither in $(pwd) nor in ${O2_ROOT}/share/Detectors/Align/scripts/"
   exit 1
 fi
 

@@ -34,13 +34,13 @@
 #include "O2Align/Label.h"
 #include "O2Align/DOFSet.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 class TimeSlotsSet;
 class Constraint;
-} // namespace o2::alignrs
+} // namespace o2::align
 
-namespace o2::alignrs
+namespace o2::align
 {
 using Matrix26 = Eigen::Matrix<double, 2, 6>; // d(Y,Z)/d(rigid-body DOFs)
 using Matrix66 = Eigen::Matrix<double, 6, 6>;
@@ -611,6 +611,6 @@ class Volume
 static_assert(Volume::NGlobalEq == Volume::globalEqFirst(Volume::NGlobalModes),
               "Volume::NGlobalEq is out of step with GlobalMode / globalModeNEq()");
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

@@ -17,7 +17,7 @@
 
 #include <Rtypes.h>
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 struct TimeSlot {
@@ -52,6 +52,6 @@ struct TimeSlotsSet {
   ClassDefNV(TimeSlotsSet, 1);
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

@@ -1,5 +1,5 @@
 #!/bin/bash
-source ${O2Align_ROOT:-~/alice/O2Align/install}/share/scripts/setenv_align.sh
+source ${O2_ROOT}/share/Detectors/Align/scripts/setenv_align.sh
 : ${WDir:=/data0/devAlg/tests}
 : ${ResidDest:=$PWD}
 : ${ResidPref:=AlgRS}

@@ -56,12 +56,16 @@
 #include "CommonUtils/TreeStreamRedirector.h"
 #include "CommonUtils/StringUtils.h"
 #include "ReconstructionDataFormats/VtxTrackRef.h"
+#ifdef ENABLE_UPGRADES
 #include "ITS3Reconstruction/TopologyDictionary.h"
+#endif
 #include "DataFormatsITSMFT/TopologyDictionary.h"
 #include "MathUtils/Utils.h"
 #include "ITStracking/IOUtils.h"
 #include "ITSMFTTracking/MathUtils.h"
+#ifdef ENABLE_UPGRADES
 #include "ITS3Reconstruction/IOUtils.h"
+#endif
 #include "ITSMFTReconstruction/ChipMappingITS.h"
 #include "TPCCalibration/VDriftHelper.h"
 #include "TPCFastTransformPOD.h"
@@ -84,7 +88,7 @@
 #include "O2Align/DetectorTRD.h"
 #include "O2Align/DetectorTOF.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 using namespace o2::framework;
 using DetID = o2::detectors::DetID;
@@ -103,11 +107,15 @@ namespace
 DerivativeContext makeDerivativeContext(const FrameInfoExt& frame, const TrackD& trk)
 {
   const auto slopes = TrackSlopes::computeTrackSlopes(trk.getSnp(), trk.getTgl());
+#ifdef ENABLE_UPGRADES
   const bool isITS3 = o2::its3::constants::detID::isDetITS3(frame.cluster.getSensorID());
+#endif
   return {.detID = static_cast<int>(frame.label.det()),
           .volID = static_cast<int>(frame.label.id()),
+#ifdef ENABLE_UPGRADES
           .sensorID = isITS3 ? o2::its3::constants::detID::getSensorID(frame.cluster.getSensorID()) : -1,
           .layerID = isITS3 ? o2::its3::constants::detID::getDetID2Layer(frame.cluster.getSensorID()) : -1,
+#endif
           .measX = frame.x,
           .measAlpha = frame.alpha,
           .measZ = frame.cluster.getZ(),
@@ -252,7 +260,7 @@ class AlignmentSpec final : public Task
   AlignmentSpec(AlignmentSpec&&) = delete;
   AlignmentSpec& operator=(const AlignmentSpec&) = delete;
   AlignmentSpec& operator=(AlignmentSpec&&) = delete;
-  AlignmentSpec(std::shared_ptr<DataRequest> dr, std::shared_ptr<o2::base::GRPGeomRequest> gr, GTrackID::mask_t src, DetID::mask_t dmask, std::vector<DetID::mask_t> detCombinations, bool cosmicsExt, bool useMC, bool withITS3, o2::alignrs::OutputEnum out)
+  AlignmentSpec(std::shared_ptr<DataRequest> dr, std::shared_ptr<o2::base::GRPGeomRequest> gr, GTrackID::mask_t src, DetID::mask_t dmask, std::vector<DetID::mask_t> detCombinations, bool cosmicsExt, bool useMC, bool withITS3, o2::align::OutputEnum out)
     : mDataRequest(dr), mGGCCDBRequest(gr), mTracksSrcMask(src), mDetCombinations(std::move(detCombinations)), mObligatoryDets(dmask), mCosmicsExt(cosmicsExt), mUseMC(useMC), mIsITS3(withITS3), mOutOpt(out)
   {
     for (const auto& combination : mDetCombinations) { // the detectors present in every accepted combination
@@ -410,7 +418,7 @@ class AlignmentSpec final : public Task
 
   long mTimeStamp{0}; // current TF time stamp in ms
   o2::framework::TimingInfo mTimeInfo;
-  o2::alignrs::OutputEnum mOutOpt;
+  o2::align::OutputEnum mOutOpt;
   std::unique_ptr<o2::utils::TreeStreamRedirector> mDBGOut;
   std::mt19937 mDbgRng;                       // selection of the tracks for the debug output
   std::unique_ptr<Mille::MilleRecord> mMille; // Millepede binary, open for the whole run
@@ -470,8 +478,8 @@ void AlignmentSpec::init(InitContext& ic)
   // debugTracksFraction (gbltrack) or the injected misalignment (mis), see doc/DebugInfo.md
   mParams = &Params::Instance(); // also needed by endOfStream of a lane which gets no TF at all
   const auto& par = *mParams;
-  const bool wantDebugOut = par.debugTracksFraction > 0.f || (mOutOpt[o2::alignrs::OutputOpt::MisRes] && !par.misAlgJson.empty());
-  if (!mOutOpt[o2::alignrs::OutputOpt::MilleRes] && wantDebugOut) {
+  const bool wantDebugOut = par.debugTracksFraction > 0.f || (mOutOpt[o2::align::OutputOpt::MisRes] && !par.misAlgJson.empty());
+  if (!mOutOpt[o2::align::OutputOpt::MilleRes] && wantDebugOut) {
     const auto dbgOutName = mNLanes > 1 ? fmt::format("debug_alg_{}.root", mLane) : std::string("debug_alg.root");
     mDBGOut = std::make_unique<o2::utils::TreeStreamRedirector>(dbgOutName.c_str(), "recreate");
     mDbgRng.seed(12345 + mLane);
@@ -488,7 +496,7 @@ void AlignmentSpec::init(InitContext& ic)
 
 void AlignmentSpec::run(ProcessingContext& pc)
 {
-  if (mOutOpt[o2::alignrs::OutputOpt::ProcessData]) { // produce mille data for pede input
+  if (mOutOpt[o2::align::OutputOpt::ProcessData]) { // produce mille data for pede input
     o2::globaltracking::RecoContainer recoData;
     mRecoData = &recoData;
     mRecoData->collectData(pc, *mDataRequest); // call this before updateTimeDependentParams() as some calib CCDB objects are fetched there
@@ -1000,7 +1008,7 @@ void AlignmentSpec::buildVertexTrajectories(std::vector<Track>& resTracks, bool 
 // Append the trajectories of this TF to the Millepede binary, which is kept open for the whole run
 void AlignmentSpec::writeMilleRecords(std::vector<gbl::GblTrajectory>& gblTraj)
 {
-  if (!mOutOpt[o2::alignrs::OutputOpt::MilleData]) {
+  if (!mOutOpt[o2::align::OutputOpt::MilleData]) {
     return;
   }
   if (!mMille) {
@@ -1024,7 +1032,7 @@ void AlignmentSpec::updateTimeDependentParams(ProcessingContext& pc)
     initOnce = true;
     initOnFirstTF();
   }
-  if (mOutOpt[o2::alignrs::OutputOpt::ProcessData]) {
+  if (mOutOpt[o2::align::OutputOpt::ProcessData]) {
     if (Params::Instance().usePVConstraintMinTracks > 0 && !mCosmicsExt) { // cosmics do not come from the vertex
       pc.inputs().get<o2::dataformats::MeanVertexObject*>("meanvtx");      // triggers finaliseCCDB
     }
@@ -1039,9 +1047,9 @@ void AlignmentSpec::updateTimeDependentParams(ProcessingContext& pc)
     }
   }
   for (auto* det : mDetectors) {
-    det->setTimeStamp(mTimeStamp, !mOutOpt[o2::alignrs::OutputOpt::MilleData]);
+    det->setTimeStamp(mTimeStamp, !mOutOpt[o2::align::OutputOpt::MilleData]);
   }
-  if (mOutOpt[o2::alignrs::OutputOpt::ProcessData]) {
+  if (mOutOpt[o2::align::OutputOpt::ProcessData]) {
     recordMeanVertexPrior();
   }
 }
@@ -1063,7 +1071,7 @@ void AlignmentSpec::loadMeanVertexPriors(const std::map<uint32_t, double>& fitte
     return;
   }
   TFile statIn(mParams->mvPriorStatFile.c_str());
-  const auto* stats = statIn.IsZombie() ? nullptr : statIn.Get<o2::alignrs::ProcessingStats>("ProcessingStats");
+  const auto* stats = statIn.IsZombie() ? nullptr : statIn.Get<o2::align::ProcessingStats>("ProcessingStats");
   if (!stats) {
     LOGP(error, "No ProcessingStats in mvPriorStatFile '{}', the absolute mean vertex is not reported", mParams->mvPriorStatFile);
     return;
@@ -1127,7 +1135,7 @@ void AlignmentSpec::initOnFirstTF()
   if (mTRD) {
     mTRD->initCalib();
   }
-  if (!mOutOpt[o2::alignrs::OutputOpt::MilleRes] && !mCosmicsExt) { // the vertexer is not used for cosmics
+  if (!mOutOpt[o2::align::OutputOpt::MilleRes] && !mCosmicsExt) { // the vertexer is not used for cosmics
     initVertexer();
   }
   if (mParams->corrType == static_cast<int>(o2::base::PropagatorD::MatCorrType::USEMatCorrTGeo) && mNThreads > 1) {
@@ -1274,7 +1282,7 @@ void AlignmentSpec::buildHierarchy()
     }
   }
   if (!mParams->misAlgJson.empty()) { // validated against the final DOF configuration, and needed at every stage
-    mMisalignment = MisalignmentConfig::load(mHierarchy.get(), mParams->misAlgJson, !mOutOpt[o2::alignrs::OutputOpt::ProcessData] || mUseMC);
+    mMisalignment = MisalignmentConfig::load(mHierarchy.get(), mParams->misAlgJson, !mOutOpt[o2::align::OutputOpt::ProcessData] || mUseMC);
   }
   // the steering files (mp2tree.txt/mp2con.txt/mp2param.txt) are written from endOfStream(), not here:
   // with ProcessData, Volume::getDataCounter() is only final once every TF of this lane is processed;
@@ -1321,7 +1329,7 @@ bool AlignmentSpec::loadVolumeStatistics(const std::string& fname)
     LOGP(warn, "useStatWeightedMeanConstraints: cannot open statInFile '{}'", fname);
     return false;
   }
-  auto* stats = statIn.Get<o2::alignrs::ProcessingStats>("ProcessingStats");
+  auto* stats = statIn.Get<o2::align::ProcessingStats>("ProcessingStats");
   if (!stats) {
     LOGP(warn, "useStatWeightedMeanConstraints: no ProcessingStats object in statInFile '{}'", fname);
     return false;
@@ -1812,7 +1820,7 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
       }
     }
 
-    if (mOutOpt[o2::alignrs::OutputOpt::VerboseGBL]) {
+    if (mOutOpt[o2::align::OutputOpt::VerboseGBL]) {
       static Eigen::IOFormat fmt(4, 0, ", ", "\n", "[", "]");
       LOGP(info, "WORKING-POINT {}", ip);
       LOGP(info, "Track: {}", wTrk.asString());
@@ -1879,13 +1887,13 @@ bool AlignmentSpec::fitGBLTrajectory(gbl::GblTrajectory& traj, float kfChi2Ndf, 
   if (auto ierr = traj.fit(chi2, ndf, lostWeight); ierr) {
     ++gblStat.fitFail;
     ++nFailed;
-    if (mOutOpt[o2::alignrs::OutputOpt::VerboseGBL]) {
+    if (mOutOpt[o2::align::OutputOpt::VerboseGBL]) {
       LOGP(error, "GBL fit failed with ierr={}", ierr);
       traj.printTrajectory(5);
     }
     return false;
   }
-  if (mOutOpt[o2::alignrs::OutputOpt::VerboseGBL]) {
+  if (mOutOpt[o2::align::OutputOpt::VerboseGBL]) {
     LOGP(info, "GBL FIT chi2 {} ndf {}", chi2, ndf);
     traj.printTrajectory(5);
   }
@@ -1907,7 +1915,7 @@ bool AlignmentSpec::fitGBLTrajectory(gbl::GblTrajectory& traj, float kfChi2Ndf, 
   gblStat.chi2Sum += chi2;
   gblStat.lostWeightSum += lostWeight;
   gblStat.ndfSum += ndf;
-  if (mOutOpt[o2::alignrs::OutputOpt::MilleData]) {
+  if (mOutOpt[o2::align::OutputOpt::MilleData]) {
     gblTraj.push_back(traj);
   }
   fitOut = {.chi2Ndf = (float)(chi2 / ndf), .chi2 = (float)chi2, .ndf = ndf};
@@ -2270,7 +2278,7 @@ bool AlignmentSpec::applyMisalignment(Eigen::Vector2d& res, const FrameInfoExt& 
     }
   }
 
-  if (mOutOpt[o2::alignrs::OutputOpt::MisRes] && mDBGOut && res != resOrig) {
+  if (mOutOpt[o2::align::OutputOpt::MisRes] && mDBGOut && res != resOrig) {
     (*mDBGOut) << "mis"
                << "dy=" << res[0]
                << "dz=" << res[1]
@@ -2438,7 +2446,7 @@ void AlignmentSpec::writeAlignParams(const std::map<uint32_t, double>& labelToVa
   using AlgParVec = std::vector<o2::detectors::AlignParam>;
 
   std::optional<geomutils::ChildrenTransferConfig> regularize;
-  if (mOutOpt[o2::alignrs::OutputOpt::Regularize]) {
+  if (mOutOpt[o2::align::OutputOpt::Regularize]) {
     regularize.emplace();
     if (!mParams->regularizeParents.empty()) {
       regularize->parents.emplace_back(mParams->regularizeParents);
@@ -2466,13 +2474,13 @@ void AlignmentSpec::endOfStream(EndOfStreamContext& /*ec*/)
     mDBGOut->Close();
     mDBGOut.reset();
   }
-  if (!mOutOpt[o2::alignrs::OutputOpt::ProcessData]) {
+  if (!mOutOpt[o2::align::OutputOpt::ProcessData]) {
     // standalone MilleSteer/MilleRes/WeakModesDiag/WeakModesDiagIni/Regularize (run() only called
     // updateTimeDependentParams, which already triggered buildHierarchy() on its first, guaranteed
     // call): no track data is read, only millepede.res and the geometry/hierarchy already built are
     // needed, so this can wait until here, after any run() invocation (there is at most one, from the
     // NoInpDummyOutSpec companion).
-    if (mOutOpt[o2::alignrs::OutputOpt::MilleSteer] && mLane == 0) {
+    if (mOutOpt[o2::align::OutputOpt::MilleSteer] && mLane == 0) {
       // the typical use of a standalone MilleSteer is to try a more restricted dofConfigJson against
       // mille data already recorded with a wider-open one: there is no data pass of its own, so
       // stat-weighting can only come from a previous ProcessData run's saved counts (statInFile).
@@ -2490,9 +2498,9 @@ void AlignmentSpec::endOfStream(EndOfStreamContext& /*ec*/)
         writeMilleSteerFiles(mParams->useStatWeightedMeanConstraints);
       }
     }
-    if (mOutOpt[o2::alignrs::OutputOpt::MilleRes] || mOutOpt[o2::alignrs::OutputOpt::WeakModesDiag]) {
+    if (mOutOpt[o2::align::OutputOpt::MilleRes] || mOutOpt[o2::align::OutputOpt::WeakModesDiag]) {
       const auto fitted = Volume::readMillepedeResults(mParams->milleResFile);
-      if (mOutOpt[o2::alignrs::OutputOpt::MilleRes]) { // conversion of pede results to alignment and calibration objects
+      if (mOutOpt[o2::align::OutputOpt::MilleRes]) { // conversion of pede results to alignment and calibration objects
         if (!mParams->misAlgRefMilleRes.empty() && !mMisalignment) {
           LOGP(warn, "AlignParams.misAlgRefMilleRes is ignored without AlignParams.misAlgJson");
         }
@@ -2508,25 +2516,25 @@ void AlignmentSpec::endOfStream(EndOfStreamContext& /*ec*/)
           writeAlignParams(fitted);
         }
       }
-      if (mOutOpt[o2::alignrs::OutputOpt::WeakModesDiag]) {
+      if (mOutOpt[o2::align::OutputOpt::WeakModesDiag]) {
         diagnoseWeakModes(mHierarchy.get(), fitted, mParams->weakModesOutBase);
       }
     }
-    if (mOutOpt[o2::alignrs::OutputOpt::Regularize] && !mOutOpt[o2::alignrs::OutputOpt::MilleRes]) { // standalone: regularize the initial (CCDB) alignment
+    if (mOutOpt[o2::align::OutputOpt::Regularize] && !mOutOpt[o2::align::OutputOpt::MilleRes]) { // standalone: regularize the initial (CCDB) alignment
       if (mParams->algParamsOutFile.empty()) {
         LOGP(error, "Regularize requested with empty AlignParams.algParamsOutFile, nothing is written");
       } else {
         writeAlignParams({});
       }
     }
-    if (mOutOpt[o2::alignrs::OutputOpt::WeakModesDiagIni]) { // standalone: weak modes of the initial (CCDB) alignment, no millepede.res needed
+    if (mOutOpt[o2::align::OutputOpt::WeakModesDiagIni]) { // standalone: weak modes of the initial (CCDB) alignment, no millepede.res needed
       diagnoseInitialAlignment(mHierarchy.get(), mDetectors, mParams->weakModesOutBase + "_initial");
     }
     return;
   }
   mMille.reset(); // flushes and closes the binary
 
-  if (mOutOpt[o2::alignrs::OutputOpt::MilleSteer] && mLane == 0) {
+  if (mOutOpt[o2::align::OutputOpt::MilleSteer] && mLane == 0) {
     // all per-volume track counts for this lane (Volume::getDataCounter) are now final. With several
     // DPL lanes, only lane 0's own counts are used (not summed with the other lanes'): since every DOF
     // weight is normalised within its own equation, a common scale across all contributors to that
@@ -2565,6 +2573,7 @@ void AlignmentSpec::finaliseCCDB(ConcreteDataMatcher& matcher, void* obj)
     }
     return;
   }
+#ifdef ENABLE_UPGRADES
   if (matcher == ConcreteDataMatcher("IT3", "CLUSDICT", 0)) {
     LOG(info) << "it3 cluster dictionary updated";
     if (mITS) {
@@ -2572,6 +2581,7 @@ void AlignmentSpec::finaliseCCDB(ConcreteDataMatcher& matcher, void* obj)
     }
     return;
   }
+#endif
   if (matcher == ConcreteDataMatcher("TRD", "CALVDRIFTEXB", 0)) {
     LOG(info) << "TRD CalVdriftExB updated";
     mTRD->setCalVdriftExB((const o2::trd::CalVdriftExB*)obj);
@@ -2586,21 +2596,29 @@ void AlignmentSpec::finaliseCCDB(ConcreteDataMatcher& matcher, void* obj)
   }
 }
 
-DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t detectors, const std::vector<DetID::mask_t>& detCombinations, bool cosmicsExt, bool useMC, bool withITS3, bool requestCTPLumi, o2::alignrs::OutputEnum out, bool itsStag)
+DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t detectors, const std::vector<DetID::mask_t>& detCombinations, bool cosmicsExt, bool useMC, bool withITS3, bool requestCTPLumi, o2::align::OutputEnum out, bool itsStag)
 {
+#ifndef ENABLE_UPGRADES
+  if (withITS3) {
+    LOGP(fatal, "ITS3 alignment requires ENABLE_UPGRADES");
+  }
+#endif
   auto dataRequest = std::make_shared<DataRequest>();
   dataRequest->setITSPerLayer(itsStag);
   std::shared_ptr<o2::base::GRPGeomRequest> ggRequest{nullptr};
   auto detMask = GTrackID::getSourcesDetectorsMask(detectors);
 
-  if (out[o2::alignrs::OutputOpt::ProcessData]) {
+  if (out[o2::align::OutputOpt::ProcessData]) {
     if (cosmicsExt) {
       dataRequest->requestCosmicExtTracks(useMC);
     } else {
       dataRequest->requestTracks(srcTracks, useMC);
+#ifdef ENABLE_UPGRADES
       if (withITS3) {
         dataRequest->requestIT3Clusters(useMC);
-      } else {
+      } else
+#endif
+      {
         dataRequest->requestClusters(detectors, useMC);
       }
       if (requestCTPLumi) {
@@ -2658,4 +2676,4 @@ DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t 
     .algorithm = AlgorithmSpec{adaptFromTask<AlignmentSpec>(dataRequest, ggRequest, srcTracks, detMask, detCombinations, cosmicsExt, useMC, withITS3, out)},
     .options = opts};
 }
-} // namespace o2::alignrs
+} // namespace o2::align

@@ -19,7 +19,7 @@
 #include <stdexcept>
 #include <Rtypes.h>
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 class Label
@@ -102,13 +102,13 @@ class Label
   ClassDefNV(Label, 1);
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 template <>
-struct std::hash<o2::alignrs::Label> {
-  size_t operator()(const o2::alignrs::Label& label) const noexcept
+struct std::hash<o2::align::Label> {
+  size_t operator()(const o2::align::Label& label) const noexcept
   {
-    return std::hash<o2::alignrs::Label::T>{}(label.raw(0));
+    return std::hash<o2::align::Label::T>{}(label.raw(0));
   }
 };
 

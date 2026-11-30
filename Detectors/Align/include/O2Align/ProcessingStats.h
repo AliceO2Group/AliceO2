@@ -23,7 +23,7 @@
 
 class TCollection;
 
-namespace o2::alignrs
+namespace o2::align
 {
 struct ProcessingStats : public TObject {
   uint32_t nTF{0};               // processed TFs
@@ -60,6 +60,6 @@ struct ProcessingStats : public TObject {
 
   ClassDefOverride(ProcessingStats, 5);
 };
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

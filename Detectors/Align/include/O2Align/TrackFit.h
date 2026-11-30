@@ -20,7 +20,7 @@
 #include "DataFormatsITS/TrackITS.h"
 #include "DataFormatsGlobalTracking/RecoContainer.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 using Mat51 = Eigen::Matrix<double, 5, 1>;
 using Mat55 = Eigen::Matrix<double, 5, 5>;
@@ -109,6 +109,6 @@ inline void resetTrackCovariance(TrackD& trk)
   trk.setCov(trk.getQ2Pt() * trk.getQ2Pt() * trk.getCov()[14], 14);
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

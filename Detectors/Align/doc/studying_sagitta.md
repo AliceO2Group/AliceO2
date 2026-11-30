@@ -51,7 +51,7 @@ a geometric bias. Sector-by-sector differences between geometries on the same da
 ## Usage
 
 ```bash
-root -l -b -q '$O2Align_ROOT/share/scripts/getSagitta.C+("checkResid_LHC25as_568664_AlgRS_PV1.root", 6, "hq2pt.root")'
+root -l -b -q '${O2_ROOT}/share/Detectors/Align/scripts/getSagitta.C+("checkResid_LHC25as_568664_AlgRS_PV1.root", 6, "hq2pt.root")'
 ```
 
 Arguments:

@@ -10,4 +10,4 @@
 // or submit itself to any jurisdiction.
 
 #include "O2Align/Params.h"
-O2ParamImpl(o2::alignrs::Params);
+O2ParamImpl(o2::align::Params);

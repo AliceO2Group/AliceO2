@@ -1,5 +1,5 @@
 #!/bin/bash
-source ${O2Align_ROOT:-~/alice/O2Align/install}/share/scripts/setenv_align.sh
+source ${O2_ROOT}/share/Detectors/Align/scripts/setenv_align.sh
 : ${ResidOutName:=checkResid}
 : ${ResidDataB0:=checkResid_LHC25ab_562862}
 : ${ResidLabelB0:="pp B0(LHC25ab/562862)"}

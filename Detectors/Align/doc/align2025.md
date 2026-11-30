@@ -33,7 +33,7 @@ fit, and only the 14 half-barrels move (see §6 for why).
 ## 1. Data used
 
 All inputs are Millepede binaries (`mp2data*.bin`) written by `--output MilleData` with the geometry stated, and
-validated through `o2-dev-mille-replay` ([MilleReplay.md](MilleReplay.md)) and `checkResid` (see the `checkResid`
+validated through `o2-barrel-mille-replay` ([MilleReplay.md](MilleReplay.md)) and `checkResid` (see the `checkResid`
 skill / [DebugInfo.md](DebugInfo.md)).
 
 | set | content | used for |

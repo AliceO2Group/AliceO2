@@ -14,7 +14,7 @@
 
 #include "O2Align/Volume.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 /// A TPC "sensor" is a readout sector. It has no counterpart in the geometry, hence the volume
@@ -40,6 +40,6 @@ class EnvelopeTPC final : public Volume
   bool MP2JSON_Calib(const std::map<uint32_t, double>& labelToValue, nlohmann::json& entry) const final;
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

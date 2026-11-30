@@ -1,5 +1,5 @@
 #!/bin/bash
-source ${O2Align_ROOT}/share/scripts/setenv_align.sh
+source ${O2_ROOT}/share/Detectors/Align/scripts/setenv_align.sh
 export DPL_REPORT_PROCESSING=1
 
 # run check-resid workflow IN THE FOLDER containing the O2 data. Use provided CCDB remapping.

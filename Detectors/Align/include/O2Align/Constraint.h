@@ -18,7 +18,7 @@
 #include <vector>
 #include <Rtypes.h>
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 /// linear equality constraint sum_i c_i * p_i = value of the Millepede steering file or, if a
@@ -50,6 +50,6 @@ class Constraint
   ClassDefNV(Constraint, 3);
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif // O2_ALIGN_CONSTRAINT_H

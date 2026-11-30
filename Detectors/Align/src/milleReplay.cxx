@@ -21,8 +21,8 @@
 // shift of all the chambers of a TRD layer.
 // See doc/MilleReplay.md.
 //
-// Built and installed as o2-dev-mille-replay (stand-alone: no O2/ROOT/pede needed).
-//   o2-dev-mille-replay -tree mp2tree.txt [-res millepede.res] [-con mp2con.txt] [-groups groups.txt] [-sel regex]
+// Built and installed as o2-barrel-mille-replay (stand-alone: no O2/ROOT/pede needed).
+//   o2-barrel-mille-replay -tree mp2tree.txt [-res millepede.res] [-con mp2con.txt] [-groups groups.txt] [-sel regex]
 //                 [-dw 4] [-dwcut 0.15] [-cut 1] [-maxloc 1500] [-maxrec N] [-j 8] -o out file1.bin [file2.bin ...]
 //   -tree   : mp2tree.txt of the RECORDING run (it lists the labels of all DOFs present in the records)
 //   -res    : solution to apply (millepede.res); w/o it the records are replayed at the recorded reference

@@ -20,7 +20,7 @@
 #include "O2Align/Detector.h"
 #include "O2Align/Volume.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 /// Virtual detector of the mean interaction point. It provides no measurements and no geometry of
@@ -83,6 +83,6 @@ class DetectorPVT final : public Detector
   std::vector<int> mFreeDOFIndices;                 // MeanVertexDOF index of each label above, same order
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

@@ -4,7 +4,7 @@ Date: 2026-11-20
 
 The main conclusions of the TRD/TOF iterations on `Mille_IBEdgeS4R` (recorded with `ITSnochipTRDTOF_RB.json` on the IBEdge
 geometry, `applyTRDshift=false`, `useMultiTrackPVConstraint=2`), and of the fits `solB0A1`, `solB1A1`, `solB1A2`. The
-chronology and the details are in [history.md](history.md). The tools are `o2-dev-mille-replay` ([MilleReplay.md](MilleReplay.md))
+chronology and the details are in [history.md](history.md). The tools are `o2-barrel-mille-replay` ([MilleReplay.md](MilleReplay.md))
 and the `gbltrack` debug trees ([DebugInfo.md](DebugInfo.md)).
 
 Data: one run per collision dataset (B0 562862, B+ 562837, B− 564644, plus the `Bis` files), and 123 cosmic runs

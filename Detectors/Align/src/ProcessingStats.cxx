@@ -16,7 +16,7 @@
 #include "O2Align/ProcessingStats.h"
 #include "O2Align/AlignGeomUtils.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 namespace
 {
@@ -159,4 +159,4 @@ void ProcessingStats::Print(Option_t* option) const
   }
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

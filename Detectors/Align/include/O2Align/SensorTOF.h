@@ -14,7 +14,7 @@
 
 #include "O2Align/Volume.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 /// A TOF "sensor" is an MRPC strip. The sensor ID is the continuous strip number
@@ -27,6 +27,6 @@ class SensorTOF final : public Volume
   void defineMatrixT2L() final;
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

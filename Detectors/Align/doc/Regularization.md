@@ -37,7 +37,7 @@ The rigid-body values of `millepede.res` are taken by label for every alignable 
 `dofConfigJson` of the fit.
 
 ```bash
-o2-dev-alignment-workflow -b --run --output Regularize --detectors ITS --disable-mc \
+o2-barrel-alignment-workflow -b --run --output Regularize --detectors ITS --disable-mc \
   --hbfutils-config hbfutils \
   --condition-remap "file://<dir>=ITS/Calib/Align,GLO/Config/GeometryAligned" \
   --configKeyValues "AlignParams.regularizeParents=ITSUStave[0-9]+|ITSUModule[0-9]+"

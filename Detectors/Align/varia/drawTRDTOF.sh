@@ -4,12 +4,12 @@
 : ${ResidCurDir:=.}
 : ${ResidTag:=unb}
 
-root -b -q ${O2Align_ROOT}/share/scripts/TRDTOFResid.C+\(\"./coll_LutPt08ITSSEED/_data0_devAlg_data_B0/debug_alg.root\",\"resTRDTOF_${ResidTag}_b0_hman.root\",\"o2sim_geometry-aligned.root\",0\)
-root -b -q ${O2Align_ROOT}/share/scripts/TRDTOFResid.C+\(\"./coll_LutPt08ITSSEED/_data0_devAlg_data_BPlus/debug_alg.root\",\"resTRDTOF_${ResidTag}_bp_hman.root\",\"o2sim_geometry-aligned.root\",0\)
-root -b -q ${O2Align_ROOT}/share/scripts/TRDTOFResid.C+\(\"./coll_LutPt08ITSSEED/_data0_devAlg_data_BMinus/debug_alg.root\",\"resTRDTOF_${ResidTag}_bm_hman.root\",\"o2sim_geometry-aligned.root\",0\)
+root -b -q ${O2_ROOT}/share/Detectors/Align/scripts/TRDTOFResid.C+\(\"./coll_LutPt08ITSSEED/_data0_devAlg_data_B0/debug_alg.root\",\"resTRDTOF_${ResidTag}_b0_hman.root\",\"o2sim_geometry-aligned.root\",0\)
+root -b -q ${O2_ROOT}/share/Detectors/Align/scripts/TRDTOFResid.C+\(\"./coll_LutPt08ITSSEED/_data0_devAlg_data_BPlus/debug_alg.root\",\"resTRDTOF_${ResidTag}_bp_hman.root\",\"o2sim_geometry-aligned.root\",0\)
+root -b -q ${O2_ROOT}/share/Detectors/Align/scripts/TRDTOFResid.C+\(\"./coll_LutPt08ITSSEED/_data0_devAlg_data_BMinus/debug_alg.root\",\"resTRDTOF_${ResidTag}_bm_hman.root\",\"o2sim_geometry-aligned.root\",0\)
 
 
-root -l -b -q ${O2Align_ROOT}/share/scripts/TRDTOFResid.C+ -e drawTRDTOFResid\(\
+root -l -b -q ${O2_ROOT}/share/Detectors/Align/scripts/TRDTOFResid.C+ -e drawTRDTOFResid\(\
 \""checkresid.ext_hm_list=\
 ${ResidRefDir}/resTRDTOF_${ResidTag}_b0_hman.root,${ResidRefDir}/resTRDTOF_${ResidTag}_bp_hman.root,${ResidRefDir}/resTRDTOF_${ResidTag}_bm_hman.root,\
 ${ResidCurDir}/resTRDTOF_${ResidTag}_b0_hman.root,${ResidCurDir}/resTRDTOF_${ResidTag}_bp_hman.root,${ResidCurDir}/resTRDTOF_${ResidTag}_bm_hman.root;\

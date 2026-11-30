@@ -31,7 +31,7 @@ Reading it needs the library dictionary:
 ```cpp
 gSystem->Load("libO2Align");
 TFile f("debug_alg.root");
-auto t = (TTree*)f.Get("gbltrack");   // branch "t" of class o2::alignrs::DbgTrack, one entry per track
+auto t = (TTree*)f.Get("gbltrack");   // branch "t" of class o2::align::DbgTrack, one entry per track
 t->Draw("points.dyFit*1e4", "(points.flags&1) && t.accepted");  // fitted dy residuals of the measured points, in um
 ```
 

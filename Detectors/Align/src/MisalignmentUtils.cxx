@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <stdexcept>
 #include <fstream>
 #include <vector>
 #include <array>
@@ -24,11 +25,13 @@
 
 #include "Framework/Logger.h"
 #include "CommonConstants/MathConstants.h"
+#ifdef ENABLE_UPGRADES
 #include "ITS3Base/SpecsV2.h"
+#endif
 #include "O2Align/DOFSet.h"
 #include "O2Align/Volume.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 namespace
@@ -331,6 +334,7 @@ void MisalignmentConfig::print() const
 
 MisalignmentShift evaluateLegendreShift(const SensorMisalignment& sensor, const MisalignmentFrame& frame, const TrackSlopes& slopes)
 {
+#ifdef ENABLE_UPGRADES
   MisalignmentShift shift;
   if (!sensor.hasLegendre) {
     return shift;
@@ -369,10 +373,14 @@ MisalignmentShift evaluateLegendreShift(const SensorMisalignment& sensor, const 
   auto [uNew, vNew] = LegendreDOFSet::computeUV(newGloX, newGloY, newGloZ, frame.sensorID, o2::its3::constants::radii[frame.layerID]);
   shift.accepted = std::abs(uNew) <= 1. && std::abs(vNew) <= 1.;
   return shift;
+#else
+  throw std::logic_error("ITS3 misalignment models require ENABLE_UPGRADES");
+#endif
 }
 
 MisalignmentShift evaluateInextensionalShift(const SensorMisalignment& sensor, const MisalignmentFrame& frame, const TrackSlopes& slopes)
 {
+#ifdef ENABLE_UPGRADES
   MisalignmentShift shift;
   if (!sensor.hasInextensional) {
     return shift;
@@ -408,6 +416,9 @@ MisalignmentShift evaluateInextensionalShift(const SensorMisalignment& sensor, c
   shift.dy = -uphi + (slopes.dydx * ur);
   shift.dz = -uz + (slopes.dzdx * ur);
   return shift;
+#else
+  throw std::logic_error("ITS3 misalignment models require ENABLE_UPGRADES");
+#endif
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

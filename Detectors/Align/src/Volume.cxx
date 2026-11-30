@@ -33,7 +33,7 @@
 #include "MathUtils/Utils.h"
 #include "DetectorsCommonDataFormats/AlignParam.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 Volume::Volume(const char* symName, uint32_t label, uint32_t det, bool sens, bool virt) : mSymName(symName), mLabel(det, label, sens), mVirtual(virt)
@@ -2091,4 +2091,4 @@ void Volume::writeMillepedeResults(Volume* root, const std::map<uint32_t, double
   LOGP(info, "Wrote millepede results to {}", outJsonPath);
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

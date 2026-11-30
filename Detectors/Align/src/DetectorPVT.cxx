@@ -15,7 +15,7 @@
 #include "O2Align/DetectorPVT.h"
 #include "O2Align/Params.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 DetectorPVT::DetectorPVT() : Detector(DetPVT)
@@ -112,4 +112,4 @@ bool DetectorPVT::setTimeStamp(long tsMS, bool ignoreMismatch)
   return true;
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

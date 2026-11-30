@@ -32,7 +32,7 @@ class GPUParam;
 class TPCFastTransformPOD;
 } // namespace o2::gpu
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 class DetectorTPC final : public Detector
@@ -106,6 +106,6 @@ class DetectorTPC final : public Detector
   std::vector<Volume*> mSensors;     // sector volumes, indexed by sector
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

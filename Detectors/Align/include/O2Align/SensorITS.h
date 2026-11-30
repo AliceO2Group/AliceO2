@@ -18,7 +18,7 @@
 
 #include "O2Align/Volume.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 /// ITS2 chip: the measurement plane is the effective sensitive layer, not the chip volume
@@ -44,6 +44,6 @@ class SensorIT3 final : public Volume
   void defineMatrixT2L() final;
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

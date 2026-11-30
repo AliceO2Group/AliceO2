@@ -71,17 +71,17 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfg)
   }
   const auto useMC = !cfg.options().get<bool>("disable-mc");
   const auto withITS3 = cfg.options().get<bool>("with-its3");
-  o2::alignrs::OutputEnum output(cfg.options().get<std::string>("output"));
+  o2::align::OutputEnum output(cfg.options().get<std::string>("output"));
 
   // rectify options
-  if (output[o2::alignrs::OutputOpt::Regularize] && (output[o2::alignrs::OutputOpt::ProcessData] || output[o2::alignrs::OutputOpt::MilleData] || output[o2::alignrs::OutputOpt::VerboseGBL])) {
+  if (output[o2::align::OutputOpt::Regularize] && (output[o2::align::OutputOpt::ProcessData] || output[o2::align::OutputOpt::MilleData] || output[o2::align::OutputOpt::VerboseGBL])) {
     LOGP(fatal, "Regularize cannot be combined with the options processing data (ProcessData, MilleData, VerboseGBL)");
   }
-  if (output[o2::alignrs::OutputOpt::MilleRes] || output[o2::alignrs::OutputOpt::WeakModesDiag] || output[o2::alignrs::OutputOpt::WeakModesDiagIni] || output[o2::alignrs::OutputOpt::Regularize]) {
-    output.reset(o2::alignrs::OutputOpt::ProcessData);
+  if (output[o2::align::OutputOpt::MilleRes] || output[o2::align::OutputOpt::WeakModesDiag] || output[o2::align::OutputOpt::WeakModesDiagIni] || output[o2::align::OutputOpt::Regularize]) {
+    output.reset(o2::align::OutputOpt::ProcessData);
   }
-  if (output[o2::alignrs::OutputOpt::MilleData] || output[o2::alignrs::OutputOpt::VerboseGBL]) {
-    output.set(o2::alignrs::OutputOpt::ProcessData);
+  if (output[o2::align::OutputOpt::MilleData] || output[o2::align::OutputOpt::VerboseGBL]) {
+    output.set(o2::align::OutputOpt::ProcessData);
   }
   GID::mask_t srcTrc;
   if (!isCosmicExt) { // the cosmic tracks are read as a whole
@@ -92,7 +92,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfg)
 
   bool requestCTPLumi = false;
 
-  if (output[o2::alignrs::OutputOpt::ProcessData]) {
+  if (output[o2::align::OutputOpt::ProcessData]) {
     if (!isCosmicExt) {
       if (dets[GID::TPC]) { // the TPC cluster transformation needs the scalers
         auto sclOpt = o2::tpc::CorrectionMapsOptions::parseGlobalOptions(cfg.options());
@@ -111,7 +111,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfg)
     specs.emplace_back(o2::globaltracking::getNoInpDummyOutSpec(0));
   }
 
-  specs.emplace_back(o2::alignrs::getAlignmentSpec(srcTrc, dets, detCombinations, isCosmicExt, useMC, withITS3, requestCTPLumi, output, o2::itsmft::DPLAlpideParamInitializer::isITSStaggeringEnabled(cfg)));
+  specs.emplace_back(o2::align::getAlignmentSpec(srcTrc, dets, detCombinations, isCosmicExt, useMC, withITS3, requestCTPLumi, output, o2::itsmft::DPLAlpideParamInitializer::isITSStaggeringEnabled(cfg)));
 
   o2::raw::HBFUtilsInitializer hbfIni(cfg, specs);
   return std::move(specs);

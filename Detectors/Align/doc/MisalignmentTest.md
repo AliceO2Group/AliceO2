@@ -144,18 +144,18 @@ then no MC is needed).
 
 ```bash
 D=/data/devAlg/tests/closureITS3; mkdir -p $D && cd $D
-source /home/shahoian/alice/O2Align/install/init.sh      # if O2's libO2Align.so gets picked, prepend install/lib to LD_LIBRARY_PATH
-DOC=/home/shahoian/alice/O2Align/doc
+# the O2 environment (with this O2 build) must be loaded; O2_SRC is the O2 source directory
+DOC=$O2_SRC/Detectors/Align/doc
 OPT="AlignParams.dofConfigJson=$DOC/misalign_dof_ITS3_L0HB0.json;AlignParams.misAlgJson=$DOC/misalign_ITS3_L0HB0.json;AlignParams.minPt=0.1"
 
 # 1. Millepede data and steering files from the ITS3 MC reconstruction (the input of the workflow as for any ITS3 alignment)
-o2-dev-alignment-workflow --with-its3 --track-sources ITS --output MilleData,MilleSteer \
+o2-barrel-alignment-workflow --with-its3 --track-sources ITS --output MilleData,MilleSteer \
   --configKeyValues "$OPT" -b --run | tee stage1.log
 # 2. pede: mpSteer.txt = your usual steering file (method, options) listing mp2con.txt, mp2param.txt and mp2tree.txt, see pede_hints.md
 echo mp2data.bin >> mpSteer.txt
 pede mpSteer.txt | tee pede.log
 # 3. result.json and closure.json, the injection subtracted
-o2-dev-alignment-workflow --with-its3 --track-sources ITS --output MilleRes \
+o2-barrel-alignment-workflow --with-its3 --track-sources ITS --output MilleRes \
   --configKeyValues "$OPT" -b --run | tee stage3.log
 ```
 
@@ -179,7 +179,7 @@ Set the options you need (`useMultiTrackPVConstraint`, `MVTimeSlotsJson`, ...), 
 [varia/closure_chipRY.sh](../varia/closure_chipRY.sh) still has the `/data0/devAlg` paths of another one.
 
 ```bash
-DOC=/home/shahoian/alice/O2Align/doc
+DOC=$O2_SRC/Detectors/Align/doc
 DATA=/data/devAlg/data/_alice_data_2025_LHC25ab_562862_apass1_alignment_its_0010_o2_ctf_run00562862_orbit0261432416_tf0000451373_epn313
 W=/data/devAlg/tests/closureL3HB0
 export ALGConfig=$DOC/misalign_dof_ITS_L3HB0.json ALGDetList=ITS ALGTrackSrc=ITS ALGTimeStamp=1746914681240
@@ -190,14 +190,14 @@ for CASE in ctl inj; do
   mkdir -p $W/$CASE && cd $W/$CASE
   CONF=$BASE; [[ $CASE == inj ]] && CONF=$INJ
   # 1. Millepede data and steering files (the same data for both cases)
-  ALGDataDir=$DATA ALGConfString="$CONF" ALGOutType=MilleData,MilleSteer ALGNThreads=5 ALGMaxTF=1 $O2Align_ROOT/share/scripts/algwfProc.sh | tee stage1.log
+  ALGDataDir=$DATA ALGConfString="$CONF" ALGOutType=MilleData,MilleSteer ALGNThreads=5 ALGMaxTF=1 ${O2_ROOT}/share/Detectors/Align/scripts/algwfProc.sh | tee stage1.log
   # 2. pede
   cp ../mpSteer.txt . && echo mp2data.bin >> mpSteer.txt
   pede mpSteer.txt | tee pede.log
 done
 # 3. the result of the injected case, relative to the control one and to the injection (no data read)
 cd $W/inj
-ALGDataDir=N/A ALGConfString="$INJ;AlignParams.misAlgRefMilleRes=../ctl/millepede.res" ALGOutType=MilleRes $O2Align_ROOT/share/scripts/algwfProc.sh | tee stage3.log
+ALGDataDir=N/A ALGConfString="$INJ;AlignParams.misAlgRefMilleRes=../ctl/millepede.res" ALGOutType=MilleRes ${O2_ROOT}/share/Detectors/Align/scripts/algwfProc.sh | tee stage3.log
 ```
 
 The initial alignment (CCDB or a remapped `ITS_alignment.root`, see `--condition-remap` in `varia/closure_chipRY.sh`) has to be the same in both cases.
@@ -213,7 +213,7 @@ its 12 staves have the non-zero residuals described [above](#why-the-per-volume-
 misalignment file against it (a fatal on any mismatch), so it is a quick check of a pair of files:
 
 ```bash
-o2-dev-alignment-workflow --disable-mc --hbfutils-config none --output MilleSteer --detectors ITS --track-sources ITS \
+o2-barrel-alignment-workflow --disable-mc --hbfutils-config none --output MilleSteer --detectors ITS --track-sources ITS \
   --configKeyValues "AlignParams.dofConfigJson=misalign_dof_ITS_L3HB0.json;AlignParams.misAlgJson=misalign_ITS_L3HB0.json" -b --run
 ```
 
