@@ -10,39 +10,80 @@
 // or submit itself to any jurisdiction.
 
 /// \file dataSamplingSharedPayload.cxx
-/// \brief Stress test of the Dispatcher forwarding payloads by shallow copy.
+/// \brief Checks that STFSender releasing its messages cannot free data still read by a local QC task.
 ///
-/// The producer mimics STFSender: payloads live in an unmanaged shared memory region and are
-/// handed over to DPL without a copy. As soon as FairMQ reports a buffer as released, the producer
-/// poisons it and puts it back into its free list, to be reused for the next timeframes.
-/// The same messages are read concurrently by a regular consumer and, via the Dispatcher,
-/// by two "QC-like" consumers (two policies sampling the same data, i.e. two shallow copies per part).
-/// All consumers verify the payload twice, with a pause in between, while holding the message.
-/// Any premature release of a shared buffer would make the verification fail.
-/// The sampled consumers also check that they receive the region buffers themselves (no deep copy).
+/// Context
+/// -------
+/// The Dispatcher does not copy sampled payloads: it forwards a shallow copy of the input message
+/// (DataAllocator::forwardPayload), so a QC task reads the very same shared memory buffer as the rest of the FLP chain:
 ///
-/// How to run it:
+///   readout --> StfBuilder --> [ DPL workflow ] --> output proxy --> STFSender --> EPN
+///                                    |
+///                                    +--> Dispatcher --> QC task
 ///
+/// STFSender is downstream of the DPL workflow. It keeps the messages it receives until the EPN has
+/// fetched the data, then destroys them. The question is whether this can free a buffer while the QC task
+/// still reads its shallow copy. It should not: destroying a message only decrements a reference count kept
+/// in shared memory, and the owner of the buffer (readout/StfBuilder) reuses it only when FairMQ calls the
+/// region callback, i.e. once the last copy, in any process, is gone. This workflow tests exactly that.
+///
+/// Topology of the test
+/// --------------------
+///
+///   stfbuilder-like-source --> flp-output-proxy ==(FairMQ channel)==> stf-sender-like
+///             |
+///             +--> Dispatcher --> qc-task       (samples 100%, slow reader)
+///                            \--> qc-task-half  (samples 50%, a second shallow copy of the same messages)
+///
+/// - stfbuilder-like-source plays readout + StfBuilder: it owns an unmanaged shared memory region and injects
+///   its buffers into DPL without a copy. A buffer is reused only when FairMQ reports it as released (as in
+///   StfBuilder's region reclaim callback), and it is then immediately poisoned (overwritten with 0xDE).
+///   Any reader still looking at a released buffer therefore sees corrupted data.
+/// - flp-output-proxy is the standard DPL output proxy (as o2-dpl-output-proxy on the FLP). It forwards the
+///   original messages, without copy, to an external FairMQ channel.
+/// - stf-sender-like plays STFSender: it receives the messages from that channel, outside of the DPL data
+///   flow, checks them and destroys them, by default right away. With --stf-sender-hold-ms it keeps them for
+///   a while and destroys them from a separate thread, like STFSender does once the EPN has fetched the data.
+/// - qc-task and qc-task-half are the local QC tasks. They read each payload twice, with a pause in between,
+///   while holding the message. Right before the second read, they check whether they are the last holder of
+///   the buffer (shared memory reference count == 1), i.e. whether STFSender and everybody else already
+///   destroyed their copy. The second read must still find intact data.
+///
+/// Checks (the workflow exits with a non-zero code if any fails)
+/// ------
+/// - every payload read by any device is intact: not poisoned, not corrupted, right size;
+/// - stf-sender-like and qc-task receive all the parts (nothing lost);
+/// - stf-sender-like receives the source's region buffers, i.e. the output proxy did not copy them
+///   (otherwise the test would be meaningless);
+/// - the QC tasks receive the source's region buffers, i.e. the Dispatcher did not copy them
+///   (disable with --allow-deep-copy, e.g. to run against a Dispatcher which still copies);
+/// - the scenario of concern actually happened: stf-sender-like destroyed messages while a QC task still held
+///   them, and qc-task read buffers after it became their last holder (the latter is not required with
+///   --stf-sender-hold-ms > 0, since then which of STFSender and QC releases last depends on timing).
+///   These checks need a run of some length: with very few timeframes, everything may arrive in STFSender
+///   only once QC is done, and the test fails with "the scenario was not exercised".
+/// At the end of stream each device prints a summary, e.g.:
+///   [stf-sender-like] Received 2000 parts, 0 errors, 2000 in the source's region, 0 copied, 1976 destroyed while still held by another process
+///   [qc-task] Checked 2000 parts, 0 errors, 2000 in the source's region, 0 copied, 1952 read intact as the last holder of the buffer
+///
+/// How to run it
+/// -------------
 ///   # build (from the O2 build directory, with the O2 environment loaded)
 ///   ninja stage/bin/o2-datasampling-datasampling-shared-payload
 ///
-///   # default run: 500 timeframes x 4 parts x 1 MB, 32 buffers in the region
+///   # default run: 500 timeframes x 4 parts x 1 MB, 32 buffers in the region, STFSender destroys messages immediately
 ///   o2-datasampling-datasampling-shared-payload -b --run --shm-segment-size 1000000000
 ///
-///   # make the direct consumer read the buffers at the same time as the Dispatcher and the sampled consumers
-///   # (by default DPL forwards the data to the Dispatcher only after the direct consumer has processed it)
-///   o2-datasampling-datasampling-shared-payload -b --run --shm-segment-size 1000000000 --early-forward-policy always
-///
 ///   # heavier run: small region, so that buffers are released, poisoned and reused all the time
-///   o2-datasampling-datasampling-shared-payload -b --run --shm-segment-size 1000000000 --early-forward-policy always \
+///   o2-datasampling-datasampling-shared-payload -b --run --shm-segment-size 1000000000 \
 ///     --timeframes 3000 --parts 8 --block-size 65536 --blocks 24
 ///
-/// The workflow exits with 0 on success. Each consumer prints a summary at the end of stream, e.g.
-///   Checked 2000 parts, 0 errors, 2000 in the producer's region, 0 copied, 850 seen while still shared with another reader
-/// It exits with a non-zero code if a payload fails the verification ("payload has been poisoned", "corrupted word"),
-/// if a consumer receives no data, or if sampled payloads were deep copies ("... sampled payloads were deep copies").
-/// The latter check can be disabled with --allow-deep-copy, e.g. to run the test against a Dispatcher which copies.
-/// Only the shared memory transport (the DPL default) is supported.
+///   # STFSender keeps the messages for a while before destroying them (other release order)
+///   o2-datasampling-datasampling-shared-payload -b --run --shm-segment-size 1000000000 --stf-sender-hold-ms 20
+///
+/// Only the shared memory transport (the DPL default) is supported. The STFSender stand-in uses an IPC socket
+/// in the default DPL IPC folder (abstract socket on Linux, /tmp on macOS), so two instances of the test
+/// cannot run at the same time on one machine.
 ///
 /// Generated with Claude
 
@@ -72,19 +113,23 @@ void customize(std::vector<ConfigParamSpec>& workflowOptions)
   workflowOptions.push_back(ConfigParamSpec{"parts", VariantType::Int, 4, {"number of parts (subspecs) per timeframe"}});
   workflowOptions.push_back(ConfigParamSpec{"block-size", VariantType::Int, 1 << 20, {"size of each payload in bytes"}});
   workflowOptions.push_back(ConfigParamSpec{"blocks", VariantType::Int, 32, {"number of payload buffers in the unmanaged region"}});
+  workflowOptions.push_back(ConfigParamSpec{"stf-sender-hold-ms", VariantType::Int, 0, {"how long the STFSender stand-in keeps messages before destroying them"}});
   workflowOptions.push_back(ConfigParamSpec{"allow-deep-copy", VariantType::Bool, false, {"do not fail if sampled payloads are copies instead of the original region buffers"}});
 }
 
 #include "Framework/runDataProcessing.h"
 #include "Framework/ControlService.h"
 #include "Framework/CallbackService.h"
+#include "Framework/ChannelSpecHelpers.h"
 #include "Framework/DataRefUtils.h"
+#include "Framework/ExternalFairMQDeviceProxy.h"
 #include "Framework/FairMQDeviceProxy.h"
 #include "Framework/Logger.h"
 #include "Framework/RoutingIndices.h"
 #include "DataSampling/DataSamplingHeader.h"
 #include "Headers/DataHeader.h"
 
+#include <fairmq/Parts.h>
 #include <fairmq/TransportFactory.h>
 #include <fairmq/UnmanagedRegion.h>
 #include <fairmq/shmem/Message.h>
@@ -94,6 +139,7 @@ void customize(std::vector<ConfigParamSpec>& workflowOptions)
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <thread>
 
@@ -162,21 +208,22 @@ struct RegionPool {
   }
 };
 
-DataProcessorSpec getProducer(int nTimeframes, int nParts, size_t blockSize, size_t nBlocks)
+/// Plays readout + StfBuilder: owns an unmanaged region and injects its buffers into DPL without a copy.
+DataProcessorSpec getSource(int nTimeframes, int nParts, size_t blockSize, size_t nBlocks)
 {
   Outputs outputs;
   for (int p = 0; p < nParts; ++p) {
     outputs.emplace_back(OutputSpec{"TST", "RAWDATA", static_cast<DataHeader::SubSpecificationType>(p)});
   }
   return DataProcessorSpec{
-    .name = "stf-like-producer",
+    .name = "stfbuilder-like-source",
     .inputs = {},
     .outputs = outputs,
     .algorithm = adaptStateful([nTimeframes, nParts, blockSize, nBlocks](CallbackService& callbacks) {
       auto pool = std::make_shared<RegionPool>();
       pool->blockSize = blockSize;
       auto tf = std::make_shared<uint64_t>(0);
-      // the region has to be destroyed before the transport which created it, like STFSender does
+      // the region has to be destroyed before the transport which created it
       callbacks.set<CallbackService::Id::Reset>([pool]() {
         LOG(info) << "Destroying the unmanaged region, " << pool->released << " buffers were released";
         pool->region.reset();
@@ -193,8 +240,8 @@ DataProcessorSpec getProducer(int nTimeframes, int nParts, size_t blockSize, siz
           pool->region = transport->CreateUnmanagedRegion(
             cfg.size,
             [rawPool](const std::vector<fair::mq::RegionBlock>& blocks) {
-              // like STFSender: once released, a buffer gets new content. Poisoning it makes any reader which
-              // still (wrongly) uses it fail.
+              // Called by FairMQ once the last copy of a message, in any process, is destroyed.
+              // Like StfBuilder, we then reuse the buffer. Poisoning it makes any reader which still uses it fail.
               std::lock_guard lock(rawPool->mutex);
               for (const auto& block : blocks) {
                 std::memset(block.ptr, poisonByte, rawPool->blockSize);
@@ -232,36 +279,41 @@ DataProcessorSpec getProducer(int nTimeframes, int nParts, size_t blockSize, siz
     })};
 }
 
-DataProcessorSpec getChecker(std::string name, InputSpec input, size_t blockSize, std::chrono::microseconds holdTime, bool sampled, bool expectZeroCopy)
+/// A local QC task, reading sampled data from the Dispatcher.
+DataProcessorSpec getQcTask(std::string name, InputSpec input, size_t blockSize, std::chrono::microseconds holdTime,
+                            uint64_t expectedParts, bool requireLastHolderReads, bool expectZeroCopy)
 {
   return DataProcessorSpec{
     .name = std::move(name),
     .inputs = {std::move(input)},
     .outputs = {},
-    .algorithm = adaptStateful([blockSize, holdTime, sampled, expectZeroCopy](CallbackService& callbacks) {
+    .algorithm = adaptStateful([blockSize, holdTime, expectedParts, requireLastHolderReads, expectZeroCopy](CallbackService& callbacks) {
       struct Stats {
         uint64_t parts = 0;
         uint64_t errors = 0;
         uint64_t inRegion = 0;
         uint64_t notInRegion = 0;
-        uint64_t sharedRefs = 0;
+        uint64_t lastHolderReads = 0;
       };
       auto stats = std::make_shared<Stats>();
-      callbacks.set<CallbackService::Id::EndOfStream>([stats, sampled, expectZeroCopy](EndOfStreamContext&) {
+      callbacks.set<CallbackService::Id::EndOfStream>([stats, expectedParts, requireLastHolderReads, expectZeroCopy](EndOfStreamContext&) {
         LOG(info) << "Checked " << stats->parts << " parts, " << stats->errors << " errors, "
-                  << stats->inRegion << " in the producer's region, " << stats->notInRegion << " copied, "
-                  << stats->sharedRefs << " seen while still shared with another reader";
+                  << stats->inRegion << " in the source's region, " << stats->notInRegion << " copied, "
+                  << stats->lastHolderReads << " read intact as the last holder of the buffer";
         if (stats->errors > 0) {
           LOG(fatal) << "Payload verification failed " << stats->errors << " times";
         }
-        if (stats->parts == 0) {
-          LOG(fatal) << "No data received";
+        if (stats->parts == 0 || (expectedParts > 0 && stats->parts != expectedParts)) {
+          LOG(fatal) << "Received " << stats->parts << " parts, expected " << (expectedParts > 0 ? std::to_string(expectedParts) : "some");
         }
-        if (sampled && expectZeroCopy && stats->notInRegion > 0) {
+        if (expectZeroCopy && stats->notInRegion > 0) {
           LOG(fatal) << stats->notInRegion << " sampled payloads were deep copies";
         }
+        if (requireLastHolderReads && stats->lastHolderReads == 0) {
+          LOG(fatal) << "Never read a buffer after all other holders released it, the scenario was not exercised";
+        }
       });
-      return adaptStateless([stats, blockSize, holdTime, sampled](ProcessingContext& ctx) {
+      return adaptStateless([stats, blockSize, holdTime](ProcessingContext& ctx) {
         for (auto inputIt = ctx.inputs().begin(); inputIt != ctx.inputs().end(); ++inputIt) {
           auto parts = inputIt.parts();
           for (auto partIt = parts.begin(); partIt != parts.end(); ++partIt) {
@@ -270,29 +322,32 @@ DataProcessorSpec getChecker(std::string name, InputSpec input, size_t blockSize
               continue;
             }
             const auto* dh = DataRefUtils::getHeader<DataHeader*>(ref);
-            if (sampled && DataRefUtils::getHeader<DataSamplingHeader*>(ref) == nullptr) {
+            if (DataRefUtils::getHeader<DataSamplingHeader*>(ref) == nullptr) {
               LOG(error) << "Missing DataSamplingHeader";
               stats->errors++;
             }
             const auto size = DataRefUtils::getPayloadSize(ref);
             stats->parts++;
 
-            if (auto* shmMessage = dynamic_cast<fair::mq::shmem::Message*>(parts.getPayloadAtIndices(partIt.indices()))) {
-              shmMessage->GetMeta().fManaged ? stats->notInRegion++ : stats->inRegion++;
-              if (shmMessage->GetRefCount() > 1) {
-                stats->sharedRefs++;
-              }
+            auto* shmMessage = dynamic_cast<fair::mq::shmem::Message*>(parts.getPayloadAtIndices(partIt.indices()));
+            if (shmMessage != nullptr && !shmMessage->GetMeta().fManaged) {
+              stats->inRegion++;
             } else {
               stats->notInRegion++;
             }
 
-            // read twice, holding the message in between, so that the other readers work on it at the same time
+            // read twice, holding the message in between, so that the other holders release their copies meanwhile
             for (int pass = 0; pass < 2; ++pass) {
+              // before the second read: are we the only holder left, i.e. did STFSender already destroy its copy?
+              const bool lastHolder = pass == 1 && shmMessage != nullptr && shmMessage->GetRefCount() == 1;
               if (auto failure = checkPayload(ref.payload, size, blockSize, dh->subSpecification); !failure.empty()) {
                 LOG(error) << "Verification of " << dh->dataOrigin.as<std::string>() << "/" << dh->dataDescription.as<std::string>()
-                           << "/" << dh->subSpecification << " failed (pass " << pass << "): " << failure;
+                           << "/" << dh->subSpecification << " failed (pass " << pass << (lastHolder ? ", last holder" : "") << "): " << failure;
                 stats->errors++;
                 break;
+              }
+              if (lastHolder) {
+                stats->lastHolderReads++;
               }
               if (pass == 0) {
                 std::this_thread::sleep_for(holdTime);
@@ -303,6 +358,112 @@ DataProcessorSpec getChecker(std::string name, InputSpec input, size_t blockSize
       });
     })};
 }
+
+std::string stfSenderChannelAddress()
+{
+  auto folder = ChannelSpecHelpers::defaultIPCFolder();
+  if (!folder.empty() && folder[0] != '@' && folder.back() != '/') {
+    folder += '/';
+  }
+  return "ipc://" + folder + "o2-datasampling-shared-payload-stf-sender";
+}
+
+/// Plays STFSender: receives the messages from the DPL output proxy over a FairMQ channel, outside of the
+/// DPL data flow, checks them and destroys them (immediately, or after holdTime).
+DataProcessorSpec getStfSenderLike(size_t blockSize, std::chrono::milliseconds holdTime, uint64_t expectedParts)
+{
+  struct State {
+    using Clock = std::chrono::steady_clock;
+    std::mutex mutex;
+    std::deque<std::pair<Clock::time_point, fair::mq::MessagePtr>> held;
+    std::jthread releaseThread;
+    uint64_t parts = 0;
+    uint64_t errors = 0;
+    uint64_t inRegion = 0;
+    uint64_t notInRegion = 0;
+    uint64_t destroyedWhileShared = 0;
+
+    void release(bool all)
+    {
+      std::lock_guard lock(mutex);
+      const auto now = Clock::now();
+      while (!held.empty() && (all || held.front().first <= now)) {
+        auto* shmMessage = dynamic_cast<fair::mq::shmem::Message*>(held.front().second.get());
+        if (shmMessage != nullptr && shmMessage->GetRefCount() > 1) {
+          destroyedWhileShared++; // somebody else (a QC task) still holds this buffer
+        }
+        held.pop_front(); // this is what STFSender does once the EPN has the data: destroy the message
+      }
+    }
+
+    void hold(Clock::time_point until, fair::mq::MessagePtr message)
+    {
+      std::lock_guard lock(mutex);
+      held.emplace_back(until, std::move(message));
+    }
+  };
+  auto state = std::make_shared<State>();
+
+  auto converter = [state, blockSize, holdTime, expectedParts](TimingInfo&, ServiceRegistryRef const&, fair::mq::Parts& parts, ChannelRetriever, size_t, bool&) -> bool {
+    if (holdTime.count() > 0 && !state->releaseThread.joinable()) {
+      // like STFSender's dealloc thread: messages are destroyed once "acknowledged", independently of new data arriving.
+      // Started here, so that it exists only in this device and not in every process which builds the workflow.
+      state->releaseThread = std::jthread([rawState = state.get()](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+          rawState->release(false);
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+      });
+    }
+    bool endOfStream = false;
+    for (int i = 0; i + 1 < parts.Size(); i += 2) {
+      const auto* dh = o2::header::get<DataHeader*>(parts.At(i)->GetData());
+      if (dh == nullptr) {
+        continue;
+      }
+      if (dh->dataDescription == o2::header::gDataDescriptionEos) {
+        endOfStream = true;
+        continue;
+      }
+      state->parts++;
+      auto& payload = parts.At(i + 1);
+      if (auto failure = checkPayload(static_cast<const char*>(payload->GetData()), payload->GetSize(), blockSize, dh->subSpecification); !failure.empty()) {
+        LOG(error) << "Verification of " << dh->dataOrigin.as<std::string>() << "/" << dh->dataDescription.as<std::string>()
+                   << "/" << dh->subSpecification << " failed: " << failure;
+        state->errors++;
+      }
+      auto* shmMessage = dynamic_cast<fair::mq::shmem::Message*>(payload.get());
+      (shmMessage != nullptr && !shmMessage->GetMeta().fManaged) ? state->inRegion++ : state->notInRegion++;
+      state->hold(State::Clock::now() + holdTime, std::move(payload));
+    }
+    state->release(endOfStream);
+
+    if (endOfStream) {
+      state->releaseThread.request_stop();
+      std::lock_guard lock(state->mutex);
+      LOG(info) << "Received " << state->parts << " parts, " << state->errors << " errors, "
+                << state->inRegion << " in the source's region, " << state->notInRegion << " copied, "
+                << state->destroyedWhileShared << " destroyed while still held by another process";
+      if (state->errors > 0) {
+        LOG(fatal) << "Payload verification failed " << state->errors << " times";
+      }
+      if (state->parts != expectedParts) {
+        LOG(fatal) << "Received " << state->parts << " parts, expected " << expectedParts;
+      }
+      if (state->notInRegion > 0) {
+        LOG(fatal) << state->notInRegion << " payloads did not come from the source's region, the output proxy copied them";
+      }
+      if (state->destroyedWhileShared == 0) {
+        LOG(fatal) << "Never destroyed a message still held by a QC task, the scenario was not exercised";
+      }
+    }
+    return false; // nothing is sent further
+  };
+
+  // no name: the proxy names the channel after itself, it reads only channels whose name starts with its own
+  const auto channelConfig = "type=pull,method=connect,address=" + stfSenderChannelAddress() + ",transport=shmem,rateLogging=0";
+  return specifyExternalFairMQDeviceProxy("stf-sender-like", {OutputSpec{"TST", "STFSENT"}}, channelConfig.c_str(), converter);
+}
 } // namespace
 
 WorkflowSpec defineDataProcessing(ConfigContext const& config)
@@ -311,15 +472,25 @@ WorkflowSpec defineDataProcessing(ConfigContext const& config)
   const int nParts = config.options().get<int>("parts");
   const size_t blockSize = config.options().get<int>("block-size");
   const size_t nBlocks = config.options().get<int>("blocks");
+  const int stfSenderHoldMs = config.options().get<int>("stf-sender-hold-ms");
   const bool expectZeroCopy = !config.options().get<bool>("allow-deep-copy");
+  const uint64_t totalParts = static_cast<uint64_t>(nTimeframes) * nParts;
 
   WorkflowSpec specs;
-  specs.push_back(getProducer(nTimeframes, nParts, blockSize, nBlocks));
-  specs.push_back(getChecker("direct-consumer", InputSpec{"raw", ConcreteDataTypeMatcher{"TST", "RAWDATA"}}, blockSize, std::chrono::microseconds(500), false, expectZeroCopy));
-  specs.push_back(getChecker("sampled-consumer-all", InputSpec{"raw", ConcreteDataTypeMatcher{"DS", "sharedAll0"}, Lifetime::Sporadic}, blockSize, std::chrono::milliseconds(2), true, expectZeroCopy));
-  specs.push_back(getChecker("sampled-consumer-half", InputSpec{"raw", ConcreteDataTypeMatcher{"DS", "sharedHalf0"}, Lifetime::Sporadic}, blockSize, std::chrono::milliseconds(5), true, expectZeroCopy));
+  specs.push_back(getSource(nTimeframes, nParts, blockSize, nBlocks));
 
-  // two policies on the same data: the Dispatcher forwards the same input message twice
+  // the FLP output: DPL output proxy -> STFSender
+  const auto outputProxyChannelConfig = "name=stf-sender,type=push,method=bind,address=" + stfSenderChannelAddress() + ",transport=shmem,rateLogging=0";
+  specs.push_back(specifyFairMQDeviceOutputProxy("flp-output-proxy", {InputSpec{"raw", ConcreteDataTypeMatcher{"TST", "RAWDATA"}}}, outputProxyChannelConfig.c_str()));
+  specs.push_back(getStfSenderLike(blockSize, std::chrono::milliseconds(stfSenderHoldMs), totalParts));
+
+  // local QC: qc-task is the slow reader which should outlive STFSender's copy
+  specs.push_back(getQcTask("qc-task", InputSpec{"raw", ConcreteDataTypeMatcher{"DS", "qcAll0"}, Lifetime::Sporadic}, blockSize,
+                            std::chrono::milliseconds(5), totalParts, stfSenderHoldMs == 0, expectZeroCopy));
+  specs.push_back(getQcTask("qc-task-half", InputSpec{"raw", ConcreteDataTypeMatcher{"DS", "qcHalf0"}, Lifetime::Sporadic}, blockSize,
+                            std::chrono::milliseconds(2), 0, false, expectZeroCopy));
+
+  // two policies on the same data: the Dispatcher forwards two shallow copies of the same input message
   auto makePolicy = [](const std::string& id, const std::string& fraction) {
     boost::property_tree::ptree condition;
     condition.put("condition", "random");
@@ -336,8 +507,8 @@ WorkflowSpec defineDataProcessing(ConfigContext const& config)
     return policy;
   };
   boost::property_tree::ptree policies;
-  policies.push_back({"", makePolicy("sharedAll", "1.0")});
-  policies.push_back({"", makePolicy("sharedHalf", "0.5")});
+  policies.push_back({"", makePolicy("qcAll", "1.0")});
+  policies.push_back({"", makePolicy("qcHalf", "0.5")});
   DataSampling::GenerateInfrastructure(specs, policies);
 
   return specs;
