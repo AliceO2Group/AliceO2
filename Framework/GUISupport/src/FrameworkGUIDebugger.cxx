@@ -1125,14 +1125,14 @@ void displayDriverInfo(DriverInfo const& driverInfo, DriverControl& driverContro
 // FIXME: return empty function in case we were not built
 // with GLFW support.
 ///
-std::function<void(void)> getGUIDebugger(std::vector<DeviceInfo> const& infos,
-                                         std::vector<DeviceSpec> const& devices,
-                                         std::vector<DataProcessingStates> const& allStates,
-                                         std::vector<DataProcessorInfo> const& metadata,
-                                         std::vector<DeviceMetricsInfo> const& metricsInfos,
-                                         DriverInfo const& driverInfo,
-                                         std::vector<DeviceControl>& controls,
-                                         DriverControl& driverControl)
+std::function<void()> getGUIDebugger(std::vector<DeviceInfo> const& infos,
+                                     std::vector<DeviceSpec> const& devices,
+                                     std::vector<DataProcessingStates> const& allStates,
+                                     std::vector<DataProcessorInfo> const& metadata,
+                                     std::vector<DeviceMetricsInfo> const& metricsInfos,
+                                     DriverInfo const& driverInfo,
+                                     std::vector<DeviceControl>& controls,
+                                     DriverControl& driverControl)
 {
   static gui::WorkspaceGUIState globalGUIState;
   gui::WorkspaceGUIState& guiState = globalGUIState;
