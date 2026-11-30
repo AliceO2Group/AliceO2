@@ -527,7 +527,7 @@ int32_t GPUReconstructionOCL::GetOCLPrograms()
   if (mOclVersion >= 2.1f && !GetProcessingSettings().backend.compileFromSources) {
     GPUInfo("Reading OpenCL program from SPIR-V IL (Platform version %4.2f)", mOclVersion);
     mInternals->program = clCreateProgramWithIL(mInternals->context, _binary_GPUReconstructionOCLCode_spirv_start, _binary_GPUReconstructionOCLCode_spirv_len, &ocl_error);
-    oclBuildFlags = "";
+    oclBuildFlags = GPUCA_M_STR(GPUCA_OCL_SPIRV_BUILD_FLAGS);
   } else
 #endif // clang-format on
   {
