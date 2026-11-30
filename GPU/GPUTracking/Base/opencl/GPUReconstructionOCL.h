@@ -59,11 +59,13 @@ class GPUReconstructionOCL : public GPUReconstructionProcessing::KernelInterface
 
   GPUReconstructionOCLInternals* mInternals;
   float mOclVersion;
+  bool mOclPoCL = false;
 
   template <class S, class T, int32_t I>
   S& getKernelObject();
 
   int32_t GetOCLPrograms();
+  void PrintPoCLHint();
 
  private:
   static const char* convertErrorToString(int32_t errorCode);

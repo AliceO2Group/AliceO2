@@ -216,6 +216,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
             bestPlatform = iPlatform;
             bestDeviceSpeed = deviceSpeed;
             mOclVersion = platform_version_f;
+            mOclPoCL = platform_version.find("PoCL") != std::string::npos;
           }
           if (GetProcessingSettings().deviceNum >= 0) {
             break;
@@ -344,6 +345,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
       char build_log[16384];
       clGetProgramBuildInfo(program, mInternals->device, CL_PROGRAM_BUILD_LOG, 16384, build_log, nullptr);
       GPUImportant("Build Log:\n\n%s\n\n", build_log);
+      PrintPoCLHint();
       GPUErrorReturn("Error compiling program");
     }
     cl_kernel kernel = clCreateKernel(program, "krnlGetPtr", &ocl_error);
@@ -517,6 +519,15 @@ int32_t GPUReconstructionOCL::GPUDebug(const char* state, int32_t stream, bool f
   return (0);
 }
 
+void GPUReconstructionOCL::PrintPoCLHint()
+{
+  static bool printed = false;
+  if (mOclPoCL && !printed) {
+    printed = true;
+    GPUError("OpenCL runtime is PoCL: run with POCL_DEBUG=error to get the details of the failure");
+  }
+}
+
 int32_t GPUReconstructionOCL::GetOCLPrograms()
 {
   cl_int ocl_error;
@@ -539,6 +550,7 @@ int32_t GPUReconstructionOCL::GetOCLPrograms()
 
   if (GPUChkErrI(ocl_error)) {
     GPUError("Error creating OpenCL program from binary");
+    PrintPoCLHint();
     return 1;
   }
 
@@ -552,6 +564,7 @@ int32_t GPUReconstructionOCL::GetOCLPrograms()
       build_log[log_size] = 0;
       GPUError("Build Log:\n\n%s\n", build_log.get());
     }
+    PrintPoCLHint();
     return 1;
   }
 
