@@ -63,7 +63,7 @@ using namespace o2::gpu;
 GPUDisplayFrontend::GPUDisplayFrontend() : mConsole(std::make_unique<GPUDisplayConsole>(std::string(DISPLAY_WINDOW_NAME) + " Console")) {}
 GPUDisplayFrontend::~GPUDisplayFrontend()
 {
-  if (mFrontendThread.joinable()) { // Started but not stopped, as the detached thread before
+  if (mFrontendThread.joinable()) {
     mFrontendThread.detach();
   }
 }

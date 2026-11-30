@@ -126,25 +126,7 @@
   #if (!defined(__OPENCL__) || !defined(GPUCA_NO_CONSTANT_MEMORY))
     #define GPUconstantref() GPUconstant()
   #endif
-#elif defined(__METAL__) //Defines for Metal Shading Language
-  // ADDRESS SPACES. This backend targets MSL 4.1 (macOS 27) and later only --
-  // see -std=metal4.1 in the CMakeLists, which fails the build on anything
-  // older rather than miscompiling quietly.
-  //
-  // That version is what makes the port tractable: up to MSL 4.0 a member
-  // function's implicit `this` is `thread`, which is wrong for us, since most
-  // objects the kernels touch live in `device` memory. Pinning defaulted
-  // constructors and operators to `device` was the 4.0 workaround, and it made
-  // the same type unusable in `thread` or `threadgroup`. In 4.1 an unannotated
-  // `this` is GENERIC and resolves to whichever address space the object is in
-  // -- the C++ semantics this codebase already assumes -- so GPUdDefault()
-  // needs nothing at all. The compiler resolves it statically in almost every
-  // case; it only falls back to a runtime branch where it cannot see through,
-  // such as argument buffers or dynamic libraries.
-  //
-  // The *ref() macros below stay explicit even so. They are already correct
-  // from the OpenCL port, an explicit annotation is never slower than a generic
-  // one, and `constant` is not covered by generic pointers at all.
+#elif defined(__METAL__) //Defines for Metal Shading Language: ADDRESS SPACES. This backend targets MSL 4.1 (macOS 27) and later only
   #define GPUdDefault()                             // generic `this` (MSL 4.1+)
   #define GPUd()
   #define GPUhdDefault()
@@ -271,10 +253,7 @@
   #define get_group_id(dim) (blockIdx.x)
 #elif defined(__OPENCL__)
   // Using OpenCL defaults
-#elif defined(__METAL__)
-  // MSL has no work-item builtins. They arrive as attributes on the entry point,
-  // named there after the nBlocks / nThreads / iBlock / iThread that Thread()
-  // already takes, so these resolve both there and in every function below it.
+#elif defined(__METAL__) // MSL has no work-item builtins. They arrive as attributes on the entry point, named there after the nBlocks / nThreads / iBlock / iThread that Thread() already takes, so these resolve both there and in every function below it.
   #define get_global_id(dim) (iBlock * nThreads + iThread)
   #define get_global_size(dim) (nBlocks * nThreads)
   #define get_num_groups(dim) (nBlocks)
@@ -290,9 +269,7 @@
   #define get_group_id(dim) iBlock
 #endif
 
-// A device function that uses the helpers above but has none of the indices in
-// scope needs them passed in on Metal, where they are ordinary parameters.
-// Both expand to nothing everywhere else, and go last in the parameter list.
+// A device function that uses the helpers above but has none of the indices in scope needs them passed in on Metal, where they are ordinary parameters. Both expand to nothing everywhere else, and go last in the parameter list.
 #ifdef __METAL__
   #define GPUCA_THREAD_INFO_DECL , int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread
   #define GPUCA_THREAD_INFO_PROVIDE , nBlocks, nThreads, iBlock, iThread
@@ -301,5 +278,4 @@
   #define GPUCA_THREAD_INFO_PROVIDE
 #endif
 
-// clang-format on
-#endif
+#endif // clang-format on

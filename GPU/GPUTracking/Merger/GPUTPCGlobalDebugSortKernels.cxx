@@ -42,7 +42,7 @@ GPUdii() void GPUTPCGlobalDebugSortKernels::Thread<GPUTPCGlobalDebugSortKernels:
     for (uint32_t j = 0; j < n; j++) {
       sectorOffset += tracks[j].Sector() < iSector;
     }
-    int32_t* GPUrestrict() tmp = merger.TmpSortMemory() + sectorOffset; // Slice of this sector, so that tmp is sorted by sector over the full range
+    int32_t* GPUrestrict() tmp = merger.TmpSortMemory() + sectorOffset;
     uint32_t nSector = 0;
     for (uint32_t j = 0; j < n; j++) {
       if (tracks[j].Sector() == iSector) {
@@ -52,7 +52,7 @@ GPUdii() void GPUTPCGlobalDebugSortKernels::Thread<GPUTPCGlobalDebugSortKernels:
     GPUCommonAlgorithm::sort(tmp, tmp + nSector, [tracks, parameter](const int32_t& aa, const int32_t& bb) {
       const auto& a = tracks[aa];
       const auto& b = tracks[bb];
-      return !parameter         ? (a.OrigTrackId() < b.OrigTrackId()) // Local tracks: order of the sector tracker, which is sorted in deterministic mode
+      return !parameter         ? (a.OrigTrackId() < b.OrigTrackId())
              : (a.X() != b.X()) ? (a.X() < b.X())
              : (a.Y() != b.Y()) ? (a.Y() < b.Y())
                                 : (a.Z() < b.Z());

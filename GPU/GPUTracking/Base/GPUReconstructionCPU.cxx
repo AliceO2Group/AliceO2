@@ -106,12 +106,7 @@ const void* GPUReconstructionCPU::HostPointer(const void* ptr) const
   return mDeviceMemoryHostView && offset < mDeviceMemorySize ? (const char*)mDeviceMemoryHostView + offset : ptr;
 }
 
-// A kernel run with krnlDeviceType::HostOnDeviceMemory, on a GPU sharing its memory with the host
-// (UNIFIED_MEM_SORT_ON_HOST), runs the CPU code on the device processors, once the work before it in
-// the stream is done. If the whole device address space is valid on the host (see mDeviceMemoryHostView),
-// directly on the constant memory of the device. Otherwise on a copy of the device processors pointing
-// at the host view of the device memory, with the host's parameters and calibration objects. The copy
-// is their constant memory.
+// Copy of device processor, with host-accessible device memory pointers, and pointers to Params and ConstantMem on host
 GPUConstantMem* GPUReconstructionCPU::DeviceProcessorOnHostView(const krnlSetupTime& _xyz, std::unique_ptr<char[]>& copy)
 {
   if (mDeviceMemoryHostView == nullptr) {
@@ -357,7 +352,7 @@ int32_t GPUReconstructionCPU::RunChains()
       }
     }
   }
-  mStatKernelTime = kernelTotal * 1000000. / mStatNEvents; // Average kernel time per run in us, like mStatWallTime, only with debugLevel >= 1
+  mStatKernelTime = kernelTotal * 1000000. / mStatNEvents;
   if (GetProcessingSettings().recoTaskTiming) {
     for (int32_t i = 0; i < gpudatatypes::N_RECO_STEPS; i++) {
       if (kernelStepTimes[i] != 0. || mTimersRecoSteps[i].timerTotal.GetElapsedTime() != 0.) {

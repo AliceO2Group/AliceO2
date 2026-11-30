@@ -932,7 +932,7 @@ void GPUReconstruction::PopNonPersistentMemory(RecoStep step, uint64_t tag, cons
     mNonPersistentIndividualDirectAllocations.resize(std::get<3>(mNonPersistentMemoryStack.back()));
     mNonPersistentMemoryStack.pop_back();
   }
-  if (!proc && GetProcessingSettings().queryHostMemoryUSS) { // Outside of the lock above
+  if (!proc && GetProcessingSettings().queryHostMemoryUSS) {
     QueryHostMemoryUSS(("pop " + qTag2Str(tag)).c_str());
   }
 }

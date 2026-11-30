@@ -812,7 +812,7 @@ int32_t GPUChainTracking::RunChainFinalize()
     mCompressionStatistics->RunStatistics(mIOPtrs.clustersNative, &c, param(), GetProcessingSettings().runCompressionStatistics >= 2);
   }
 
-  if (GetProcessingSettings().debugDumpFinal && GetProcessingSettings().debugLevel < 6) { // With debugLevel >= 6, the full dump contains the outputs already
+  if (GetProcessingSettings().debugDumpFinal && GetProcessingSettings().debugLevel < 6) {
     DumpFinalOutput();
   }
 

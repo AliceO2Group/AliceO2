@@ -115,7 +115,7 @@ void genEvents::InitEventGenerator(const std::string& dir)
       mClusterError[i][j]->GetXaxis()->SetTitle("Cluster Error [cm]");
     }
   }
-  mRec->rec()->DumpSettings(dir.c_str()); // the chain's own override does not write settings.dump
+  mRec->rec()->DumpSettings(dir.c_str());
 }
 
 void genEvents::FinishEventGenerator()
@@ -203,14 +203,12 @@ int32_t genEvents::GenerateEvent(const GPUParam& param, const char* filename)
 
     double theta = 2 * std::atan(1. / exp(eta));
     double lambda = theta - CAMath::Pi() / 2;
-    // double theta = gRandom->Uniform(-60,60)*CAMath::Pi()/180.;
     double pt = .08 * std::pow(10, gRandom->Uniform(0, 2.2));
 
     double q = 1.;
     int32_t iSector = GetSector(phi);
     phi = phi - GetSectorAngle(iSector);
 
-    // std::cout<<"phi = "<<phi<<std::endl;
     double x0 = cosf(phi);
     double y0 = sinf(phi);
     double z0 = tanf(lambda);
@@ -218,7 +216,6 @@ int32_t genEvents::GenerateEvent(const GPUParam& param, const char* filename)
 
     if (RecalculateSector(t, iSector) != 0) {
       std::cout << "Initial sector wrong!!!" << std::endl;
-      // exit(0);
     }
 
     for (uint32_t iRow = 0; iRow < GPUTPCGeometry::NROWS; iRow++) {

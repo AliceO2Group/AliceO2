@@ -46,7 +46,7 @@ struct GPUReconstructionOCLInternals {
   cl_context context;
   cl_command_queue command_queue[constants::GPU_MAX_STREAMS];
   cl_mem mem_gpu;
-  void* mem_gpu_ptr; // Device address of mem_gpu, base of the offsets into it (a slave's mDeviceMemoryBase is offset into it)
+  void* mem_gpu_ptr;
   cl_mem mem_constant;
   cl_mem mem_host;
   cl_program program;

@@ -101,8 +101,8 @@ class GPUDisplayBackendOpenGL : public GPUDisplayBackend
   uint32_t mFragmentShaderDownsample;
   uint32_t mGeometryShader;
   uint32_t mShaderProgram;
-  uint32_t mShaderProgramSmoothPoint; // Points with fragmentSmoothPoint.frag, for smoothPoints
-  uint32_t mShaderProgramSmoothLine;  // Lines with vertexSmoothLine.vert / fragmentSmoothLine.frag, for smoothLines
+  uint32_t mShaderProgramSmoothPoint;
+  uint32_t mShaderProgramSmoothLine;
   uint32_t mShaderProgramText;
   uint32_t mShaderProgramTexture;
   uint32_t mShaderProgramDownsample;

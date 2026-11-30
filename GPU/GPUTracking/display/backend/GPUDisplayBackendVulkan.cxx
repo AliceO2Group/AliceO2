@@ -822,7 +822,7 @@ void GPUDisplayBackendVulkan::createSwapChain(vk::SwapchainKHR oldSwapChain)
     }
   }
   mSwapChain = mDevice.createSwapchainKHR(swapCreateInfo, nullptr);
-  mLastPresentId = 0; // Present IDs are per swapchain
+  mLastPresentId = 0;
   if (oldSwapChain) {
     waitPresentFences(); // Presentation engine done with the old swapchain
     mDevice.destroySwapchainKHR(oldSwapChain, nullptr);
@@ -1027,17 +1027,17 @@ void GPUDisplayBackendVulkan::createPipeline()
   rasterizer.cullMode = vk::CullModeFlagBits::eBack;
   rasterizer.frontFace = vk::FrontFace::eClockwise;
   rasterizer.depthBiasEnable = false;
-  rasterizer.depthBiasConstantFactor = 0.0f; // Optional
-  rasterizer.depthBiasClamp = 0.0f;          // Optional
-  rasterizer.depthBiasSlopeFactor = 0.0f;    // Optional
+  rasterizer.depthBiasConstantFactor = 0.0f;
+  rasterizer.depthBiasClamp = 0.0f;
+  rasterizer.depthBiasSlopeFactor = 0.0f;
 
   vk::PipelineMultisampleStateCreateInfo multisampling{};
   multisampling.sampleShadingEnable = false;
   // multisampling.rasterizationSamples // below
-  multisampling.minSampleShading = 1.0f;       // Optional
-  multisampling.pSampleMask = nullptr;         // Optional
-  multisampling.alphaToCoverageEnable = false; // Optional
-  multisampling.alphaToOneEnable = false;      // Optional
+  multisampling.minSampleShading = 1.0f;
+  multisampling.pSampleMask = nullptr;
+  multisampling.alphaToCoverageEnable = false;
+  multisampling.alphaToOneEnable = false;
 
   vk::PipelineColorBlendAttachmentState colorBlendAttachment{};
   colorBlendAttachment.colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
@@ -1103,8 +1103,8 @@ void GPUDisplayBackendVulkan::createPipeline()
   vk::PipelineRenderingCreateInfo renderingInfo{0, 1, &mSurfaceFormat.format};
   pipelineInfo.pNext = &renderingInfo;
   pipelineInfo.pStages = shaderStages;
-  pipelineInfo.basePipelineHandle = VkPipeline(VK_NULL_HANDLE); // Optional
-  pipelineInfo.basePipelineIndex = -1;                          // Optional
+  pipelineInfo.basePipelineHandle = VkPipeline(VK_NULL_HANDLE);
+  pipelineInfo.basePipelineIndex = -1;
 
   mPipelines.resize(9); // 0 points, 1 lines, 2 line strip (drawType index), 3 text, 4 texture, 5-7 smooth (shader-based) points, lines, line strip, 8 FSAA downsampling
   static constexpr vk::PrimitiveTopology types[3] = {vk::PrimitiveTopology::ePointList, vk::PrimitiveTopology::eLineList, vk::PrimitiveTopology::eLineStrip};
@@ -1497,7 +1497,7 @@ bool GPUDisplayBackendVulkan::prepareDraw(const hmm_mat4& proj, const hmm_mat4& 
     };
 
     vk::Result retVal = vk::Result::eSuccess;
-    if (mPresentModeForVSyncLimit != (fpsLimitMode() == FPS_LIMIT_VSYNC)) { // Present mode depends on the FPS limit mode
+    if (mPresentModeForVSyncLimit != (fpsLimitMode() == FPS_LIMIT_VSYNC)) {
       mMustUpdateSwapChain = true;
     }
     bool mustUpdateSwapChain = mMustUpdateSwapChain || mDisplay->updateRenderPipeline() || (toMixBuffer && !mMixingSupported) || mDownsampleFactor != getDownsampleFactor(requestScreenshot);

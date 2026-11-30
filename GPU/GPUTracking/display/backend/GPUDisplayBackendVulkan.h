@@ -155,7 +155,7 @@ class GPUDisplayBackendVulkan : public GPUDisplayBackend
   vk::SwapchainKHR mSwapChain;
   bool mMustUpdateSwapChain = false;
   uint8_t mSwapChainSuboptimal = 0; // Bitmask if last acquire / present / ... returned SUBOPTIMAL: recreate only on the first one
-  bool mFrameSkipped = false;       // No image acquired in this frame (timeout)
+  bool mFrameSkipped = false;
   void handleSwapChainResult(vk::Result retVal, uint8_t suboptimalBit);
   std::vector<vk::Image> mSwapChainImages;
   std::vector<vk::ImageView> mSwapChainImageViews;

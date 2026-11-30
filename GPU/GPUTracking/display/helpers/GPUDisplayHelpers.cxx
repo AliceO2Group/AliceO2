@@ -121,7 +121,7 @@ void GPUDisplay::LoadGLAnimation()
   GPUSettingsDisplayLight cfg;
   int32_t size = 0;
   bool ok = fread(&cfg, sizeof(cfg), 1, ftmp) == 1 && fread(&size, sizeof(size), 1, ftmp) == 1 && size >= 0;
-  if (ok) { // Check the file size before allocating memory or changing anything
+  if (ok) {
     const long start = ftell(ftmp);
     fseek(ftmp, 0, SEEK_END);
     ok = (size_t)ftell(ftmp) == start + (size_t)size * (sizeof(float) + sizeof(animationVector));

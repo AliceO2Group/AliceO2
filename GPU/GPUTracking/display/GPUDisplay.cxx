@@ -649,8 +649,8 @@ void GPUDisplay::DrawGLScene_internal(bool suspended, float animateTime, bool re
       mCfgO.animateScreenshot = 0;
     }
   }
-  const bool animateScreenshot = mCfgO.animateScreenshot && mAnimate;        // Copy, the animation resets animateScreenshot in its last frame
-  const bool screenshotFrame = mCfgC.requestScreenshot || animateScreenshot; // Also for the mix pass (animateTime >= 0), which must use the same render size
+  const bool animateScreenshot = mCfgO.animateScreenshot && mAnimate;
+  const bool screenshotFrame = mCfgC.requestScreenshot || animateScreenshot;
   const bool doScreenshot = screenshotFrame && animateTime < 0;
 
   updateOptions();
@@ -691,7 +691,7 @@ void GPUDisplay::DrawGLScene_internal(bool suspended, float animateTime, bool re
   // Draw Event
   nextViewMatrix = nextViewMatrix * *mModelMatrix;
   const float zFar = ((mParam->par.continuousTracking ? (mMaxClusterZ * GL_SCALE_FACTOR) : 8.f) + 50.f) * 2.f;
-  const float aspect = mBackend->mRenderHeight ? (float)mBackend->mRenderWidth / (float)mBackend->mRenderHeight : 1.f; // No render size with the None backend
+  const float aspect = mBackend->mRenderHeight ? (float)mBackend->mRenderWidth / (float)mBackend->mRenderHeight : 1.f;
   const hmm_mat4 proj = HMM_Perspective(mCfgR.fov, aspect, 0.1f, zFar);
   if (!mBackend->prepareDraw(proj, nextViewMatrix, screenshotFrame, renderToMixBuffer, mixSlaveImage)) {
     return; // No image available (e.g. hidden window), retry with the next frame
@@ -744,10 +744,10 @@ void GPUDisplay::DrawGLScene_internal(bool suspended, float animateTime, bool re
       showInfo(info);
     }
     if (consoleFraction > 0.f) {
-      const bool open = mCfgC.showConsole && mConsoleTimer.GetCurrentElapsedTime() >= mConfig.internal.consoleDelay; // Cursor only when fully open
+      const bool open = mCfgC.showConsole && mConsoleTimer.GetCurrentElapsedTime() >= mConfig.internal.consoleDelay;
       if (!open) {
         mConsoleCursorTimer.Reset();
-      } else if (!mConsoleCursorTimer.IsRunning() || mConsoleCursorPos != mFrontend->mConsole->mConsoleTextPos) { // Blinking restarts visible when the cursor moves
+      } else if (!mConsoleCursorTimer.IsRunning() || mConsoleCursorPos != mFrontend->mConsole->mConsoleTextPos) {
         mConsoleCursorTimer.ResetStart();
         mConsoleCursorPos = mFrontend->mConsole->mConsoleTextPos;
       }
