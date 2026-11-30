@@ -79,7 +79,7 @@ class GPUTPCGMMerger : public GPUProcessor
     GPUAtomic(uint32_t) nO2Tracks;
     GPUAtomic(uint32_t) nO2ClusRefs;
     const GPUTPCTrack* firstExtrapolatedTracks[NSECTORS];
-    GPUAtomic(uint32_t) tmpCounter[2 * NSECTORS];
+    alignas(16) GPUAtomic(uint32_t) tmpCounter[2 * NSECTORS]; // cleared with GPUMemClean16, which needs 16-byte alignment
     GPUAtomic(uint32_t) nLooperMatchCandidates;
   };
 
