@@ -420,7 +420,8 @@ void GPUReconstructionCPU::UpdateParamOccupancyMap(const uint32_t* mapHost, cons
   param().occupancy.total = occupancyTotal;
   param().occupancy.mapSize = mapSize;
   if (IsGPU()) {
-    GPUParam::occupancyStruct tmp = {mapGPU, occupancyTotal, mapSize};
+    GPUParam::occupancyStruct& tmp = mProcessorsShadow->param.occupancy;
+    tmp = {mapGPU, occupancyTotal, mapSize};
     const auto holdContext = GetThreadContext();
     WriteToConstantMemory((char*)&processors()->param.occupancy - (char*)processors(), &tmp, sizeof(tmp), stream, ev);
   }
