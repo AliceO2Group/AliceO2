@@ -59,6 +59,12 @@ class FT3Module
     double Rout, double z_offset_local, const Constants::StaveConfig& staveConfig,
     TGeoVolume* motherVolume);
 
+  // Middle disks (StaveConfig::isFlatCorrugated): flat lanes on two z planes, built
+  // straight from the tabulated fills, with no triangular carbon staves
+  void create_layout_flatLanes(
+    int layerNumber, int direction, double z_offset_local,
+    const Constants::StaveConfig& staveConfig, TGeoVolume* motherVolume);
+
   // Walk every stave of a layer, create its volumes and work out where its
   // modules go, leaving the positions in y_positionsPosNeg
   void build_staves_exact(
@@ -123,6 +129,11 @@ class FT3Module
   void addNx2KaptonVolume(
     TGeoVolume* motherVolume, int layerNumber, int direction, unsigned stave_idx,
     unsigned volume_count, double x_mid, double y_mid, double z_mid, double moduleHeight);
+
+  // Continuous carbon strip (flat plate) that the modules of one fill of a flat lane are glued to
+  void addLaneCarbonStripVolume(
+    TGeoVolume* motherVolume, int layerNumber, int direction, unsigned stave_idx,
+    unsigned fill_idx, double x_mid, double y_mid, double z_mid, double halfLength);
 
   void addSingleSensorVolume(
     TGeoVolume* motherVolume, int layerNumber, int direction, unsigned stave_idx,

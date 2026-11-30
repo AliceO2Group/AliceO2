@@ -254,9 +254,9 @@ void FT3Module::addStaveVolume(
   if (absAllowedYRange.first < 0 || absAllowedYRange.second < 0 ||
       absAllowedYRange.first >= absAllowedYRange.second) {
     LOG(error) << "Invalid allowed y range in addStaveVolume(): ("
-               << absAllowedYRange.first << ", " << absAllowedYRange.second
-               << "). Both values must be non-negative and the first "
-               << "value must be less than the second value.";
+              << absAllowedYRange.first << ", " << absAllowedYRange.second
+              << "). Both values must be non-negative and the first "
+              << "value must be less than the second value.";
     return;
   }
   // Set the lower and upper y values of the stave:
@@ -348,7 +348,7 @@ void FT3Module::addDetectorVolume(
 {
   TGeoManager* geoManager = gGeoManager;
   TGeoVolume* volume = geoManager->MakeBox(volumeName.c_str(), med, x_half_length,
-                                           y_half_length, z_half_length);
+                                          y_half_length, z_half_length);
   volume->SetLineColor(color);
   volume->SetFillColorAlpha(color, 0.4);
   if (rotX == 0.) {
@@ -365,9 +365,9 @@ void FT3Module::addDetectorVolume(
       volume,
       volume_count,
       new TGeoCombiTrans("",
-                         x_mid,
-                         y_mid,
-                         z_mid,
+                        x_mid,
+                        y_mid,
+                        z_mid,
                          new TGeoRotation("", 0., rotX, 0.)) // TGeoCombiTrans
     );                                                       // addNode
   }
@@ -429,6 +429,25 @@ void FT3Module::addNx2KaptonVolume(
 }
 
 /*
+ * This function adds the carbon strip of a flat (middle disk) lane. It is the flat
+ * carbon plate the modules of one fill are glued to: one continuous box, as wide as the
+ * stave (the same as the FPC layers), that runs under all stacks of the fill, so it also
+ * covers the gaps between the modules and between the stacks. halfLength is half the
+ * length of the strip in y.
+ */
+void FT3Module::addLaneCarbonStripVolume(
+  TGeoVolume* motherVolume, int layerNumber, int direction, unsigned stave_idx,
+  unsigned fill_idx, double x_mid, double y_mid, double z_mid, double halfLength)
+{
+  std::string carbon_name = "FT3CarbonStrip_" + std::to_string(direction) + "_" + std::to_string(layerNumber) + "_" + std::to_string(stave_idx) + "_" + std::to_string(fill_idx);
+  addDetectorVolume(
+    motherVolume, carbon_name, Materials::materials.at(Materials::MaterialID::CarbonFiber).colour,
+    getMedium(Materials::MaterialID::CarbonFiber), fill_idx,
+    x_mid, y_mid, z_mid,
+    Constants::staveWidth / 2, halfLength, Constants::flatLaneCarbonBaseThickness / 2);
+}
+
+/*
  * This function adds a single sensor (currently 2.5x2.9cm) to the given mother volume
  * at the given (x,y,z) position of the module.
  *
@@ -464,10 +483,10 @@ void FT3Module::addSingleSensorVolume(
 
   // INACTIVE STRIP ON LEFT OR RIGHT
   double inactive_x_mid = isLeft ? (active_x_mid - Constants::active_width / 2 - Constants::inactive_width / 2)
-                                 : (active_x_mid + Constants::active_width / 2 + Constants::inactive_width / 2);
+                                : (active_x_mid + Constants::active_width / 2 + Constants::inactive_width / 2);
   std::string sensor_inactive_name = "FT3Sensor_Inactive_" + std::to_string(direction) + "_" + std::to_string(layerNumber) + "_" + std::to_string(stave_idx) + "_" + std::to_string(volume_count);
   sensor = geoManager->MakeBox(sensor_inactive_name.c_str(), siliconMed, Constants::inactive_width / 2,
-                               Constants::single_sensor_height / 2, Constants::siliconThickness / 2);
+                              Constants::single_sensor_height / 2, Constants::siliconThickness / 2);
   addDetectorVolume(
     motherVolume, sensor_inactive_name, Materials::SiInactiveColor, siliconMed,
     volume_count, inactive_x_mid, y_mid, z_mid,
@@ -506,12 +525,12 @@ void FT3Module::addEndOfStaveCard(
   const Constants::EosCardParams& c = Constants::getEosCardParams(isML);
   if (cuThickness * c.nCopperLayers >= c.thickness) {
     LOG(fatal) << "FT3 disk EoS card: Cu " << cuThickness << " cm x " << c.nCopperLayers
-               << " planes does not fit in the " << c.thickness << " cm card";
+              << " planes does not fit in the " << c.thickness << " cm card";
   }
 
   // FR4 board (x = width, y = thickness, z = length)
   TGeoVolume* cardVol = gGeoManager->MakeBox(name.c_str(), getMedium(Materials::MaterialID::FR4),
-                                             c.width / 2, c.thickness / 2, c.length / 2);
+                                            c.width / 2, c.thickness / 2, c.length / 2);
   cardVol->SetLineColor(kGreen + 3);
 
   // copper planes spread over the thickness (y), outermost two flush with the faces
@@ -581,14 +600,14 @@ void FT3Module::add_stave_volumes(
     // absAllowedYRange.second, exact leaves it unbounded (DBL_MAX), so take the
     // smaller of the geometric end and the radial clamp.
     const double yTip = std::min(y_midpoint + staveConfig.y_lengths[i_stave] / 2,
-                                 absAllowedYRange.second);
+                                absAllowedYRange.second);
     // Per-stave sensor silicon z in the layer frame, reconstructed from the
     // carbon-face offset exactly as the sensor-placement loop does, so the card
     // starts right after the sensors.
     const double z_offset_to_silicon = z_offset_to_stave_face +
-                                       Constants::epoxyThickness + Constants::kaptonThickness +
-                                       Constants::copperThickness + Constants::epoxyThickness +
-                                       Constants::siliconThickness / 2;
+                                      Constants::epoxyThickness + Constants::kaptonThickness +
+                                      Constants::copperThickness + Constants::epoxyThickness +
+                                      Constants::siliconThickness / 2;
     const double zOffMult = (direction == 1) ? -1.0 : 1.0;
     double zStaveShiftSensors = 0.0;
     if (!staveConfig.staveOnFront[i_stave]) {
@@ -597,7 +616,7 @@ void FT3Module::add_stave_volumes(
     }
     const double zSensor = z_offset_to_silicon * zOffMult + zStaveShiftSensors;
     const std::string cardBase = "FT3_EOSdiskCard_" + std::to_string(direction) + "_" +
-                                 std::to_string(layerNumber) + "_" + std::to_string(i_stave);
+                                std::to_string(layerNumber) + "_" + std::to_string(i_stave);
     addEndOfStaveCard(motherVolume, cardBase + "_pos", direction, (*staveVolumeCount)++,
                       staveConfig.x_midpoints[i_stave], +yTip, zSensor, isML, cuT);
     // split stave: the mirror piece reaches the outer radius at -y, give it a card too
@@ -652,7 +671,7 @@ void FT3Module::build_staves_exact(
      * care that some of those edges are negative.
      */
     y_positionsPosNeg.emplace_back(fill_stave_exact(staveConfig.exactStaveFills[i_stave]),
-                                   PositionTypes{});
+                                  PositionTypes{});
 
     std::map<unsigned, unsigned> nSensorStackCount;
     for (const auto& [y_bottom, kSensorStack] : y_positionsPosNeg.back().first) {
@@ -761,7 +780,7 @@ void FT3Module::build_staves_greedy(
     }
     if (absAllowedYRange.second <= 0) {
       LOG(warning) << "For stave " << i_stave << " in layer " << layerNumber
-                   << " with direction " << direction << ": no space to place sensors after applying tolerances, skipping stave.";
+                  << " with direction " << direction << ": no space to place sensors after applying tolerances, skipping stave.";
       continue;
     }
 
@@ -794,13 +813,127 @@ void FT3Module::build_staves_greedy(
   LOG(info) << totalModuleInfoStr;
 }
 
+/*
+ * Middle disks: flat corrugated lanes.
+ *
+ * There is no carbon shell per stave as for the large disks. Each lane is a flat
+ * strip of Nx2 modules on one of two z planes, corrugationDepth apart. Lanes alternate
+ * between the planes and neighbouring lanes overlap in x.
+ *
+ * staveOnFront picks the plane: true is the plane closer to the interaction point
+ * (the near plane), false the one further away. The sensors of all lanes face the
+ * interaction point, with the glue and the carbon base behind the silicon, away from it:
+ *
+ *   near plane, outward-facing lane (module on the outer side of the plate):
+ *       IP <-- | SILICON | GLUE | CARBON BASE | --> towards the middle
+ *   far plane, inward-facing lane (module on the inner side of the rear plate):
+ *       IP <-- | SILICON | GLUE | CARBON BASE | --> away from the middle
+ *
+ * so the far-plane materials stick out a little beyond the far plane, where the rear
+ * plate is.
+ *
+ * The module positions are read straight from exactStaveFills and placed with the
+ * lane's own gaps (laneSensorGap, laneStackGap), which differ from the large-disk
+ * constants that Constants::getStackHeight and fill_stave_exact use.
+ *
+ * The carbon base is one continuous strip per fill (the flat plate of the lane), not one box
+ * per module.
+ *
+ * Not built yet: the corrugated carbon material and the end-of-stave cards. The carbon base
+ * thickness is provisional.
+ */
+void FT3Module::create_layout_flatLanes(
+  int layerNumber, int direction, double z_offset_local,
+  const Constants::StaveConfig& staveConfig, TGeoVolume* motherVolume)
+{
+  LOG(debug) << "FT3Module: create_layout_flatLanes - Direction "
+            << direction << ", Layer " << layerNumber;
+
+  const unsigned nLanes = staveConfig.x_midpoints.size();
+  if (staveConfig.exactStaveFills.size() != nLanes || staveConfig.staveOnFront.size() != nLanes) {
+    LOG(fatal) << "FT3 flat-lane disk needs one tabulated fill and one front/back flag per lane, got "
+              << staveConfig.exactStaveFills.size() << " fills and " << staveConfig.staveOnFront.size()
+              << " flags for " << nLanes << " lanes";
+  }
+
+  const double sensorGap = staveConfig.laneSensorGap;
+  const double stackGap = staveConfig.laneStackGap;
+  const double halfDepth = staveConfig.corrugationDepth / 2;
+
+  // unit z vector pointing towards the interaction point (forward disks sit at +z)
+  const double towardsIP = (direction == 1) ? -1.0 : 1.0;
+  // the glue and the carbon base sit behind the silicon, away from the interaction point
+  const double behind = -towardsIP;
+
+  // distance from the silicon mid-plane to the middle of each material behind it
+  const double dGlue = Constants::siliconThickness / 2 + Constants::epoxyThickness / 2;
+  const double dCarbon = Constants::siliconThickness / 2 + Constants::epoxyThickness +
+                        Constants::flatLaneCarbonBaseThickness / 2;
+
+  unsigned nModulesTotal = 0;
+  for (unsigned i_lane = 0; i_lane < nLanes; i_lane++) {
+    const double x_mid = staveConfig.x_midpoints[i_lane];
+    const bool onNearPlane = staveConfig.staveOnFront[i_lane];
+    // mid-plane of the silicon, in the frame of the layer volume (the layer is shifted
+    // away from the interaction point by z_offset_local, which is 0 for flat disks)
+    const double z_si = towardsIP * ((onNearPlane ? halfDepth : -halfDepth) + z_offset_local);
+
+    unsigned sensor_count = 0; // reset for each lane
+    unsigned fill_idx = 0;
+    for (const auto& fill : staveConfig.exactStaveFills[i_lane]) {
+      // yStart is the bottom edge of the first sensor of the fill
+      double y_bottom = fill.yStart;
+      for (unsigned nSensorsInStack : fill.stackHeights) {
+        double y_mid = y_bottom + Constants::sensor1x2_height / 2;
+        for (unsigned i_sens = 0; i_sens < nSensorsInStack; i_sens++) {
+          // (1) Silicon sensors: left and right of the 1x2
+          addSingleSensorVolume(
+            motherVolume, layerNumber, direction, i_lane, sensor_count,
+            x_mid - sensorGap / 2 - Constants::active_width / 2, y_mid, z_si, true);
+          addSingleSensorVolume(
+            motherVolume, layerNumber, direction, i_lane, sensor_count + 1,
+            x_mid + sensorGap / 2 + Constants::active_width / 2, y_mid, z_si, false);
+          // (2) Epoxy glue layer between silicon and the carbon base
+          addNx2GlueVolume(
+            motherVolume, layerNumber, direction, i_lane, sensor_count,
+            x_mid, y_mid, z_si + behind * dGlue, Constants::sensor1x2_height, "SiCarbon");
+          y_mid += Constants::sensor1x2_height + sensorGap;
+          sensor_count += 2; // same count for each material in the glued stack
+          nModulesTotal++;
+        }
+        // next stack starts a stack gap above the top of this one
+        y_bottom += nSensorsInStack * Constants::single_sensor_height +
+                    (nSensorsInStack - 1) * sensorGap + stackGap;
+      }
+      // (3) Carbon base: one strip under the whole fill, from the bottom of its first stack to
+      // the top of its last one (y_bottom is now one stack gap above the top)
+      // The glue reaches half a module gap beyond the first and the last module (as the FPC does
+      // on the large disks), so the strip does as well.
+      const double y_lo = fill.yStart - Constants::moduleGap / 2;
+      const double y_hi = y_bottom - stackGap + Constants::moduleGap / 2;
+      addLaneCarbonStripVolume(
+        motherVolume, layerNumber, direction, i_lane, fill_idx,
+        x_mid, (y_lo + y_hi) / 2, z_si + behind * dCarbon, (y_hi - y_lo) / 2);
+      fill_idx++;
+    }
+  }
+  LOG(info) << "Flat-lane layout for layer " << layerNumber << " in direction " << direction
+            << ": " << nLanes << " lanes, " << nModulesTotal << " 1x2 modules";
+}
+
 void FT3Module::create_layout_staveGeo(double mZ, int layerNumber, int direction,
-                                       double Rin, double Rout, double z_offset_local,
-                                       const Constants::StaveConfig& staveConfig,
-                                       TGeoVolume* motherVolume)
+                                      double Rin, double Rout, double z_offset_local,
+                                      const Constants::StaveConfig& staveConfig,
+                                      TGeoVolume* motherVolume)
 {
   LOG(debug) << "FT3Module: create_layout_staveGeo - Direction "
-             << direction << ", Layer " << layerNumber;
+            << direction << ", Layer " << layerNumber;
+
+  // Middle disks: flat lanes on two z planes, no triangular carbon staves
+  if (staveConfig.isFlatCorrugated) {
+    create_layout_flatLanes(layerNumber, direction, z_offset_local, staveConfig, motherVolume);
+    return;
+  }
 
   auto& ft3Params = o2::ft3::FT3BaseParam::Instance();
 
@@ -864,7 +997,7 @@ void FT3Module::create_layout_staveGeo(double mZ, int layerNumber, int direction
    */
   if (ft3Params.useExactStavePlacement && !staveConfig.exactStaveFills.empty()) {
     build_staves_exact(motherVolume, layerNumber, direction, staveConfig, staveLegs,
-                       z_offset_to_stave_face, y_positionsPosNeg, staveVolumeCount);
+                      z_offset_to_stave_face, y_positionsPosNeg, staveVolumeCount);
   } else {
     build_staves_greedy(motherVolume, layerNumber, direction, Rin, Rout, staveConfig,
                         staveLegs, z_offset_to_stave_face, y_positionsPosNeg,
@@ -897,7 +1030,7 @@ void FT3Module::create_layout_staveGeo(double mZ, int layerNumber, int direction
     if (!staveConfig.staveOnFront[i_stave]) {
       // in forward direction, shifting backwards means +z shift
       z_stave_shift = (direction == 1) ? Constants::z_offsetStave(staveConfig.x_midpoint_spacing)
-                                       : -Constants::z_offsetStave(staveConfig.x_midpoint_spacing);
+                                      : -Constants::z_offsetStave(staveConfig.x_midpoint_spacing);
     }
 
     unsigned sensor_count = 0; // reset for each stave
@@ -1120,13 +1253,13 @@ void FT3Module::create_layout(double mZ, int layerNumber, int direction, double 
     // logic for placement - x positions with complete overlap
     if (face == "front") {
       X_positions = {-63.4, -60.9, -54.2, -51.7, -45.0, -42.5, -35.8, -33.3, -26.6, -24.1, -17.4, -14.9,
-                     -8.2, -5.7, 1.0, 3.5, 10.2, 12.7, 19.4, 21.9, 28.6, 31.1, 37.8, 40.3, 47.0, 49.5,
-                     56.2, 58.7, 65.4};
+                    -8.2, -5.7, 1.0, 3.5, 10.2, 12.7, 19.4, 21.9, 28.6, 31.1, 37.8, 40.3, 47.0, 49.5,
+                    56.2, 58.7, 65.4};
       justSkipped1 = {1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1};
     } else if (face == "back") {
       X_positions = {-65.5, -58.8, -56.3, -49.6, -47.1, -40.4, -37.9, -31.2, -28.7, -22.0, -19.5, -12.8,
-                     -10.3, -3.6, -1.1, 5.6, 8.1, 14.8, 17.3, 24.0, 26.5, 33.2, 35.7, 42.4, 44.9,
-                     51.6, 54.1, 60.8, 63.3};
+                    -10.3, -3.6, -1.1, 5.6, 8.1, 14.8, 17.3, 24.0, 26.5, 33.2, 35.7, 42.4, 44.9,
+                    51.6, 54.1, 60.8, 63.3};
       justSkipped1 = {0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0};
     }
   } else {
@@ -1627,8 +1760,8 @@ void FT3Module::createModule_staveGeo(double mZ, int layerNumber, int direction,
                                       TGeoVolume* motherVolume)
 {
   LOG(debug) << "FT3Module: createModule_staveGeo - Layer " << layerNumber
-             << " at z=" << mZ << ", Direction " << direction;
+            << " at z=" << mZ << ", Direction " << direction;
   create_layout_staveGeo(mZ, layerNumber, direction, Rin, Rout,
-                         z_offset_local, staveConfig, motherVolume);
+                        z_offset_local, staveConfig, motherVolume);
   LOG(debug) << "FT3Module: done createModule_staveGeo";
 }

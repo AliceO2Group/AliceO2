@@ -124,6 +124,9 @@ const double staveMaterialBudget =
 // for the eff. thickness, we use the CarbonFiber X0 = 27 cm from FT3Materials.h
 const double effectiveCarbonThickness_Stave = staveMaterialBudget * 27.0; // ~187 um
 
+// Carbon base the modules of the flat middle disks are glued to.
+// Taken from the stave value above until the thickness of the flat plate is known.
+const double flatLaneCarbonBaseThickness = effectiveCarbonThickness_Stave;
 const double staveOpeningAngle = 60 * TMath::DegToRad();
 const double sinTheta = TMath::Sin(staveOpeningAngle / 2);
 const double cosTheta = TMath::Cos(staveOpeningAngle / 2);
@@ -211,6 +214,19 @@ struct StaveConfig {
    * split by the beam pipe.
    */
   const std::vector<std::vector<StaveFill>>& exactStaveFills;
+  /*
+   * Flat corrugated lanes (middle disks) instead of triangular staves: every stave is a
+   * flat lane of modules on one of two z planes, corrugationDepth apart (staveOnFront picks
+   * the plane: true is the plane closer to the interaction point), and neighbouring lanes
+   * overlap in x. For such a config staveTriangleHeight and z_offsetStave do not apply.
+   * laneSensorGap and laneStackGap are the gaps used to place the modules of a flat lane:
+   * between sensors inside a stack, and between stacks along the lane.
+   * All of these default to the triangular-stave behaviour used by the large disks.
+   */
+  const bool isFlatCorrugated = false;
+  const double corrugationDepth = 0.;
+  const double laneSensorGap = sensor1x2_gap;
+  const double laneStackGap = moduleGap;
 };
 
 namespace OT_StavePositions
@@ -292,28 +308,94 @@ const std::vector<std::vector<StaveFill>> exactStaveFills = {
 
 namespace ML_StavePositions
 {
-// Use prelim numbers for now, these will change! TODO
+/*
+ * Middle disks: flat corrugated lanes instead of triangular staves.
+ * Rin 9, Rout 37 cm, nearest corner of an active area is at 9.87 cm and the furthest at 36.35 cm, or 9.72 and
+ * 36.49 cm with the inactive rims of the sensors), 20 lanes of Nx2
+ * modules of 23.5 x 29 mm active sensors, 0.2 mm between all sensors (so the stack gap
+ * equals the sensor gap), 644 sensors per disk. Lanes alternate between two z planes
+ * 6 mm apart (747 and 753 mm for a disk centred on 750 mm), with a lane pitch of 34.475 mm
+ * (overlap in x) except for the two innermost lanes, 37.8 mm apart. The six lanes that
+ * the beam pipe cuts (IDs +-1, +-2, +-3) have two fills.
+ *
+ * Sensors face the interaction point on both planes; see FT3Module::create_layout_flatLanes.
+ */
+const double sensorGap = 0.02;       // between the L and R sensors of a 1x2 module and between stacked modules
+const double stackGap = 0.02;        // same as sensorGap in this layout
+const double corrugationDepth = 0.6; // distance between the two sensor planes
+/*
+ * Cut lanes are built as two pieces on +-y_midpoint. The flat-lane builder reads the
+ * positions from exactStaveFills and does not use these two tables, they are kept
+ * consistent with the layout for the code that does.
+ */
 const std::map<int, std::pair<double, bool>> staveID_to_y_midpoint = {
-  {-3, {19.1, true}},
-  {-2, {21.8, true}},
-  {-1, {22.5, true}},
-  {1, {22.5, true}},
-  {2, {21.8, true}},
-  {3, {19.1, true}}};
+  {-3, {20.7895, true}},
+  {-2, {21.291, true}},
+  {-1, {21.6417, true}},
+  {1, {21.6417, true}},
+  {2, {21.291, true}},
+  {3, {20.7895, true}}};
+// Length of one piece for a cut lane, otherwise the whole lane, in lane order.
 const std::vector<double> y_lengths = {
-  30.5, 44.5, 53.6, 60.0, 64.6, 29.5, 25.8, 25.0,
-  25.0, 25.8, 29.5, 64.6, 60.0, 53.6, 44.5, 30.5};
-const unsigned nStaves = 16; // y_lengths, staveOnFront and exactStaveFills follow this
-const double x_midpoint_spacing = 4.5;
-const std::vector<double> x_midpoints = makeStaveXMidpoints(nStaves, x_midpoint_spacing);
-const double maxToleranceInner = 0.;  // default not allowed inwards
-const double maxToleranceOuter = 3.4; // leave 1mm for layer air encapsulation
-const std::vector<bool> staveOnFront = makeStaveOnFront(nStaves);
-// TODO: fill from the disk optimiser output, see OT_StavePositions above.
-const std::vector<std::vector<StaveFill>> exactStaveFills = {};
+  17.5, 32.1, 43.78, 49.62,
+  55.46, 61.3, 64.22, 26.26,
+  23.34, 23.34, 23.34, 23.34,
+  26.26, 64.22, 61.3, 55.46,
+  49.62, 43.78, 32.1, 17.5};
+const unsigned nStaves = 20; // y_lengths, x_midpoints, staveOnFront and exactStaveFills follow this
+const double x_midpoint_spacing = 3.4475;
+// Lane pitch is x_midpoint_spacing except between the two innermost lanes (+-1.89 cm), so the midpoints are tabulated
+const std::vector<double> x_midpoints = {
+  -32.9175, -29.47, -26.0225, -22.575,
+  -19.1275, -15.68, -12.2325, -8.785,
+  -5.3375, -1.89, 1.89, 5.3375,
+  8.785, 12.2325, 15.68, 19.1275,
+  22.575, 26.0225, 29.47, 32.9175};
+const double maxToleranceInner = 0.; // the sensors stay inside the nominal radii
+const double maxToleranceOuter = 0.;
+/*
+ * Front = the plane closer to the interaction point, as in the triangular-stave builder: for a
+ * forward disk that is the 747 mm plane (the outward-facing lanes); the other lanes are on the
+ * 753 mm plane (the inward-facing lanes). The first lane starts on the front plane and the
+ * lanes then alternate.
+ */
+const std::vector<bool> staveOnFront = [] {
+  std::vector<bool> onFront(nStaves);
+  for (unsigned i = 0; i < nStaves; i++) {
+    onFront[i] = (i % 2 == 0);
+  }
+  return onFront;
+}();
+/*
+ * One entry per lane in x_midpoints order, one fill per piece. yStart is the bottom edge of the
+ * lowest sensor; the modules follow upwards, 0.2 mm apart, so every fill is a single stack.
+ */
+const std::vector<std::vector<StaveFill>> exactStaveFills = {
+  {{-8.75, {6}}}, // ID -10 (753 mm)
+  {{-16.05, {11}}}, // ID -9 (747 mm)
+  {{-21.89, {15}}}, // ID -8 (753 mm)
+  {{-24.81, {17}}}, // ID -7 (747 mm)
+  {{-27.73, {19}}}, // ID -6 (753 mm)
+  {{-30.65, {21}}}, // ID -5 (747 mm)
+  {{-32.11, {22}}}, // ID -4 (753 mm)
+  {{-33.9195, {9}}, {7.6595, {9}}}, // ID -3 (747 mm)
+  {{-32.961, {8}}, {9.621, {8}}}, // ID -2 (753 mm)
+  {{-33.3117, {8}}, {9.9717, {8}}}, // ID -1 (747 mm)
+  {{-33.3117, {8}}, {9.9717, {8}}}, // ID +1 (753 mm)
+  {{-32.961, {8}}, {9.621, {8}}}, // ID +2 (747 mm)
+  {{-33.9195, {9}}, {7.6595, {9}}}, // ID +3 (753 mm)
+  {{-32.11, {22}}}, // ID +4 (747 mm)
+  {{-30.65, {21}}}, // ID +5 (753 mm)
+  {{-27.73, {19}}}, // ID +6 (747 mm)
+  {{-24.81, {17}}}, // ID +7 (753 mm)
+  {{-21.89, {15}}}, // ID +8 (747 mm)
+  {{-16.05, {11}}}, // ID +9 (753 mm)
+  {{-8.75, {6}}}, // ID +10 (747 mm)
+};
 } // namespace ML_StavePositions
 
-// Get stave configuration based on tracker type
+// Get stave configuration based on tracker type: the inner (middle) disks are flat corrugated
+// lanes, the outer disks are triangular staves
 inline StaveConfig getStaveConfig(bool isInnerDisk)
 {
   if (isInnerDisk) {
@@ -326,7 +408,11 @@ inline StaveConfig getStaveConfig(bool isInnerDisk)
       ML_StavePositions::maxToleranceInner,
       ML_StavePositions::maxToleranceOuter,
       ML_StavePositions::staveOnFront,
-      ML_StavePositions::exactStaveFills};
+      ML_StavePositions::exactStaveFills,
+      true, // isFlatCorrugated: the middle disks are the small disks
+      ML_StavePositions::corrugationDepth,
+      ML_StavePositions::sensorGap,
+      ML_StavePositions::stackGap};
   } else {
     return StaveConfig{
       false, // isML
