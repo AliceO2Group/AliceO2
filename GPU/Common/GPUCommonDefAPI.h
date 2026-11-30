@@ -54,6 +54,7 @@
   #define GPUgeneric()                              // reference / ptr to generic address space
   #define GPUbarrier()                              // synchronize all GPU threads in block
   #define GPUbarrierWarp()                          // synchronize threads inside warp
+  #define GPUbarrierWarpAlive()                     // GPUbarrierWarp() where threads may skip it or have exited (e.g. warp reconvergence in loops), empty where the backend requires all threads
   #define GPUAtomic(type) type                      // atomic variable type
   #define GPUsharedref()                            // reference / ptr to shared memory
   #define GPUglobalref()                            // reference / ptr to global memory
@@ -100,11 +101,13 @@
   #if defined(__OPENCL__) && !defined(__clang__)
     #define GPUbarrier() work_group_barrier(mem_fence::global | mem_fence::local)
     #define GPUbarrierWarp() sub_group_barrier(mem_fence::global | mem_fence::local)
+    #define GPUbarrierWarpAlive()
     #define GPUAtomic(type) atomic<type>
     static_assert(sizeof(atomic<uint32_t>) == sizeof(uint32_t), "Invalid size of atomic type");
   #else
     #define GPUbarrier() barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
     #define GPUbarrierWarp() sub_group_barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
+    #define GPUbarrierWarpAlive()
     #if defined(__OPENCL__) && defined(GPUCA_OPENCL_CLANG_C11_ATOMICS)
       namespace o2 { namespace gpu {
       template <class T> struct oclAtomic;
@@ -155,6 +158,7 @@
   #define GPUdouble() float
   #define GPUbarrier() threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup)
   #define GPUbarrierWarp() simdgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup)
+  #define GPUbarrierWarpAlive()
   #define GPUAtomic(type) type                      // atomic variable type
 #elif defined(__HIPCC__) //Defines for HIP
   #define GPUd() __device__
@@ -178,6 +182,7 @@
   #define GPUgeneric()
   #define GPUbarrier() __syncthreads()
   #define GPUbarrierWarp()
+  #define GPUbarrierWarpAlive()
   #define GPUAtomic(type) type
 #elif defined(__CUDACC__) //Defines for CUDA
   #ifndef GPUCA_GPUCODE_DEVICE
@@ -205,6 +210,7 @@
   #define GPUgeneric()
   #define GPUbarrier() __syncthreads()
   #define GPUbarrierWarp() __syncwarp()
+  #define GPUbarrierWarpAlive() GPUbarrierWarp()
   #define GPUAtomic(type) type
 #endif
 
