@@ -161,6 +161,7 @@ set(HDRS_INSTALL
     SectorTracker/GPUTPCBaseTrackParam.h
     SectorTracker/GPUTPCClusterData.h
     SectorTracker/GPUTPCDef.h
+    SectorTracker/GPUTPCExtrapolationCandidate.h
     SectorTracker/GPUTPCHit.h
     SectorTracker/GPUTPCHitId.h
     SectorTracker/GPUTPCMCInfo.h

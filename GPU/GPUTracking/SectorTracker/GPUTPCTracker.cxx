@@ -126,8 +126,6 @@ GPUhd() void* GPUTPCTracker::SetPointersOutput(void* mem)
   }
   computePointerWithAlignment(mem, mExtrapolationCandidatesLeft, 2 * mNMaxTracks);
   computePointerWithAlignment(mem, mExtrapolationCandidatesRight, 2 * mNMaxTracks);
-  computePointerWithAlignment(mem, mExtrapolationCandidatesLeftDirection, 2 * mNMaxTracks);
-  computePointerWithAlignment(mem, mExtrapolationCandidatesRightDirection, 2 * mNMaxTracks);
   return mem;
 }
 

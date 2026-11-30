@@ -17,6 +17,7 @@
 #include "GPUTPCTrackletConstructor.h"
 #include "GPUTPCTrackLinearisation.h"
 #include "GPUTPCTracker.h"
+#include "GPUTPCExtrapolationCandidate.h"
 #include "GPUCommonMath.h"
 #include "GPUParam.inc"
 
@@ -132,14 +133,16 @@ GPUdii() void GPUTPCExtrapolationTracking::Thread<0>(int32_t nBlocks, int32_t nT
   for (uint32_t i = iBlock * nThreads + iThread; i < leftToRightCandidatesPadded + *rightSector.NExtrapolationCandidatesLeft(); i += nThreads * nBlocks) {
     if (i < leftToRightCandidates && rightSector.NHitsTotal() != 0) {
       // Extrapolate from left sector to right sector
-      const int32_t localTrackId = leftSector.ExtrapolationCandidatesRight()[i];
-      const int32_t direction = leftSector.ExtrapolationCandidatesRightDirection()[i];
+      const int32_t extrapolationCandidate = leftSector.ExtrapolationCandidatesRight()[i];
+      const int32_t localTrackId = GPUTPCExtrapolationCandidate::GetLocalTrackId(extrapolationCandidate);
+      const int32_t direction = GPUTPCExtrapolationCandidate::GetDirection(extrapolationCandidate);
       int32_t rowIndex = leftSector.TrackHits()[leftSector.Tracks()[localTrackId].FirstHitID() + (direction == 1 ? leftSector.Tracks()[localTrackId].NHits() - 1 : 0)].RowIndex();
       PerformExtrapolationTrackingRun(rightSector, smem, leftSector, localTrackId, rowIndex, leftSector.Param().dAlpha, direction);
     } else if (i >= leftToRightCandidatesPadded && leftSector.NHitsTotal() != 0) {
       // Extrapolate from right sector to left sector
-      const int32_t localTrackId = rightSector.ExtrapolationCandidatesLeft()[i - leftToRightCandidatesPadded];
-      const int32_t direction = rightSector.ExtrapolationCandidatesLeftDirection()[i - leftToRightCandidatesPadded];
+      const int32_t extrapolationCandidate = rightSector.ExtrapolationCandidatesLeft()[i - leftToRightCandidatesPadded];
+      const int32_t localTrackId = GPUTPCExtrapolationCandidate::GetLocalTrackId(extrapolationCandidate);
+      const int32_t direction = GPUTPCExtrapolationCandidate::GetDirection(extrapolationCandidate);
       int32_t rowIndex = rightSector.TrackHits()[rightSector.Tracks()[localTrackId].FirstHitID() + (direction == 1 ? rightSector.Tracks()[localTrackId].NHits() - 1 : 0)].RowIndex();
       PerformExtrapolationTrackingRun(leftSector, smem, rightSector, localTrackId, rowIndex, -rightSector.Param().dAlpha, direction);
     }
