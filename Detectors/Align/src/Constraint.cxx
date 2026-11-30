@@ -14,7 +14,7 @@
 
 #include "O2Align/Constraint.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 void Constraint::write(std::ostream& os) const
@@ -32,4 +32,4 @@ void Constraint::write(std::ostream& os) const
   os << '\n';
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

@@ -27,7 +27,7 @@
 
 #include "DetectorsCommonDataFormats/AlignParam.h"
 
-namespace o2::alignrs::geomutils
+namespace o2::align::geomutils
 {
 
 /// Is this JSON object key a comment: "#<anything>" or "_comment<anything>"
@@ -121,6 +121,6 @@ struct ChildrenTransferConfig {
 /// \param ideal       ideal L2G matrix G^id of every alignable, by path
 void transferChildrenCommonMotion(PathMatrices& cumulative, const std::vector<Alignable>& alignables, const PathMatrices& ideal, const ChildrenTransferConfig& cfg);
 
-} // namespace o2::alignrs::geomutils
+} // namespace o2::align::geomutils
 
 #endif

@@ -38,7 +38,7 @@
 #include "ITSMFTBase/SegmentationAlpide.h"
 #include "ITSBase/GeometryTGeo.h"
 
-namespace o2::alignrs::cosmics_its_clean
+namespace o2::align::cosmics_its_clean
 {
 
 /// global position of a stored ITS cluster: the stored pattern, else the dictionary, else the anchor pixel's centre
@@ -186,6 +186,6 @@ inline bool gold(const o2::dataformats::TrackCosmicsExtended& cosm, const o2::it
   return true;
 }
 
-} // namespace o2::alignrs::cosmics_its_clean
+} // namespace o2::align::cosmics_its_clean
 
 #endif

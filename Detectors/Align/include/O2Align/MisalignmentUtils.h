@@ -23,7 +23,7 @@
 #include "O2Align/AlignmentTypes.h"
 #include "MathUtils/LegendrePols.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 class Volume;
 
@@ -115,6 +115,6 @@ class MisalignmentConfig
   std::vector<Entry> mEntries;
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

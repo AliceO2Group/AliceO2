@@ -18,7 +18,7 @@
 #include "DetectorsCommonDataFormats/DetID.h"
 #include <vector>
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 enum class OutputOpt : uint16_t {
@@ -34,7 +34,7 @@ enum class OutputOpt : uint16_t {
 };
 using OutputEnum = utils::EnumFlags<OutputOpt>;
 
-o2::framework::DataProcessorSpec getAlignmentSpec(o2::dataformats::GlobalTrackID::mask_t srcTracks, o2::dataformats::GlobalTrackID::mask_t detectors, const std::vector<o2::detectors::DetID::mask_t>& detCombinations, bool cosmicsExt, bool useMC, bool withITS3, bool requestCTPLumi, o2::alignrs::OutputEnum out, bool itsStag = false);
-} // namespace o2::alignrs
+o2::framework::DataProcessorSpec getAlignmentSpec(o2::dataformats::GlobalTrackID::mask_t srcTracks, o2::dataformats::GlobalTrackID::mask_t detectors, const std::vector<o2::detectors::DetID::mask_t>& detCombinations, bool cosmicsExt, bool useMC, bool withITS3, bool requestCTPLumi, o2::align::OutputEnum out, bool itsStag = false);
+} // namespace o2::align
 
 #endif

@@ -2,7 +2,7 @@
 
 # run pede over existing mille data, convert solution to CCDB objects
 
-source ${O2Align_ROOT}/share/scripts/setenv_align.sh
+source ${O2_ROOT}/share/Detectors/Align/scripts/setenv_align.sh
 
 ulimit -n 5000
 
@@ -40,11 +40,11 @@ echo "Final remapping for millepede.res -> alignment conversion: remap=$remap"
 if [[ -f ./$ALGWFScript ]] ; then
   script=$(realpath ./$ALGWFScript)
   echo "Using local workflow script $script"
-elif [[ -f ${O2Align_ROOT}/share/scripts/$ALGWFScript ]] ; then
-  script=${O2Align_ROOT}/share/scripts/$ALGWFScript
+elif [[ -f ${O2_ROOT}/share/Detectors/Align/scripts/$ALGWFScript ]] ; then
+  script=${O2_ROOT}/share/Detectors/Align/scripts/$ALGWFScript
   echo "Using workflow script $script"
 else
-  echo "Workflow script $ALGWFScript is found neither in $(pwd) nor in ${O2Align_ROOT}/share/scripts/"
+  echo "Workflow script $ALGWFScript is found neither in $(pwd) nor in ${O2_ROOT}/share/Detectors/Align/scripts/"
   exit 1
 fi
 
@@ -65,11 +65,11 @@ if [[ ! -f millepede.res ]] ; then
    exit 1
 fi
 
-$O2Align_ROOT/share/scripts/label_mille_results.py || { echo "label_mille_results.py failed"; exit 1; }
+${O2_ROOT}/share/Detectors/Align/scripts/label_mille_results.py || { echo "label_mille_results.py failed"; exit 1; }
 outType="MilleRes"
 [[ -z $ALGNoWeakModes ]] && outType+=",WeakModesDiag"
 ALGDataDir="N/A" ALGRemap="$remap" ALGOutType=$outType $script || { echo "MilleRes conversion failed"; exit 1; }
-[[ -z $ALGNoWeakModes ]] && root -b -q $O2Align_ROOT/share/scripts/drawWeakModes.C+
+[[ -z $ALGNoWeakModes ]] && root -b -q ${O2_ROOT}/share/Detectors/Align/scripts/drawWeakModes.C+
 
-TIMESTAMP="$ALGTimeStamp"  $O2Align_ROOT/share/scripts/makeCDB.sh || { echo "makeCDB.sh failed"; exit 1; }
+TIMESTAMP="$ALGTimeStamp"  ${O2_ROOT}/share/Detectors/Align/scripts/makeCDB.sh || { echo "makeCDB.sh failed"; exit 1; }
 

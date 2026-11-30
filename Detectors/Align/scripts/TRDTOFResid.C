@@ -32,7 +32,7 @@
 // varia/redrawCheckResid.sh). First one page of per-sector summaries per TRD layer and one for TOF, then one page per sector and layer;
 // each page has 4 rows (mean dY, sigma dY, mean dZ, sigma dZ) and one column per TRD stack or TOF Z slice.
 //
-// Usage (O2 environment, libO2AlignRS and the O2Align headers findable, ROOT_INCLUDE_PATH):
+// Usage (O2 environment, libO2Align and the O2Align headers findable, ROOT_INCLUDE_PATH):
 //   root -b -q 'TRDTOFResid.C+("debug_alg.root", "resTRDTOF_Unb_hman.root", "o2sim_geometry-aligned.root", 1)'
 //   root -b -q 'TRDTOFResid.C+("files.txt", "resTRDTOF_Pre_hman.root", "", 0)'    // text file: one root file per line
 //   root -l 'TRDTOFResid.C+' -e 'drawTRDTOFResid("checkresid.ext_hm_list=a_hman.root,b_hman.root;checkresid.ext_leg_list=A,B;checkresid.ext_color_list=kBlack,kRed;checkresid.ext_marker_list=20,24;", "cmp.pdf")'
@@ -236,7 +236,7 @@ void bookHistos(o2::HistoManager& hm, const TOFSlices& ts, int resType, int nSnp
 }
 
 /// the ID of the TH2F receiving the point, -1 if the point is not TRD/TOF or has no booked histogram
-int pointToHistoID(const o2::alignrs::DbgPoint& p, const TOFSlices& ts)
+int pointToHistoID(const o2::align::DbgPoint& p, const TOFSlices& ts)
 {
   if (p.det == DetTRD && p.sens >= 0) {
     return histoID(p.sens / (NTRDLr * NTRDSt), p.sens % NTRDLr, (p.sens % (NTRDLr * NTRDSt)) / NTRDLr, 0);
@@ -290,7 +290,7 @@ void fillChamberDists(o2::HistoManager& hm, const ChamberAcc& acc, int minPts)
 void fillHistos(TChain* chain, o2::HistoManager& hm, const TOFSlices& ts, int resType, bool onlyAccepted, long maxTracks, int minPtsChamber)
 {
   ChamberAcc acc;
-  auto* dt = new o2::alignrs::DbgTrack;
+  auto* dt = new o2::align::DbgTrack;
   chain->SetBranchAddress("t", &dt);
   const long nEnt = maxTracks > 0 ? std::min<long>(maxTracks, chain->GetEntries()) : chain->GetEntries();
   for (long i = 0; i < nEnt; ++i) {

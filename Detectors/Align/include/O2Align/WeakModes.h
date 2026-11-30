@@ -19,7 +19,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace o2::alignrs
+namespace o2::align
 {
 class Volume;
 class Detector;
@@ -102,6 +102,6 @@ void diagnoseWeakModes(Volume* root, const std::map<uint32_t, double>& labelToVa
 /// Same outputs as diagnoseWeakModes, minus the metricA_um/nTermsA fields.
 void diagnoseInitialAlignment(Volume* root, const std::vector<Detector*>& detectors, const std::string& outBase);
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

@@ -97,7 +97,7 @@ require_env()
 
 #truncateLog <FILE> <SIZE>: keep the first and last SIZE/2 bytes if FILE exceeds SIZE.
 truncate_log() {
-  $O2Align_ROOT/share/scripts/truncateLog.sh "$@"
+  ${O2_ROOT}/share/Detectors/Align/scripts/truncateLog.sh "$@"
 }
 
 # << set of utils ------------------------------- <<

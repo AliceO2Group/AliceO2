@@ -33,7 +33,7 @@
 #include "O2Align/TrackFit.h"
 #include "TRDBase/Geometry.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 Volume::Ptr DetectorTRD::buildHierarchy(Volume::SensorMapping& sensorMap)
@@ -296,4 +296,4 @@ int DetectorTRD::getMinCosmicMeasurements() const
   return Params::Instance().minTRDTracklets;
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

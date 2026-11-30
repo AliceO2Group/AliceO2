@@ -3,7 +3,7 @@
 # Produce Millepede debug files for in the local folder milleDebug, using eventual geometry fils in the current directory
 # used to check the results of the alingment (as an alternative or in addition to checResid workflow, which works for ITS only)
 
-source ${O2Align_ROOT}/share/scripts/setenv_align.sh
+source ${O2_ROOT}/share/Detectors/Align/scripts/setenv_align.sh
 
 require_env ALGDataList ALGDetList ALGTrackSrc ALGConfig ALGWFScript
 
@@ -14,5 +14,5 @@ if [[ -d $(pwd)/GLO/Config/GeometryAligned ]] ; then
 fi
 export ALGPrefDir="milleDebug"
 export ALGOutType="ProcessData"
-${O2Align_ROOT}/share/scripts/o2data2mille.sh
+${O2_ROOT}/share/Detectors/Align/scripts/o2data2mille.sh
 

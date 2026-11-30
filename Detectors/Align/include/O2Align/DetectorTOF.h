@@ -18,7 +18,7 @@
 #include "O2Align/Detector.h"
 #include "O2Align/Volume.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 class DetectorTOF final : public Detector
@@ -42,6 +42,6 @@ class DetectorTOF final : public Detector
   std::vector<Volume*> mSensors;            // strip volumes, indexed by continuous strip number
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

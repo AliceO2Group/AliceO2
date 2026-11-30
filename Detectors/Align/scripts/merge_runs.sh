@@ -12,7 +12,7 @@ Only files directly inside the supplied directories are included.
 Use -f to overwrite existing outputs. Run in an O2 environment.
 Unreadable inputs are logged and skipped. Failed merges are logged; remaining
 files and runs are still processed, with a nonzero exit status at the end.
-Set HADDV to override the merger executable (default: $O2Align_ROOT/share/scripts/haddv.py).
+Set HADDV to override the merger executable (default: ${O2_ROOT}/share/Detectors/Align/scripts/haddv.py).
 Note that haddv.py script works as the root hadd utility but also concatenates the std::vectors.
 EOF
 }
@@ -31,8 +31,8 @@ while (($#)); do
 done
 (($#)) || { usage >&2; exit 1; }
 
-merger=${HADDV:-${O2Align_ROOT:-}/share/scripts/haddv.py}
-[[ -x $merger ]] || fail "Merger executable not found or not executable: $merger (set HADDV or O2Align_ROOT)"
+merger=${HADDV:-${O2_ROOT:-}/share/Detectors/Align/scripts/haddv.py}
+[[ -x $merger ]] || fail "Merger executable not found or not executable: $merger (set HADDV or O2_ROOT)"
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

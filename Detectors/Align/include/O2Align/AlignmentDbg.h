@@ -18,7 +18,7 @@
 #include "ReconstructionDataFormats/GlobalTrackID.h"
 #include "O2Align/AlignmentTypes.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 /// Compact debug record of a GBL point, written for the tracks selected by Params::debugTracksFraction.
@@ -83,5 +83,5 @@ struct DbgTrack : public o2::track::TrackPar {
   ClassDefNV(DbgTrack, 2)
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 #endif

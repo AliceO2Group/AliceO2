@@ -21,7 +21,7 @@
 #include "O2Align/Detector.h"
 #include "O2Align/Volume.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 class DetectorTRD final : public Detector
@@ -59,6 +59,6 @@ class DetectorTRD final : public Detector
   std::vector<Volume*> mSensors;                          // chamber volumes, indexed by TRD chamber ID
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

@@ -25,7 +25,7 @@
 #include "O2Align/SensorTOF.h"
 #include "TOFBase/Geo.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 Volume::Ptr DetectorTOF::buildHierarchy(Volume::SensorMapping& sensorMap)
@@ -163,4 +163,4 @@ int DetectorTOF::prepareCosmicLeg(const o2::dataformats::TrackCosmicsExtended& c
   return 1;
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

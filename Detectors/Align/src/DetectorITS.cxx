@@ -20,8 +20,12 @@
 #include "Framework/Logger.h"
 #include "CommonUtils/StringUtils.h"
 #include "DataFormatsGlobalTracking/RecoContainer.h"
+#ifdef ENABLE_UPGRADES
 #include "ITS3Reconstruction/IOUtils.h"
+#endif
+#ifdef ENABLE_UPGRADES
 #include "ITS3Reconstruction/TopologyDictionary.h"
+#endif
 #include "DataFormatsITSMFT/TopologyDictionary.h"
 #include "DataFormatsITSMFT/TrkClusRef.h"
 #include "ITSMFTBase/SegmentationAlpide.h"
@@ -37,7 +41,7 @@
 #include "ITSBase/GeometryTGeo.h"
 #include "DetectorsBase/Propagator.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 // Convert a compact cluster to the point in the tracking frame of its sensor, with the extra errors and,
@@ -53,9 +57,12 @@ FrameInfoExt DetectorITS::makeClusterPoint(const o2::itsmft::CompClusterExt& cls
   float sigmaY2{0.f}, sigmaZ2{0.f};
   math_utils::Point3D<float> locXYZ;
   auto pattItCopy = pattIt;
+#ifdef ENABLE_UPGRADES
   if (mIsITS3) {
     locXYZ = o2::its3::ioutils::extractClusterData(cls, pattIt, mIT3Dict, sigmaY2, sigmaZ2);
-  } else {
+  } else
+#endif
+  {
     locXYZ = o2::its::ioutils::extractClusterData(cls, pattIt, mITSDict, sigmaY2, sigmaZ2);
   }
   sigmaY2 += params.extraClsErrYITS[lay] * params.extraClsErrYITS[lay];
@@ -64,12 +71,14 @@ FrameInfoExt DetectorITS::makeClusterPoint(const o2::itsmft::CompClusterExt& cls
   auto trkXYZ = geom->getMatrixT2L(sensID) ^ locXYZ;
   double alpha = geom->getSensorRefAlpha(sensID);
   double x = trkXYZ.X();
+#ifdef ENABLE_UPGRADES
   if (mIsITS3 && o2::its3::constants::detID::isDetITS3(sensID)) {
     trkXYZ.SetY(0.f);
     x = std::hypot(gloXYZ.x(), gloXYZ.y());
     trkXYZ.SetX(x);
     alpha = std::atan2(gloXYZ.y(), gloXYZ.x());
   }
+#endif
   math_utils::bringToPMPid(alpha);
   FrameInfoExt pointInfo;
   pointInfo.detIdx = mDetIdx;
@@ -703,4 +712,4 @@ int DetectorITS::getMinCosmicMeasurements() const
   return Params::Instance().minITSClsTrack;
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

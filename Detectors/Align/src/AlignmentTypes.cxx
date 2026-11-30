@@ -20,7 +20,7 @@
 #include "O2Align/TrackFit.h"
 #include "O2Align/Detector.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 std::string FrameInfoExt::asString() const
@@ -145,4 +145,4 @@ std::vector<double> legendrePols(int order, double x)
   return p;
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

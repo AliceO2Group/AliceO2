@@ -19,7 +19,7 @@
 #include "ReconstructionDataFormats/VtxTrackIndex.h"
 #include "O2Align/Label.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 struct Measurement final {
@@ -122,6 +122,6 @@ struct TrackSlopes {
 
 std::vector<double> legendrePols(int order, double x); // RSTODO temporary here
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

@@ -3,7 +3,7 @@
 The DPL workflow `o2-barrel-alignment-workflow` is meant for the alignment of the ALICE barrel detectors (ITS/ITS3, TRD and TOF; TPC currently can be used as a fixed reference detectors, only Vdrift cab be calibrated locally)
 by refitting reconstructed tracks with General Broken Lines (GBL) and producing the input of Millepede-II.
 It is also used to convert the solution of the external `pede` solver back to CCDB alignment objects. The package also provides
-`o2-dev-mille-replay`, a stand-alone tool validating a solution on the recorded Mille data without re-reading the
+`o2-barrel-mille-replay`, a stand-alone tool validating a solution on the recorded Mille data without re-reading the
 reconstruction output ([doc/MilleReplay.md](doc/MilleReplay.md)).
 
 Contents: [Workflow](#workflow) · [Options](#workflow-options) · [Detectors and track sources](#selecting-detectors-and-their-combinations) ·
@@ -33,8 +33,7 @@ Notes on the stages:
   otherwise it biases the records with a primary-vertex constraint ([doc/DOFConfig_rules.md](doc/DOFConfig_rules.md#mean-vertex)).
 - Run the workflow with `< /dev/null` and a private `--session`, otherwise it may hang at the start in the background.
   If its output is piped to other commands, add `--run` before the first non-workflow element:
-  `o2-dev-alignment-workflow ... --run | tee my.log`.
-- O2 ships its own `libO2Align.so`; prepend `install/lib` to `LD_LIBRARY_PATH` to pick up the one of this package.
+  `o2-barrel-alignment-workflow ... --run | tee my.log`.
 
 Parameters of the alignment itself are set via `--configKeyValues "AlignParams.<name>=<value>;..."`; the full list with
 the default values and comments is in [include/O2Align/Params.h](include/O2Align/Params.h). Main groups: track selection
@@ -132,10 +131,10 @@ The local frames in which the DOFs of each level are defined are drawn, parent �
 [doc/local_frames_TOF.pdf](doc/local_frames_TOF.pdf): the DOF axes (TX, TY, TZ) are solid, the TGeo axes of the same
 volume dashed. They differ in orientation only for the TRD chambers (DOF frame: X radial, Y rφ, Z along the beam) and in
 position for the ITS chips (DOF frame = embedded sensor layer). The plots are produced by
-[scripts/drawLocalFrames.C](scripts/drawLocalFrames.C), which needs `libO2AlignRS` loaded (the `Sensor*` classes define the frames):
+[scripts/drawLocalFrames.C](scripts/drawLocalFrames.C), which needs `libO2Align` loaded (the `Sensor*` classes define the frames):
 
 ```bash
-root -l -e 'gSystem->Load("libO2AlignRS")' -e '.L drawLocalFrames.C+' \
+root -l -e 'gSystem->Load("libO2Align")' -e '.L drawLocalFrames.C+' \
      -e 'drawLocalFrames("o2sim_geometry-aligned.root", {"TRD/sm02/st4/pl1","TRD/sm00/st1/pl1"})'
 ```
 
@@ -240,7 +239,7 @@ A hierarchical fit may put a common shift of the children into the children and 
 | tool | purpose | doc |
 |---|---|---|
 | closure test (`AlignParams.misAlgJson`) | inject a known misalignment into the data and check that the fit returns it; the result is given relative to the injected one | [doc/MisalignmentTest.md](doc/MisalignmentTest.md) |
-| `o2-dev-mille-replay` | applies a `millepede.res` to the recorded Mille data, emulates pede's local fit and rejections, reports χ² and the pressure on every parameter, per input file | [doc/MilleReplay.md](doc/MilleReplay.md) |
+| `o2-barrel-mille-replay` | applies a `millepede.res` to the recorded Mille data, emulates pede's local fit and rejections, reports χ² and the pressure on every parameter, per input file | [doc/MilleReplay.md](doc/MilleReplay.md) |
 | pede output | reading `millepede.log`/`.his` | [doc/pede_hints.md](doc/pede_hints.md) |
 | debug trees | per-track residuals before/after the GBL fit, kinks | [doc/DebugInfo.md](doc/DebugInfo.md) |
 | `scripts/runCheckResid.sh` | ITS leave-one-out residual study (`o2-check-resid-workflow`) | `checkResid` skill, [doc/DebugInfo.md](doc/DebugInfo.md) |
@@ -250,7 +249,7 @@ A hierarchical fit may put a common shift of the children into the children and 
 Closure test example (ITS3 layer 0, half-barrel 0):
 
 ```bash
-o2-dev-alignment-workflow --with-its3 --track-sources ITS --output MilleData,MilleSteer --configKeyValues "AlignParams.minPt=0.1;AlignParams.dofConfigJson=doc/misalign_dof_ITS3_L0HB0.json;AlignParams.misAlgJson=doc/misalign_ITS3_L0HB0.json" -b --run
+o2-barrel-alignment-workflow --with-its3 --track-sources ITS --output MilleData,MilleSteer --configKeyValues "AlignParams.minPt=0.1;AlignParams.dofConfigJson=doc/misalign_dof_ITS3_L0HB0.json;AlignParams.misAlgJson=doc/misalign_ITS3_L0HB0.json" -b --run
 ```
 
 The example files for ITS3 layer 0 and for ITS layer 3 (`doc/misalign_*.json`) are described in the document above.
@@ -258,7 +257,7 @@ The example files for ITS3 layer 0 and for ITS layer 3 (`doc/misalign_*.json`) a
 ## Helper scripts
 
 The scripts in [scripts/](scripts) are driven by environment variables (`ALG*`, defined and checked in
-`setenv_align.sh`); they are installed to `share/scripts`.
+`setenv_align.sh`); they are installed to `$O2_ROOT/share/Detectors/Align/scripts`.
 
 | script | does |
 |---|---|
@@ -273,11 +272,9 @@ The scripts in [scripts/](scripts) are driven by environment variables (`ALG*`, 
 
 ## Building
 
-```bash
-./build.sh                     # O2 environment (alienv O2PDPSuite + Millepede-II), cmake + ninja install
-ninja -C build -j 3 install    # incremental; -j 20 of build.sh may get the job OOM-killed
-source install/init.sh
-```
+The package is a regular O2 module (`Detectors/Align`), built and installed with O2 (`aliBuild build O2` or the
+`cmake`/`ninja install` of the O2 build directory); no separate environment script is needed beyond the O2 one.
+Millepede-II (`Mille` CMake package, `pede` executable) must be available.
 
 There is no test suite; the closure test above is the functional check. Conventions, architecture notes and the
 documentation rules for developers are in [CLAUDE.md](CLAUDE.md); the reasons for each constraint and code change are in

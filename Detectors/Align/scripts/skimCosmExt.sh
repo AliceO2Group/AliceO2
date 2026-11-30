@@ -1,4 +1,4 @@
 #!/bin/bash
 
-root -b -n -l -q $O2Align_ROOT/share/scripts/skimCosmExt.C
+root -b -n -l -q ${O2_ROOT}/share/Detectors/Align/scripts/skimCosmExt.C
 

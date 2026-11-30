@@ -21,7 +21,7 @@
 #include <Eigen/Dense>
 #include <Rtypes.h>
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 struct DerivativeContext {
@@ -293,6 +293,6 @@ class MeanVertexDOFSet final : public DOFSet
   ClassDefOverride(MeanVertexDOFSet, 1);
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

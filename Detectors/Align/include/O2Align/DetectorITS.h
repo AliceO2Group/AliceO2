@@ -33,7 +33,7 @@ namespace o2::its3
 class TopologyDictionary;
 }
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 class DetectorITS : public Detector
@@ -99,6 +99,6 @@ class DetectorITS : public Detector
   std::vector<bool> mCosmGoldKeep;  // per clITS of the current cosmic: hit kept by the golden selection (all false if the cosmic is not golden)
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

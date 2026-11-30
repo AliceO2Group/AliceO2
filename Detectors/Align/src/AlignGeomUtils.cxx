@@ -23,7 +23,7 @@
 #include "DetectorsBase/GeometryManager.h"
 #include "O2Align/AlignGeomUtils.h"
 
-namespace o2::alignrs::geomutils
+namespace o2::align::geomutils
 {
 
 nlohmann::json readJsonRules(const std::string& path, const char* what, bool allowDefaults)
@@ -400,4 +400,4 @@ void transferChildrenCommonMotion(PathMatrices& cumulative, const std::vector<Al
        parents.size(), maxShift, maxRot, nPoints ? totalCost.before / nPoints : 0., nPoints ? totalCost.after / nPoints : 0.);
 }
 
-} // namespace o2::alignrs::geomutils
+} // namespace o2::align::geomutils

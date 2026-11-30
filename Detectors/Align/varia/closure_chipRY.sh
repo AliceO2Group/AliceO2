@@ -24,11 +24,11 @@
 #    set ALGMaxTF / ALGDataDir for more;
 #  - the initial alignment is picked from <case>/ITS/Calib/Align/snapshot.root by --condition-remap:
 #    check "Building MP2AlignParams for detector ITS on top of initial alignment" in the stage 3 log.
-source ${O2Align_ROOT:-~/alice/O2Align/install}/share/scripts/setenv_align.sh
+source ${O2_ROOT}/share/Detectors/Align/scripts/setenv_align.sh
 
 set -e
 CASE=${1:?usage: $0 ctl|inj|summary}
-: ${Repo:=/home/shahoian/alice/O2Align}
+: ${Repo:=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}   # Detectors/Align of the O2 source tree
 : ${ClosureBase:=/data0/devAlg/tests/solA2v5}
 : ${ClosureWork:=/data0/devAlg/tests/closureRY}
 : ${ALGConfig:=$Repo/doc/ITS_RB_v5.json}   # ITS_RB_v6.json for the IB stave-RY variant
@@ -40,7 +40,7 @@ CASE=${1:?usage: $0 ctl|inj|summary}
 : ${Lanes:=1}      # lanes and threads of the data-processing stage
 : ${Threads:=5}
 export ALGDetList ALGTrackSrc ALGTimeStamp
-PROC=$O2Align_ROOT/share/scripts/algwfProc.sh
+PROC=${O2_ROOT}/share/Detectors/Align/scripts/algwfProc.sh
 
 if [[ $CASE == summary ]]; then
   for c in ctl inj; do
@@ -63,7 +63,7 @@ else
   cp $ClosureBase/ITS_alignment.root ./     #$D/ITS/Calib/Align/snapshot.root
 fi
 
-TIMESTAMP="$ALGTimeStamp"  $O2Align_ROOT/share/scripts/makeCDB.sh
+TIMESTAMP="$ALGTimeStamp"  ${O2_ROOT}/share/Detectors/Align/scripts/makeCDB.sh
 
 export ALGConfig ALGConfString
 remap="--condition-remap file://$D=ITS/Calib/Align,GLO/Config/GeometryAligned"

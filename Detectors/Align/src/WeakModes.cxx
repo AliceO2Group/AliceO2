@@ -31,7 +31,7 @@
 #include "O2Align/WeakModes.h"
 #include "O2Align/Volume.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 namespace
 {
@@ -603,4 +603,4 @@ void diagnoseInitialAlignment(Volume* root, const std::vector<Detector*>& detect
   LOGP(info, "Wrote the initial alignment weak modes diagnostics to {}.json and {}.root", outBase, outBase);
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

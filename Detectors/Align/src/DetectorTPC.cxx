@@ -39,7 +39,7 @@
 #include "GPUParam.h"
 #include "GPUParam.inc"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 void DetectorTPC::prepareData(o2::globaltracking::RecoContainer* /*recoData*/)
@@ -340,4 +340,4 @@ int DetectorTPC::getMinCosmicMeasurements() const
   return Params::Instance().minTPCClusters;
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

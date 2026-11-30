@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A standalone package built against ALICE O2, producing `libO2Align` plus one DPL workflow
-executable, `o2-dev-alignment-workflow` ([src/alignment-workflow.cxx](src/alignment-workflow.cxx)), and the
-stand-alone `o2-dev-mille-replay` ([src/milleReplay.cxx](src/milleReplay.cxx), standard library only): it replays the
+A module of ALICE O2 (`Detectors/Align`), producing `libO2Align` plus one DPL workflow
+executable, `o2-barrel-alignment-workflow` ([src/alignment-workflow.cxx](src/alignment-workflow.cxx)), and the
+stand-alone `o2-barrel-mille-replay` ([src/milleReplay.cxx](src/milleReplay.cxx), standard library only): it replays the
 Mille binaries with a `millepede.res` applied, emulating pede's local fit and rejections, and reports per input file the
 rejection and the residual pressure on every free or fixed parameter — the fast way to validate a solution without
 regenerating the debug trees ([doc/MilleReplay.md](doc/MilleReplay.md)).
@@ -16,11 +16,9 @@ still the most developed part.
 
 ## Build and run
 
-```bash
-./build.sh                      # loads the O2 env (alienv O2PDPSuite + Millepede-II), cmake + ninja install
-ninja -C build -j 3 install     # incremental; build.sh uses -j 20, which can get the job OOM-killed
-source install/init.sh          # puts o2-its3-alignment-workflow on PATH / LD_LIBRARY_PATH
-```
+Built as the `Detectors/Align` module of O2 (needs Millepede-II): configure/build/install O2 as usual, e.g.
+`ninja -C <O2build> -j 3 install` (lower `-j` if the job gets OOM-killed), then load the O2 environment so that
+`o2-barrel-alignment-workflow` is on the PATH.
 
 There is no test suite and no linter config. Verification means running the workflow — see the
 closure test in [README.md](README.md), which injects a known misalignment (`misAlgJson`) and checks
@@ -66,14 +64,14 @@ fitted to the displacements of its children's bounding-box corners, sensors kept
 (`geomutils::transferChildrenCommonMotion`, see [doc/Regularization.md](doc/Regularization.md)). The aligned geometry loaded must be the one of the
 initial alignment, otherwise the ideal matrices derived from it are wrong.
 
-If DPL workflow should be piped to a chain of shell comands, it has to have `--run` option before the 1st element not being a workflow, i.e. `... | o2-dev-alignment-workflow --run | tee my.log`.
+If DPL workflow should be piped to a chain of shell comands, it has to have `--run` option before the 1st element not being a workflow, i.e. `... | o2-barrel-alignment-workflow --run | tee my.log`.
 
 ## Documentation conventions
 
 - [doc/history.md](doc/history.md) records *why* developments happened (observations, found problems, fixes), in
   chronological order. Feature docs and code comments describe only what the code does and how to use it. Whoever
   motivates a change by an observation adds the entry to `history.md`, not a narrative to a comment or feature doc.
-- Handovers go to `doc/handovers/`, each with a `Date:` line; superseded notes are moved to `doc/obsoleteNotes/`.
+- Handovers go to `doc/handovers/` (create it when needed), each with a `Date:` line; superseded notes are moved to `doc/obsoleteNotes/`.
 
 ## Coding preferences
 
@@ -133,7 +131,7 @@ time-sliced, while calibration DOFs get one label per time slot ([TimeSlotsSet](
 `Volume::setCalibSlots` / `setActiveCalibSlot`), so each mean-vertex slot is aligned independently,
 like the TPC drift.
 
-Consequence for any fit of `mp2data.bin` outside pede (e.g. `macro/milleSplit.cxx`): the vertex records
+Consequence for any fit of `mp2data.bin` outside pede (e.g. the fit described in [doc/milleSplit.md](doc/milleSplit.md)): the vertex records
 measure the mean vertex relative to its reference (typically (0,0)), which can be far from the real beam
 (~1.8 mm in Y for the 2025 runs). The mean-vertex calibration labels must then be free parameters of
 such a fit; keeping them fixed injects a large transverse vertex pull that fakes rphi-only chip terms.
@@ -183,13 +181,9 @@ Two JSON files drive a run, both documented by example in the README:
 
 ## Repository notes
 
-- `sav/` is a tracked snapshot of the pre-refactor code (`AlignableVolume`, `AlignmentDOF`, …). It
-  is not built and not maintained — read it for history only, never edit it.
-- `macro/` holds ROOT macros installed to `share/macro`. `scripts/` holds the shell/Python/ROOT helpers of the
-  workflow (`setenv_align.sh`, `o2data2mille.sh`, `solPede.sh`, `makeCDB.sh`, `drawWeakModes.C`, …) installed to
-  `share/scripts`, e.g. `CreateTimeSlots.C`, which produces the mean-vertex time-slot JSON consumed by
-  `AlignParams.MVTimeSlotsJson`.
-- O2 itself ships a `libO2Align.so`, and `install/init.sh` *appends* to `LD_LIBRARY_PATH`, so the
-  executable may pick up O2's library (undefined `getAlignmentSpec`); prepend `install/lib` when running.
-- `build/`, `install/`, `*.root` and `*.so` are git-ignored; stray `core_dump_*` and `*.json` run
-  products in the working tree are not, so do not `git add -A`.
+- `scripts/` holds the shell/Python/ROOT helpers of the workflow (`setenv_align.sh`, `o2data2mille.sh`, `solPede.sh`,
+  `makeCDB.sh`, `drawWeakModes.C`, …) installed to `$O2_ROOT/share/Detectors/Align/scripts`, e.g. `CreateTimeSlots.C`,
+  which produces the mean-vertex time-slot JSON consumed by `AlignParams.MVTimeSlotsJson`.
+- `varia/` holds one-off study scripts and ROOT macros, not installed. Every ROOT macro of `scripts/` and `varia/` is
+  registered in `CMakeLists.txt` with `o2_add_test_root_macro`: add a new macro there too.
+- Stray `core_dump_*` and `*.json` run products in the working tree are not git-ignored, so do not `git add -A`.

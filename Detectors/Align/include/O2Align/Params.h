@@ -16,7 +16,7 @@
 #include "CommonUtils/ConfigurableParamHelper.h"
 #include "DetectorsBase/Propagator.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 struct Params : public o2::conf::ConfigurableParamHelper<Params> {
@@ -189,6 +189,6 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
 
   O2ParamDef(Params, "AlignParams");
 };
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

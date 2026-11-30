@@ -14,7 +14,7 @@
 
 #include "O2Align/Volume.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 /// A TRD "sensor" is a readout chamber. Its TGeo local frame has extra X,Y rotations wrt the
@@ -29,6 +29,6 @@ class SensorTRD final : public Volume
   void defineMatrixT2L() final;
 };
 
-} // namespace o2::alignrs
+} // namespace o2::align
 
 #endif

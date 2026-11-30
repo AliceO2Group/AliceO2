@@ -24,7 +24,7 @@
 #include "O2Align/Label.h"
 #include "O2Align/TimeSlotsSet.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 namespace
@@ -150,4 +150,4 @@ std::vector<int> TimeSlotsSet::getSlotIDs() const
   return ids;
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

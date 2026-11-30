@@ -15,8 +15,8 @@
 // matrix of the physical node.
 // Call as drawLocalFrames(<geomName>, std::vector<std::string> volNames, <azimuth = 35>, <elevation = 25>)
 // to draw the frames as seen in the lab for the whole hierarchy of the volume. The Sensor* classes come from
-// libO2AlignRS, which must be loaded before the macro is compiled:
-//   root -l -e 'gSystem->Load("libO2AlignRS")' -e '.L drawLocalFrames.C+' -e 'drawLocalFrames(...)'
+// libO2Align, which must be loaded before the macro is compiled:
+//   root -l -e 'gSystem->Load("libO2Align")' -e '.L drawLocalFrames.C+' -e 'drawLocalFrames(...)'
 // E.g drawLocalFrames("o2sim_geometry-aligned.root",
 //                     {"ITS/ITSULayer6/ITSUHalfBarrel0/ITSUStave6/ITSUHalfStave0/ITSUModule0/ITSUChip4",
 //                      "ITS/ITSULayer6/ITSUHalfBarrel0/ITSUStave0/ITSUHalfStave0/ITSUModule0/ITSUChip4",
@@ -61,7 +61,7 @@ namespace
 template <class S>
 TGeoHMatrix sensorL2G(const std::string& sym, int sensorId = -1)
 {
-  S sensor(sym.c_str(), o2::alignrs::Label(0u, 0u, true));
+  S sensor(sym.c_str(), o2::align::Label(0u, 0u, true));
   if (sensorId >= 0) {
     sensor.setSensorId(sensorId);
   }
@@ -89,15 +89,15 @@ TGeoHMatrix dofFrameL2G(const std::string& sym, const TGeoHMatrix& pnMatrix)
 {
   static const std::regex trdChamber(R"(TRD/sm\d+/st\d/pl\d)"), tofStrip(R"(TOF/sm\d+/strip\d+)"), itsChip(R"(ITS/.*ITSUChip\d+)");
   if (std::regex_match(sym, trdChamber)) {
-    return sensorL2G<o2::alignrs::SensorTRD>(sym);
+    return sensorL2G<o2::align::SensorTRD>(sym);
   }
   if (std::regex_match(sym, tofStrip)) {
-    return sensorL2G<o2::alignrs::SensorTOF>(sym);
+    return sensorL2G<o2::align::SensorTOF>(sym);
   }
   if (std::regex_match(sym, itsChip)) {
     const int ich = itsChipIndex(sym);
     if (ich >= 0) {
-      return sensorL2G<o2::alignrs::SensorITS>(sym, ich);
+      return sensorL2G<o2::align::SensorITS>(sym, ich);
     }
     std::cerr << "No ITS chip index for " << sym << ", drawing its physical-node frame\n";
   }

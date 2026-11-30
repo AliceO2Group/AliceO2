@@ -19,7 +19,7 @@
 #include "MathUtils/Utils.h"
 #include "O2Align/SensorTPC.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 void SensorTPC::defineMatrixL2G()
@@ -53,4 +53,4 @@ bool EnvelopeTPC::MP2JSON_Calib(const std::map<uint32_t, double>& labelToValue, 
   return true;
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

@@ -1,5 +1,5 @@
 #!/bin/bash
-source ${O2Align_ROOT}/share/scripts/setenv_align.sh
+source ${O2_ROOT}/share/Detectors/Align/scripts/setenv_align.sh
 
 #helper script to facilitate a full single iteration with new json config over existing mille data.
 
@@ -20,7 +20,7 @@ runProc() # args: destDir var=value [var=value ...]
   echo "Running alignment with assignments $* in dir. $destDir"
   [[ ! -d $destDir ]] && mkdir $destDir
   pushd $destDir
-  env "$@" $O2Align_ROOT/share/scripts/solPede.sh >& procSol.log
+  env "$@" ${O2_ROOT}/share/Detectors/Align/scripts/solPede.sh >& procSol.log
   popd
 }
 
@@ -28,4 +28,4 @@ runProc() # args: destDir var=value [var=value ...]
 #: ${ALGStartGeom:="/data0/devAlg/tests/best/IBEdge/"}
 
 # e.g. to create a folder with the pede solution and objects corresponding to config json and particular MP steering file, run:
-# runProc /data0/devAlg/tests/solPbHBA0v2b ALGConfig=/home/shahoian/alice/O2Align/doc/ITS_RB_HBonly_v2b.json ALGMPSteer=/data0/devAlg/tests/mpSteerPbMP2.txt
+# runProc /data0/devAlg/tests/solPbHBA0v2b ALGConfig=$O2_SRC/Detectors/Align/doc/ITS_RB_HBonly_v2b.json ALGMPSteer=/data0/devAlg/tests/mpSteerPbMP2.txt

@@ -28,7 +28,7 @@
 #include "O2Align/Params.h"
 #include "DetectorsBase/Propagator.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 /*
@@ -80,7 +80,7 @@ namespace o2::alignrs
 */
 namespace
 {
-using namespace o2::alignrs::geomutils;
+using namespace o2::align::geomutils;
 using AlgParVec = std::vector<o2::detectors::AlignParam>;
 
 bool isSameMatrix(const TGeoHMatrix& a, const TGeoHMatrix& b, double eps = 1e-12)
@@ -400,4 +400,4 @@ bool Detector::propagateCosmicRef(const o2::track::TrackParCovD& ref, double alp
   return o2::base::PropagatorD::Instance()->propagateToAlphaX(trk, nullptr, alpha, x, false, params.maxSnp, params.maxStep, 1, o2::base::PropagatorD::MatCorrType::USEMatCorrNONE);
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align

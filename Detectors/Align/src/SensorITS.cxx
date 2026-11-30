@@ -21,7 +21,7 @@
 #include "ITSBase/GeometryTGeo.h"
 #include "Framework/Logger.h"
 
-namespace o2::alignrs
+namespace o2::align
 {
 
 void SensorITS::defineMatrixL2G()
@@ -119,4 +119,4 @@ void SensorIT3::defineMatrixT2L()
   setT2LFromAlpha(o2::its::GeometryTGeo::Instance()->getSensorRefAlpha(getSensorId()));
 }
 
-} // namespace o2::alignrs
+} // namespace o2::align
