@@ -22,7 +22,8 @@
 // within `cut` of that line. Straight lines only: B = 0.
 // gold(): clean() + a TOF time (the road is then a single ROF), no duplicate, >= minOBPerHalf kept OB hits on each half, kept hits
 // within rofWindow ROFs of the majority ROF.
-#pragma once
+#ifndef O2_ALIGN_COSMICSITSCLEAN_H
+#define O2_ALIGN_COSMICSITSCLEAN_H
 
 #include <cmath>
 #include <cstdlib>
@@ -186,3 +187,5 @@ inline bool gold(const o2::dataformats::TrackCosmicsExtended& cosm, const o2::it
 }
 
 } // namespace o2::alignrs::cosmics_its_clean
+
+#endif

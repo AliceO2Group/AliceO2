@@ -941,8 +941,9 @@ Options parseArgs(int argc, char** argv)
     }
   }
   if (o.tree.empty() || o.out.empty() || o.inputs.empty()) {
-    fprintf(stderr, "usage: o2-dev-mille-replay -tree mp2tree.txt [-res millepede.res] [-con mp2con.txt] [-groups groups.txt] [-sel regex]\n"
-                    "       [-dw 4] [-dwcut 0.15] [-cut 1] [-maxloc 1500] [-maxrec N] [-pv no|only] [-pt min,max] [-j 8] -o outPrefix file1.bin [file2.bin ...]\n");
+    fprintf(stderr,
+            "usage: o2-barrel-mille-replay -tree mp2tree.txt [-res millepede.res] [-con mp2con.txt] [-groups groups.txt] [-sel regex]\n"
+            "       [-dw 4] [-dwcut 0.15] [-cut 1] [-maxloc 1500] [-maxrec N] [-pv no|only] [-pt min,max] [-j 8] -o outPrefix file1.bin [file2.bin ...]\n");
     exit(1);
   }
   return o;

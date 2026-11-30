@@ -67,7 +67,7 @@ merge() # args: dest_file inp1 [inp2 ...]
     echo "merge expects at least one output and one input file"
     exit 1
   fi
-  local outf=$1  
+  local outf=$1
   shift
   if [[ "$outf" == *.root ]] ; then
     echo "executing: hadd $outf $@"
@@ -77,7 +77,7 @@ merge() # args: dest_file inp1 [inp2 ...]
     cat "$@" > $outf
   else
     echo "Unknown file types $@ -> $outf provided for merging"
-    exit 1  
+    exit 1
   fi
   [[ -f $outf ]] && rm "$@"
 }
