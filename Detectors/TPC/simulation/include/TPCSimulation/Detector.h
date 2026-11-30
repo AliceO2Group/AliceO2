@@ -157,6 +157,7 @@ class Detector : public o2::base::DetImpl<Detector>
   int mElectronCounter = 0;
   int mStepCounter = 0;
   double mLastReferenceR = 0;        ///<! track length at the last stored track reference (cm)
+  double mBetheBlochMin = 1.;        ///<! minimum of BetheBlochAleph(bg) with the TPCGasParam parameters, normalisation of x in the dE/dx transfer correction
   ElementalHit mHitLast{};           ///<! buffer last processed hit to be able to fill it to mHitsPerSectorCollection
   HitGroup* mCurrentGroup = nullptr; ///<! hit group currently being filled
   int mOldTrackId = -1;              ///<! track of the current hit group
