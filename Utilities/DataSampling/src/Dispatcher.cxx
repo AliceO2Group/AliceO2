@@ -202,7 +202,7 @@ void Dispatcher::send(DataAllocator& dataAllocator, const DataRef& inputData, fa
   if (inputPayload) {
     dataAllocator.forwardPayload(output, *inputPayload, inputHeader->payloadSerializationMethod);
   } else {
-    dataAllocator.snapshot(output, inputData.payload, payloadSize, inputHeader->payloadSerializationMethod);
+    LOG(error) << "DS: got an empty payload, skipping";
   }
 }
 
