@@ -30,7 +30,7 @@ if [[ "0$REMAPCRE" != "0" ]] ; then
   echo "Remapping CCDB for o2-create-aligned-geometry-workflowto $REMAPCRE"
 else
   echo "No <det>_alignment.root file was found in the $ALGDIR"
-  exit 1  
+  exit 1
 fi
 
 if [[ -z $TIMESTAMP ]] ; then

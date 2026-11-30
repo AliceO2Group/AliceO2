@@ -77,7 +77,7 @@ If DPL workflow should be piped to a chain of shell comands, it has to have `--r
 
 ## Coding preferences
 
-Prefer readability over efficiency, except in code marked as performance-critical 
+Prefer readability over efficiency, except in code marked as performance-critical
 (e.g. per-hit / per-track loops), where avoiding allocations and virtual calls matters more.
 Prefer splitting large functions to logically self-consistent helper methods.
 

@@ -42,22 +42,27 @@
 
 namespace itsAlignableFrames
 {
-using Point = std::array<double, 3>;
+using Point3DA = std::array<double, 3>;
 struct Volume {
   TGeoHMatrix ideal, aligned;
   int kind = -1, sensors = 0;
-  Point lo{{1.e9, 1.e9, 1.e9}}, hi{{-1.e9, -1.e9, -1.e9}};
+  Point3DA lo{{1.e9, 1.e9, 1.e9}}, hi{{-1.e9, -1.e9, -1.e9}};
   double y = 0., radius = 0., cosPhi = 0., sinPhi = 0.;
 };
 constexpr int colors[] = {kRed, kCyan, kGreen, kBlue, kBlack, kGray + 2};
 int kindOf(const std::string& name)
 {
   const auto leaf = name.substr(name.rfind('/') + 1);
-  if (leaf.find("ITSUChip") == 0) return 0;
-  if (leaf.find("ITSUModule") == 0) return 1;
-  if (leaf.find("ITSUHalfStave") == 0) return 2;
-  if (leaf.find("ITSUStave") == 0) return 3;
-  if (leaf.find("ITSUHalfBarrel") == 0) return 4;
+  if (leaf.find("ITSUChip") == 0)
+    return 0;
+  if (leaf.find("ITSUModule") == 0)
+    return 1;
+  if (leaf.find("ITSUHalfStave") == 0)
+    return 2;
+  if (leaf.find("ITSUStave") == 0)
+    return 3;
+  if (leaf.find("ITSUHalfBarrel") == 0)
+    return 4;
   return -1;
 }
 Volume makeVolume(const std::string& name, int kind)
@@ -72,7 +77,7 @@ Volume makeVolume(const std::string& name, int kind)
     throw std::runtime_error("Cannot obtain original matrix for " + name);
   return v;
 }
-}
+} // namespace itsAlignableFrames
 
 TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root", int firstLayer = 0, int lastLayer = -1, bool drawIdeal = false)
 {
@@ -84,9 +89,11 @@ TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root
     return nullptr;
   }
   o2::base::GeometryManager::loadGeometry(file);
-  if (!gGeoManager) return nullptr;
+  if (!gGeoManager)
+    return nullptr;
   auto geom = o2::its::GeometryTGeo::Instance();
-  if (lastLayer == -1) lastLayer = geom->getNumberOfLayers() - 1;
+  if (lastLayer == -1)
+    lastLayer = geom->getNumberOfLayers() - 1;
   if (firstLayer < 0 || lastLayer < firstLayer || lastLayer >= geom->getNumberOfLayers()) {
     std::cerr << "Invalid layer range: " << firstLayer << ".." << lastLayer << '\n';
     return nullptr;
@@ -96,12 +103,14 @@ TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root
     for (int layer = firstLayer; layer <= lastLayer; ++layer) {
       for (int chip = geom->getFirstChipIndex(layer); chip <= geom->getLastChipIndex(layer); ++chip) {
         const std::string name = geom->getSymbolicName(chip);
-        if (kindOf(name) != 0) throw std::runtime_error("Only planar ITS2 chips are supported: " + name);
+        if (kindOf(name) != 0)
+          throw std::runtime_error("Only planar ITS2 chips are supported: " + name);
         auto sensor = makeVolume(name, 0);
         auto* entry = gGeoManager->GetAlignableEntry(name.c_str());
         gGeoManager->cd(entry->GetTitle());
         auto* box = dynamic_cast<TGeoBBox*>(gGeoManager->GetCurrentVolume()->GetShape());
-        if (!box) throw std::runtime_error("Chip shape is not a rectangular box: " + name);
+        if (!box)
+          throw std::runtime_error("Chip shape is not a rectangular box: " + name);
         // Match GeometryTGeo::extractSensorXAlpha, using the ORIGINAL matrix.
         const auto* tr = sensor.ideal.GetTranslation();
         const double unitX[3] = {1., 0., 0.};
@@ -114,9 +123,10 @@ TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root
           const int kind = kindOf(parent);
           if (kind >= 0 && gGeoManager->GetAlignableEntry(parent.c_str())) {
             auto it = volumes.find(parent);
-            if (it == volumes.end()) it = volumes.emplace(parent, makeVolume(parent, kind)).first;
+            if (it == volumes.end())
+              it = volumes.emplace(parent, makeVolume(parent, kind)).first;
             auto& v = it->second;
-            Point center;
+            Point3DA center;
             v.ideal.MasterToLocal(tr, center.data());
             v.y += center[1];
             v.radius += radius;
@@ -124,20 +134,22 @@ TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root
             v.cosPhi += std::cos(phi);
             v.sinPhi += std::sin(phi);
             ++v.sensors;
-            for (int ix : {-1, 1}) for (int iz : {-1, 1}) {
-              const double local[3] = {box->GetOrigin()[0] + ix * box->GetDX(), box->GetOrigin()[1],
-                                       box->GetOrigin()[2] + iz * box->GetDZ()};
-              Point lab, p;
-              sensor.ideal.LocalToMaster(local, lab.data());
-              v.ideal.MasterToLocal(lab.data(), p.data());
-              for (int k = 0; k < 3; ++k) {
-                v.lo[k] = std::min(v.lo[k], p[k]);
-                v.hi[k] = std::max(v.hi[k], p[k]);
+            for (int ix : {-1, 1})
+              for (int iz : {-1, 1}) {
+                const double local[3] = {box->GetOrigin()[0] + ix * box->GetDX(), box->GetOrigin()[1],
+                                         box->GetOrigin()[2] + iz * box->GetDZ()};
+                Point3DA lab, p;
+                sensor.ideal.LocalToMaster(local, lab.data());
+                v.ideal.MasterToLocal(lab.data(), p.data());
+                for (int k = 0; k < 3; ++k) {
+                  v.lo[k] = std::min(v.lo[k], p[k]);
+                  v.hi[k] = std::max(v.hi[k], p[k]);
+                }
               }
-            }
           }
           const auto slash = parent.rfind('/');
-          if (slash == std::string::npos) break;
+          if (slash == std::string::npos)
+            break;
           parent.resize(slash);
         }
       }
@@ -150,11 +162,11 @@ TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root
   auto* canvas = new TCanvas(Form("itsFrames%u", ++serial), "ITS alignable frames; coordinates in cm", 1200, 900);
   canvas->SetFillColor(kWhite);
   auto* view = TView::CreateView(1);
-  Point low{{1.e9, 1.e9, 1.e9}}, high{{-1.e9, -1.e9, -1.e9}};
-  auto line = [&](const std::vector<Point>& points, const Volume& v, bool ideal) {
+  Point3DA low{{1.e9, 1.e9, 1.e9}}, high{{-1.e9, -1.e9, -1.e9}};
+  auto line = [&](const std::vector<Point3DA>& points, const Volume& v, bool ideal) {
     auto* poly = new TPolyLine3D(points.size());
     for (std::size_t i = 0; i < points.size(); ++i) {
-      Point p;
+      Point3DA p;
       (ideal ? v.ideal : v.aligned).LocalToMaster(points[i].data(), p.data());
       poly->SetPoint(i, p[0], p[1], p[2]);
       for (int k = 0; k < 3; ++k) {
@@ -176,13 +188,12 @@ TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root
     for (int ideal = 0; ideal <= int(drawIdeal); ++ideal) {
       if (v.kind != 4) {
         const double y = v.y / v.sensors;
-        line({{v.lo[0], y, v.lo[2]}, {v.hi[0], y, v.lo[2]}, {v.hi[0], y, v.hi[2]},
-              {v.lo[0], y, v.hi[2]}, {v.lo[0], y, v.lo[2]}}, v, ideal);
+        line({{v.lo[0], y, v.lo[2]}, {v.hi[0], y, v.lo[2]}, {v.hi[0], y, v.hi[2]}, {v.lo[0], y, v.hi[2]}, {v.lo[0], y, v.lo[2]}}, v, ideal);
       } else {
         const double r = v.radius / v.sensors;
         const double start = std::atan2(v.sinPhi, v.cosPhi) - pi / 2.;
         for (double z : {v.lo[2], v.hi[2]}) {
-          std::vector<Point> arc;
+          std::vector<Point3DA> arc;
           for (int j = 0; j <= 120; ++j) {
             const double phi = start + pi * j / 120.;
             arc.push_back({r * std::cos(phi), r * std::sin(phi), z});
@@ -191,8 +202,10 @@ TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root
         }
         for (double phi : {start, start + pi})
           line({{r * std::cos(phi), r * std::sin(phi), v.lo[2]},
-                {r * std::cos(phi), r * std::sin(phi), v.hi[2]}}, v, ideal);
-        if (!ideal) std::cout << item.first << ": mean ideal tracking X = " << r << " cm\n";
+                {r * std::cos(phi), r * std::sin(phi), v.hi[2]}},
+               v, ideal);
+        if (!ideal)
+          std::cout << item.first << ": mean ideal tracking X = " << r << " cm\n";
       }
     }
   }
@@ -200,25 +213,29 @@ TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root
   TPolyLine3D* pipeSample = nullptr;
   TGeoIterator nodes(gGeoManager->GetTopVolume());
   while (auto* node = nodes()) {
-    if (std::string(node->GetVolume()->GetName()) != "IP_PIPE") continue;
+    if (std::string(node->GetVolume()->GetName()) != "IP_PIPE")
+      continue;
     auto* tube = dynamic_cast<TGeoTube*>(node->GetVolume()->GetShape());
-    if (!tube) break;
+    if (!tube)
+      break;
     Volume pipe;
     pipe.kind = 5;
     pipe.aligned = *nodes.GetCurrentMatrix();
     const double axis[3] = {0., 0., 1.};
     double direction[3];
     pipe.aligned.LocalToMasterVect(axis, direction);
-    if (std::abs(direction[2]) < 1.e-9) break;
+    if (std::abs(direction[2]) < 1.e-9)
+      break;
     auto pointAtZ = [&](double phi, double z) {
-      Point p{{tube->GetRmax() * std::cos(phi), tube->GetRmax() * std::sin(phi), 0.}}, lab;
+      Point3DA p{{tube->GetRmax() * std::cos(phi), tube->GetRmax() * std::sin(phi), 0.}}, lab;
       pipe.aligned.LocalToMaster(p.data(), lab.data());
       p[2] = (z - lab[2]) / direction[2];
       return p;
     };
     for (double z : {-20., 20.}) {
-      std::vector<Point> ring;
-      for (int j = 0; j <= 120; ++j) ring.push_back(pointAtZ(2. * pi * j / 120., z));
+      std::vector<Point3DA> ring;
+      for (int j = 0; j <= 120; ++j)
+        ring.push_back(pointAtZ(2. * pi * j / 120., z));
       line(ring, pipe, false);
     }
     for (int j = 0; j < 8; ++j) {
@@ -228,7 +245,8 @@ TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root
     pipeSample = static_cast<TPolyLine3D*>(canvas->GetListOfPrimitives()->Last());
     break;
   }
-  if (!pipeSample) std::cerr << "Central beampipe IP_PIPE not found or unsupported; omitted.\n";
+  if (!pipeSample)
+    std::cerr << "Central beampipe IP_PIPE not found or unsupported; omitted.\n";
   for (int k = 0; k < 3; ++k) {
     const double margin = std::max(1., 0.08 * (high[k] - low[k]));
     low[k] -= margin;
@@ -257,7 +275,8 @@ TCanvas* drawITSAlignableVolumes(const char* file = "o2sim_geometry-aligned.root
     canvas->GetListOfPrimitives()->Add(sample);
     legend->AddEntry(sample, "Ideal positions (same colors)", "l");
   }
-  if (pipeSample) legend->AddEntry(pipeSample, "Beampipe (Z = +/-20 cm)", "l");
+  if (pipeSample)
+    legend->AddEntry(pipeSample, "Beampipe (Z = +/-20 cm)", "l");
   legend->SetBit(kCanDelete);
   legend->Draw();
   canvas->Modified();

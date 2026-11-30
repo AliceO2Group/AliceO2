@@ -66,7 +66,7 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   int ITSOverlapEdgeRows = 1;    // require clusters to not have pixels closer than this distance from the edge
   // ITS specific chips contribution request
   std::string ITSSensRequest = ""; // require each track to be contributed by at least one chip from this list (comma-separated single entries of ranges with hyphen)
-  
+
   // TPC
   int minTPCClusters = 10;         // discard tracks with less clusters
   int minTPCPadRow = 6;            // min TPC pad-row to account
@@ -76,14 +76,14 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   float discardEdgePadDepth = 2.5; // discard clusters too close to the sector edge (in pad units)
 
   // TRD
-  bool rejectTRDPileup = true;    // reject TRD tracks with pile-up info (see o2::trd::TrackTRD::hasPileUpInfo())
-  bool applyXORTRD = false;       // apply XOR in TRD tranfformer
-  bool applyTRDshift = false;     // apply artificial pad shift in TRD transformer to compensate for shift in current alignment from real data
-  int minTRDTracklets = 3;        // min TRD tracklets to accept the track
-  float TRDAngularPullNSigma = 2.f; // max |angular pull| (tracklet dy vs track snp) of a TRD tracklet to be accepted in the track fit, <=0: no cut
-  float TRDCorrDVT = 0.f;         // correction to Vdrift*t (equivalent to a shift in X at which Y is evaluated)
+  bool rejectTRDPileup = true;       // reject TRD tracks with pile-up info (see o2::trd::TrackTRD::hasPileUpInfo())
+  bool applyXORTRD = false;          // apply XOR in TRD tranfformer
+  bool applyTRDshift = false;        // apply artificial pad shift in TRD transformer to compensate for shift in current alignment from real data
+  int minTRDTracklets = 3;           // min TRD tracklets to accept the track
+  float TRDAngularPullNSigma = 2.f;  // max |angular pull| (tracklet dy vs track snp) of a TRD tracklet to be accepted in the track fit, <=0: no cut
+  float TRDCorrDVT = 0.f;            // correction to Vdrift*t (equivalent to a shift in X at which Y is evaluated)
   float TRDNonRCCorrDzDtgl = -999.f; // correction in Z proportional to tgl for non-row-crossing tracklets, <-990: as in O2 (GPUTRDRecoParam::getZCorrCoeffNRC)
-  int TRDUseAngularPull = 3;      // as O2 rec.trd.useAngularPull: 0 = tracklet error w/o angular pull; >0 = error increased with the angular pull; 3, 4 = also y corrected with it (4 is the same as 3 here)
+  int TRDUseAngularPull = 3;         // as O2 rec.trd.useAngularPull: 0 = tracklet error w/o angular pull; >0 = error increased with the angular pull; 3, 4 = also y corrected with it (4 is the same as 3 here)
 
   // TOF
   int minTOFClusters = 1; // min TOF clusters to accept track
@@ -97,13 +97,13 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   // TPC drift calibration
   std::string VDTimeSlotsJson = ""; // json file with TPC drift calibration intervals in ms
 
-  int verbose = 0;           // verbosity level
-  bool useStableRef = false; // use input tracks as linearization point
+  int verbose = 0;                 // verbosity level
+  bool useStableRef = false;       // use input tracks as linearization point
   bool CollGBLSeedITSOnly = false; // collisions: the GBL seed (inward KF refit) uses the ITS points only, starting from the ITS outward refit state at the outermost ITS point
-  float meanPtB0 = 0.45f;   // impose this pT on tracks for B=0 (ignore if <=0)
-  float meanPtB0Cosm = 4.f; // impose this pT on cosmic tracks for B=0 (ignore if <=0)
-  float maxChi2Ndf = 15;    // maximum Chi2/Ndf allowed for GBL fit
-  float minMS = 1e-6f;      //  minimum scattering to account for
+  float meanPtB0 = 0.45f;          // impose this pT on tracks for B=0 (ignore if <=0)
+  float meanPtB0Cosm = 4.f;        // impose this pT on cosmic tracks for B=0 (ignore if <=0)
+  float maxChi2Ndf = 15;           // maximum Chi2/Ndf allowed for GBL fit
+  float minMS = 1e-6f;             //  minimum scattering to account for
   // A step whose material would otherwise be lumped into a single thin scatterer at its far end is
   // instead split into two (one extra scatterer-only point at the radius midpoint) when both the
   // crossed material and the radial gap are large, e.g. the ITS-TPC transition: lumping biases the
@@ -139,7 +139,7 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   double ridderRelIniStep[5] = {0.01, 0.01, 0.02, 0.02, 0.02};
   double ridderMaxIniStep[5] = {0.1, 0.1, 0.05, 0.05, 0.05};
   double ridderShrinkFac = 2.0;
-  double ridderEps = 1e-8; //1e-16;
+  double ridderEps = 1e-8; // 1e-16;
 
   // MillePede output
   // weight the hierarchical mean-of-children constraint (Volume::writeChildrenMeanConstraints) by each
@@ -169,7 +169,7 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   std::string milleParamFile = "mp2param.txt";
   std::string milleTreeFile = "mp2tree.txt";
   std::string milleResFile = "millepede.res";
-  std::string startFromMilleRes{};  // MilleSteer: if not empty, millepede.res whose fitted values are written to mp2param.txt as starting values (free/fixed still follows dofConfigJson)
+  std::string startFromMilleRes{}; // MilleSteer: if not empty, millepede.res whose fitted values are written to mp2param.txt as starting values (free/fixed still follows dofConfigJson)
   std::string milleResOutJson = "result.json";
   // MilleRes: ProcessingStats file (statFile) of the MilleData run whose mp2data were fitted. The fitted mean-vertex
   // values are corrections to the prior of their slot recorded there; with it, milleResOutJson also gets the prior and

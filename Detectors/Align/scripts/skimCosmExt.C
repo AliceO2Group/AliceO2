@@ -10,7 +10,7 @@
 // or submit itself to any jurisdiction.
 
 // Filter TrackCosmicsExtended tree selecting only tracks with >= nITSCL ITS cluster candidates,
-// Drop tfID branch as it is identical to the DPL TimingInfo 
+// Drop tfID branch as it is identical to the DPL TimingInfo
 // Run in an O2 environment:
 //   root -l -b -q 'skimCosmExt.C()'
 //   root -l -b -q 'skimCosmExt.C("_its2", 3, true, true)'

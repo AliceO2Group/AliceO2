@@ -13,26 +13,26 @@ remap=$ALGRemap
 USECDB=""
 echo "Imposed remapping for millepede.res -> alignment conversion: $remap"
 
-#  copy initial geometry stuff 
+#  copy initial geometry stuff
 if [[ -n ${ALGStartGeom} ]] && [[ ${ALGStartGeom} != "none" ]] ; then
     echo "Fetching initial geometry from ${ALGStartGeom}"
     for det in GLO ITS TPC TRD TOF MFT MCH ; do
-	algName="${ALGStartGeom}/${det}_alignment.root"
-	if [[ -f "$algName" ]] ; then
-	    cp ${algName} ./
+ algName="${ALGStartGeom}/${det}_alignment.root"
+ if [[ -f "$algName" ]] ; then
+     cp ${algName} ./
             echo "Copied $algName to $(pwd)/"
-	fi
-	if [[ -d ${ALGStartGeom}/${det} ]] ; then
-	    echo "Sync ${ALGStartGeom}/${det} to $(pwd)/"
-	    rsync -av ${ALGStartGeom}/${det} ./
-	    [[ "0$USECDB" != "0" ]] && USECDB+=","
-	    if [[ $det == "GLO" ]] ; then
-		USECDB+="GLO/Config/GeometryAligned"
-	    else 
-		USECDB+="${det}/Calib/Align"
-	    fi
-	fi
-    done 
+ fi
+ if [[ -d ${ALGStartGeom}/${det} ]] ; then
+     echo "Sync ${ALGStartGeom}/${det} to $(pwd)/"
+     rsync -av ${ALGStartGeom}/${det} ./
+     [[ "0$USECDB" != "0" ]] && USECDB+=","
+     if [[ $det == "GLO" ]] ; then
+  USECDB+="GLO/Config/GeometryAligned"
+     else
+  USECDB+="${det}/Calib/Align"
+     fi
+ fi
+    done
 fi
 [[ -z $remap ]] && [[ "0$USECDB" != "0" ]] && remap="--condition-remap file://$(pwd)=$USECDB"
 echo "Final remapping for millepede.res -> alignment conversion: remap=$remap"

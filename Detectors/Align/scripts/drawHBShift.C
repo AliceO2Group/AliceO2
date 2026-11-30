@@ -53,7 +53,7 @@ using V3 = std::array<double, 3>;
 constexpr int NLayers = 7, NHB = 2;
 
 struct Shell {
-  TGeoHMatrix mOld, mNew; // HB local-to-lab in the reference / corrected geometry
+  TGeoHMatrix mOld, mNew;                                                 // HB local-to-lab in the reference / corrected geometry
   double radius = 0., phiMid = 0., phiHalf = 0., zMin = 1e9, zMax = -1e9; // HB local frame
   int nChips = 0;
   double sumR = 0.;
@@ -183,13 +183,15 @@ V3 toLab(const TGeoHMatrix& m, double x, double y, double z)
 double niceStep(double range)
 {
   const double raw = range / 4., p = std::pow(10., std::floor(std::log10(raw))), f = raw / p;
-  return p * (f < 1.5 ? 1. : f < 3.5 ? 2. : f < 7.5 ? 5. : 10.);
+  return p * (f < 1.5 ? 1. : f < 3.5 ? 2.
+                           : f < 7.5 ? 5.
+                                     : 10.);
 }
 
 int shadeColor(int idx, double frac, int base) // base 0: solid shell colour family
 {
   static const double rgb[2][3] = {{0.20, 0.45, 0.80}, {0.85, 0.50, 0.15}}; // HB0 blue, HB1 orange
-  const double f = 0.65 + 0.35 * frac, white = 0.40; // lighter fill
+  const double f = 0.65 + 0.35 * frac, white = 0.40;                        // lighter fill
   auto* col = new TColor(idx, white + (1 - white) * rgb[base][0] * f, white + (1 - white) * rgb[base][1] * f, white + (1 - white) * rgb[base][2] * f);
   return idx;
 }
@@ -284,7 +286,7 @@ void drawPad(TPad* pad, int l, int h, const Shell& s, double mag, double rotX, d
   hw = std::max(hw, hh * aspect) * 1.12;
   hh = hw / aspect;
   pad->Range(cx - hw, cy - 1.0 * hh, cx + hw, cy + 1.35 * hh); // headroom for the text
-  const double span = hw;                                         // screen length unit for ticks
+  const double span = hw;                                      // screen length unit for ticks
 
   for (auto& q : quads) {
     double x[5], y[5];
@@ -399,7 +401,7 @@ void drawPad(TPad* pad, int l, int h, const Shell& s, double mag, double rotX, d
 TCanvas* drawHBShift(const char* geomOld = "/data/devAlg/best/IBEdge/o2sim_geometry-aligned.root",
                      const char* geomNew = "/data/devAlg/solPbHBA0/o2sim_geometry-aligned.root",
                      double magnification = 500., const char* outFile = "3dview.png",
-		     int layer = -1, double rotX = 10., double rotY = -5., double rotZ = 0.,
+                     int layer = -1, double rotX = 10., double rotY = -5., double rotZ = 0.,
                      int nPhi = 48)
 {
   using namespace hbshift;

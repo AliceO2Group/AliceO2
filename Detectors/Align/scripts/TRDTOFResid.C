@@ -86,7 +86,7 @@ namespace trdtof
 constexpr int NSect = 18, NTRDLr = 6, NTRDSt = 5, LrTOF = 6, DetTRD = 3, DetTOF = 4;
 constexpr int NStripSM = o2::tof::Geo::NSTRIPXSECTOR;
 constexpr int MaxTOFSlices = 10;
-constexpr int SummaryBase = 200000; // IDs of the per-sector summaries, above those of the per-chamber histograms
+constexpr int SummaryBase = 200000;     // IDs of the per-sector summaries, above those of the per-chamber histograms
 constexpr int ChamberDistBase = 300000; // IDs of the distributions of the mean residuals over TRD chambers / TOF strips
 constexpr std::array<const char*, 3> ResTypeName{"Pre", "Unb", "Fit"};
 
@@ -96,8 +96,8 @@ inline int summaryID(int lr, int col, int iyz) { return SummaryBase + lr * 1000 
 /// strips grouped in Z slices of the TOF sector, from the ideal geometry
 struct TOFSlices {
   int nSlices = 0;
-  std::vector<int> sliceOfStrip;             // by continuous strip number, -1 for missing strips
-  std::vector<std::array<float, 3>> zLoHiR;  // per slice: Z min, Z max of the slice, mean radius of its strips
+  std::vector<int> sliceOfStrip;              // by continuous strip number, -1 for missing strips
+  std::vector<std::array<float, 3>> zLoHiR;   // per slice: Z min, Z max of the slice, mean radius of its strips
   std::vector<std::array<int, 2>> stripRange; // per slice and sector (index slice*NSect + sect): first, last strip number in the sector
 };
 
@@ -657,7 +657,7 @@ std::array<float, 2> rowRange(const std::vector<std::unique_ptr<o2::HistoManager
 
 /// common range of one type (iyz, isSigma) of the per-sector summaries of the layers [lrMin, lrMax], all columns and managers:
 /// mean: +-(|median| + Nmad MAD), sigma: [0, |median| + Nmad MAD]. Returns {0, 0} if there are no bins.
-std::array<float, 2> summaryRange(const std::vector<std::unique_ptr<o2::HistoManager>>& hmv, int lrMin, int lrMax, int iyz, bool isSigma, float NMads=6.f)
+std::array<float, 2> summaryRange(const std::vector<std::unique_ptr<o2::HistoManager>>& hmv, int lrMin, int lrMax, int iyz, bool isSigma, float NMads = 6.f)
 {
   std::vector<double> vals;
   for (int ilr = lrMin; ilr <= lrMax; ++ilr) {
@@ -1057,7 +1057,7 @@ void drawTRDTOFResid(const char* cfgKeyValues = "", const char* pdfName = "TRDTO
     return;
   }
   TCanvas canv("ctrdtof", "", 2000, 2600); // same aspect ratio as the ROOT pdf page (20x26), else the content is misplaced
-  canv.SetCanvasSize(2000, 2600);              // the exact size, w/o it the pdf content is shifted
+  canv.SetCanvasSize(2000, 2600);          // the exact size, w/o it the pdf content is shifted
   int iPage = 0;
   auto printPage = [&]() {
     const char* flag = iPage == 0 ? "(" : (iPage + 1 == nPages ? ")" : "");

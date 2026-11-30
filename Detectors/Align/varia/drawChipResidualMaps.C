@@ -56,12 +56,11 @@ R__LOAD_LIBRARY(libO2DetectorsBase)
 R__LOAD_LIBRARY(libO2CCDB)
 #endif
 
-
-void drawChipResidualMaps(const char* input="checkResid_LHC25ab_562862_hman_AlgRS_PV1.root",  // input histomanager file from CheckResid workflow
-			  const char* output = "chipResidualMaps_B0", // output name (pdf and root will be added)
-			  const char* geometry = nullptr, // if empty, load from CCDB for run 566190
-			  int firstLayer = 0, int lastLayer = 6, int idOffset = 0,
-			  float nMads = 4.f)
+void drawChipResidualMaps(const char* input = "checkResid_LHC25ab_562862_hman_AlgRS_PV1.root", // input histomanager file from CheckResid workflow
+                          const char* output = "chipResidualMaps_B0",                          // output name (pdf and root will be added)
+                          const char* geometry = nullptr,                                      // if empty, load from CCDB for run 566190
+                          int firstLayer = 0, int lastLayer = 6, int idOffset = 0,
+                          float nMads = 4.f)
 {
   if (firstLayer < 0 || lastLayer > 6 || firstLayer > lastLayer) {
     throw std::runtime_error("Layer range must be within 0..6");
@@ -85,7 +84,7 @@ void drawChipResidualMaps(const char* input="checkResid_LHC25ab_562862_hman_AlgR
   o2::HistoManager hm("", input, true);
   // Check both names before opening either output, to avoid overwriting input.
   const std::vector<int> offsets = idOffset == 0 ? std::vector<int>{0, 100000}
-                                               : std::vector<int>{idOffset};
+                                                 : std::vector<int>{idOffset};
   for (const int offset : offsets) {
     const TString prefix = TString(output) + (offset == 100000 ? "_iob" : "");
     if (prefix + ".root" == input) {
@@ -122,7 +121,10 @@ void drawChipResidualMaps(const char* input="checkResid_LHC25ab_562862_hman_AlgR
       const int nPhi = nStaves / 2 * nRows;
       for (int hb = 0; hb < 2; ++hb) {
         const int firstChip = mapping.getFirstChipsOnLayer(layer) + hb * nHalf;
-        struct Chip { int id; double z, phi; };
+        struct Chip {
+          int id;
+          double z, phi;
+        };
         // Topology identifies the four rows of an OB/MB stave. Geometry orders
         // these rows in increasing phi and the chips within them in increasing Z.
         // This avoids assuming that numerical chip IDs increase along Z.
@@ -145,17 +147,20 @@ void drawChipResidualMaps(const char* input="checkResid_LHC25ab_562862_hman_AlgR
           auto* ref = geom->getMatrix(firstChip + localStave * nRows * nZ);
           const auto* r = ref->GetTranslation();
           double phi0 = std::atan2(r[1], r[0]);
-          if (phi0 < 0) phi0 += 2 * std::acos(-1.);
+          if (phi0 < 0)
+            phi0 += 2 * std::acos(-1.);
           phi = phi0 + std::remainder(phi - phi0, 2 * std::acos(-1.));
           rows[localStave * nRows + row].push_back({id, z, phi});
         }
         auto meanPhi = [](const std::vector<Chip>& row) {
           double sum = 0;
-          for (const auto& chip : row) sum += chip.phi;
+          for (const auto& chip : row)
+            sum += chip.phi;
           return sum / row.size();
         };
         for (auto& row : rows) {
-          if (int(row.size()) != nZ) throw std::runtime_error("Unexpected chip topology");
+          if (int(row.size()) != nZ)
+            throw std::runtime_error("Unexpected chip topology");
           std::sort(row.begin(), row.end(), [](const Chip& a, const Chip& b) { return a.z < b.z; });
         }
         std::sort(rows.begin(), rows.end(), [&](const auto& a, const auto& b) { return meanPhi(a) < meanPhi(b); });
@@ -185,9 +190,9 @@ void drawChipResidualMaps(const char* input="checkResid_LHC25ab_562862_hman_AlgR
                                                : Form("#LT#sigma_{d%s}#GT", yz ? "Z" : "Y");
             const TString name = Form("L%d_HB%d_%s_%s", layer, hb, yz ? "dZ" : "dY", stat == 1 ? "mean" : "sigma");
             auto h = std::make_unique<TH2D>(name,
-              Form("ITS layer %d, half-barrel %d: %s%s;Chip position along stave (increasing Z);Chip row (increasing #phi);%s [#mum]",
-                   layer, hb, quantity.Data(), offset == 100000 ? " (IOB)" : "", quantity.Data()),
-              nZ, -0.5, nZ - 0.5, nPhi, -0.5, nPhi - 0.5);
+                                            Form("ITS layer %d, half-barrel %d: %s%s;Chip position along stave (increasing Z);Chip row (increasing #phi);%s [#mum]",
+                                                 layer, hb, quantity.Data(), offset == 100000 ? " (IOB)" : "", quantity.Data()),
+                                            nZ, -0.5, nZ - 0.5, nPhi, -0.5, nPhi - 0.5);
             h->SetDirectory(nullptr);
             for (auto* axis : {h->GetXaxis(), h->GetYaxis(), h->GetZaxis()}) {
               axis->SetTitleFont(42);
@@ -206,7 +211,8 @@ void drawChipResidualMaps(const char* input="checkResid_LHC25ab_562862_hman_AlgR
               // Label once per stave to keep the outer-layer pages readable;
               // the four chip rows remain separate bins, ordered in phi.
               h->GetYaxis()->SetBinLabel(y + 1, y % nRows == 0
-                ? Form("S%d", stave - mapping.getFirstStavesOnLr(layer)) : " ");
+                                                  ? Form("S%d", stave - mapping.getFirstStavesOnLr(layer))
+                                                  : " ");
               for (int x = 0; x < nZ; ++x) {
                 const int bin = source->GetXaxis()->FindFixBin(rows[y][x].id);
                 const double value = source->GetBinContent(bin) * 1.e4; // cm -> micrometres
@@ -229,7 +235,8 @@ void drawChipResidualMaps(const char* input="checkResid_LHC25ab_562862_hman_AlgR
               double low = *extrema.first, high = *extrema.second;
               if (nMads > 0) {
                 const double center = median(fittedValues);
-                for (auto& value : fittedValues) value = std::abs(value - center);
+                for (auto& value : fittedValues)
+                  value = std::abs(value - center);
                 const double mad = median(fittedValues);
                 low = std::max(low, center - nMads * mad);
                 high = std::min(high, center + nMads * mad);

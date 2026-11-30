@@ -25,9 +25,9 @@ namespace o2::alignrs
 /// Residuals are measurement - track in the tracking frame (cm), the kinks are in the tracking basis (rad).
 struct DbgPoint {
   enum : uint16_t {
-    HasMeas = 0x1 << 0,   // the point carries a measurement
-    HasKink = 0x1 << 1,   // the point carries a scatterer (the kinks are defined)
-    IsVertex = 0x1 << 2,  // the point is the primary vertex
+    HasMeas = 0x1 << 0,    // the point carries a measurement
+    HasKink = 0x1 << 1,    // the point carries a scatterer (the kinks are defined)
+    IsVertex = 0x1 << 2,   // the point is the primary vertex
     ITSOverlap = 0x1 << 3, // the point is on an ITS overlap
     SamePoint = 0x1 << 4   // a further measurement on the GBL point of the previous debug point (same alpha and X)
   };

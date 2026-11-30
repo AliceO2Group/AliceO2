@@ -43,7 +43,7 @@ o2-dev-alignment-workflow -b --run --output Regularize --detectors ITS --disable
   --configKeyValues "AlignParams.regularizeParents=ITSUStave[0-9]+|ITSUModule[0-9]+"
 ```
 
-Note that the `--hbfutils-config hbfutils` allows to pass the timestamp for CCDB access via ConfigurableParam, e.g. `--configKeyValues "HBFUtils.startTime=$TimeStamp;..."` 
+Note that the `--hbfutils-config hbfutils` allows to pass the timestamp for CCDB access via ConfigurableParam, e.g. `--configKeyValues "HBFUtils.startTime=$TimeStamp;..."`
 if the geometry (or any other object) should be downloaded from the CCDB.
 
 **The aligned geometry loaded (`GLO/Config/GeometryAligned`) must be the one obtained by applying
