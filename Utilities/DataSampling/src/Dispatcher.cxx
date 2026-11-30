@@ -199,7 +199,7 @@ void Dispatcher::send(DataAllocator& dataAllocator, const DataRef& inputData, fa
   const auto* inputHeader = DataRefUtils::getHeader<header::DataHeader*>(inputData);
   const auto payloadSize = DataRefUtils::getPayloadSize(inputData);
   // Shallow copy when we have the original message and it is exactly the payload described by the header.
-  if (inputPayload != nullptr && inputPayload->GetData() == inputData.payload && inputPayload->GetSize() == payloadSize) {
+  if (inputPayload) {
     dataAllocator.forwardPayload(output, *inputPayload, inputHeader->payloadSerializationMethod);
   } else {
     dataAllocator.snapshot(output, inputData.payload, payloadSize, inputHeader->payloadSerializationMethod);
