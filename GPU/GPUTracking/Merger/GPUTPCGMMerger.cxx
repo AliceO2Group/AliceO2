@@ -2413,6 +2413,11 @@ GPUd() void GPUTPCGMMerger::ResolveHitWeights2(int32_t nBlocks, int32_t nThreads
       }
     }
 
+    if (nHits < 10) { // 10 is the minimum number of clusters allowed for any Pt
+      trk.SetNClusters(0);
+      trk.SetOK(false);
+      continue;
+    }
     const uint32_t iOut = CAMath::AtomicAdd(&mMemory->nMergedTrackClusters, nHits);
     if (iOut + nHits > mNMaxMergedTrackClusters) {
       raiseError(GPUErrors::ERROR_MERGER_REBUILD_HIT_OVERFLOW, iOut, mNMaxMergedTrackClusters);
