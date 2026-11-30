@@ -1171,9 +1171,6 @@ breakrun:
   }
 
   rec->Finalize();
-  if (configStandalone.testSyncAsync) {
-    recAsync->Finalize();
-  }
   if (configStandalone.outputcontrolmem && rec->IsGPU()) {
     if (rec->unregisterMemoryForGPU(outputmemory.get()) || (configStandalone.proc.doublePipeline && recPipeline->unregisterMemoryForGPU(outputmemoryPipeline.get()))) {
       printf("Error unregistering memory\n");

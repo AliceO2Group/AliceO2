@@ -448,6 +448,9 @@ int32_t GPUReconstruction::Finalize()
   for (uint32_t i = 0; i < mChains.size(); i++) {
     mChains[i]->Finalize();
   }
+  for (uint32_t i = 0; i < mSlaves.size(); i++) {
+    mSlaves[i]->Finalize();
+  }
   return 0;
 }
 
