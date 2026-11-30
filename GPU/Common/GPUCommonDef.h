@@ -60,10 +60,7 @@
   #define GPUCA_ALIGPUCODE // Part of GPUTracking library but not of interface
 #endif
 
-// __METAL__ unconditionally: the MSL generic address space does not span
-// `constant`, so a generic member function cannot be called on an object living
-// there, and the shared code is generic throughout.
-#if (defined(__CUDACC__) && defined(GPUCA_CUDA_NO_CONSTANT_MEMORY)) || (defined(__HIPCC__) && defined(GPUCA_HIP_NO_CONSTANT_MEMORY)) || (defined(__OPENCL__) && defined(GPUCA_OPENCL_NO_CONSTANT_MEMORY)) || defined(__METAL__)
+#if (defined(__CUDACC__) && defined(GPUCA_CUDA_NO_CONSTANT_MEMORY)) || (defined(__HIPCC__) && defined(GPUCA_HIP_NO_CONSTANT_MEMORY)) || (defined(__OPENCL__) && defined(GPUCA_OPENCL_NO_CONSTANT_MEMORY)) || defined(__METAL__) // __METAL__ unconditionally: the MSL generic address space does not span `constant`
   #define GPUCA_NO_CONSTANT_MEMORY
 #elif (defined(__CUDACC__) || defined(__HIPCC__)) && !defined(GPUCA_GPUCODE_HOSTONLY)
   #define GPUCA_HAS_GLOBAL_SYMBOL_CONSTANT_MEM
@@ -84,10 +81,7 @@
 #endif
 
 #if defined(GPUCA_DETERMINISTIC_MODE) && defined(__METAL__)
-  // The deterministic paths compute the transcendentals in double (see
-  // GPUCommonMath::SinCos). The emulated double is bit-exact for + - * / but
-  // its sin and cos are within 2 ulp of libm, not identical to it, so the
-  // results could not match the other backends.
+  // The emulated double on metal is bit-exact for + - * / but its sin and cos are within 2 ulp of libm
   #error "GPUCA_DETERMINISTIC_MODE is not supported on Metal"
 #endif
 
@@ -99,7 +93,7 @@
   #endif
 #endif
 
-#ifdef GPUCA_GPUCODE // Macros, not functions: the arguments contain code that exists only on the CPU
+#ifdef GPUCA_GPUCODE
 #define GPUCA_IGNORE_ON_GPU(...)
 #else
 #define GPUCA_IGNORE_ON_GPU(...) __VA_ARGS__

@@ -150,7 +150,7 @@ void GPUDisplay::removeAnimationPoint(int32_t i)
   auto& times = mCfgC.animationPoints.values;
   mAnimationVectors.erase(mAnimationVectors.begin() + i);
   times.erase(times.begin() + i);
-  if (i == 0 && times.size()) { // The first point stays at time 0
+  if (i == 0 && times.size()) {
     const float t0 = times[0];
     for (float& t : times) {
       t -= t0;
@@ -178,7 +178,7 @@ void GPUDisplay::StopAnimation()
     return;
   }
   mAnimate = mCfgO.animateScreenshot = 0;
-  mAnimationMixBase = -1; // Camera and settings stay as they are
+  mAnimationMixBase = -1;
   mUpdateDrawCommands = true;
   SetInfo("Animation stopped", 1);
 }
@@ -217,8 +217,8 @@ void GPUDisplay::setAnimationPointsFromGUI(const GPUDisplayMultiSliderValue& poi
 void GPUDisplay::updateAnimationPointsGUI()
 {
   auto& gui = mCfgC.animationPoints;
-  gui.progress = mAnimate ? gui.progress : 0;                                                             // Set by animateCamera while the animation runs
-  gui.max = (gui.values.size() ? gui.values.back() : 0.) + ((int32_t)(mCfgO.animationDelay * 20)) / 20.f; // Room for the next point
+  gui.progress = mAnimate ? gui.progress : 0;
+  gui.max = (gui.values.size() ? gui.values.back() : 0.) + ((int32_t)(mCfgO.animationDelay * 20)) / 20.f;
 }
 
 void GPUDisplay::runAnimation()

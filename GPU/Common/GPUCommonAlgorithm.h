@@ -332,9 +332,7 @@ GPUdi() void GPUCommonAlgorithm::swap(T& a, T& b)
 }
 #endif
 
-// std::partition_point over the indices [first, first + count): the first index for which pred is false, pred being true on a prefix.
-// A lower bound of value in a sorted key(i) is pred(i) = key(i) < value, an upper bound pred(i) = !(value < key(i)).
-template <class I, class P>
+template <class I, class P> // std::partition_point over the indices [first, first + count): the first index for which pred is false, pred being true on a prefix. A lower bound of value in a sorted key(i) is pred(i) = key(i) < value, an upper bound pred(i) = !(value < key(i)).
 GPUhdi() I GPUCommonAlgorithm::partitionPoint(I first, I count, const P& pred)
 {
   while (count > 0) {
@@ -459,8 +457,6 @@ GPUdi() T warp_shuffle_xor(T v, int32_t laneMask)
 #endif
 }
 
-// Butterfly all-reduce over groups of Width lanes: every lane gets the result.
-// Width is a power of two and must not exceed the hardware warp size.
 template <int32_t Width, class T>
 GPUdi() T warp_reduce_add(T v)
 {
@@ -501,16 +497,8 @@ GPUdi() T warp_reduce_max(T v)
 }
 
 #elif defined(__METAL__)
-// MSL has SIMD-group collectives only, so the work-group ones scan within each
-// SIMD group and then across the group totals, which go through smem as with
-// cub. The thread index is a kernel parameter in MSL, so like smem it is taken
-// from the caller's scope. A 1D threadgroup is split into SIMD groups of
-// consecutive threads, of GPUCA_WARP_SIZE each. The SIMD scans take 32-bit
-// lanes; the narrower types are counts and are widened. Sums are returned
-// promoted, as v + 0 would be, since the callers pass !!pred: a bool would
-// truncate them to 0 / 1. They only exchange data through smem, so their
-// barriers fence threadgroup memory only: a device-memory fence, as
-// GPUbarrier() has, costs the stream compaction ~10%.
+// MSL has only SIMD-group collectives: work-group scans run per SIMD group (GPUCA_WARP_SIZE consecutive threads, 32-bit lanes, narrower counts widened), then across the group totals via smem; the thread index comes from the caller like smem.
+// Sums are returned promoted (callers pass !!pred, a bool would truncate them); barriers fence threadgroup memory only, a device-memory fence as in GPUbarrier() costs the stream compaction ~10%.
 
 template <class T>
 GPUdi() auto warp_scan_inclusive_add(T v) -> decltype(+v)

@@ -33,12 +33,12 @@ struct GPUDisplayGUIWrapperObjects {
   char appName[64] = "GPU CA Standalone Event Display GUI";
   char* argv[2] = {appName, nullptr}; // Must outlive the QApplication
   std::unique_ptr<QApplication> app;
-  std::unique_ptr<GPUDisplayGUI> gui; // Protected by mutex
+  std::unique_ptr<GPUDisplayGUI> gui;
   std::thread thread;
   std::mutex mutex;
   std::condition_variable signal;
-  bool start = false, terminate = false; // Protected by mutex
-  std::atomic<bool> started = false;     // Written under mutex
+  bool start = false, terminate = false;
+  std::atomic<bool> started = false;
 };
 } // namespace o2::gpu::internal
 
@@ -83,7 +83,7 @@ void GPUDisplayGUIWrapper::guiThread()
     mO->started = true;
     mO->signal.notify_all();
     lock.unlock();
-    mO->app->exec(); // Returns when the GUI window is closed, by the user or by stop()
+    mO->app->exec();
     lock.lock();
     mO->gui.reset();
     mO->started = false;

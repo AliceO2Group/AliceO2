@@ -133,7 +133,7 @@ class GPUReconstruction
   enum class krnlDeviceType : int32_t { CPU = 0,
                                         Device = 1,
                                         Auto = -1,
-                                        HostOnDeviceMemory = 2 }; // CPU code on the host, on the device memory (UNIFIED_MEM_SORT_ON_HOST)
+                                        HostOnDeviceMemory = 2 };
 
   struct deviceEvent;
   struct threadContext;
@@ -146,7 +146,7 @@ class GPUReconstruction
   int32_t Finalize();
   int32_t Exit();
 
-  void DumpSettings(const char* dir = "", const GPUSettingsGRP* grp = nullptr); // grp: write these GRP settings instead of the current ones
+  void DumpSettings(const char* dir = "", const GPUSettingsGRP* grp = nullptr);
   int32_t ReadSettings(const char* dir = "");
 
   void PrepareEvent();
@@ -193,7 +193,7 @@ class GPUReconstruction
   void PrintMemoryStatistics();
   void PrintMemoryOverview();
   void PrintMemoryMax();
-  void QueryHostMemoryUSS(const char* where); // With queryHostMemoryUSS: query the USS of the process and keep track of the maximum
+  void QueryHostMemoryUSS(const char* where);
   void PrintHostMemoryUSSMax();
   void SetMemoryExternalInput(int16_t res, void* ptr);
   GPUMemorySizeScalers* MemoryScalers() { return mMemoryScalers.get(); }

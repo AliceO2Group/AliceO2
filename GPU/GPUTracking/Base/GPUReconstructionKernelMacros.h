@@ -63,10 +63,7 @@
 #define GPUCA_ATTRRES(...) GPUCA_M_EXPAND(GPUCA_M_CAT(GPUCA_ATTRRES_, GPUCA_M_FIRST(__VA_ARGS__)))(__VA_ARGS__)
 
 // GPU Kernel entry point
-// MSL requires every kernel parameter to carry an attribute, and supplies the
-// grid dimensions the same way, so the backend gets to shape both ends of the
-// parameter list.
-#ifndef GPUCA_KRNL_SECTOR_ARG
+#ifndef GPUCA_KRNL_SECTOR_ARG // Defaults for macros used by Metal
 #define GPUCA_KRNL_SECTOR_ARG int32_t _iSector_internal
 #endif
 #ifndef GPUCA_KRNL_GRID_ARGS

@@ -98,7 +98,7 @@ GPUd() bool GPUTPCGMTrackParam::Fit(GPUTPCGMMerger& GPUrestrict() merger, GPUTPC
     ConstrainZ(merger, clusters[0].sector, CAMath::Max(t0, tN), CAMath::Min(t0, tN));
   }
   int32_t ihitStart = 0;
-  int32_t ihitStartInterpolateReject = 0; // First hit of the interpolation rejection way, the hits beyond are not covered by its search for adjacent clusters
+  int32_t ihitStartInterpolateReject = 0;
   int32_t interpolatedStart = 0;
   float covYYUpd = 0.f;
   float deltaZ = 0.f;
@@ -118,7 +118,7 @@ GPUd() bool GPUTPCGMTrackParam::Fit(GPUTPCGMMerger& GPUrestrict() merger, GPUTPC
     const bool finalFit = iWay == nWays - 1;
 
     if (iWay && finalFit) {
-      StoreOuter(&track.OuterParam(), rebuilt && iWay == wayRebuildStart + 2 ? Alpha : prop.GetAlpha()); // In the first way of the rebuilt pass, prop is not yet initialized
+      StoreOuter(&track.OuterParam(), rebuilt && iWay == wayRebuildStart + 2 ? Alpha : prop.GetAlpha());
     }
 
     ResetCovariance();
@@ -357,7 +357,7 @@ GPUd() bool GPUTPCGMTrackParam::Fit(GPUTPCGMMerger& GPUrestrict() merger, GPUTPC
       es.lastFoundX = es.lastFoundAlpha = 0.f;
       es.revert = false;
       const float qPtStart = mP[4], alphaStart = prop.GetAlpha();
-      const GPUTPCGMTrackParam paramStart = *this; // To revert to if the extrapolation fails
+      const GPUTPCGMTrackParam paramStart = *this;
       prop.SetTrack(this, prop.GetAlpha());
       const uint8_t iExtrapolatedRow = ExtrapolateRows<false>(merger, tmpRows, prop, es, sector, lastPropagateRow, up, inFlyDirection, refit, sumInvSqrtCharge, nAvgCharge, deltaZ, iTrk, adjacentInRebuild && !(param.rec.tpc.disableMarkAdjacent & 4) ? adjacentLeg : 0, param.rec.tpc.rebuildTrackMaxNonIntCov, qPtStart);
       const uint8_t lastGoodRow = es.lastGoodRow, lastFoundRow = es.lastFoundRow;
@@ -1346,7 +1346,7 @@ GPUdii() void GPUTPCGMTrackParam::FollowExtrapolation(GPUTPCGMMerger& GPUrestric
     return;
   }
   const GPUParam& GPUrestrict() param = merger.Param();
-  GPUTPCGMPropagator prop; // Settings as in the extrapolation of the fit, which runs in the ways before the final one
+  GPUTPCGMPropagator prop;
   prop.SetMaterialTPC();
   prop.SetPolynomialField(&param.polynomialField);
   prop.SetMaxSinPhi(constants::MAX_SIN_PHI);
@@ -1384,7 +1384,7 @@ GPUdii() void GPUTPCGMTrackParam::PropagateLooper(const GPUTPCGMMerger& GPUrestr
   prop.SetFitInProjections(true);
   prop.SetPropagateBzOnly(false);
 
-  GPUTPCGMTrackParam t = data.param; // Work on a local copy, not in global memory
+  GPUTPCGMTrackParam t = data.param;
   prop.SetTrack(&t, data.alpha);
   if (merger.Param().rec.tpc.looperFollowMode == 1) {
     t.FindAdjacentClustersLooperFollow(merger, prop, data.sector, data.track, data.outwards & 1, data.outwards & 2);

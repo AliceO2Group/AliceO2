@@ -40,8 +40,8 @@ void GPUDisplay::PrintGLHelpText(float colorValue)
     }
     const size_t textStart = line.find(": ");
     const size_t indent = textStart != std::string::npos && textStart + 2 < (size_t)maxChars / 2 ? textStart + 2 : 0; // Continuation lines aligned with the text after the keys, if that leaves enough space
-    size_t pos = 0;                                                                                                   // Start of the part not yet printed
-    for (bool first = true;; first = false) {                                                                         // Wrap at the last space that fits, or hard if there is none (also if it is only in the keys)
+    size_t pos = 0;
+    for (bool first = true;; first = false) { // Wrap at the last space that fits, or hard if there is none (also if it is only in the keys)
       const size_t lineIndent = first ? 0 : indent, available = maxChars - lineIndent;
       if (line.size() - pos <= available) {
         print(line.c_str() + pos, line.size() - pos, lineIndent);

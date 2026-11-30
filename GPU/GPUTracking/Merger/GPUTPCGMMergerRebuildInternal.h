@@ -118,7 +118,7 @@ GPUdi() GPUTPCGMMerger::trackRebuildHelperRow& GPUTPCGMMerger::TrackRebuildHelpe
   }
 }
 
-template <class T> // T = GPUTPCGMMergerRebuildTmp, template only to discard the code if it is empty
+template <class T>
 GPUdi() bool GPUTPCGMMerger::RebuildRowInRange(int32_t iTrk, uint32_t row, T* tmpRows) const
 {
   if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2) {
@@ -129,7 +129,7 @@ GPUdi() bool GPUTPCGMMerger::RebuildRowInRange(int32_t iTrk, uint32_t row, T* tm
   return RebuildRowInRange(iTrk, row);
 }
 
-template <class T> // T = GPUTPCGMMergerRebuildTmp, template only to discard the code if it is empty
+template <class T>
 GPUdi() GPUTPCGMMerger::trackRebuildHelperCandidate* GPUTPCGMMerger::ClusterCandidates(int32_t iTrk, uint32_t row, T* tmpRows) const
 {
   if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2) {
@@ -140,7 +140,7 @@ GPUdi() GPUTPCGMMerger::trackRebuildHelperCandidate* GPUTPCGMMerger::ClusterCand
   return ClusterCandidates(iTrk, row);
 }
 
-template <class T> // T = GPUTPCGMMergerRebuildTmp, template only to discard the code if it is empty
+template <class T>
 GPUdi() GPUTPCGMMerger::trackRebuildHelperRow& GPUTPCGMMerger::TrackRebuildHelperRow(int32_t iTrk, uint32_t row, T* tmpRows) const
 {
   if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2) {
@@ -151,7 +151,7 @@ GPUdi() GPUTPCGMMerger::trackRebuildHelperRow& GPUTPCGMMerger::TrackRebuildHelpe
   return TrackRebuildHelperRow(iTrk, row);
 }
 
-template <class T> // T = GPUTPCGMMergerRebuildTmp, template only to discard the code if it is empty
+template <class T>
 GPUdi() void GPUTPCGMMerger::ClearRebuildTmpRows(int32_t iTrk, T* tmpRows) const
 {
   if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2) {
@@ -165,7 +165,7 @@ GPUdi() void GPUTPCGMMerger::ClearRebuildTmpRows(int32_t iTrk, T* tmpRows) const
   }
 }
 
-template <class T>                                                               // T = GPUTPCGMMergerRebuildTmp, template only to discard the code if it is empty
+template <class T>
 GPUdi() bool GPUTPCGMMerger::StoreRebuildTmpRows(int32_t iTrk, const T* tmpRows) // Returns false if the rebuild memory is full. Stores the row range of the track: the rows filled by the fit and the rows of its clusters (PrepareHitWeights adds those as candidates)
 {
   if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2) {

@@ -859,7 +859,7 @@ int32_t RunBenchmark(GPUReconstruction* recUse, GPUChainTracking* chainTrackingU
         snprintf(fname, 1024, "event.%d.dump", iEvent - configStandalone.StartEvent);
         chainTrackingAsync->DumpData(fname);
         if (iEvent == configStandalone.StartEvent) {
-          GPUSettingsGRP grpAsync = recAsync->GetGRPSettings(); // Input are the compressed clusters
+          GPUSettingsGRP grpAsync = recAsync->GetGRPSettings();
           grpAsync.needsClusterer = 0;
           grpAsync.doCompClusterDecode = 1;
           recAsync->DumpSettings("", &grpAsync);

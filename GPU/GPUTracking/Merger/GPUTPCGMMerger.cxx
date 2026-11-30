@@ -447,7 +447,7 @@ void* GPUTPCGMMerger::SetPointersRebuild(void* mem)
 void* GPUTPCGMMerger::SetPointersRebuild2(void* mem)
 {
   if (mRec->getGPUParameters(mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCMerging).par_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 1) {
-    computePointerWithAlignment(mem, mTrackRebuildHelperRowInfo, mNMaxTracks); // Needed before the row ranges are known
+    computePointerWithAlignment(mem, mTrackRebuildHelperRowInfo, mNMaxTracks);
   }
   return mem;
 }
@@ -1241,8 +1241,7 @@ GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, in
   int32_t start, end;
   setBlockRange(mMemory->nUnpackedTracks, nBlocks, iBlock, start, end);
 
-  // Walk a segment chain to its end, dir 0 towards the head and 1 towards the
-  // tail, reporting whether target was met on the way.
+  // Walk a segment chain to its end, dir 0 towards the head and 1 towards the tail, reporting whether target was met on the way.
   auto walkSegmentChain = [tracks = mSectorTrackInfos](GPUTPCGMSectorTrack*& track, const GPUTPCGMSectorTrack* target, int32_t dir) {
     while (track->SegmentNeighbour(dir) >= 0) {
       track = &tracks[track->SegmentNeighbour(dir)];
@@ -2294,7 +2293,7 @@ GPUd() void GPUTPCGMMerger::PrepareHitWeights(int32_t nBlocks, int32_t nThreads,
         return c.hasCluster() ? (c.getSector() >= GPUTPCGeometry::NSECTORS / 2) : -1;
       };
       int8_t startSide = -1, lastSide = -1;
-      uint32_t border = jLast + 1; // First row on the other side
+      uint32_t border = jLast + 1;
       for (uint32_t j = jFirst; j <= jLast; j++) {
         const int8_t s = side(j);
         if (startSide < 0) { // Start side: of the first two hits on the same side, hits before are dropped

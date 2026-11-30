@@ -13,11 +13,7 @@
 /// \author David Rohr
 
 // This file contains macros to generate all settings for the GPU Reconstruction.
-// Macros are used in the following places:
-// Create ConfigurableParam object for workflow.
-// Configure standalone benchmark.
-// Create plain-C struct for GPU code.
-// Create static constexpr with default values for GPU run time compilation
+// Macros are used in the following places: Create ConfigurableParam object for workflow, Configure standalone benchmark, Create plain-C struct for GPU code, Create static constexpr with default values for GPU run time compilation
 
 #include "GPUSettingsTypes.h"
 

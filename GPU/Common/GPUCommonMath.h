@@ -363,8 +363,7 @@ GPUhdi() void GPUCommonMath::SinCos(float x, float& s, float& c)
     __sincosf(x, &s, &c);
 #elif !defined(GPUCA_GPUCODE_DEVICE) && (defined(__GNU_SOURCE__) || defined(_GNU_SOURCE) || defined(GPUCA_GPUCODE))
     sincosf(x, &s, &c);
-#elif defined(__METAL__) // MSL's sincos returns sin and takes cos by thread
-                         // reference, so it cannot write through a generic one
+#elif defined(__METAL__) // MSL's sincos returns sin and takes cos by thread reference, so it cannot write through a generic one
     float metalCos;
     s = sincos(x, metalCos);
     c = metalCos;
@@ -568,10 +567,8 @@ GPUhdi() constexpr double GPUCommonMath::Abs<double>(double x)
 {
   return GPUdoubleBinary64::fromBits(x.bits() & ~GPUCA_B64_SIGN);
 }
-// metal::fabs is not constant-evaluable, so this also fails to compile if the
-// specialisation above is ever dropped and the call falls back to it in float
-static_assert(GPUCommonMath::Abs<double>(GPUdoubleBinary64::fromBits(0xBFF0000000000001ULL)).bits() == 0x3FF0000000000001ULL,
-              "Abs on the emulated double must clear the sign bit and keep every other one");
+// metal::fabs is not constant-evaluable, so this also fails to compile if the specialisation above is ever dropped and the call falls back to it in float
+static_assert(GPUCommonMath::Abs<double>(GPUdoubleBinary64::fromBits(0xBFF0000000000001ULL)).bits() == 0x3FF0000000000001ULL, "Abs on the emulated double must clear the sign bit and keep every other one");
 #else
 template <>
 GPUhdi() constexpr double GPUCommonMath::Abs<double>(double x)
@@ -586,13 +583,7 @@ GPUhdi() constexpr int32_t GPUCommonMath::Abs<int32_t>(int32_t x)
   return GPUCA_CHOICE(abs(x), abs(x), abs(x));
 }
 
-#ifdef __METAL__
-// The counters these operate on are plain integers in the transferred structures,
-// as they are for CUDA and HIP. MSL's atomic operations want metal::atomic, which
-// has the same size and alignment. The overload is picked by address space, and a
-// threadgroup pointer has to keep its own: casting one to a device atomic is an
-// error while the qualifier is visible, but a generic pointer resolves here to
-// device and the cast then goes through silently.
+#ifdef __METAL__ // All atomics must have the same size as plain int / float types. Use metal::atomic
 template <class T>
 GPUdi() threadgroup metal::atomic<T>* GPUCommonMathMetalAtomic(threadgroup T* p)
 {
@@ -697,7 +688,6 @@ GPUdi() void GPUCommonMath::AtomicMinInternal(S* addr, T val)
 #endif // GPUCA_GPUCODE
 }
 
-// Relaxed, as the device atomics above
 template <class T, class S>
 GPUdi() T GPUCommonMath::AtomicLoadInternal(S* addr)
 {
