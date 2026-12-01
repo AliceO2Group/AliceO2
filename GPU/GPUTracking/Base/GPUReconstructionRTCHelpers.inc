@@ -30,6 +30,7 @@
 #include <filesystem>
 #include <format>
 #include <iterator>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -89,13 +90,11 @@ static void loadLaunchBounds(const GPUSettingsProcessing& proc, GPUDefParameters
     }
   }
   std::vector<std::string> overrides;
-  const std::string& str = proc.rtctech.overrideRTCParameters;
-  for (size_t pos = 0; pos < str.size();) {
-    const size_t end = std::min(str.find(';', pos), str.size()), first = str.find_first_not_of(' ', pos);
-    if (first < end) {
-      overrides.emplace_back(str.substr(first, str.find_last_not_of(' ', end - 1) - first + 1));
+  for (const auto part : proc.rtctech.overrideRTCParameters | std::views::split(';')) {
+    const std::string_view s(part.begin(), part.end());
+    if (const size_t first = s.find_first_not_of(' '); first != s.npos) {
+      overrides.emplace_back(s.substr(first, s.find_last_not_of(' ') - first + 1));
     }
-    pos = end + 1;
   }
   o2::gpu::internal::GPUDefParametersOverride(par, overrides);
 }
@@ -112,7 +111,7 @@ static std::string launchBoundsCode(const GPUSettingsProcessing& proc, const GPU
 
 static bool deterministic(const GPUSettingsProcessing& proc, const std::string& kernelName)
 {
-  return proc.rtc.deterministic || (proc.rtc.compilePerKernel && noFastMathKernels.find(kernelName) != noFastMathKernels.end());
+  return proc.rtc.deterministic || (proc.rtc.compilePerKernel && noFastMathKernels.contains(kernelName));
 }
 
 static void writeSource(const std::string& file, bool deterministic, const std::string& param, const std::string& launchBounds, std::string_view source, const std::string& kernel)
@@ -288,9 +287,9 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
     if (files.size() < mProc.rtctech.cacheSize) {
       return;
     }
-    std::sort(files.begin(), files.end(), std::greater<>()); // Most recent first
-    for (uint32_t i = mProc.rtctech.cacheSize - 1; i < files.size(); i++) {
-      std::filesystem::remove(files[i].second, ec);
+    std::ranges::sort(files, std::greater<>()); // Most recent first
+    for (const auto& file : files | std::views::drop(mProc.rtctech.cacheSize - 1)) {
+      std::filesystem::remove(file.second, ec);
     }
   }
 
