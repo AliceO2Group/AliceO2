@@ -133,7 +133,7 @@ class TrackerDeviceDPL
   {
     // Triggers finalizeCCDB
     o2::base::GRPGeomHelper::instance().checkUpdates(pc);
-    static bool initOnceDone = false;
+    auto& initOnceDone = mInitOnceDone;
     if (!initOnceDone) {
       initOnceDone = true;
       auto geoTrans = createTransformationFromManager(gGeoManager);
@@ -166,6 +166,7 @@ class TrackerDeviceDPL
   bool mIsMC = false;
   bool mKeepAll = false;
   bool mCheckMasked = false;
+  bool mInitOnceDone = false;
   TrackLabeler mTrackLabeler{};
   std::shared_ptr<o2::base::GRPGeomRequest> mGGCCDBRequest;
   std::unique_ptr<Tracker> mTracker{nullptr};
