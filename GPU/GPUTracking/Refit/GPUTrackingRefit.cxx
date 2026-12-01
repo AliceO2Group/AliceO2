@@ -84,7 +84,7 @@ struct refitTrackTypes<TrackParCov> {
 } // namespace o2::gpu::internal
 
 template <>
-GPUd() void GPUTrackingRefit::initProp<GPUgeneric() GPUTPCGMPropagator>(GPUTPCGMPropagator& prop) // FIXME: GPUgeneric() needed to make the clang spirv output link correctly
+GPUd() void GPUTrackingRefit::initProp<GPUgeneric() GPUTPCGMPropagator>(GPUTPCGMPropagator& prop) // GPUgeneric() needed due to C++ for OpenCL template deduction
 {
   prop.SetMaterialTPC();
   prop.SetMaxSinPhi(constants::MAX_SIN_PHI);
@@ -96,7 +96,7 @@ GPUd() void GPUTrackingRefit::initProp<GPUgeneric() GPUTPCGMPropagator>(GPUTPCGM
 }
 
 template <>
-GPUd() void GPUTrackingRefit::initProp<const Propagator * GPUgeneric()>(const Propagator*& prop) // FIXME: GPUgeneric() needed to make the clang spirv output link correctly
+GPUd() void GPUTrackingRefit::initProp<const Propagator * GPUgeneric()>(const Propagator*& prop) // GPUgeneric() needed due to C++ for OpenCL template deduction
 {
   prop = mPpropagator;
 }
