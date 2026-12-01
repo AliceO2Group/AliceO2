@@ -286,7 +286,7 @@ class SplineSpec<DataT, XdimT, YdimT, 0> : public SplineContainer<DataT>
     const auto maxXdim = maxXdimTmp.get();
     const auto nYdimTmp = SplineUtil::getNdim<YdimT>(mYdim);
     const auto nYdim = nYdimTmp.get();
-    const auto maxYdimTmp = SplineUtil::getMaxNdim<XdimT>(mYdim);
+    const auto maxYdimTmp = SplineUtil::getMaxNdim<YdimT>(mYdim);
     const auto maxYdim = maxYdimTmp.get();
 
     // const auto nParameters = 1 << (2 * nXdim);         //total Nr of Parameters necessary for one interpolation
