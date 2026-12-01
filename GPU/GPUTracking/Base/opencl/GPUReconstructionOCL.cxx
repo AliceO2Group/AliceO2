@@ -19,6 +19,7 @@
 #include <map>
 #include <format>
 #include <array>
+#include <span>
 #include <string>
 #include <type_traits>
 
@@ -413,8 +414,8 @@ int32_t GPUReconstructionOCL::ExitDevice_Runtime()
     if (mDeviceMemoryBase) {
       clReleaseMemObject(mInternals->mem_gpu);
       clReleaseMemObject(mInternals->mem_constant);
-      for (uint32_t i = 0; i < mInternals->kernels.size(); i++) {
-        clReleaseKernel(mInternals->kernels[i]);
+      for (auto& kernel : mInternals->kernels) {
+        clReleaseKernel(kernel);
       }
       mInternals->kernels.clear();
     }
@@ -501,8 +502,8 @@ void GPUReconstructionOCL::StreamWaitForEvents(int32_t stream, deviceEvent* evLi
 bool GPUReconstructionOCL::IsEventDone(deviceEvent* evList, int32_t nEvents)
 {
   cl_int eventdone;
-  for (int32_t i = 0; i < nEvents; i++) {
-    GPUChkErr(clGetEventInfo(evList[i].get<cl_event>(), CL_EVENT_COMMAND_EXECUTION_STATUS, sizeof(eventdone), &eventdone, nullptr));
+  for (auto& ev : std::span(evList, nEvents)) {
+    GPUChkErr(clGetEventInfo(ev.get<cl_event>(), CL_EVENT_COMMAND_EXECUTION_STATUS, sizeof(eventdone), &eventdone, nullptr));
     if (eventdone != CL_COMPLETE) {
       return false;
     }

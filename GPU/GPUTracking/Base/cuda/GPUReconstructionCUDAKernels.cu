@@ -57,9 +57,7 @@ inline void GPUReconstructionCUDA::runKernelBackend(const krnlSetupTime& _xyz, c
   auto& x = _xyz.x;
   auto& z = _xyz.z;
   if (z.evList) {
-    for (int32_t k = 0; k < z.nEvents; k++) {
-      GPUChkErr(cudaStreamWaitEvent(mInternals->Streams[x.stream], ((cudaEvent_t*)z.evList)[k], 0));
-    }
+    StreamWaitForEvents(x.stream, z.evList, z.nEvents);
   }
   {
     GPUDebugTiming timer(GetProcessingSettings().deviceTimers && GetProcessingSettings().debugLevel > 0, (deviceEvent*)mDebugEvents, mInternals->Streams, _xyz, this);

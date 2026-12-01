@@ -87,10 +87,8 @@ int32_t GPUReconstructionConvert::GetMaxTimeBin(const ClusterNativeAccess& nativ
   float retVal = 0;
   for (uint32_t i = 0; i < NSECTORS; i++) {
     for (uint32_t j = 0; j < GPUTPCGeometry::NROWS; j++) {
-      for (uint32_t k = 0; k < native.nClusters[i][j]; k++) {
-        if (native.clusters[i][j][k].getTime() > retVal) {
-          retVal = native.clusters[i][j][k].getTime();
-        }
+      for (const auto& cl : std::span(native.clusters[i][j], native.nClusters[i][j])) {
+        retVal = std::max<float>(retVal, cl.getTime());
       }
     }
   }
@@ -101,10 +99,8 @@ int32_t GPUReconstructionConvert::GetMaxTimeBin(const GPUTrackingInOutDigits& di
 {
   float retVal = 0;
   for (uint32_t i = 0; i < NSECTORS; i++) {
-    for (uint32_t k = 0; k < digits.nTPCDigits[i]; k++) {
-      if (digits.tpcDigits[i][k].getTimeStamp() > retVal) {
-        retVal = digits.tpcDigits[i][k].getTimeStamp();
-      }
+    for (const auto& digit : std::span(digits.tpcDigits[i], digits.nTPCDigits[i])) {
+      retVal = std::max<float>(retVal, digit.getTimeStamp());
     }
   }
   return ceil(retVal);

@@ -183,8 +183,7 @@ void GPUReconstructionTimeframe::MergeShiftedEvents()
   uint32_t nTrackOffset = 0;
   uint32_t nColOffset = 0;
   uint32_t nClustersEventOffset[NSECTORS] = {0};
-  for (uint32_t i = 0; i < mShiftedEvents.size(); i++) {
-    auto& ptr = mShiftedEvents[i].ptrs;
+  for (auto& [ptr, mem, clusters] : mShiftedEvents) {
     uint32_t inEventOffset = 0;
     for (uint32_t j = 0; j < NSECTORS; j++) {
       memcpy((void*)&mChain->mIOMem.clusterData[j][nClustersEventOffset[j]], (void*)ptr.clusterData[j], ptr.nClusterData[j] * sizeof(ptr.clusterData[j][0]));

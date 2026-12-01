@@ -37,6 +37,7 @@
 #include <atomic>
 #include <ctime>
 #include <format>
+#include <span>
 #include <string>
 
 #ifndef _WIN32
@@ -197,8 +198,7 @@ size_t GPUReconstructionCPU::TransferMemoryResourcesHelper(GPUProcessor* proc, i
   int32_t inc = toGPU ? GPUMemoryResource::MEMORY_INPUT_FLAG : GPUMemoryResource::MEMORY_OUTPUT_FLAG;
   int32_t exc = toGPU ? GPUMemoryResource::MEMORY_OUTPUT_FLAG : GPUMemoryResource::MEMORY_INPUT_FLAG;
   size_t n = 0;
-  for (uint32_t i = 0; i < mMemoryResources.size(); i++) {
-    GPUMemoryResource& res = mMemoryResources[i];
+  for (auto& res : mMemoryResources) {
     if (res.mPtr == nullptr) {
       continue;
     }
@@ -212,9 +212,9 @@ size_t GPUReconstructionCPU::TransferMemoryResourcesHelper(GPUProcessor* proc, i
       continue;
     }
     if (toGPU) {
-      n += TransferMemoryResourceToGPU(&mMemoryResources[i], stream);
+      n += TransferMemoryResourceToGPU(&res, stream);
     } else {
-      n += TransferMemoryResourceToHost(&mMemoryResources[i], stream);
+      n += TransferMemoryResourceToHost(&res, stream);
     }
   }
   return n;
@@ -293,8 +293,8 @@ int32_t GPUReconstructionCPU::RunChains()
     if (mSlaves.size() || mMaster) {
       WriteConstantParams(); // Reinitialize // TODO: Get this in sync with GPUChainTracking::DoQueuedUpdates, and consider the doublePipeline
     }
-    for (uint32_t i = 0; i < mChains.size(); i++) {
-      retVal = mChains[i]->RunChain();
+    for (auto& chain : mChains) {
+      retVal = chain->RunChain();
     }
   }
   if (retVal != GPUReconstruction::retValValue::retOk && retVal != GPUReconstruction::retValValue::retDoExit) {
@@ -322,29 +322,28 @@ int32_t GPUReconstructionCPU::RunChains()
 
   if (GetProcessingSettings().debugLevel >= 1) {
     writer.header();
-    for (uint32_t i = 0; i < mTimers.size(); i++) {
+    for (auto& tm : mTimers) {
       double time = 0;
-      if (mTimers[i] == nullptr) {
+      if (tm == nullptr) {
         continue;
       }
-      for (int32_t j = 0; j < mTimers[i]->num; j++) {
-        HighResTimer& timer = mTimers[i]->timer[j];
+      for (auto& timer : std::span(tm->timer.get(), tm->num)) {
         time += timer.GetElapsedTime();
         if (GetProcessingSettings().resetTimers) {
           timer.Reset();
         }
       }
 
-      uint32_t type = mTimers[i]->type;
+      uint32_t type = tm->type;
       if (type == 0) {
         kernelTotal += time;
-        int32_t stepNum = getRecoStepNum(mTimers[i]->step);
+        int32_t stepNum = getRecoStepNum(tm->step);
         kernelStepTimes[stepNum] += time;
       }
-      writer.row('K', mTimers[i]->count, mTimers[i]->name.c_str(), time, -1.0, -1.0, mTimers[i]->memSize);
+      writer.row('K', tm->count, tm->name.c_str(), time, -1.0, -1.0, tm->memSize);
       if (GetProcessingSettings().resetTimers) {
-        mTimers[i]->count = 0;
-        mTimers[i]->memSize = 0;
+        tm->count = 0;
+        tm->memSize = 0;
       }
     }
   }
@@ -394,9 +393,9 @@ int32_t GPUReconstructionCPU::RunChains()
 
 void GPUReconstructionCPU::ResetDeviceProcessorTypes()
 {
-  for (uint32_t i = 0; i < mProcessors.size(); i++) {
-    if (mProcessors[i].proc->mGPUProcessorType != GPUProcessor::PROCESSOR_TYPE_DEVICE && mProcessors[i].proc->mLinkedProcessor) {
-      mProcessors[i].proc->mLinkedProcessor->InitGPUProcessor(this, GPUProcessor::PROCESSOR_TYPE_DEVICE);
+  for (const auto& p : mProcessors) {
+    if (p.proc->mGPUProcessorType != GPUProcessor::PROCESSOR_TYPE_DEVICE && p.proc->mLinkedProcessor) {
+      p.proc->mLinkedProcessor->InitGPUProcessor(this, GPUProcessor::PROCESSOR_TYPE_DEVICE);
     }
   }
 }

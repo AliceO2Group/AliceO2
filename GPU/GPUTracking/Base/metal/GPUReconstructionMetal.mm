@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstddef>
 #include <map>
+#include <span>
 
 #include <IOKit/IOKitLib.h>
 #include <mach-o/dyld.h>
@@ -208,11 +209,11 @@ int32_t GPUReconstructionMetal::InitDevice_Runtime()
     mInternals = master->mInternals;
   }
 
-  for (uint32_t i = 0; i < mEvents.size(); i++) {
-    auto* events = (id<MTLSharedEvent>*)mEvents[i].data();
-    for (uint32_t j = 0; j < mEvents[i].size(); j++) {
-      events[j] = [mInternals->device newSharedEvent];
-      if (events[j] == nil) {
+  for (auto& events : mEvents) {
+    for (auto& ev : events) {
+      auto& mtlEvent = ev.get<id<MTLSharedEvent>>();
+      mtlEvent = [mInternals->device newSharedEvent];
+      if (mtlEvent == nil) {
         GPUErrorReturn("Error creating Metal event");
       }
     }
@@ -227,10 +228,9 @@ int32_t GPUReconstructionMetal::ExitDevice_Runtime()
   mInternals->exiting = true;
   SynchronizeGPU();
 
-  for (uint32_t i = 0; i < mEvents.size(); i++) {
-    auto* events = (id<MTLSharedEvent>*)mEvents[i].data();
-    for (uint32_t j = 0; j < mEvents[i].size(); j++) {
-      [events[j] release];
+  for (auto& events : mEvents) {
+    for (auto& ev : events) {
+      [ev.get<id<MTLSharedEvent>>() release];
     }
   }
 
@@ -239,12 +239,12 @@ int32_t GPUReconstructionMetal::ExitDevice_Runtime()
       [mInternals->mem_gpu release];
       [mInternals->mem_constant release];
       [mInternals->canaryPipeline release];
-      for (uint32_t i = 0; i < mInternals->functions.size(); i++) {
-        [mInternals->functions[i] release];
+      for (auto& function : mInternals->functions) {
+        [function release];
       }
       mInternals->functions.clear();
-      for (uint32_t i = 0; i < mInternals->pipelines.size(); i++) {
-        [mInternals->pipelines[i] release];
+      for (auto& pipeline : mInternals->pipelines) {
+        [pipeline release];
       }
       mInternals->pipelines.clear();
       mInternals->maxThreadsPerGroup.clear();
@@ -308,9 +308,6 @@ MetalMemRef metalResolve(const GPUReconstructionMetalInternals* internals, const
 
 size_t GPUReconstructionMetal::GPUMemCpy(void* dst, const void* src, size_t sizeBytes, int32_t stream, int32_t toGPU, deviceEvent* ev, deviceEvent* evList, int32_t nEvents)
 {
-  if (evList == nullptr) {
-    nEvents = 0;
-  }
   if (GetProcessingSettings().debugLevel >= 3) {
     stream = -1;
   }
@@ -320,7 +317,7 @@ size_t GPUReconstructionMetal::GPUMemCpy(void* dst, const void* src, size_t size
   }
 
   auto realStream = stream == -1 ? 0 : stream;
-  if (nEvents) {
+  if (evList && nEvents) {
     StreamWaitForEvents(realStream, evList, nEvents);
   }
   const MetalMemRef s = metalResolve(mInternals, src);
@@ -528,9 +525,9 @@ void GPUReconstructionMetal::StreamWaitForEvents(int32_t stream, deviceEvent* ev
   }
   // Encode commands to wait for all the events
   id<MTLCommandBuffer> cb = mInternals->commandBuffers[stream];
-  for (int32_t ei = 0; ei < nEvents; ei++) {
-    auto mtlEvent = (__bridge id<MTLSharedEvent>)(evList[ei].get<void*>());
-    if (const uint64_t value = EventValue(evList[ei], false)) {
+  for (auto& ev : std::span(evList, nEvents)) {
+    auto mtlEvent = (__bridge id<MTLSharedEvent>)(ev.get<void*>());
+    if (const uint64_t value = EventValue(ev, false)) {
       [cb encodeWaitForEvent:mtlEvent value:value];
       metalTimelineAdd(mInternals, stream, "w", mtlEvent, value);
     }
@@ -541,9 +538,9 @@ void GPUReconstructionMetal::StreamWaitForEvents(int32_t stream, deviceEvent* ev
 
 bool GPUReconstructionMetal::IsEventDone(deviceEvent* evList, int32_t nEvents)
 {
-  for (int32_t i = 0; i < nEvents; i++) {
-    auto mtlEvent = (__bridge id<MTLSharedEvent>)(evList[i].get<void*>());
-    if (mtlEvent.signaledValue < EventValue(evList[i], false)) {
+  for (auto& ev : std::span(evList, nEvents)) {
+    auto mtlEvent = (__bridge id<MTLSharedEvent>)(ev.get<void*>());
+    if (mtlEvent.signaledValue < EventValue(ev, false)) {
       return false;
     }
   }

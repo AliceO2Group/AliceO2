@@ -17,6 +17,7 @@
 #include "GPUReconstructionCUDAIncludesSystem.h"
 #include "GPUReconstructionCUDADef.h"
 #include <cuda_profiler_api.h>
+#include <span>
 
 #include "GPUReconstructionCUDA.h"
 #include "GPUReconstructionCUDAInternals.h"
@@ -353,14 +354,14 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
 #ifndef GPUCA_NO_CONSTANT_MEMORY
     runConstantRegistrators();
     devPtrConstantMem = mDeviceConstantMemList[0];
-    for (uint32_t i = 0; i < mInternals->kernelModules.size(); i++) {
+    for (auto& mod : mInternals->kernelModules) {
 #ifndef __HIPCC__
       CUdeviceptr tmp; // CUDA has a custom type, that initializes to zero and cannot be initialized with nullptr
 #else
       CUdeviceptr tmp = nullptr; // HIP just uses void*
 #endif
       size_t tmpSize = 0;
-      GPUChkErr(cuModuleGetGlobal(&tmp, &tmpSize, *mInternals->kernelModules[i], "gGPUConstantMemBuffer"));
+      GPUChkErr(cuModuleGetGlobal(&tmp, &tmpSize, *mod, "gGPUConstantMemBuffer"));
       mDeviceConstantMemList.emplace_back((void*)tmp);
     }
 #else
@@ -384,13 +385,12 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
     GPUInfo("CUDA Initialisation successfull (from master)");
   }
 
-  for (uint32_t i = 0; i < mEvents.size(); i++) {
-    cudaEvent_t* events = (cudaEvent_t*)mEvents[i].data();
-    for (uint32_t j = 0; j < mEvents[i].size(); j++) {
+  for (auto& events : mEvents) {
+    for (auto& ev : events) {
 #ifndef __HIPCC__ // CUDA
-      if (GPUChkErrI(cudaEventCreate(&events[j]))) {
+      if (GPUChkErrI(cudaEventCreate(&ev.get<cudaEvent_t>()))) {
 #else
-      if (GPUChkErrI(hipEventCreateWithFlags(&events[j], hipEventBlockingSync))) {
+      if (GPUChkErrI(hipEventCreateWithFlags(&ev.get<cudaEvent_t>(), hipEventBlockingSync))) {
 #endif
         GPUError("Error creating event");
         GPUChkErrI(cudaDeviceReset());
@@ -432,10 +432,9 @@ int32_t GPUReconstructionCUDA::ExitDevice_Runtime()
   SynchronizeGPU();
   unregisterRemainingRegisteredMemory();
 
-  for (uint32_t i = 0; i < mEvents.size(); i++) {
-    cudaEvent_t* events = (cudaEvent_t*)mEvents[i].data();
-    for (uint32_t j = 0; j < mEvents[i].size(); j++) {
-      GPUChkErrI(cudaEventDestroy(events[j]));
+  for (auto& events : mEvents) {
+    for (auto& ev : events) {
+      GPUChkErrI(cudaEventDestroy(ev.get<cudaEvent_t>()));
     }
   }
 
@@ -450,8 +449,8 @@ int32_t GPUReconstructionCUDA::ExitDevice_Runtime()
     }
 
     GPUChkErrI(cudaFreeHost(mHostMemoryBase));
-    for (uint32_t i = 0; i < mInternals->kernelModules.size(); i++) {
-      GPUChkErr(cuModuleUnload(*mInternals->kernelModules[i]));
+    for (auto& mod : mInternals->kernelModules) {
+      GPUChkErr(cuModuleUnload(*mod));
     }
 
     size_t stackSize = 0;
@@ -476,11 +475,8 @@ size_t GPUReconstructionCUDA::GPUMemCpy(void* dst, const void* src, size_t size,
     SynchronizeGPU();
     GPUChkErr(cudaMemcpy(dst, src, size, toGPU ? cudaMemcpyHostToDevice : cudaMemcpyDeviceToHost));
   } else {
-    if (evList == nullptr) {
-      nEvents = 0;
-    }
-    for (int32_t k = 0; k < nEvents; k++) {
-      GPUChkErr(cudaStreamWaitEvent(mInternals->Streams[stream], evList[k].get<cudaEvent_t>(), 0));
+    if (evList) {
+      StreamWaitForEvents(stream, evList, nEvents);
     }
     GPUChkErr(cudaMemcpyAsync(dst, src, size, toGPU == -2 ? cudaMemcpyDeviceToDevice : (toGPU ? cudaMemcpyHostToDevice : cudaMemcpyDeviceToHost), mInternals->Streams[stream]));
   }
@@ -529,22 +525,22 @@ void GPUReconstructionCUDA::SynchronizeStream(int32_t stream) { GPUChkErr(cudaSt
 
 void GPUReconstructionCUDA::SynchronizeEvents(deviceEvent* evList, int32_t nEvents)
 {
-  for (int32_t i = 0; i < nEvents; i++) {
-    GPUChkErr(cudaEventSynchronize(evList[i].get<cudaEvent_t>()));
+  for (auto& ev : std::span(evList, nEvents)) {
+    GPUChkErr(cudaEventSynchronize(ev.get<cudaEvent_t>()));
   }
 }
 
 void GPUReconstructionCUDA::StreamWaitForEvents(int32_t stream, deviceEvent* evList, int32_t nEvents)
 {
-  for (int32_t i = 0; i < nEvents; i++) {
-    GPUChkErr(cudaStreamWaitEvent(mInternals->Streams[stream], evList[i].get<cudaEvent_t>(), 0));
+  for (auto& ev : std::span(evList, nEvents)) {
+    GPUChkErr(cudaStreamWaitEvent(mInternals->Streams[stream], ev.get<cudaEvent_t>(), 0));
   }
 }
 
 bool GPUReconstructionCUDA::IsEventDone(deviceEvent* evList, int32_t nEvents)
 {
-  for (int32_t i = 0; i < nEvents; i++) {
-    cudaError_t retVal = cudaEventSynchronize(evList[i].get<cudaEvent_t>());
+  for (auto& ev : std::span(evList, nEvents)) {
+    cudaError_t retVal = cudaEventSynchronize(ev.get<cudaEvent_t>());
     if (retVal == cudaErrorNotReady) {
       return false;
     }
