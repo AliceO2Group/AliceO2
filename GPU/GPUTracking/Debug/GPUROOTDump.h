@@ -31,25 +31,6 @@ class TNtuple;
 namespace o2::gpu
 {
 #if !defined(GPUCA_NO_ROOT) && !defined(GPUCA_GPUCODE)
-namespace
-{
-template <class S>
-struct internal_Branch {
-  template <typename... Args>
-  static void Branch(S* p, Args... args)
-  {
-  }
-};
-template <>
-struct internal_Branch<TTree> {
-  template <typename... Args>
-  static void Branch(TTree* p, Args... args)
-  {
-    p->Branch(args...);
-  }
-};
-} // namespace
-
 template <typename... Args>
 class GPUROOTDump;
 
