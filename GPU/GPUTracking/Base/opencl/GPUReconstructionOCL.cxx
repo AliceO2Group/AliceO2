@@ -125,6 +125,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     };
 
     cl_uint deviceCount, bestDevice = (cl_uint)-1, bestPlatform = (cl_uint)-1;
+    double bestDeviceSpeed = -1;
     for (uint32_t iPlatform = 0; iPlatform < num_platforms; iPlatform++) {
       if (GetProcessingSettings().backend.platformNum >= 0) {
         if (GetProcessingSettings().backend.platformNum >= (int32_t)num_platforms) {
@@ -200,7 +201,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
             }
           }
 
-          double bestDeviceSpeed = -1, deviceSpeed = (double)device_freq * (double)device_shaders;
+          double deviceSpeed = (double)device_freq * (double)device_shaders;
           if (GetProcessingSettings().debugLevel >= 2 && !GetProcessingSettings().debugSilent) {
             GPUInfo("  Device %s%2d: %s %s (Frequency %d, Shaders %d, %d bit) (Speed Value: %ld)%s %s", deviceOK ? " " : "[", i, device_vendor.c_str(), device_name.c_str(), (int32_t)device_freq, (int32_t)device_shaders, (int32_t)device_nbits, (int64_t)deviceSpeed, deviceOK ? " " : " ]", deviceOK ? "" : deviceFailure.c_str());
           }
