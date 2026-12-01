@@ -112,30 +112,8 @@ class trackInterface<GPUTPCGMTrackParam> : public GPUTPCGMTrackParam
   };
   GPUdDefault() trackInterface(const trackInterface<GPUTPCGMTrackParam>& param) = default;
   GPUdDefault() trackInterface& operator=(const trackInterface<GPUTPCGMTrackParam>& param) = default;
-  GPUd() trackInterface(const o2::dataformats::TrackTPCITS& param) : GPUTPCGMTrackParam(), mAlpha(param.getParamOut().getAlpha())
-  {
-    SetX(param.getParamOut().getX());
-    SetPar(0, param.getParamOut().getY());
-    SetPar(1, param.getParamOut().getZ());
-    SetPar(2, param.getParamOut().getSnp());
-    SetPar(3, param.getParamOut().getTgl());
-    SetPar(4, param.getParamOut().getQ2Pt());
-    for (int32_t i = 0; i < 15; i++) {
-      SetCov(i, param.getParamOut().getCov()[i]);
-    }
-  }
-  GPUd() trackInterface(const o2::tpc::TrackTPC& param) : GPUTPCGMTrackParam(), mAlpha(param.getParamOut().getAlpha())
-  {
-    SetX(param.getParamOut().getX());
-    SetPar(0, param.getParamOut().getY());
-    SetPar(1, param.getParamOut().getZ());
-    SetPar(2, param.getParamOut().getSnp());
-    SetPar(3, param.getParamOut().getTgl());
-    SetPar(4, param.getParamOut().getQ2Pt());
-    for (int32_t i = 0; i < 15; i++) {
-      SetCov(i, param.getParamOut().getCov()[i]);
-    }
-  }
+  GPUd() trackInterface(const o2::dataformats::TrackTPCITS& param) : GPUTPCGMTrackParam() { setFromParamOut(param.getParamOut()); }
+  GPUd() trackInterface(const o2::tpc::TrackTPC& param) : GPUTPCGMTrackParam() { setFromParamOut(param.getParamOut()); }
 
   GPUd() float getX() const
   {
@@ -175,6 +153,20 @@ class trackInterface<GPUTPCGMTrackParam> : public GPUTPCGMTrackParam
   typedef GPUTPCGMTrackParam baseClass;
 
  private:
+  GPUd() void setFromParamOut(const o2::track::TrackParCov& p)
+  {
+    mAlpha = p.getAlpha();
+    SetX(p.getX());
+    SetPar(0, p.getY());
+    SetPar(1, p.getZ());
+    SetPar(2, p.getSnp());
+    SetPar(3, p.getTgl());
+    SetPar(4, p.getQ2Pt());
+    for (int32_t i = 0; i < 15; i++) {
+      SetCov(i, p.getCov()[i]);
+    }
+  }
+
   float mAlpha = 0.f; // rotation along phi wrt global coordinate system
 
   ClassDefNV(trackInterface, 1);
