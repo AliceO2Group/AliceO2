@@ -40,7 +40,7 @@ inline T* GPUReconstruction::AllocateIOMemoryHelper(size_t n, const T*& ptr, std
     }
   } else {
     if constexpr (std::is_same_v<D, std::default_delete<T[]>>) {
-      u.reset(new T[n]);
+      u = std::make_unique_for_overwrite<T[]>(n);
     } else {
       u.reset(alignedAllocator<T, D::alignment>::allocate(n * sizeof(T)));
     }
@@ -140,7 +140,7 @@ inline std::unique_ptr<T> GPUReconstruction::ReadFlatObjectFromFile(const char* 
     GPUError("ERROR reading %s, invalid size: %zu (%zu expected)", file, size[0], sizeof(T));
     throw std::runtime_error("invalid size");
   }
-  std::unique_ptr<T> retVal(new T);
+  std::unique_ptr<T> retVal = std::make_unique_for_overwrite<T>();
   retVal->destroy();
   char* buf = new char[size[1]]; // Not deleted as ownership is transferred to FlatObject
   r = fread((void*)retVal.get(), 1, size[0], fp.get());
