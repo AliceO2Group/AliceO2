@@ -137,7 +137,7 @@ void FastSim::run(const std::vector<float>& conditions, int nParticles, std::vec
     LOG(fatal) << "ZDC fast simulation: " << seeds.size() << " seeds for " << nParticles << " particles";
   }
   const bool hasUniform = mImpl->inputNames.size() > 2; // uniform numbers for the stochastic rounding done inside the model
-  auto* rnd = o2::base::simRandom(); // the generator of the transport of this thread
+  auto* rnd = o2::base::simRandom();                    // the generator of the transport of this thread
   mNoise.resize(size_t(nParticles) * FastSimModel::NOutputs);
   mUniform.resize(hasUniform ? mNoise.size() : 0);
   if (perParticleSeeds) {
