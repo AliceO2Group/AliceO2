@@ -36,7 +36,7 @@ struct TrackMCStudyConfig : o2::conf::ConfigurableParamHelper<TrackMCStudyConfig
   float rejectClustersResStat = 0.1;
   float maxTPCRefExtrap = 2;                   // max dX to extrapolate the track ref when extrapolating track true posions
   int minITSClForITSoutput = 7;                // create special ITS otput only for long enough tracks
-  int decayPDG[5] = {310, 3122, 411, 421, -1}; // decays to study, must end by -1
+  int decayPDG[10] = {310, 3122, 411, 421, 3312, 3334, -1}; // decays to study, must end by -1. A neutral prong (e.g. Lambda of Xi/Omega) is allowed only if its decay is also in the list
   O2ParamDef(TrackMCStudyConfig, "trmcconf");
 };
 } // namespace o2::trackstudy
