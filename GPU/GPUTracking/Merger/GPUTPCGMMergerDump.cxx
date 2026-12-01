@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <numeric>
+#include <format>
 #include "GPUTPCTracker.h"
 #include "GPUTPCTrackParam.h"
 #include "GPUTPCGMMerger.h"
@@ -221,11 +222,11 @@ void GPUTPCGMMerger::DumpFitPrepare(std::ostream& out) const
   out << "\n";
 }
 
-void GPUTPCGMMerger::DumpRefit(std::ostream& out) const
+void GPUTPCGMMerger::DumpRefit(std::ostream& out, const char* title) const
 {
   std::streamsize ss = out.precision();
   out << std::setprecision(6);
-  out << "\nTPC Merger Refit\n";
+  out << std::format("\n{}\n", title);
   for (uint32_t i = 0; i < mMemory->nMergedTracks; i++) {
     const auto& trk = mMergedTracks[i];
     if (trk.NClusters() == 0) {
@@ -273,9 +274,9 @@ void GPUTPCGMMerger::DumpFinal(std::ostream& out) const
   out << "\n";
 }
 
-void GPUTPCGMMerger::DumpFinalO2(std::ostream& out) const
+void GPUTPCGMMerger::DumpFinalO2(std::ostream& out, const char* title) const
 {
-  out << "\nTPC O2 Tracks: " << mMemory->nO2Tracks << "\n";
+  out << std::format("\n{}: {}\n", title, mMemory->nO2Tracks);
   for (uint32_t i = 0; i < mMemory->nO2Tracks; i++) {
     const auto& trk = mOutputTracksTPCO2[i];
     out << "Track " << i << ": X " << trk.getX() << " Alpha " << trk.getAlpha() << " Par";

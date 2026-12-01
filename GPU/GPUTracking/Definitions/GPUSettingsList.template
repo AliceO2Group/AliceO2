@@ -377,7 +377,7 @@ AddOption(trdTrackModelO2, bool, false, "", 0, "Use O2 track model instead of GP
 AddOption(debugLevel, int32_t, -1, "debug", 'd', "Set debug level (-2 = silent, -1 = autoselect (-2 for O2, 0 for standalone))")
 AddOption(debugSilent, int32_t, 0, "", 0, "Silence many debug messages, but still run the debug path", def(1))
 AddOption(allocDebugLevel, int32_t, 0, "allocDebug", 0, "Some debug output for memory allocations (without messing with normal debug level)")
-AddOption(debugMask, uint32_t, ((1 << 18) - 1) | (1 << 24), "debugMask", 0, "Mask for debug output dumps to file")
+AddOption(debugMask, uint32_t, ((1 << 18) - 1) | (1 << 24) | (1 << 25), "debugMask", 0, "Mask for debug output dumps to file")
 AddOption(debugLogSuffix, std::string, "", "debugSuffix", 0, "Suffix for debug log files with --debug 6")
 AddOption(debugDumpFinal, bool, false, "", 0, "When using --debug < 6, dump the final output")
 AddOption(debugDumpChecksum, bool, false, "", 0, "When using --debug 6 or debugDumpFinal, log only the checksum instead of writing the full dump to a file")

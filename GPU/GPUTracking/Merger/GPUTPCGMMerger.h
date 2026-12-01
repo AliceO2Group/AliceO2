@@ -253,9 +253,9 @@ class GPUTPCGMMerger : public GPUProcessor
   void DumpCollected(std::ostream& out) const;
   void DumpMergeCE(std::ostream& out) const;
   void DumpFitPrepare(std::ostream& out) const;
-  void DumpRefit(std::ostream& out) const;
+  void DumpRefit(std::ostream& out, const char* title = "TPC Merger Refit") const;
   void DumpFinal(std::ostream& out) const;
-  void DumpFinalO2(std::ostream& out) const;
+  void DumpFinalO2(std::ostream& out, const char* title = "TPC O2 Tracks") const;
   void DumpLoopers(std::ostream& out) const;
   void DumpInterpolatedHits(std::ostream& out) const;
   void DumpRebuiltTracks(std::ostream& out) const;
