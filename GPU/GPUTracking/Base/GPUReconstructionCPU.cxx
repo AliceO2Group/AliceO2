@@ -147,13 +147,10 @@ GPUConstantMem* GPUReconstructionCPU::DeviceProcessorOnHostView(const krnlSetupT
 template <>
 inline void GPUReconstructionCPU::runKernelBackend<GPUMemClean16, 0>(const krnlSetupTime& _xyz, void* const& ptr, uint64_t const& size)
 {
-  int32_t nThreads = std::max<int32_t>(1, std::min<int32_t>(size / (16 * 1024 * 1024), getNKernelHostThreads(true)));
+  int32_t nThreads = std::clamp<int32_t>(size / (16 * 1024 * 1024), 1, getNKernelHostThreads(true));
   if (nThreads > 1) {
     tbb::parallel_for(0, nThreads, [&](int iThread) {
-      size_t threadSize = size / nThreads;
-      if (threadSize % 4096) {
-        threadSize += 4096 - threadSize % 4096;
-      }
+      size_t threadSize = CAMath::nextMultipleOf<4096>(size / nThreads);
       size_t offset = threadSize * iThread;
       size_t mySize = std::min<size_t>(threadSize, size - offset);
       if (mySize) {
