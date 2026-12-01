@@ -87,7 +87,7 @@ int32_t GPUReconstructionTimeframe::ReadEventShifted(int32_t iEvent, float shift
     }
     for (uint32_t i = 0; i < mChain->mIOPtrs.nMCInfosTPC; i++) {
       auto& tmp = mChain->mIOMem.mcInfosTPC[i];
-      tmp.z += i < NSECTORS / 2 ? shiftZ : -shiftZ;
+      tmp.z += tmp.z >= 0 ? shiftZ : -shiftZ;
     }
   }
 
