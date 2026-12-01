@@ -100,7 +100,8 @@ void GRPGeomRequest::addInput(const o2::framework::InputSpec&& isp, std::vector<
 
 void GRPGeomHelper::setRequest(std::shared_ptr<GRPGeomRequest> req)
 {
-  if (mRequest) {
+  // The same request again comes from another copy of the task (DPL label per-stream).
+  if (mRequest && mRequest != req) {
     LOG(fatal) << "GRP/Geometry CCDB request was already set";
   }
   mRequest = req;
