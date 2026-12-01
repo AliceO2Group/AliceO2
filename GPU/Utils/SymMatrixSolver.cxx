@@ -68,16 +68,16 @@ void SymMatrixSolver::solve()
 void SymMatrixSolver::print()
 {
   for (int32_t i = 0; i < mN; i++) {
-    LOG(info) << "";
+    std::string row;
     for (int32_t j = 0; j < mN; j++) {
-      LOG(info) << std::fixed << std::setw(5) << std::setprecision(2) << A(i, j) << " ";
+      std::format_to(std::back_inserter(row), "{:5.2f} ", A(i, j));
     }
-    LOG(info) << " | ";
+    row += " | ";
     for (int32_t j = 0; j < mM; j++) {
-      LOG(info) << std::fixed << std::setw(5) << std::setprecision(2) << B(i, j) << " ";
+      std::format_to(std::back_inserter(row), "{:5.2f} ", B(i, j));
     }
+    LOG(info) << row;
   }
-  LOG(info) << std::setprecision(-1);
 }
 
 int32_t SymMatrixSolver::test(bool prn)
@@ -120,12 +120,12 @@ int32_t SymMatrixSolver::test(bool prn)
       }
       if (prn && iter == nTries - 1) {
         for (int32_t i = 0; i < n; i++) {
-          LOG(info) << "";
+          std::string row;
           for (int32_t j = 0; j < n; j++) {
-            LOG(info) << std::fixed << std::setw(5) << std::setprecision(2) << A[i][j] << " ";
+            std::format_to(std::back_inserter(row), "{:5.2f} ", A[i][j]);
           }
+          LOG(info) << row;
         }
-        LOG(info) << "";
       }
     }
     double b[n][d];
