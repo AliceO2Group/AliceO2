@@ -108,16 +108,7 @@
     #define GPUbarrier() barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
     #define GPUbarrierWarp() sub_group_barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
     #define GPUbarrierWarpAlive()
-    #if defined(__OPENCL__) && defined(GPUCA_OPENCL_CLANG_C11_ATOMICS)
-      namespace o2 { namespace gpu {
-      template <class T> struct oclAtomic;
-      template <> struct oclAtomic<uint32_t> {typedef atomic_uint t;};
-      static_assert(sizeof(oclAtomic<uint32_t>::t) == sizeof(uint32_t), "Invalid size of atomic type");
-      }}
-      #define GPUAtomic(type) o2::gpu::oclAtomic<type>::t
-    #else
-      #define GPUAtomic(type) volatile type
-    #endif
+    #define GPUAtomic(type) volatile type
   #endif
   #if !defined(__OPENCL__) // Other special defines for OpenCL 1
     #define GPUCA_USE_TEMPLATE_ADDRESS_SPACES // TODO: check if we can make this (partially, where it is already implemented) compatible with OpenCL CPP

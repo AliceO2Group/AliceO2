@@ -605,9 +605,7 @@ GPUdi() device metal::atomic<T>* GPUCommonMathMetalAtomic(T* p)
 template <class S, class T>
 GPUdi() uint32_t GPUCommonMath::AtomicExchInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  return ::atomic_exchange(addr, val);
-#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_xchg(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   return ::atomicExch(addr, val);
@@ -625,9 +623,7 @@ GPUdi() uint32_t GPUCommonMath::AtomicExchInternal(S* addr, T val)
 template <class S, class T>
 GPUdi() bool GPUCommonMath::AtomicCASInternal(S* addr, T cmp, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  return ::atomic_compare_exchange(addr, cmp, val) == cmp;
-#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_cmpxchg(addr, cmp, val) == cmp;
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   return ::atomicCAS(addr, cmp, val) == cmp;
@@ -643,9 +639,7 @@ GPUdi() bool GPUCommonMath::AtomicCASInternal(S* addr, T cmp, T val)
 template <class S, class T>
 GPUdi() uint32_t GPUCommonMath::AtomicAddInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  return ::atomic_fetch_add(addr, val);
-#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_add(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   return ::atomicAdd(addr, val);
@@ -661,9 +655,7 @@ GPUdi() uint32_t GPUCommonMath::AtomicAddInternal(S* addr, T val)
 template <class S, class T>
 GPUdi() void GPUCommonMath::AtomicMaxInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  ::atomic_fetch_max(addr, val);
-#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   ::atomic_max(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   ::atomicMax(addr, val);
@@ -679,9 +671,7 @@ GPUdi() void GPUCommonMath::AtomicMaxInternal(S* addr, T val)
 template <class S, class T>
 GPUdi() void GPUCommonMath::AtomicMinInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  ::atomic_fetch_min(addr, val);
-#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   ::atomic_min(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   ::atomicMin(addr, val);
@@ -697,9 +687,7 @@ GPUdi() void GPUCommonMath::AtomicMinInternal(S* addr, T val)
 template <class T, class S>
 GPUdi() T GPUCommonMath::AtomicLoadInternal(S* addr)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  return ::atomic_load_explicit(addr, memory_order_relaxed);
-#elif defined(GPUCA_GPUCODE) && (defined(__OPENCL__) || defined(__CUDACC__) || defined(__HIPCC__))
+#if defined(GPUCA_GPUCODE) && (defined(__OPENCL__) || defined(__CUDACC__) || defined(__HIPCC__))
   return *(volatile S*)addr;
 #elif defined(GPUCA_GPUCODE) && defined(__METAL__)
   return atomic_load_explicit(GPUCommonMathMetalAtomic(addr), memory_order_relaxed);
@@ -715,9 +703,7 @@ GPUdi() T GPUCommonMath::AtomicLoadInternal(S* addr)
 template <class S, class T>
 GPUdi() void GPUCommonMath::AtomicStoreInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  ::atomic_store_explicit(addr, val, memory_order_relaxed);
-#elif defined(GPUCA_GPUCODE) && (defined(__OPENCL__) || defined(__CUDACC__) || defined(__HIPCC__))
+#if defined(GPUCA_GPUCODE) && (defined(__OPENCL__) || defined(__CUDACC__) || defined(__HIPCC__))
   *(volatile S*)addr = val;
 #elif defined(GPUCA_GPUCODE) && defined(__METAL__)
   atomic_store_explicit(GPUCommonMathMetalAtomic(addr), val, memory_order_relaxed);
