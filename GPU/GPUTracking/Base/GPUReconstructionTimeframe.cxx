@@ -141,7 +141,7 @@ int32_t GPUReconstructionTimeframe::ReadEventShifted(int32_t iEvent, float shift
     }
   }
 
-  mShiftedEvents.emplace_back(mChain->mIOPtrs, std::move(mChain->mIOMem), mChain->mIOPtrs.clustersNative ? *mChain->mIOPtrs.clustersNative : o2::tpc::ClusterNativeAccess());
+  mShiftedEvents.push_back({mChain->mIOPtrs, std::move(mChain->mIOMem), mChain->mIOPtrs.clustersNative ? *mChain->mIOPtrs.clustersNative : o2::tpc::ClusterNativeAccess()});
   return nClusters;
 }
 
@@ -149,7 +149,7 @@ void GPUReconstructionTimeframe::MergeShiftedEvents()
 {
   mChain->ClearIOPointers();
   for (uint32_t i = 0; i < mShiftedEvents.size(); i++) {
-    auto& ptr = std::get<0>(mShiftedEvents[i]);
+    auto& ptr = mShiftedEvents[i].ptrs;
     for (uint32_t j = 0; j < NSECTORS; j++) {
       mChain->mIOPtrs.nClusterData[j] += ptr.nClusterData[j];
       if (config.overlayRaw) {
@@ -184,7 +184,7 @@ void GPUReconstructionTimeframe::MergeShiftedEvents()
   uint32_t nColOffset = 0;
   uint32_t nClustersEventOffset[NSECTORS] = {0};
   for (uint32_t i = 0; i < mShiftedEvents.size(); i++) {
-    auto& ptr = std::get<0>(mShiftedEvents[i]);
+    auto& ptr = mShiftedEvents[i].ptrs;
     uint32_t inEventOffset = 0;
     for (uint32_t j = 0; j < NSECTORS; j++) {
       memcpy((void*)&mChain->mIOMem.clusterData[j][nClustersEventOffset[j]], (void*)ptr.clusterData[j], ptr.nClusterData[j] * sizeof(ptr.clusterData[j][0]));

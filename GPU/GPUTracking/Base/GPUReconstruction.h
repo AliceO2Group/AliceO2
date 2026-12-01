@@ -403,7 +403,8 @@ class GPUReconstruction
     std::vector<uint16_t> res;
   };
   std::unordered_map<GPUMemoryReuse::ID, MemoryReuseMeta> mMemoryReuse1to1;
-  std::vector<std::tuple<void*, void*, size_t, size_t, uint64_t>> mNonPersistentMemoryStack; // hostPoolAddress, devicePoolAddress, individualAllocationCount, directIndividualAllocationCound, tag
+  struct NonPersistentMemoryState;
+  std::vector<NonPersistentMemoryState> mNonPersistentMemoryStack;
   std::vector<GPUMemoryResource*> mNonPersistentIndividualAllocations;
   std::vector<std::unique_ptr<char[], alignedDefaultBufferDeleter>> mNonPersistentIndividualDirectAllocations;
   std::vector<std::unique_ptr<char[], alignedDefaultBufferDeleter>> mDirectMemoryChunks;
