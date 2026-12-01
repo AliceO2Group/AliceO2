@@ -63,7 +63,7 @@ void IrregularSpline2D3DCalibrator::setMaxNKnots(int32_t nKnotsU, int32_t nKnots
   }
 }
 
-void IrregularSpline2D3DCalibrator::startCalibration(std::function<void(float, float, float&, float&, float&)> F)
+void IrregularSpline2D3DCalibrator::startCalibration(const std::function<void(float, float, float&, float&, float&)>& F)
 {
   // initialize everything for the calibration
 
@@ -355,7 +355,7 @@ bool IrregularSpline2D3DCalibrator::doCalibrationStep()
 }
 
 std::unique_ptr<float[]> IrregularSpline2D3DCalibrator::calibrateSpline(IrregularSpline2D3D& spline_uv,
-                                                                        std::function<void(float, float, float&, float&, float&)> F)
+                                                                        const std::function<void(float, float, float&, float&, float&)>& F)
 {
   // main method: spline calibration
 

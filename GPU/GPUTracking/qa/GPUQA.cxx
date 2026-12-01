@@ -2093,7 +2093,7 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
           missing.emplace_back(i);
         }
       }
-      auto printer = [](std::vector<uint32_t> m, const char* name) {
+      auto printer = [](const std::vector<uint32_t>& m, const char* name) {
         if (m.size()) {
           printf("Missing in %s reconstruction: (%zu)\n", name, m.size());
           for (uint32_t i = 0; i < m.size(); i++) {

@@ -56,7 +56,7 @@ class Spline1DHelper
 
   /// Create best-fit spline parameters for a function F
   void approximateFunction(
-    Spline1DContainer<DataT, FlatObject>& spline, double xMin, double xMax, std::function<void(double x, double f[/*spline.getFdimensions()*/])> F,
+    Spline1DContainer<DataT, FlatObject>& spline, double xMin, double xMax, const std::function<void(double x, double f[/*spline.getFdimensions()*/])>& F,
     int32_t nAuxiliaryDataPoints = 4);
 
   /// Approximate only derivatives assuming the spline values at knozts are already set
@@ -64,12 +64,12 @@ class Spline1DHelper
                               const double vx[], const double vf[], int32_t nDataPoints);
 
   void approximateFunctionGradually(
-    Spline1DContainer<DataT, FlatObject>& spline, double xMin, double xMax, std::function<void(double x, double f[/*spline.getFdimensions()*/])> F,
+    Spline1DContainer<DataT, FlatObject>& spline, double xMin, double xMax, const std::function<void(double x, double f[/*spline.getFdimensions()*/])>& F,
     int32_t nAuxiliaryDataPoints);
 
   /// Create classic spline parameters for a given input function F
   void approximateFunctionClassic(Spline1DContainer<DataT, FlatObject>& spline,
-                                  double xMin, double xMax, std::function<void(double x, double f[/*spline.getFdimensions()*/])> F);
+                                  double xMin, double xMax, const std::function<void(double x, double f[/*spline.getFdimensions()*/])>& F);
 
   /// _______________  Utilities   ________________________
 
@@ -110,7 +110,7 @@ class Spline1DHelper
 
   void setSpline(const Spline1DContainer<DataT, FlatObject>& spline);
 
-  void makeDataPoints(Spline1DContainer<DataT, FlatObject>& spline, double xMin, double xMax, std::function<void(double x, double f[/*spline.getFdimensions()*/])> F,
+  void makeDataPoints(Spline1DContainer<DataT, FlatObject>& spline, double xMin, double xMax, const std::function<void(double x, double f[/*spline.getFdimensions()*/])>& F,
                       int32_t nAuxiliaryDataPoints, std::vector<double>& vx, std::vector<double>& vf);
 
   /// helpers for the construction of 1D spline

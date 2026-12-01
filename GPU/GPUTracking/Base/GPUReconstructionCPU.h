@@ -109,7 +109,7 @@ class GPUReconstructionCPU : public GPUReconstructionProcessing::KernelInterface
   struct debugWriter {
     debugWriter(std::string filenameCSV, bool markdown, uint32_t statNEvents, bool silent);
     void header();
-    void row(char type, uint32_t count, std::string name, double gpu_time, double cpu_time, double total_time, std::size_t memSize, std::string nEventReport = "");
+    void row(char type, uint32_t count, const std::string& name, double gpu_time, double cpu_time, double total_time, std::size_t memSize, const std::string& nEventReport = "");
 
    private:
     std::ofstream streamCSV;

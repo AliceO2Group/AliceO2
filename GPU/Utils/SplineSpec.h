@@ -68,7 +68,7 @@ class SplineContainer : public FlatObject
 #if !defined(GPUCA_GPUCODE) && !defined(GPUCA_STANDALONE)
   /// approximate a function F with this spline
   void approximateFunction(const double xMin[/* mXdim */], const double xMax[/* mXdim */],
-                           std::function<void(const double x[/* mXdim */], double f[/*mYdim*/])> F,
+                           const std::function<void(const double x[/* mXdim */], double f[/*mYdim*/])>& F,
                            const int32_t nAuxiliaryDataPoints[/* mXdim */] = nullptr);
 #endif
 

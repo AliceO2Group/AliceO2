@@ -166,7 +166,7 @@ class Spline1DContainer<DataT, FlatObject> : public Spline1DContainerBase<DataT,
 
 #if !defined(GPUCA_GPUCODE) && !defined(GPUCA_STANDALONE)
   /// approximate a function F with this spline
-  void approximateFunction(double xMin, double xMax, std::function<void(double x, double f[])> F, int32_t nAuxiliaryDataPoints = 4);
+  void approximateFunction(double xMin, double xMax, const std::function<void(double x, double f[])>& F, int32_t nAuxiliaryDataPoints = 4);
 
   /// write a class object to the file
   int32_t writeToFile(TFile& outf, const char* name);

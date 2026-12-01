@@ -53,7 +53,7 @@ int32_t Spline2DHelper<DataT>::storeError(int32_t code, const char* msg)
 template <typename DataT>
 void Spline2DHelper<DataT>::approximateFunction(
   DataT* Fparameters, double x1Min, double x1Max, double x2Min, double x2Max,
-  std::function<void(double x1, double x2, double f[/*spline.getYdimensions()*/])> F) const
+  const std::function<void(double x1, double x2, double f[/*spline.getYdimensions()*/])>& F) const
 {
   /// Create best-fit spline parameters for a given input function F
   /// output in Fparameters
@@ -76,7 +76,7 @@ void Spline2DHelper<DataT>::approximateFunction(
 template <typename DataT>
 void Spline2DHelper<DataT>::approximateFunctionBatch(
   DataT* Fparameters, double x1Min, double x1Max, double x2Min, double x2Max,
-  std::function<void(const std::vector<double>& x1, const std::vector<double>& x2, std::vector<double> f[/*mFdimensions*/])> F,
+  const std::function<void(const std::vector<double>& x1, const std::vector<double>& x2, std::vector<double> f[/*mFdimensions*/])>& F,
   uint32_t batchsize) const
 {
   /// Create best-fit spline parameters for a given input function F.
@@ -232,7 +232,7 @@ template <typename DataT>
 void Spline2DHelper<DataT>::approximateFunctionViaDataPoints(
   Spline2DContainerBase<DataT, FlatObject>& spline,
   double x1Min, double x1Max, double x2Min, double x2Max,
-  std::function<void(double x1, double x2, double f[/*spline.getYdimensions()*/])> F,
+  const std::function<void(double x1, double x2, double f[/*spline.getYdimensions()*/])>& F,
   int32_t nAuxiliaryDataPointsU1, int32_t nAuxiliaryDataPointsU2)
 {
   /// Create best-fit spline parameters for a given input function F
