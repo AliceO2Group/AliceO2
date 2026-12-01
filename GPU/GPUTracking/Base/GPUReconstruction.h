@@ -228,6 +228,7 @@ class GPUReconstruction
   uint32_t NStreams() const { return mNStreams; }
   const void* DeviceMemoryBase() const { return mDeviceMemoryBase; }
   virtual const GPUDefParameters& getGPUParameters(bool doGPU) const = 0;
+  int32_t GetTPCCompressionGatherMode() const; // tpcCompressionGatherMode with -1 (auto) resolved
 
   RecoStepField GetRecoSteps() const { return mRecoSteps.steps; }
   RecoStepField GetRecoStepsGPU() const { return mRecoSteps.stepsGPUMask; }
