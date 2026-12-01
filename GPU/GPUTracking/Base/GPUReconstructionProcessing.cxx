@@ -107,7 +107,7 @@ GPUReconstructionProcessing::timerMeta* GPUReconstructionProcessing::insertTimer
     if (J >= 0) {
       name += std::to_string(J);
     }
-    mTimers[id].reset(new timerMeta{std::unique_ptr<HighResTimer[]>{new HighResTimer[num]}, name, num, type, 1u, step, (size_t)0});
+    mTimers[id].reset(new timerMeta{std::unique_ptr<HighResTimer[]>{new HighResTimer[num]}, std::move(name), num, type, 1u, step, (size_t)0});
   } else {
     mTimers[id]->count++;
   }

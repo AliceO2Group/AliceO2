@@ -69,7 +69,7 @@ int32_t GPUDisplay::buildTrackFilter()
       GPUError("Error loading trackFilter macro %s", name.c_str());
       return 1;
     }
-    mTrackFilterMacroLoaded = name;
+    mTrackFilterMacroLoaded = std::move(name);
   }
   TMethodCall call;
   call.InitWithPrototype("gpuDisplayTrackFilter", "std::vector<bool>*, const o2::gpu::GPUTrackingInOutPointers*, const o2::gpu::GPUConstantMem*");

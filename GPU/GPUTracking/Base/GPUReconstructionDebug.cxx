@@ -115,7 +115,7 @@ void GPUReconstruction::setDebugDumpCallback(std::function<void()>&& callback)
     }
     mMaster->setDebugDumpCallback(std::move(callback));
   } else if (mDebugEnabled && mDebugData) {
-    mDebugData->debugCallback = callback;
+    mDebugData->debugCallback = std::move(callback);
   }
 }
 

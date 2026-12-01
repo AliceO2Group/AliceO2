@@ -75,7 +75,7 @@ inline int32_t qConfigTypeSpecialized<T>::qAddOptionMain(qConfigSettings<T>& set
   int32_t iOrg = i;
   if (settings.doSet) {
     ref = settings.set;
-  } else if ((retVal = qAddOptionType<T>(settings, ref, i, argv, argc, def))) {
+  } else if ((retVal = qAddOptionType<T>(settings, ref, i, argv, argc, std::move(def)))) {
     return (retVal);
   }
   if ((retVal = qAddOptionMinMax<T>(settings, ref, iOrg < argc ? argv[iOrg] : ""))) {
@@ -89,7 +89,7 @@ static inline int32_t qAddOptionMainTupleElem(qConfigSettings<typename qSettings
 {
   T def = T();
   qConfigSettings<T> settings = settingsTup;
-  return (qAddOptionType<T>(settings, ref, i, argv, argc, def));
+  return (qAddOptionType<T>(settings, ref, i, argv, argc, std::move(def)));
 }
 template <typename T, int32_t index = 0, int32_t left = std::tuple_size_v<T>>
 struct qAddOptionMainTupleStruct {
@@ -158,7 +158,7 @@ struct qConfigType : public qConfigSettingsParser<T> {
         return (retVal != qcrArgMissing || i == iFirst ? retVal : 0);
       }
       if (i == iFirst || i != iLast) {
-        ref.push_back(tmp);
+        ref.push_back(std::move(tmp));
       }
     } while (i != iLast);
     return (0);
@@ -182,7 +182,7 @@ struct qConfigType : public qConfigSettingsParser<T> {
         return (qcrArrayOverflow);
       }
       if (i == iFirst || i != iLast) {
-        ref[i == iFirst ? 0 : i - iFirst - 1] = tmp; // i points to the argument just read
+        ref[i == iFirst ? 0 : i - iFirst - 1] = std::move(tmp); // i points to the argument just read
       }
     } while (i != iLast);
     return (0);
@@ -253,7 +253,7 @@ static inline int32_t qAddOptionGeneric(qConfigSettings<T>& settings, T& ref, in
     ref = func(arg);
     return (0);
   } else if (allowDefault) {
-    ref = def;
+    ref = std::move(def);
     return (0);
   }
   if (!settings.allowEmpty) {
