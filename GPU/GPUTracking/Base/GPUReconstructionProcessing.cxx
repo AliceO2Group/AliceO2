@@ -18,6 +18,7 @@
 #include "GPUReconstructionKernelIncludes.h"
 #include "GPUSettings.h"
 #include "GPULogging.h"
+#include "utils/stdspinlock.h"
 
 using namespace o2::gpu;
 
@@ -98,8 +99,7 @@ std::atomic_flag GPUReconstructionProcessing::mTimerFlag = ATOMIC_FLAG_INIT;
 
 GPUReconstructionProcessing::timerMeta* GPUReconstructionProcessing::insertTimer(uint32_t id, std::string&& name, int32_t J, int32_t num, int32_t type, RecoStep step)
 {
-  while (mTimerFlag.test_and_set()) {
-  }
+  stdspinlock spinlock(mTimerFlag);
   if (mTimers.size() <= id) {
     mTimers.resize(id + 1);
   }
@@ -111,21 +111,17 @@ GPUReconstructionProcessing::timerMeta* GPUReconstructionProcessing::insertTimer
   } else {
     mTimers[id]->count++;
   }
-  timerMeta* retVal = mTimers[id].get();
-  mTimerFlag.clear();
-  return retVal;
+  return mTimers[id].get();
 }
 
 GPUReconstructionProcessing::timerMeta* GPUReconstructionProcessing::getTimerById(uint32_t id, bool increment)
 {
   timerMeta* retVal = nullptr;
-  while (mTimerFlag.test_and_set()) {
-  }
+  stdspinlock spinlock(mTimerFlag);
   if (mTimers.size() > id && mTimers[id]) {
     retVal = mTimers[id].get();
     retVal->count += increment;
   }
-  mTimerFlag.clear();
   return retVal;
 }
 
