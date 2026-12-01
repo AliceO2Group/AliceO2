@@ -177,36 +177,7 @@ class CfUtils
     const CfChargePos* posBcast,
     GPUgeneric() T* buf)
   {
-#if defined(GPUCA_GPUCODE) && !defined(GPUCA_DEVICE_SINGLE_THREAD) // Cooperative load by the threads of the block
-    GPUbarrier();
-    uint16_t x = ll % N;
-    uint16_t y = ll / N;
-    tpccf::Delta2 d = neighbors[x + offset];
-
-    for (uint32_t i = y; i < wgSize; i += (elems / N)) {
-      CfChargePos readFrom = posBcast[i];
-      uint32_t writeTo = N * i + x;
-      buf[writeTo] = map[readFrom.delta(d)];
-    }
-    GPUbarrier();
-#else
-    if (ll >= wgSize) {
-      return;
-    }
-
-    CfChargePos readFrom = posBcast[ll];
-
-    GPUbarrier();
-
-    for (uint32_t i = 0; i < N; i++) {
-      tpccf::Delta2 d = neighbors[i + offset];
-
-      uint32_t writeTo = N * ll + i;
-      buf[writeTo] = map[readFrom.delta(d)];
-    }
-
-    GPUbarrier();
-#endif
+    blockLoadImpl<T, 0, uint32_t>(map, wgSize, elems, ll, offset, N, neighbors, posBcast, nullptr, buf);
   }
 
   template <typename T, bool Inv = false>
@@ -222,22 +193,42 @@ class CfUtils
     const uint8_t* aboveThreshold,
     GPUgeneric() T* buf)
   {
+    blockLoadImpl<T, Inv ? 2 : 1, uint16_t>(map, wgSize, elems, ll, offset, N, neighbors, posBcast, aboveThreshold, buf);
+  }
+
+ private:
+  template <typename T, int32_t CondMode, typename S> // CondMode: 0 = load all, 1 = only if innerAboveThreshold, 2 = only if innerAboveThresholdInv
+  static GPUdi() void blockLoadImpl(
+    const CfArray2D<T>& map,
+    S wgSize,
+    S elems,
+    uint16_t ll,
+    S offset,
+    S N,
+    GPUconstexprref() const tpccf::Delta2* neighbors,
+    const CfChargePos* posBcast,
+    const uint8_t* aboveThreshold,
+    GPUgeneric() T* buf)
+  {
 #if defined(GPUCA_GPUCODE) && !defined(GPUCA_DEVICE_SINGLE_THREAD) // Cooperative load by the threads of the block
     GPUbarrier();
-    uint16_t y = ll / N;
     uint16_t x = ll % N;
+    uint16_t y = ll / N;
     tpccf::Delta2 d = neighbors[x + offset];
+
     for (uint32_t i = y; i < wgSize; i += (elems / N)) {
       CfChargePos readFrom = posBcast[i];
-      uint8_t above = aboveThreshold[i];
+      [[maybe_unused]] uint8_t above = CondMode ? aboveThreshold[i] : 0;
       uint32_t writeTo = N * i + x;
-      T v(0);
-      bool cond = (Inv) ? innerAboveThresholdInv(above, x + offset)
-                        : innerAboveThreshold(above, x + offset);
-      if (cond) {
-        v = map[readFrom.delta(d)];
+      if constexpr (CondMode == 0) {
+        buf[writeTo] = map[readFrom.delta(d)];
+      } else {
+        T v(0);
+        if ((CondMode == 2) ? innerAboveThresholdInv(above, x + offset) : innerAboveThreshold(above, x + offset)) {
+          v = map[readFrom.delta(d)];
+        }
+        buf[writeTo] = v;
       }
-      buf[writeTo] = v;
     }
     GPUbarrier();
 #else
@@ -246,20 +237,23 @@ class CfUtils
     }
 
     CfChargePos readFrom = posBcast[ll];
-    uint8_t above = aboveThreshold[ll];
+    [[maybe_unused]] uint8_t above = CondMode ? aboveThreshold[ll] : 0;
+
     GPUbarrier();
 
     for (uint32_t i = 0; i < N; i++) {
       tpccf::Delta2 d = neighbors[i + offset];
 
       uint32_t writeTo = N * ll + i;
-      T v(0);
-      bool cond = (Inv) ? innerAboveThresholdInv(above, i + offset)
-                        : innerAboveThreshold(above, i + offset);
-      if (cond) {
-        v = map[readFrom.delta(d)];
+      if constexpr (CondMode == 0) {
+        buf[writeTo] = map[readFrom.delta(d)];
+      } else {
+        T v(0);
+        if ((CondMode == 2) ? innerAboveThresholdInv(above, i + offset) : innerAboveThreshold(above, i + offset)) {
+          v = map[readFrom.delta(d)];
+        }
+        buf[writeTo] = v;
       }
-      buf[writeTo] = v;
     }
 
     GPUbarrier();
