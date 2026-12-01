@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -258,8 +259,8 @@ void GPUReconstructionCPUDevice::EnqueueTask(int32_t stream, deviceEvent* evList
   }
   GPUReconstructionCPUDeviceTask task;
   if (evList) { // Capture the event states at enqueue time, such that the queue waits for the markers recorded so far, like cudaStreamWaitEvent
-    for (int32_t k = 0; k < nEvents; k++) {
-      auto* e = getEvent(evList[k]);
+    for (auto& evIn : std::span(evList, nEvents)) {
+      auto* e = getEvent(evIn);
       std::lock_guard lock(e->mutex);
       task.waits.emplace_back(e, e->nRecorded);
     }
@@ -289,8 +290,8 @@ void GPUReconstructionCPUDevice::SynchronizeGPU()
 
 void GPUReconstructionCPUDevice::SynchronizeEvents(deviceEvent* evList, int32_t nEvents)
 {
-  for (int32_t i = 0; i < nEvents; i++) {
-    auto* e = getEvent(evList[i]);
+  for (auto& ev : std::span(evList, nEvents)) {
+    auto* e = getEvent(ev);
     std::unique_lock lock(e->mutex);
     const uint64_t value = e->nRecorded;
     e->cv.wait(lock, [e, value]() { return e->nCompleted >= value; });
@@ -306,8 +307,8 @@ void GPUReconstructionCPUDevice::StreamWaitForEvents(int32_t stream, deviceEvent
 
 bool GPUReconstructionCPUDevice::IsEventDone(deviceEvent* evList, int32_t nEvents)
 {
-  for (int32_t i = 0; i < nEvents; i++) {
-    auto* e = getEvent(evList[i]);
+  for (auto& ev : std::span(evList, nEvents)) {
+    auto* e = getEvent(ev);
     std::lock_guard lock(e->mutex);
     if (e->nCompleted < e->nRecorded) {
       return false;
@@ -365,7 +366,7 @@ size_t GPUReconstructionCPUDevice::GPUMemCpy(void* dst, const void* src, size_t 
       mInternals->completeEvent(e, value);
     }
   } else {
-    EnqueueTask(stream, evList, evList ? nEvents : 0, ev, [dst, src, size]() {
+    EnqueueTask(stream, evList, nEvents, ev, [dst, src, size]() {
       if (size) {
         memcpy(dst, src, size);
       }
@@ -410,7 +411,7 @@ inline void GPUReconstructionCPUDevice::runKernelBackend(const krnlSetupTime& _x
   rtcKernel rtc = mInternals->rtcKernels.size() ? reinterpret_cast<rtcKernel>(mInternals->rtcKernels[GetKernelNum<T, I>()]) : nullptr;
 
   // The kernel arguments are captured by value, since the kernel runs asynchronously in the command queue
-  EnqueueTask(x.stream, z.evList, z.evList ? z.nEvents : 0, z.ev, [nBlocks, iSector, constantMem, rtc, ... args = args]() {
+  EnqueueTask(x.stream, z.evList, z.nEvents, z.ev, [nBlocks, iSector, constantMem, rtc, ... args = args]() {
     tbb::this_task_arena::isolate([&] { // Do not pick up tasks of other command queues while waiting inside parallel_for
       tbb::parallel_for(tbb::blocked_range<uint32_t>(0, nBlocks, 1), [&](const tbb::blocked_range<uint32_t>& r) {
         if (rtc) {
@@ -429,7 +430,7 @@ inline void GPUReconstructionCPUDevice::runKernelBackend(const krnlSetupTime& _x
 template <>
 inline void GPUReconstructionCPUDevice::runKernelBackend<GPUMemClean16, 0>(const krnlSetupTime& _xyz, void* const& ptr, uint64_t const& size)
 {
-  EnqueueTask(_xyz.x.stream, _xyz.z.evList, _xyz.z.evList ? _xyz.z.nEvents : 0, _xyz.z.ev, [ptr, size]() { memset(ptr, 0, size); });
+  EnqueueTask(_xyz.x.stream, _xyz.z.evList, _xyz.z.nEvents, _xyz.z.ev, [ptr, size]() { memset(ptr, 0, size); });
 }
 
 #include "GPUReconstructionProcessingKernels.inc"

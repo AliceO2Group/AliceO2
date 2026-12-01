@@ -145,15 +145,15 @@ int32_t GPUReconstruction::Init()
   if (retVal) {
     return retVal;
   }
-  for (uint32_t i = 0; i < mSlaves.size(); i++) {
-    retVal = mSlaves[i]->InitPhaseBeforeDevice();
+  for (auto* slaveRec : mSlaves) {
+    retVal = slaveRec->InitPhaseBeforeDevice();
     if (retVal) {
       GPUError("Error initialization slave (before deviceinit)");
       return retVal;
     }
-    mNStreams = std::max(mNStreams, mSlaves[i]->mNStreams);
-    mHostMemorySize += mSlaves[i]->mHostMemorySize;
-    mDeviceMemorySize = std::max(mDeviceMemorySize, mSlaves[i]->mDeviceMemorySize);
+    mNStreams = std::max(mNStreams, slaveRec->mNStreams);
+    mHostMemorySize += slaveRec->mHostMemorySize;
+    mDeviceMemorySize = std::max(mDeviceMemorySize, slaveRec->mDeviceMemorySize);
   }
   if (InitDevice()) {
     return 1;
@@ -167,39 +167,39 @@ int32_t GPUReconstruction::Init()
   if (InitPhasePermanentMemory()) {
     return 1;
   }
-  for (uint32_t i = 0; i < mSlaves.size(); i++) {
-    mSlaves[i]->mDeviceMemoryBase = mDeviceMemoryPermanent;
-    mSlaves[i]->mDeviceMemoryHostView = mDeviceMemoryHostView ? (char*)mDeviceMemoryHostView + ptrDiff(mSlaves[i]->mDeviceMemoryBase, mDeviceMemoryBase) : nullptr;
-    mSlaves[i]->mHostMemoryBase = mHostMemoryPermanent;
-    mSlaves[i]->mDeviceMemorySize = mDeviceMemorySize - ptrDiff(mSlaves[i]->mDeviceMemoryBase, mDeviceMemoryBase);
-    mSlaves[i]->mHostMemorySize = mHostMemorySize - ptrDiff(mSlaves[i]->mHostMemoryBase, mHostMemoryBase);
-    mSlaves[i]->mHostMemoryPoolEnd = mHostMemoryPoolEnd;
-    mSlaves[i]->mDeviceMemoryPoolEnd = mDeviceMemoryPoolEnd;
-    if (mSlaves[i]->InitDevice()) {
+  for (auto* slaveRec : mSlaves) {
+    slaveRec->mDeviceMemoryBase = mDeviceMemoryPermanent;
+    slaveRec->mDeviceMemoryHostView = mDeviceMemoryHostView ? (char*)mDeviceMemoryHostView + ptrDiff(slaveRec->mDeviceMemoryBase, mDeviceMemoryBase) : nullptr;
+    slaveRec->mHostMemoryBase = mHostMemoryPermanent;
+    slaveRec->mDeviceMemorySize = mDeviceMemorySize - ptrDiff(slaveRec->mDeviceMemoryBase, mDeviceMemoryBase);
+    slaveRec->mHostMemorySize = mHostMemorySize - ptrDiff(slaveRec->mHostMemoryBase, mHostMemoryBase);
+    slaveRec->mHostMemoryPoolEnd = mHostMemoryPoolEnd;
+    slaveRec->mDeviceMemoryPoolEnd = mDeviceMemoryPoolEnd;
+    if (slaveRec->InitDevice()) {
       GPUError("Error initialization slave (deviceinit)");
       return 1;
     }
-    if (mSlaves[i]->InitPhasePermanentMemory()) {
+    if (slaveRec->InitPhasePermanentMemory()) {
       GPUError("Error initialization slave (permanent memory)");
       return 1;
     }
-    mDeviceMemoryPermanent = mSlaves[i]->mDeviceMemoryPermanent;
-    mHostMemoryPermanent = mSlaves[i]->mHostMemoryPermanent;
+    mDeviceMemoryPermanent = slaveRec->mDeviceMemoryPermanent;
+    mHostMemoryPermanent = slaveRec->mHostMemoryPermanent;
   }
   retVal = InitPhaseAfterDevice();
   if (retVal) {
     return retVal;
   }
   ClearAllocatedMemory();
-  for (uint32_t i = 0; i < mSlaves.size(); i++) {
-    mSlaves[i]->mDeviceMemoryPermanent = mDeviceMemoryPermanent;
-    mSlaves[i]->mHostMemoryPermanent = mHostMemoryPermanent;
-    retVal = mSlaves[i]->InitPhaseAfterDevice();
+  for (auto* slaveRec : mSlaves) {
+    slaveRec->mDeviceMemoryPermanent = mDeviceMemoryPermanent;
+    slaveRec->mHostMemoryPermanent = mHostMemoryPermanent;
+    retVal = slaveRec->InitPhaseAfterDevice();
     if (retVal) {
       GPUError("Error initialization slave (after device init)");
       return retVal;
     }
-    mSlaves[i]->ClearAllocatedMemory();
+    slaveRec->ClearAllocatedMemory();
   }
   debugInit();
   return 0;
@@ -230,8 +230,8 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
       printf("\nConfig Dump %s\n", mMaster ? "Slave" : "Master");
     }
     const GPUChainTracking* chTrk = nullptr;
-    for (uint32_t i = 0; i < mChains.size(); i++) {
-      if ((chTrk = dynamic_cast<GPUChainTracking*>(mChains[i].get()))) {
+    for (auto& chain : mChains) {
+      if ((chTrk = dynamic_cast<GPUChainTracking*>(chain.get()))) {
         break;
       }
     }
@@ -380,13 +380,13 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
   }
 
   mDeviceMemorySize = mHostMemorySize = 0;
-  for (uint32_t i = 0; i < mChains.size(); i++) {
-    if (mChains[i]->EarlyConfigure()) {
+  for (auto& chain : mChains) {
+    if (chain->EarlyConfigure()) {
       return 1;
     }
-    mChains[i]->RegisterPermanentMemoryAndProcessors();
+    chain->RegisterPermanentMemoryAndProcessors();
     size_t memPrimary = 0, memPageLocked = 0;
-    mChains[i]->MemorySize(memPrimary, memPageLocked);
+    chain->MemorySize(memPrimary, memPageLocked);
     if (!IsGPU() || mOutputControl.useInternal()) {
       memPageLocked = memPrimary;
     }
@@ -405,8 +405,8 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
     mHostMemorySize = GetProcessingSettings().forceHostMemoryPoolSize;
   }
 
-  for (uint32_t i = 0; i < mProcessors.size(); i++) {
-    (mProcessors[i].proc->*(mProcessors[i].RegisterMemoryAllocation))();
+  for (const auto& p : mProcessors) {
+    (p.proc->*(p.RegisterMemoryAllocation))();
   }
 
   return 0;
@@ -415,8 +415,8 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
 int32_t GPUReconstruction::InitPhasePermanentMemory()
 {
   if (IsGPU()) {
-    for (uint32_t i = 0; i < mChains.size(); i++) {
-      mChains[i]->RegisterGPUProcessors();
+    for (auto& chain : mChains) {
+      chain->RegisterGPUProcessors();
     }
   }
   AllocateRegisteredPermanentMemory();
@@ -428,13 +428,13 @@ int32_t GPUReconstruction::InitPhaseAfterDevice()
   if (GetProcessingSettings().forceMaxMemScalers <= 1 && GetProcessingSettings().memoryAllocationStrategy == GPUMemoryResource::ALLOCATION_GLOBAL) {
     mMemoryScalers->rescaleMaxMem(IsGPU() ? mDeviceMemorySize : mHostMemorySize);
   }
-  for (uint32_t i = 0; i < mChains.size(); i++) {
-    if (mChains[i]->Init()) {
+  for (auto& chain : mChains) {
+    if (chain->Init()) {
       return 1;
     }
   }
-  for (uint32_t i = 0; i < mProcessors.size(); i++) {
-    (mProcessors[i].proc->*(mProcessors[i].InitializeProcessor))();
+  for (const auto& p : mProcessors) {
+    (p.proc->*(p.InitializeProcessor))();
   }
 
   WriteConstantParams(); // Initialize with initial values, can optionally be updated later
@@ -465,11 +465,11 @@ int32_t GPUReconstruction::GetTPCCompressionGatherMode() const
 
 int32_t GPUReconstruction::Finalize()
 {
-  for (uint32_t i = 0; i < mChains.size(); i++) {
-    mChains[i]->Finalize();
+  for (auto& chain : mChains) {
+    chain->Finalize();
   }
-  for (uint32_t i = 0; i < mSlaves.size(); i++) {
-    mSlaves[i]->Finalize();
+  for (auto* slaveRec : mSlaves) {
+    slaveRec->Finalize();
   }
   return 0;
 }
@@ -479,8 +479,8 @@ int32_t GPUReconstruction::Exit()
   if (!mInitialized) {
     return 1;
   }
-  for (uint32_t i = 0; i < mSlaves.size(); i++) {
-    if (mSlaves[i]->Exit()) {
+  for (auto* slaveRec : mSlaves) {
+    if (slaveRec->Exit()) {
       GPUError("Error exiting slave");
     }
   }
@@ -488,12 +488,12 @@ int32_t GPUReconstruction::Exit()
   mChains.clear();          // Make sure we destroy a possible ITS GPU tracker before we call the destructors
   mHostConstantMem.reset(); // Reset these explicitly before the destruction of other members unloads the library
   if (GetProcessingSettings().memoryAllocationStrategy == GPUMemoryResource::ALLOCATION_INDIVIDUAL) {
-    for (uint32_t i = 0; i < mMemoryResources.size(); i++) {
-      if (mMemoryResources[i].mReuse >= 0) {
+    for (auto& res : mMemoryResources) {
+      if (res.mReuse >= 0) {
         continue;
       }
-      alignedDefaultBufferDeleter()(mMemoryResources[i].mPtrDevice);
-      mMemoryResources[i].mPtr = mMemoryResources[i].mPtrDevice = nullptr;
+      alignedDefaultBufferDeleter()(res.mPtrDevice);
+      res.mPtr = res.mPtrDevice = nullptr;
     }
   }
   mMemoryResources.clear();
@@ -510,13 +510,12 @@ void GPUReconstruction::ConstructGPUProcessor(GPUProcessor* proc) { proc->mConst
 
 void GPUReconstruction::ComputeReuseMax(GPUProcessor* proc)
 {
-  for (auto it = mMemoryReuse1to1.begin(); it != mMemoryReuse1to1.end(); it++) {
-    auto& re = it->second;
+  for (auto& [id, re] : mMemoryReuse1to1) {
     if (proc == nullptr || re.proc == proc) {
       GPUMemoryResource& resMain = mMemoryResources[re.res[0]];
       resMain.mOverrideSize = 0;
-      for (uint32_t i = 0; i < re.res.size(); i++) {
-        GPUMemoryResource& res = mMemoryResources[re.res[i]];
+      for (uint16_t ires : re.res) {
+        GPUMemoryResource& res = mMemoryResources[ires];
         resMain.mOverrideSize = std::max<size_t>(resMain.mOverrideSize, ptrDiff(res.SetPointers((void*)1), (char*)1));
       }
     }
@@ -1070,8 +1069,7 @@ void GPUReconstruction::PrintMemoryStatistics()
     bool permanent = false;
   };
   std::map<std::string, AllocationSizes> sizes;
-  for (uint32_t i = 0; i < mMemoryResources.size(); i++) {
-    auto& res = mMemoryResources[i];
+  for (auto& res : mMemoryResources) {
     if (res.mReuse >= 0) {
       continue;
     }
@@ -1091,8 +1089,8 @@ void GPUReconstruction::PrintMemoryStatistics()
     printf("Allocation %50s %s: Size %'14zu / %'14zu\n", name.c_str(), s.permanent ? "P" : " ", s.host, s.device);
   }
   PrintMemoryOverview();
-  for (uint32_t i = 0; i < mChains.size(); i++) {
-    mChains[i]->PrintMemoryStatistics();
+  for (auto& chain : mChains) {
+    chain->PrintMemoryStatistics();
   }
 }
 
@@ -1228,16 +1226,16 @@ GPUChain* GPUReconstruction::GetNextChainInQueue()
 void GPUReconstruction::PrepareEvent() // TODO: Clean this up, this should not be called from chainTracking but before
 {
   ClearAllocatedMemory(true);
-  for (uint32_t i = 0; i < mChains.size(); i++) {
-    mChains[i]->PrepareEvent();
+  for (auto& chain : mChains) {
+    chain->PrepareEvent();
   }
-  for (uint32_t i = 0; i < mProcessors.size(); i++) {
-    if (mProcessors[i].proc->mAllocateAndInitializeLate) {
+  for (const auto& p : mProcessors) {
+    if (p.proc->mAllocateAndInitializeLate) {
       continue;
     }
-    (mProcessors[i].proc->*(mProcessors[i].SetMaxData))(mHostConstantMem->ioPtrs);
-    if (mProcessors[i].proc->mGPUProcessorType != GPUProcessor::PROCESSOR_TYPE_DEVICE && mProcessors[i].proc->mLinkedProcessor) {
-      (mProcessors[i].proc->mLinkedProcessor->*(mProcessors[i].SetMaxData))(mHostConstantMem->ioPtrs);
+    (p.proc->*(p.SetMaxData))(mHostConstantMem->ioPtrs);
+    if (p.proc->mGPUProcessorType != GPUProcessor::PROCESSOR_TYPE_DEVICE && p.proc->mLinkedProcessor) {
+      (p.proc->mLinkedProcessor->*(p.SetMaxData))(mHostConstantMem->ioPtrs);
     }
   }
   ComputeReuseMax(nullptr);
@@ -1247,8 +1245,8 @@ void GPUReconstruction::PrepareEvent() // TODO: Clean this up, this should not b
 int32_t GPUReconstruction::CheckErrorCodes(bool cpuOnly, bool forceShowErrors, std::vector<std::array<uint32_t, 4>>* fillErrors)
 {
   int32_t retVal = 0;
-  for (uint32_t i = 0; i < mChains.size(); i++) {
-    if (mChains[i]->CheckErrorCodes(cpuOnly, forceShowErrors, fillErrors)) {
+  for (auto& chain : mChains) {
+    if (chain->CheckErrorCodes(cpuOnly, forceShowErrors, fillErrors)) {
       retVal++;
     }
   }
@@ -1276,8 +1274,8 @@ void GPUReconstruction::DumpSettings(const char* dir, const GPUSettingsGRP* grp)
   f = dir;
   f += "settings.dump";
   DumpStructToFile(grp ? grp : mGRPSettings.get(), f.c_str());
-  for (uint32_t i = 0; i < mChains.size(); i++) {
-    mChains[i]->DumpSettings(dir);
+  for (auto& chain : mChains) {
+    chain->DumpSettings(dir);
   }
 }
 
@@ -1317,8 +1315,8 @@ int32_t GPUReconstruction::ReadSettings(const char* dir)
     return 1;
   }
   param().UpdateSettings(mGRPSettings.get());
-  for (uint32_t i = 0; i < mChains.size(); i++) {
-    mChains[i]->ReadSettings(dir);
+  for (auto& chain : mChains) {
+    chain->ReadSettings(dir);
   }
   return 0;
 }

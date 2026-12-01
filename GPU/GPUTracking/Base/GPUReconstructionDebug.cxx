@@ -94,9 +94,9 @@ void GPUReconstruction::debugExit()
     return;
   }
   if (mDebugData) {
-    for (auto& it : mDebugData->oldActions) {
-      if (sigaction(it.first, &it.second, nullptr)) {
-        GPUFatal("Error restoring signal handler for signal %d", it.first);
+    for (auto& [signal, action] : mDebugData->oldActions) {
+      if (sigaction(signal, &action, nullptr)) {
+        GPUFatal("Error restoring signal handler for signal %d", signal);
       }
     }
   }
