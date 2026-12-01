@@ -114,6 +114,8 @@ class GPUTrackingRefitProcessor : public GPUTrackingRefit, public GPUProcessor
   void SetMaxData(const GPUTrackingInOutPointers& io);
 #endif
   GPUTPCGMMergedTrack* mPTracks = nullptr;
+  o2::tpc::TrackTPC* mPTracksO2 = nullptr;
+  uint32_t mNTracksO2 = 0;
 };
 
 } // namespace o2::gpu
