@@ -43,6 +43,7 @@
 #include "GPULogging.h"
 #include "utils/strtag.h"
 #include "utils/stdspinlock.h"
+#include "utils/unique_file.h"
 
 #ifndef GPUCA_STANDALONE
 #include "GPUO2InterfaceConfiguration.h"
@@ -1019,15 +1020,14 @@ void GPUReconstruction::QueryHostMemoryUSS(const char* where)
 {
 #ifdef __linux__
   size_t uss = 0;
-  if (FILE* fp = fopen("/proc/self/smaps_rollup", "r")) {
+  if (unique_file fp(fopen("/proc/self/smaps_rollup", "r")); fp) {
     char line[256];
-    while (fgets(line, sizeof(line), fp)) {
+    while (fgets(line, sizeof(line), fp.get())) {
       size_t val;
       if (sscanf(line, "Private_Clean: %zu kB", &val) == 1 || sscanf(line, "Private_Dirty: %zu kB", &val) == 1 || sscanf(line, "Private_Hugetlb: %zu kB", &val) == 1) {
         uss += val * 1024;
       }
     }
-    fclose(fp);
   }
   stdspinlock spinlock(mMemoryMutex);
   if (uss > mHostMemoryUSSMax) {

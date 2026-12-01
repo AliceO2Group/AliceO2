@@ -17,6 +17,7 @@
 #include "GPUMemorySizeScalers.h"
 #include "GPUConstantMem.h"
 #include "GPUTPCClusterFilter.h"
+#include "utils/unique_file.h"
 #include <map>
 #include <memory>
 #include <string>
@@ -49,8 +50,8 @@ int32_t GPUChainTracking::DoProfile()
   std::unique_ptr<char[]> stageAtSync{new char[PROFILE_MAX_SIZE]};
   mRec->GPUMemCpy(stageAtSync.get(), processorsShadow()->tpcTrackers[0].mStageAtSync, PROFILE_MAX_SIZE, -1, false);
 
-  FILE* fp = fopen("profile.txt", "w+");
-  FILE* fp2 = fopen("profile.bmp", "w+b");
+  unique_file file(fopen("profile.txt", "w+")), file2(fopen("profile.bmp", "w+b"));
+  FILE *fp = file.get(), *fp2 = file2.get();
 
   const int32_t bmpheight = 8192;
   BITMAPFILEHEADER bmpFH;
@@ -107,8 +108,6 @@ int32_t GPUChainTracking::DoProfile()
     // if (nEmptySync == GPUCA_SCHED_ROW_STEP + 2) break;
   }
 
-  fclose(fp);
-  fclose(fp2);
 #endif
   return 0;
 }
@@ -478,13 +477,12 @@ void GPUChainTracking::DoDebugMergerNClDump(const GPUTPCGMMerger& merger)
     if (GetRecoStepsGPU() & RecoStep::TPCMerging) {
       SynchronizeGPU();
     }
-    FILE* fout = fopen("merger_tracks_ncl.txt", "w+");
-    if (fout == nullptr) {
+    unique_file fout(fopen("merger_tracks_ncl.txt", "w+"));
+    if (!fout) {
       throw std::runtime_error("Error Opening Debug File");
     }
     for (int32_t i = 0; i < merger.NMergedTracks(); i++) {
-      fprintf(fout, "Track %7d NCl %5u\n", i, merger.MergedTracks()[i].OK() ? merger.MergedTracks()[i].NClustersFitted() : 0u);
+      fprintf(fout.get(), "Track %7d NCl %5u\n", i, merger.MergedTracks()[i].OK() ? merger.MergedTracks()[i].NClustersFitted() : 0u);
     }
-    fclose(fout);
   }
 }

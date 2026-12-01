@@ -21,6 +21,7 @@
 #include "GPULogging.h"
 #include "Framework/SHA1.h"
 #include "utils/timer.h"
+#include "utils/unique_file.h"
 
 #include <algorithm>
 #include <array>
@@ -76,20 +77,16 @@ static std::string baseCommand(const GPUSettingsProcessing& proc, std::string_vi
 static void loadLaunchBounds(const GPUSettingsProcessing& proc, GPUDefParameters& par)
 {
   if (proc.rtctech.loadLaunchBoundsFromFile.size()) {
-    FILE* fp = fopen(proc.rtctech.loadLaunchBoundsFromFile.c_str(), "rb");
-    if (fp == nullptr) {
+    unique_file fp(fopen(proc.rtctech.loadLaunchBoundsFromFile.c_str(), "rb"));
+    if (!fp) {
       throw std::runtime_error("Cannot open launch bounds parameter module file");
     }
-    fseek(fp, 0, SEEK_END);
-    size_t size = ftell(fp);
-    if (size != sizeof(par)) {
+    if (std::filesystem::file_size(proc.rtctech.loadLaunchBoundsFromFile) != sizeof(par)) {
       throw std::runtime_error("launch bounds parameter file has incorrect size");
     }
-    fseek(fp, 0, SEEK_SET);
-    if (fread(&par, 1, size, fp) != size) {
+    if (fread(&par, 1, sizeof(par), fp.get()) != sizeof(par)) {
       throw std::runtime_error("Error reading launch bounds parameter file");
     }
-    fclose(fp);
   }
   std::vector<std::string> overrides;
   const std::string& str = proc.rtctech.overrideRTCParameters;
@@ -121,16 +118,15 @@ static bool deterministic(const GPUSettingsProcessing& proc, const std::string& 
 static void writeSource(const std::string& file, bool deterministic, const std::string& param, const std::string& launchBounds, std::string_view source, const std::string& kernel)
 {
   const std::string deterministicStr = deterministic ? "#define GPUCA_DETERMINISTIC_CODE(det, indet) det\n" : "#define GPUCA_DETERMINISTIC_CODE(det, indet) indet\n";
-  FILE* fp = fopen(file.c_str(), "w+b");
-  if (fp == nullptr) {
+  unique_file fp(fopen(file.c_str(), "w+b"));
+  if (!fp) {
     throw std::runtime_error("Error opening file");
   }
   for (std::string_view part : {std::string_view(deterministicStr), std::string_view(param), std::string_view(launchBounds), source, std::string_view(kernel)}) {
-    if (fwrite(part.data(), 1, part.size(), fp) != part.size()) {
+    if (fwrite(part.data(), 1, part.size(), fp.get()) != part.size()) {
       throw std::runtime_error("Error writing file");
     }
   }
-  fclose(fp);
 }
 
 static void runCommand(const GPUSettingsProcessing& proc, std::string command, const std::string& sourceFile, const char* errorMessage)
@@ -225,12 +221,11 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
     if (!mProc.rtc.cacheOutput) {
       return false;
     }
-    FILE* fp = fopen(mFile.c_str(), "rb");
-    if (fp == nullptr) {
+    unique_file fp(fopen(mFile.c_str(), "rb"));
+    if (!fp) {
       return false;
     }
-    bool retVal = read(fp, filename, binExtension, nCompile);
-    fclose(fp);
+    bool retVal = read(fp.get(), filename, binExtension, nCompile);
     if (retVal) {
       GPUInfo("Using RTC cache file %s", mFileName.c_str());
       std::error_code ec;
@@ -244,38 +239,35 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
     if (!mProc.rtc.cacheOutput) {
       return;
     }
-    FILE* fp = fopen(mFile.c_str(), "w+b");
-    if (fp == nullptr) {
+    unique_file fp(fopen(mFile.c_str(), "w+b"));
+    if (!fp) {
       throw std::runtime_error("Cannot open cache file for writing");
     }
     GPUInfo("Storing RTC compilation result in cache file %s", mFileName.c_str());
     for (uint32_t i = 0; i < N_SHA; i++) {
-      if (fwrite(mSHA[i], 1, 20, fp) != 20) {
+      if (fwrite(mSHA[i], 1, 20, fp.get()) != 20) {
         throw std::runtime_error("Error writing cache file");
       }
     }
-    if (fwrite(&mProc.rtc, sizeof(mProc.rtc), 1, fp) != 1) {
+    if (fwrite(&mProc.rtc, sizeof(mProc.rtc), 1, fp.get()) != 1) {
       throw std::runtime_error("Error writing cache file");
     }
     std::vector<char> buffer;
     for (uint32_t i = 0; i < nCompile; i++) {
-      FILE* fp2 = fopen(std::format("{}_{}{}", filename, i, binExtension).c_str(), "rb");
-      if (fp2 == nullptr) {
+      const std::string binFile = std::format("{}_{}{}", filename, i, binExtension);
+      unique_file fp2(fopen(binFile.c_str(), "rb"));
+      if (!fp2) {
         throw std::runtime_error("Cannot open RTC binary file");
       }
-      fseek(fp2, 0, SEEK_END);
-      size_t size = ftell(fp2);
+      size_t size = std::filesystem::file_size(binFile);
       buffer.resize(size);
-      fseek(fp2, 0, SEEK_SET);
-      if (fread(buffer.data(), 1, size, fp2) != size) {
+      if (fread(buffer.data(), 1, size, fp2.get()) != size) {
         throw std::runtime_error("Error reading RTC binary file");
       }
-      fclose(fp2);
-      if (fwrite(&size, sizeof(size), 1, fp) != 1 || fwrite(buffer.data(), 1, size, fp) != size) {
+      if (fwrite(&size, sizeof(size), 1, fp.get()) != 1 || fwrite(buffer.data(), 1, size, fp.get()) != size) {
         throw std::runtime_error("Error writing cache file");
       }
     }
-    fclose(fp);
     removeOldFiles();
   }
 
@@ -344,14 +336,13 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
       if (fread(buffer.data(), 1, len, fp) != len) {
         throw std::runtime_error("Cache file corrupt");
       }
-      FILE* fp2 = fopen(std::format("{}_{}{}", filename, i, binExtension).c_str(), "w+b");
-      if (fp2 == nullptr) {
+      unique_file fp2(fopen(std::format("{}_{}{}", filename, i, binExtension).c_str(), "w+b"));
+      if (!fp2) {
         throw std::runtime_error("Cannot open tmp file");
       }
-      if (fwrite(buffer.data(), 1, len, fp2) != len) {
+      if (fwrite(buffer.data(), 1, len, fp2.get()) != len) {
         throw std::runtime_error("Error writing file");
       }
-      fclose(fp2);
     }
     return true;
   }
