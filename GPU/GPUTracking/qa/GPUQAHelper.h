@@ -127,7 +127,7 @@ struct GPUTPCTrkLbl_ret {
   int64_t id = -1;
   GPUTPCTrkLbl_ret() = default;
   template <class T>
-  GPUTPCTrkLbl_ret(T){};
+  GPUTPCTrkLbl_ret(T) {};
 #ifndef GPUCA_RUN2
   GPUTPCTrkLbl_ret(const MCCompLabel& a) : id(a.getTrackEventSourceID()) {};
 #endif
@@ -143,11 +143,7 @@ struct GPUTPCTrkLbl_ret {
 template <bool WEIGHT = false, class U = void, class T, template <class> class S, typename... Args>
 static inline auto GPUTPCTrkLbl(const S<T>* x, Args... args)
 {
-  if constexpr (std::is_same_v<U, void>) {
-    return internal::GPUTPCTrkLbl<WEIGHT, T, S<T>>(x, args...);
-  } else {
-    return internal::GPUTPCTrkLbl<WEIGHT, T, S<T>, U>(x, args...);
-  }
+  return internal::GPUTPCTrkLbl<WEIGHT, T, S<T>, std::conditional_t<std::is_void_v<U>, T, U>>(x, args...);
 }
 
 template <bool WEIGHT = false, class U = void, typename... Args>
@@ -155,11 +151,7 @@ static inline auto GPUTPCTrkLbl(const AliHLTTPCClusterMCLabel* x, Args... args)
 {
   using S = AliHLTTPCClusterMCLabel;
   using T = AliHLTTPCClusterMCWeight;
-  if constexpr (std::is_same_v<U, void>) {
-    return internal::GPUTPCTrkLbl<WEIGHT, T, S>(x, args...);
-  } else {
-    return internal::GPUTPCTrkLbl<WEIGHT, T, S, U>(x, args...);
-  }
+  return internal::GPUTPCTrkLbl<WEIGHT, T, S, std::conditional_t<std::is_void_v<U>, T, U>>(x, args...);
 }
 
 template <class T>

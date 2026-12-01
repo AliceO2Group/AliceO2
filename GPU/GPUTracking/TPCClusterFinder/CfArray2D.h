@@ -17,6 +17,7 @@
 
 #include "clusterFinderDefs.h"
 #include "CfChargePos.h"
+#include "GPUCommonTypeTraits.h"
 
 namespace o2::gpu
 {
@@ -84,45 +85,16 @@ class LinearLayout
 };
 
 template <tpccf::SizeT S>
-struct GridSize;
-
-template <>
-struct GridSize<1> {
+struct GridSize {
+  static_assert(S == 1 || S == 2 || S == 4, "Invalid element size for tiling layout");
   enum {
-    Width = 8,
-    Height = 8,
+    Width = S == 4 ? 4 : 8,
+    Height = S == 1 ? 8 : 4,
   };
 };
 
-template <>
-struct GridSize<2> {
-  enum {
-    Width = 8,
-    Height = 4,
-  };
-};
-
-template <>
-struct GridSize<4> {
-  enum {
-    Width = 4,
-    Height = 4,
-  };
-};
-
-template <int32_t Tiling, typename T>
-struct TPCMapMemoryLayoutSelector;
 template <typename T>
-struct TPCMapMemoryLayoutSelector<0, T> {
-  using type = LinearLayout;
-};
-template <typename T>
-struct TPCMapMemoryLayoutSelector<1, T> {
-  using type = TilingLayout<GridSize<sizeof(T)>>;
-};
-
-template <typename T>
-using TPCMapMemoryLayout = typename TPCMapMemoryLayoutSelector<tpccf::CHARGEMAP_TILING_LAYOUT, T>::type;
+using TPCMapMemoryLayout = std::conditional_t<tpccf::CHARGEMAP_TILING_LAYOUT != 0, TilingLayout<GridSize<sizeof(T)>>, LinearLayout>;
 
 template <typename T>
 using CfArray2D = AbstractCfArray2D<T, TPCMapMemoryLayout<T>>;
