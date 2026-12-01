@@ -42,14 +42,11 @@ inline void GPUReconstructionCUDA::runKernelBackendTimed(const krnlSetupTime& _x
   {
     auto& x = _xyz.x;
     auto& y = _xyz.y;
-    const void* pArgs[sizeof...(Args) + 3]; // 3 is max: cons mem + y.index + y.num
-    int32_t arg_offset = 0;
+    const void* pArgs[] = {
 #ifdef GPUCA_NO_CONSTANT_MEMORY
-    arg_offset = 1;
-    pArgs[0] = &mDeviceConstantMem;
+      &mDeviceConstantMem,
 #endif
-    pArgs[arg_offset] = &y.index;
-    GPUReconstructionCUDAInternals::getArgPtrs(&pArgs[arg_offset + 1], args...);
+      &y.index, &args...};
     GPUChkErr(cuLaunchKernel(*mInternals->kernelFunctions[GetKernelNum<T, I>()], x.nBlocks, 1, 1, x.nThreads, 1, 1, 0, mInternals->Streams[x.stream], (void**)pArgs, nullptr));
   }
 }
