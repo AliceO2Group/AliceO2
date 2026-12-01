@@ -26,6 +26,7 @@
 #include <format>
 #include <iostream>
 #include <string>
+#include <bit>
 
 using namespace o2::gpu;
 
@@ -61,15 +62,12 @@ void GPUReconstruction::debugInit()
       sa.sa_sigaction = GPUReconstruction::debugInternal::globalCallback;
       sa.sa_flags = SA_SIGINFO;
       uint32_t mask = GetProcessingSettings().debugOnFailureSignalMask == (uint32_t)-1 ? ((1 << SIGINT) | (1 << SIGABRT) | (1 << SIGBUS) | (1 << SIGTERM) | (1 << SIGSEGV)) : GetProcessingSettings().debugOnFailureSignalMask;
-      if (mask) {
-        for (uint32_t i = 0; i < sizeof(mask) * 8; i++) {
-          if (mask & (1 << i)) {
-            if (sigaction(i, &sa, &oldsa)) {
-              GPUFatal("Error installing signal handler for error dump on signal %d", i);
-            }
-            mDebugData->oldActions.emplace(i, oldsa);
-          }
+      for (uint32_t m = mask; m; m &= m - 1) { // loop over the set bits
+        int32_t i = std::countr_zero(m);
+        if (sigaction(i, &sa, &oldsa)) {
+          GPUFatal("Error installing signal handler for error dump on signal %d", i);
         }
+        mDebugData->oldActions.emplace(i, oldsa);
       }
 
       mDebugData->signalCallback = [this, &oldActions = mDebugData->oldActions, myAction = std::move(sa)](int32_t signal, siginfo_t* info, void* ucontext) {
