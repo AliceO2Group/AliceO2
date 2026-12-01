@@ -176,12 +176,13 @@ GPUTPCGMMerger::GPUTPCGMMerger()
 template <class T>
 inline const auto* resolveMCLabels(const o2::dataformats::ConstMCTruthContainerView<o2::MCCompLabel>* a, const AliHLTTPCClusterMCLabel* b)
 {
-  return a;
-}
-template <>
-inline const auto* resolveMCLabels<AliHLTTPCClusterMCLabel>(const o2::dataformats::ConstMCTruthContainerView<o2::MCCompLabel>* a, const AliHLTTPCClusterMCLabel* b)
-{
-  return b;
+  if constexpr (std::is_same_v<T, AliHLTTPCClusterMCLabel>) {
+    return b;
+  } else if constexpr (std::is_same_v<T, o2::dataformats::ConstMCTruthContainerView<o2::MCCompLabel>>) {
+    return a;
+  } else {
+    static_assert(sizeof(T) == 0, "Invalid template");
+  }
 }
 
 template <class T, class S>
@@ -192,8 +193,10 @@ int64_t GPUTPCGMMerger::GetTrackLabelA(const S& trk) const
   if constexpr (std::is_same_v<S, GPUTPCGMBorderTrack&>) {
     sectorTrack = &mSectorTrackInfos[trk.TrackID()];
     nClusters = sectorTrack->OrigTrack(this)->NHits();
-  } else {
+  } else if constexpr (std::is_same_v<S, GPUTPCGMMergedTrack>) {
     nClusters = trk.NClusters();
+  } else {
+    static_assert(sizeof(S) == 0, "Invalid template");
   }
   auto acc = GPUTPCTrkLbl<false, GPUTPCTrkLbl_ret>(resolveMCLabels<T>(GetConstantMem()->ioPtrs.clustersNative ? GetConstantMem()->ioPtrs.clustersNative->clustersMCTruth : nullptr, GetConstantMem()->ioPtrs.mcLabelsTPC), 0.5f);
   for (int32_t i = 0; i < nClusters; i++) {
@@ -202,8 +205,10 @@ int64_t GPUTPCGMMerger::GetTrackLabelA(const S& trk) const
       const GPUTPCTracker& tracker = GetConstantMem()->tpcTrackers[sectorTrack->Sector()];
       const GPUTPCHitId& ic = tracker.TrackHits()[sectorTrack->OrigTrack(this)->FirstHitID() + i];
       id = tracker.Data().ClusterDataIndex(tracker.Data().Row(ic.RowIndex()), ic.HitIndex()) + GetConstantMem()->ioPtrs.clustersNative->clusterOffset[sectorTrack->Sector()][0];
-    } else {
+    } else if constexpr (std::is_same_v<S, GPUTPCGMMergedTrack>) {
       id = mClusters[trk.FirstClusterRef() + i].num;
+    } else {
+      static_assert(sizeof(S) == 0, "Invalid template");
     }
     acc.addLabel(id);
   }

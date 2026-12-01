@@ -368,7 +368,7 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
           break;
         }
       } else {
-        throw std::runtime_error("invalid type");
+        static_assert(sizeof(T) == 0, "Invalid template");
       }
 
       size_t startCountInner = mVertexBuffer[iSector].size();
@@ -457,8 +457,10 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
         int32_t cid;
         if constexpr (std::is_same_v<T, GPUTPCGMMergedTrack>) {
           cid = mIOPtrs->mergedTrackHits[track->FirstClusterRef() + k].num;
-        } else {
+        } else if constexpr (std::is_same_v<T, o2::tpc::TrackTPC>) {
           cid = &track->getCluster(mIOPtrs->outputClusRefsTPCO2, k, *mIOPtrs->clustersNative) - mIOPtrs->clustersNative->clustersLinear;
+        } else {
+          static_assert(sizeof(T) == 0, "Invalid template");
         }
         int32_t w = mGlobalPos[cid].w;
         if (drawing) {
@@ -482,8 +484,10 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
               int32_t lastcid;
               if constexpr (std::is_same_v<T, GPUTPCGMMergedTrack>) {
                 lastcid = mIOPtrs->mergedTrackHits[track->FirstClusterRef() + lastCluster].num;
-              } else {
+              } else if constexpr (std::is_same_v<T, o2::tpc::TrackTPC>) {
                 lastcid = &track->getCluster(mIOPtrs->outputClusRefsTPCO2, lastCluster, *mIOPtrs->clustersNative) - mIOPtrs->clustersNative->clustersLinear;
+              } else {
+                static_assert(sizeof(T) == 0, "Invalid template");
               }
               drawPointLinestrip(iSector, lastcid, tFINALTRACK, separateExtrapolatedTracksLimit);
             }
@@ -546,11 +550,13 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
           if constexpr (std::is_same_v<T, GPUTPCGMMergedTrack>) {
             trkParam.Set(track->GetParam());
             alphaOrg = mParam->Alpha(iSector);
-          } else {
+          } else if constexpr (std::is_same_v<T, o2::tpc::TrackTPC>) {
             GPUTPCGMTrackParam t;
             convertTrackParam(t, *track);
             alphaOrg = track->getAlpha();
             trkParam.Set(t);
+          } else {
+            static_assert(sizeof(T) == 0, "Invalid template");
           }
 
           float y, z;
@@ -559,11 +565,13 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
             const auto& cln = mIOPtrs->clustersNative->clustersLinear[cl.num];
             GPUTPCConvertImpl::convert(*mCalib->fastTransform, *mParam, cl.sector, cl.row, cln.getPad(), cln.getTime(), x, y, z);
             ZOffset = mCalib->fastTransform->convVertexTimeToZOffset(iSector, track->GetParam().GetTOffset(), mParam->continuousMaxTimeBin);
-          } else {
+          } else if constexpr (std::is_same_v<T, o2::tpc::TrackTPC>) {
             uint8_t sector, row;
             auto cln = track->getCluster(mIOPtrs->outputClusRefsTPCO2, lastCluster, *mIOPtrs->clustersNative, sector, row);
             GPUTPCConvertImpl::convert(*mCalib->fastTransform, *mParam, sector, row, cln.getPad(), cln.getTime(), x, y, z);
             ZOffset = mCalib->fastTransform->convVertexTimeToZOffset(sector, track->getTime0(), mParam->continuousMaxTimeBin);
+          } else {
+            static_assert(sizeof(T) == 0, "Invalid template");
           }
         } else {
           const GPUTPCMCInfo& mc = mIOPtrs->mcInfosTPC[i];

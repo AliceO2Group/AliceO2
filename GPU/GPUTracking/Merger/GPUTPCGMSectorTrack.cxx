@@ -270,108 +270,109 @@ GPUd() bool GPUTPCGMSectorTrack::FilterErrors(const GPUTPCGMMerger* merger, int3
   return ok;
 }
 
-template <>
-GPUd() bool GPUTPCGMSectorTrack::TransportToX<2>(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov) const
-{
-  if (CAMath::Abs(x - mParam2.mX) < CAMath::Abs(x - mParam.mX) && mParam2.mX > 0) {
-    return TransportToX<1>(merger, x, Bz, b, maxSinPhi, doCov);
-  } else {
-    return TransportToX<0>(merger, x, Bz, b, maxSinPhi, doCov);
-  }
-}
-
 template <int I>
 GPUd() bool GPUTPCGMSectorTrack::TransportToX(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov) const
 {
-  const auto& param = I ? mParam2 : mParam;
-  Bz = -Bz;
-  float ex = param.mCosPhi;
-  float ey = param.mSinPhi;
-  float k = param.mQPt * Bz;
-  float dx = x - param.mX;
-  float ey1 = k * dx + ey;
-
-  if (CAMath::Abs(ey1) > maxSinPhi) {
-    return 0;
-  }
-
-  float ex1 = CAMath::Sqrt(1.f - ey1 * ey1);
-  float dxBz = dx * Bz;
-
-  float ss = ey + ey1;
-  float cc = ex + ex1;
-  float dxcci = dx / cc;
-  float norm2 = 1.f + ey * ey1 + ex * ex1;
-
-  float dy = dxcci * ss;
-
-  float dS;
-  {
-    float dl = dxcci * CAMath::Sqrt(norm2 + norm2);
-    float dSin = 0.5f * k * dl;
-    float a = dSin * dSin;
-    const float k2 = 1.f / 6.f;
-    const float k4 = 3.f / 40.f;
-    // const float k6 = 5.f/112.f;
-    dS = dl + dl * a * (k2 + a * (k4)); //+ k6*a) );
-  }
-
-  float dz = dS * param.mDzDs;
-
-  b.SetPar(0, param.mY + dy);
-  b.SetPar(1, param.mZ + dz);
-  b.SetPar(2, ey1);
-  b.SetPar(3, param.mDzDs);
-  b.SetPar(4, param.mQPt);
-  b.SetZOffsetLinear(merger->Param().par.continuousTracking ? merger->GetConstantMem()->calibObjects.fastTransform->convVertexTimeToZOffset(mSector, mTOffset, merger->Param().continuousMaxTimeBin) : 0);
-
-  if (!doCov) {
-    return (1);
-  }
-
-  float ex1i = 1.f / ex1;
-  float hh = dxcci * ex1i * norm2;
-  float h2 = hh * param.mSecPhi;
-  float h4 = Bz * dxcci * hh;
-
-  float c20 = param.mC3;
-  float c22 = param.mC5;
-  float c31 = param.mC7;
-  float c33 = param.mC9;
-  float c40 = param.mC10;
-  float c42 = param.mC12;
-  float c44 = param.mC14;
-
-  float c20ph4c42 = c20 + h4 * c42;
-  float h2c22 = h2 * c22;
-  float h4c44 = h4 * c44;
-  float n7 = c31 + dS * c33;
-
-  if (CAMath::Abs(param.mQPt) > 6.66f) // Special treatment for low Pt
-  {
-    b.SetCov(0, CAMath::Max(param.mC0, param.mC0 + h2 * h2c22 + h4 * h4c44 + 2.f * (h2 * c20ph4c42 + h4 * c40))); // Do not decrease Y cov for matching!
-    float C2tmp = dS * 2.f * c31;
-    if (C2tmp < 0) {
-      C2tmp = 0;
+  if constexpr (I == 2) {
+    if (CAMath::Abs(x - mParam2.mX) < CAMath::Abs(x - mParam.mX) && mParam2.mX > 0) {
+      return TransportToX<1>(merger, x, Bz, b, maxSinPhi, doCov);
+    } else {
+      return TransportToX<0>(merger, x, Bz, b, maxSinPhi, doCov);
     }
-    b.SetCov(1, param.mC2 + C2tmp + dS * dS * c33); // Incorrect formula, correct would be "dS * (c31 + n7)", but we need to make sure cov(Z) increases regardless of the direction of the propagation
+  } else if constexpr (I == 0 || I == 1) {
+    const auto& param = I ? mParam2 : mParam;
+    Bz = -Bz;
+    float ex = param.mCosPhi;
+    float ey = param.mSinPhi;
+    float k = param.mQPt * Bz;
+    float dx = x - param.mX;
+    float ey1 = k * dx + ey;
+
+    if (CAMath::Abs(ey1) > maxSinPhi) {
+      return 0;
+    }
+
+    float ex1 = CAMath::Sqrt(1.f - ey1 * ey1);
+    float dxBz = dx * Bz;
+
+    float ss = ey + ey1;
+    float cc = ex + ex1;
+    float dxcci = dx / cc;
+    float norm2 = 1.f + ey * ey1 + ex * ex1;
+
+    float dy = dxcci * ss;
+
+    float dS;
+    {
+      float dl = dxcci * CAMath::Sqrt(norm2 + norm2);
+      float dSin = 0.5f * k * dl;
+      float a = dSin * dSin;
+      const float k2 = 1.f / 6.f;
+      const float k4 = 3.f / 40.f;
+      // const float k6 = 5.f/112.f;
+      dS = dl + dl * a * (k2 + a * (k4)); //+ k6*a) );
+    }
+
+    float dz = dS * param.mDzDs;
+
+    b.SetPar(0, param.mY + dy);
+    b.SetPar(1, param.mZ + dz);
+    b.SetPar(2, ey1);
+    b.SetPar(3, param.mDzDs);
+    b.SetPar(4, param.mQPt);
+    b.SetZOffsetLinear(merger->Param().par.continuousTracking ? merger->GetConstantMem()->calibObjects.fastTransform->convVertexTimeToZOffset(mSector, mTOffset, merger->Param().continuousMaxTimeBin) : 0);
+
+    if (!doCov) {
+      return (1);
+    }
+
+    float ex1i = 1.f / ex1;
+    float hh = dxcci * ex1i * norm2;
+    float h2 = hh * param.mSecPhi;
+    float h4 = Bz * dxcci * hh;
+
+    float c20 = param.mC3;
+    float c22 = param.mC5;
+    float c31 = param.mC7;
+    float c33 = param.mC9;
+    float c40 = param.mC10;
+    float c42 = param.mC12;
+    float c44 = param.mC14;
+
+    float c20ph4c42 = c20 + h4 * c42;
+    float h2c22 = h2 * c22;
+    float h4c44 = h4 * c44;
+    float n7 = c31 + dS * c33;
+
+    if (CAMath::Abs(param.mQPt) > 6.66f) // Special treatment for low Pt
+    {
+      b.SetCov(0, CAMath::Max(param.mC0, param.mC0 + h2 * h2c22 + h4 * h4c44 + 2.f * (h2 * c20ph4c42 + h4 * c40))); // Do not decrease Y cov for matching!
+      float C2tmp = dS * 2.f * c31;
+      if (C2tmp < 0) {
+        C2tmp = 0;
+      }
+      b.SetCov(1, param.mC2 + C2tmp + dS * dS * c33); // Incorrect formula, correct would be "dS * (c31 + n7)", but we need to make sure cov(Z) increases regardless of the direction of the propagation
+    } else {
+      b.SetCov(0, param.mC0 + h2 * h2c22 + h4 * h4c44 + 2.f * (h2 * c20ph4c42 + h4 * c40));
+      b.SetCov(1, param.mC2 + dS * (c31 + n7));
+    }
+    b.SetCov(2, c22 + dxBz * (c42 + c42 + dxBz * c44));
+    b.SetCov(3, c33);
+    b.SetCov(4, c44);
+    b.SetCovD(0, c20ph4c42 + h2c22 + dxBz * (c40 + h2 * c42 + h4c44));
+    b.SetCovD(1, n7);
+
+    b.LimitCov();
+
+    return 1;
   } else {
-    b.SetCov(0, param.mC0 + h2 * h2c22 + h4 * h4c44 + 2.f * (h2 * c20ph4c42 + h4 * c40));
-    b.SetCov(1, param.mC2 + dS * (c31 + n7));
+    static_assert(I == 0 || I == 1 || I == 2, "Invalid I");
   }
-  b.SetCov(2, c22 + dxBz * (c42 + c42 + dxBz * c44));
-  b.SetCov(3, c33);
-  b.SetCov(4, c44);
-  b.SetCovD(0, c20ph4c42 + h2c22 + dxBz * (c40 + h2 * c42 + h4c44));
-  b.SetCovD(1, n7);
-
-  b.LimitCov();
-
-  return 1;
 }
 
 template GPUdni() bool GPUTPCGMSectorTrack::TransportToX<0>(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov) const;
 template GPUdni() bool GPUTPCGMSectorTrack::TransportToX<1>(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov) const;
+template GPUdni() bool GPUTPCGMSectorTrack::TransportToX<2>(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov) const;
 
 GPUd() bool GPUTPCGMSectorTrack::TransportToXAlpha(GPUTPCGMMerger* merger, float newX, float sinAlpha, float cosAlpha, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi) const
 {

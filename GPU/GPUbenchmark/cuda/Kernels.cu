@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdio>
 #include <numeric>
+#include <type_traits>
 
 // Memory partitioning schema
 //
@@ -80,6 +81,16 @@ namespace gpu
 ////////////
 // Kernels
 
+template <class chunk_t>
+__device__ inline chunk_t writeValue()
+{
+  if constexpr (std::is_same_v<chunk_t, int4>) {
+    return {0, 1, 0, 0};
+  } else {
+    return 0;
+  }
+}
+
 // Read
 template <class chunk_t>
 __global__ void read_k(
@@ -100,18 +111,8 @@ __global__ void write_k(
   size_t chunkSize)
 {
   for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < chunkSize; i += blockDim.x * gridDim.x) {
-    chunkPtr[i] = 0;
+    chunkPtr[i] = writeValue<chunk_t>();
   }
-}
-
-template <>
-__global__ void write_k(
-  int4* chunkPtr,
-  size_t chunkSize)
-{
-  for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < chunkSize; i += blockDim.x * gridDim.x) {
-    chunkPtr[i] = {0, 1, 0, 0};
-  };
 }
 
 // Copy
@@ -148,19 +149,8 @@ __global__ void rand_write_k(
   int32_t prime)
 {
   for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < chunkSize; i += blockDim.x * gridDim.x) {
-    chunkPtr[(i * prime) % chunkSize] = 0;
+    chunkPtr[(i * prime) % chunkSize] = writeValue<chunk_t>();
   }
-}
-
-template <>
-__global__ void rand_write_k(
-  int4* chunkPtr,
-  size_t chunkSize,
-  int32_t prime)
-{
-  for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < chunkSize; i += blockDim.x * gridDim.x) {
-    chunkPtr[(i * prime) % chunkSize] = {0, 1, 0, 0};
-  };
 }
 
 // Random copy
@@ -200,19 +190,7 @@ __global__ void write_dist_k(
   chunk_t* ptr = block_ptr[blockIdx.x];
   size_t n = block_size[blockIdx.x];
   for (size_t i = threadIdx.x; i < n; i += blockDim.x) {
-    ptr[i] = 0;
-  }
-}
-
-template <>
-__global__ void write_dist_k(
-  int4** block_ptr,
-  size_t* block_size)
-{
-  int4* ptr = block_ptr[blockIdx.x];
-  size_t n = block_size[blockIdx.x];
-  for (size_t i = threadIdx.x; i < n; i += blockDim.x) {
-    ptr[i] = {0, 1, 0, 0};
+    ptr[i] = writeValue<chunk_t>();
   }
 }
 
@@ -256,20 +234,7 @@ __global__ void rand_write_dist_k(
   chunk_t* ptr = block_ptr[blockIdx.x];
   size_t n = block_size[blockIdx.x];
   for (size_t i = threadIdx.x; i < n; i += blockDim.x) {
-    ptr[(i * prime) % n] = 0;
-  }
-}
-
-template <>
-__global__ void rand_write_dist_k(
-  int4** block_ptr,
-  size_t* block_size,
-  int32_t prime)
-{
-  int4* ptr = block_ptr[blockIdx.x];
-  size_t n = block_size[blockIdx.x];
-  for (size_t i = threadIdx.x; i < n; i += blockDim.x) {
-    ptr[(i * prime) % n] = {0, 1, 0, 0};
+    ptr[(i * prime) % n] = writeValue<chunk_t>();
   }
 }
 

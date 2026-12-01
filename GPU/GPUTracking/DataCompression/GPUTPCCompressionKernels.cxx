@@ -150,46 +150,25 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step0at
   }
 }
 
-template <>
-GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<GPUSettings::SortTime>::operator()(uint32_t a, uint32_t b) const
+template <int32_t I>
+GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<I>::operator()(uint32_t a, uint32_t b) const
 {
-  return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
-}
-
-template <>
-GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<GPUSettings::SortPad>::operator()(uint32_t a, uint32_t b) const
-{
-  return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
-}
-
-template <>
-GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<GPUSettings::SortZTimePad>::operator()(uint32_t a, uint32_t b) const
-{
-  if (mClsPtr[a].getTimePacked() >> 3 == mClsPtr[b].getTimePacked() >> 3) {
+  if constexpr (I == GPUSettings::SortTime) {
+    return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
+  } else if constexpr (I == GPUSettings::SortPad) {
+    return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
+  } else if constexpr (I == GPUSettings::SortZTimePad) {
+    if (mClsPtr[a].getTimePacked() >> 3 == mClsPtr[b].getTimePacked() >> 3) {
+      return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
+    }
+    return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
+  } else {
+    static_assert(I == GPUSettings::SortZPadTime);
+    if (mClsPtr[a].padPacked >> 3 == mClsPtr[b].padPacked >> 3) {
+      return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
+    }
     return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
   }
-  return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
-}
-
-template <>
-GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<GPUSettings::SortZPadTime>::operator()(uint32_t a, uint32_t b) const
-{
-  if (mClsPtr[a].padPacked >> 3 == mClsPtr[b].padPacked >> 3) {
-    return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
-  }
-  return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
-}
-
-template <> // Deterministic comparison
-GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<4>::operator()(uint32_t a, uint32_t b) const
-{
-  if (mClsPtr[a].getTimePacked() != mClsPtr[b].getTimePacked()) {
-    return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
-  }
-  if (mClsPtr[a].padPacked != mClsPtr[b].padPacked) {
-    return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
-  }
-  return mClsPtr[a].qTotPacked < mClsPtr[b].qTotPacked;
 }
 
 GPUd() bool GPUTPCCompression::rejectCluster(int32_t idx, const GPUParam& GPUrestrict() param, const GPUTrackingInOutPointers& GPUrestrict() ioPtrs) const
@@ -339,22 +318,17 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step1un
   }
 }
 
-template <>
-GPUdi() GPUTPCCompressionGatherKernels::Vec32* GPUTPCCompressionGatherKernels::GPUSharedMemory::getBuffer<GPUTPCCompressionGatherKernels::Vec32>(int32_t iWarp)
+template <typename V>
+GPUdi() V* GPUTPCCompressionGatherKernels::GPUSharedMemory::getBuffer(int32_t iWarp)
 {
-  return buf32[iWarp];
-}
-
-template <>
-GPUdi() GPUTPCCompressionGatherKernels::Vec64* GPUTPCCompressionGatherKernels::GPUSharedMemory::getBuffer<GPUTPCCompressionGatherKernels::Vec64>(int32_t iWarp)
-{
-  return buf64[iWarp];
-}
-
-template <>
-GPUdi() GPUTPCCompressionGatherKernels::Vec128* GPUTPCCompressionGatherKernels::GPUSharedMemory::getBuffer<GPUTPCCompressionGatherKernels::Vec128>(int32_t iWarp)
-{
-  return buf128[iWarp];
+  if constexpr (std::is_same_v<V, Vec32>) {
+    return buf32[iWarp];
+  } else if constexpr (std::is_same_v<V, Vec64>) {
+    return buf64[iWarp];
+  } else {
+    static_assert(std::is_same_v<V, Vec128>);
+    return buf128[iWarp];
+  }
 }
 
 template <typename T, typename S>
@@ -368,58 +342,26 @@ GPUdi() bool GPUTPCCompressionGatherKernels::isAlignedTo(const S* ptr)
   }
 }
 
-template <>
-GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpy<uint8_t>(uint8_t* GPUrestrict() dst, const uint8_t* GPUrestrict() src, uint32_t size, int32_t nThreads, int32_t iThread)
+template <typename T, typename V, typename... Vs>
+GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpyVec(T* GPUrestrict() dst, const T* GPUrestrict() src, uint32_t size, int32_t nThreads, int32_t iThread)
 {
-  constexpr const int32_t vec128Elems = CpyVector<uint8_t, Vec128>::Size;
-  constexpr const int32_t vec64Elems = CpyVector<uint8_t, Vec64>::Size;
-  constexpr const int32_t vec32Elems = CpyVector<uint8_t, Vec32>::Size;
-  constexpr const int32_t vec16Elems = CpyVector<uint8_t, Vec16>::Size;
-
-  if (size >= uint32_t(nThreads * vec128Elems)) {
-    compressorMemcpyVectorised<uint8_t, Vec128>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec64Elems)) {
-    compressorMemcpyVectorised<uint8_t, Vec64>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec32Elems)) {
-    compressorMemcpyVectorised<uint8_t, Vec32>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec16Elems)) {
-    compressorMemcpyVectorised<uint8_t, Vec16>(dst, src, size, nThreads, iThread);
+  if constexpr (sizeof(V) > sizeof(T)) {
+    if (size >= uint32_t(nThreads * CpyVector<T, V>::Size)) {
+      compressorMemcpyVectorised<T, V>(dst, src, size, nThreads, iThread);
+      return;
+    }
+  }
+  if constexpr (sizeof...(Vs) > 0) {
+    compressorMemcpyVec<T, Vs...>(dst, src, size, nThreads, iThread);
   } else {
     compressorMemcpyBasic(dst, src, size, nThreads, iThread);
   }
 }
 
-template <>
-GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpy<uint16_t>(uint16_t* GPUrestrict() dst, const uint16_t* GPUrestrict() src, uint32_t size, int32_t nThreads, int32_t iThread)
+template <typename T>
+GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpy(GPUgeneric() T* GPUrestrict() dst, GPUgeneric() const T* GPUrestrict() src, uint32_t size, int32_t nThreads, int32_t iThread)
 {
-  constexpr const int32_t vec128Elems = CpyVector<uint16_t, Vec128>::Size;
-  constexpr const int32_t vec64Elems = CpyVector<uint16_t, Vec64>::Size;
-  constexpr const int32_t vec32Elems = CpyVector<uint16_t, Vec32>::Size;
-
-  if (size >= uint32_t(nThreads * vec128Elems)) {
-    compressorMemcpyVectorised<uint16_t, Vec128>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec64Elems)) {
-    compressorMemcpyVectorised<uint16_t, Vec64>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec32Elems)) {
-    compressorMemcpyVectorised<uint16_t, Vec32>(dst, src, size, nThreads, iThread);
-  } else {
-    compressorMemcpyBasic(dst, src, size, nThreads, iThread);
-  }
-}
-
-template <>
-GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpy<uint32_t>(uint32_t* GPUrestrict() dst, const uint32_t* GPUrestrict() src, uint32_t size, int32_t nThreads, int32_t iThread)
-{
-  constexpr const int32_t vec128Elems = CpyVector<uint32_t, Vec128>::Size;
-  constexpr const int32_t vec64Elems = CpyVector<uint32_t, Vec64>::Size;
-
-  if (size >= uint32_t(nThreads * vec128Elems)) {
-    compressorMemcpyVectorised<uint32_t, Vec128>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec64Elems)) {
-    compressorMemcpyVectorised<uint32_t, Vec64>(dst, src, size, nThreads, iThread);
-  } else {
-    compressorMemcpyBasic(dst, src, size, nThreads, iThread);
-  }
+  compressorMemcpyVec<T, Vec128, Vec64, Vec32, Vec16>(dst, src, size, nThreads, iThread);
 }
 
 template <typename Scalar, typename BaseVector>
