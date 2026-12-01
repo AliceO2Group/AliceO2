@@ -200,7 +200,7 @@ GPUd() int32_t GPUTrackingRefit::RefitTrack(T& trkX, bool outward, bool resetCov
     tOffset = trkX.time0;
     eLossSign = trkX.eLossSign;
   } else {
-    static_assert("Invalid template");
+    static_assert(sizeof(T) == 0, "Invalid template");
   }
   if constexpr (std::is_same_v<S, GPUTPCGMTrackParam>) {
     CADEBUG(printf("\t%21sInit    Alpha %8.3f    , X %8.3f - Y %8.3f, Z %8.3f   -   QPt %7.2f (%7.2f), SP %5.2f (%5.2f)   ---   Cov sY %8.3f sZ %8.3f sSP %8.3f sPt %8.3f\n", "", prop.GetAlpha(), trk.GetX(), trk.Par()[0], trk.Par()[1], trk.Par()[4], prop.GetQPt0(), trk.Par()[2], prop.GetSinPhi0(), sqrtf(trk.Cov()[0]), sqrtf(trk.Cov()[2]), sqrtf(trk.Cov()[5]), sqrtf(trk.Cov()[14])));
@@ -245,7 +245,7 @@ GPUd() int32_t GPUTrackingRefit::RefitTrack(T& trkX, bool outward, bool resetCov
           cl = &TrackTPC::getCluster(mPtrackHitReferences, i, *mPclusterNative, sector, row, trkX.clusRef);
           nextState = mPclusterState[cl - mPclusterNative->clustersLinear];
         } else {
-          static_assert("Invalid template");
+          static_assert(sizeof(T) == 0, "Invalid template");
         }
       }
       if (clusters == 0 || (row == currentRow && sector == currentSector)) {
@@ -356,7 +356,7 @@ GPUd() int32_t GPUTrackingRefit::RefitTrack(T& trkX, bool outward, bool resetCov
       }
       CADEBUG(printf("\t%21sFit     Alpha %8.3f    , X %8.3f - Y %8.3f, Z %8.3f   -   QPt %7.2f (%7.2f), SP %5.2f (%5.2f), DzDs %5.2f %16s    ---   Cov sY %8.3f sZ %8.3f sSP %8.3f sPt %8.3f   -   YPt %8.3f\n", "", trk.getAlpha(), x, trk.getParams()[0], trk.getParams()[1], trk.getParams()[4], trk.getParams()[4], trk.getParams()[2], trk.getParams()[2], trk.getParams()[3], "", sqrtf(trk.getCov()[0]), sqrtf(trk.getCov()[2]), sqrtf(trk.getCov()[5]), sqrtf(trk.getCov()[14]), trk.getCov()[10]));
     } else {
-      static_assert("Invalid template");
+      static_assert(sizeof(S) == 0, "Invalid template");
     }
     resetCov = false;
     nFitted++;
@@ -378,7 +378,7 @@ GPUd() int32_t GPUTrackingRefit::RefitTrack(T& trkX, bool outward, bool resetCov
       }
     }
   } else {
-    static_assert("Invalid template");
+    static_assert(sizeof(S) == 0, "Invalid template");
   }
 
   storeTrack<T, S, internal::refitPropagator<S>>(trkX, trk, prop, TrackParCovChi2);
