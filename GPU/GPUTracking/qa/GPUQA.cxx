@@ -614,61 +614,53 @@ int32_t GPUQA::loadHistograms(std::vector<TH1F>& i1, std::vector<TH2F>& i2, std:
 
 void GPUQA::DumpO2MCData(const char* filename) const
 {
-  FILE* fp = fopen(filename, "w+b");
-  if (fp == nullptr) {
+  unique_file fp(fopen(filename, "w+b"));
+  if (!fp) {
     return;
   }
   uint32_t n = mMCInfos.size();
-  fwrite(&n, sizeof(n), 1, fp);
-  fwrite(mMCInfos.data(), sizeof(mMCInfos[0]), n, fp);
+  fwrite(&n, sizeof(n), 1, fp.get());
+  fwrite(mMCInfos.data(), sizeof(mMCInfos[0]), n, fp.get());
   n = mMCInfosCol.size();
-  fwrite(&n, sizeof(n), 1, fp);
-  fwrite(mMCInfosCol.data(), sizeof(mMCInfosCol[0]), n, fp);
+  fwrite(&n, sizeof(n), 1, fp.get());
+  fwrite(mMCInfosCol.data(), sizeof(mMCInfosCol[0]), n, fp.get());
   n = mMCEventOffset.size();
-  fwrite(&n, sizeof(n), 1, fp);
-  fwrite(mMCEventOffset.data(), sizeof(mMCEventOffset[0]), n, fp);
-  fclose(fp);
+  fwrite(&n, sizeof(n), 1, fp.get());
+  fwrite(mMCEventOffset.data(), sizeof(mMCEventOffset[0]), n, fp.get());
 }
 
 int32_t GPUQA::ReadO2MCData(const char* filename)
 {
-  FILE* fp = fopen(filename, "rb");
-  if (fp == nullptr) {
+  unique_file fp(fopen(filename, "rb"));
+  if (!fp) {
     return 1;
   }
   uint32_t n;
   uint32_t x;
-  if ((x = fread(&n, sizeof(n), 1, fp)) != 1) {
-    fclose(fp);
+  if ((x = fread(&n, sizeof(n), 1, fp.get())) != 1) {
     return 1;
   }
   mMCInfos.resize(n);
-  if (fread(mMCInfos.data(), sizeof(mMCInfos[0]), n, fp) != n) {
-    fclose(fp);
+  if (fread(mMCInfos.data(), sizeof(mMCInfos[0]), n, fp.get()) != n) {
     return 1;
   }
-  if ((x = fread(&n, sizeof(n), 1, fp)) != 1) {
-    fclose(fp);
+  if ((x = fread(&n, sizeof(n), 1, fp.get())) != 1) {
     return 1;
   }
   mMCInfosCol.resize(n);
-  if (fread(mMCInfosCol.data(), sizeof(mMCInfosCol[0]), n, fp) != n) {
-    fclose(fp);
+  if (fread(mMCInfosCol.data(), sizeof(mMCInfosCol[0]), n, fp.get()) != n) {
     return 1;
   }
-  if ((x = fread(&n, sizeof(n), 1, fp)) != 1) {
-    fclose(fp);
+  if ((x = fread(&n, sizeof(n), 1, fp.get())) != 1) {
     return 1;
   }
   mMCEventOffset.resize(n);
-  if (fread(mMCEventOffset.data(), sizeof(mMCEventOffset[0]), n, fp) != n) {
-    fclose(fp);
+  if (fread(mMCEventOffset.data(), sizeof(mMCEventOffset[0]), n, fp.get()) != n) {
     return 1;
   }
   if (mTracking && mTracking->GetProcessingSettings().debugLevel >= 2) {
-    printf("Read %ld bytes MC Infos\n", ftell(fp));
+    printf("Read %ld bytes MC Infos\n", ftell(fp.get()));
   }
-  fclose(fp);
   if (mTracking) {
     CopyO2MCtoIOPtr(&mTracking->mIOPtrs);
   }
@@ -3306,8 +3298,8 @@ void GPUQA::PrintClusterCount(int32_t mode, int32_t& num, const char* name, uint
     createHist(mHistClusterCount[num], name2.c_str(), name, 1000, 0, mConfig.histMaxNClusters, 1000, 0, 100);
   } else if (mode == 0) {
     if (normalization && mConfig.enableLocalOutput) {
-      for (uint32_t i = 0; i < 1 + (mTextDump != nullptr); i++) {
-        fprintf(i ? mTextDump : stdout, "\t%40s: %'12" PRIu64 " (%6.2f%%)\n", name, n, 100.f * n / normalization);
+      for (uint32_t i = 0; i < (mTextDump ? 2u : 1u); i++) {
+        fprintf(i ? mTextDump.get() : stdout, "\t%40s: %'12" PRIu64 " (%6.2f%%)\n", name, n, 100.f * n / normalization);
       }
     }
     if (mConfig.clusterRejectionHistograms) {
@@ -3321,7 +3313,7 @@ void GPUQA::PrintClusterCount(int32_t mode, int32_t& num, const char* name, uint
 int32_t GPUQA::DoClusterCounts(uint64_t* attachClusterCounts, int32_t mode)
 {
   if (mConfig.enableLocalOutput && !mConfig.inputHistogramsOnly && mConfig.plotsDir != "") {
-    mTextDump = fopen((mConfig.plotsDir + "/clusterCounts.txt").c_str(), "w+");
+    mTextDump.reset(fopen((mConfig.plotsDir + "/clusterCounts.txt").c_str(), "w+"));
   }
   int32_t num = 0;
   if (mcPresent() && (mQATasks & taskClusterAttach) && attachClusterCounts) {
@@ -3363,10 +3355,7 @@ int32_t GPUQA::DoClusterCounts(uint64_t* attachClusterCounts, int32_t mode)
     PrintClusterCount(mode, num, "Correctly Attached all-trk row-normalized", mClusterCounts.nCorrectlyAttachedNormalized, mClusterCounts.nTotal);
     PrintClusterCount(mode, num, "Correctly Attached non-fake row-normalized", mClusterCounts.nCorrectlyAttachedNormalizedNonFake, mClusterCounts.nTotal);
   }
-  if (mTextDump) {
-    fclose(mTextDump);
-    mTextDump = nullptr;
-  }
+  mTextDump.reset();
   return num;
 }
 

@@ -32,6 +32,7 @@
 #include "GPUReconstructionConvert.h"
 #include "GPUMemorySizeScalers.h"
 #include "GPUTrackingInputProvider.h"
+#include "utils/unique_file.h"
 #include "TPCZSLinkMapping.h"
 #include "GPUTriggerOutputs.h"
 #include "GPUConstantMem.h"
@@ -66,7 +67,8 @@ GPUChainTracking::InOutMemory& GPUChainTracking::InOutMemory::operator=(GPUChain
 
 void GPUChainTracking::DumpData(const char* filename, const GPUTrackingInOutPointers* ioPtrs)
 {
-  FILE* fp = fopen(filename, "w+b");
+  unique_file file(fopen(filename, "w+b"));
+  FILE* fp = file.get();
   if (fp == nullptr) {
     return;
   }
@@ -158,13 +160,13 @@ void GPUChainTracking::DumpData(const char* filename, const GPUTrackingInOutPoin
   DumpData(fp, &ioPtrs->trdTriggerTimes, &ioPtrs->nTRDTriggerRecords, InOutPointerType::TRD_TRIGGERRECORDS);
   DumpData(fp, &ioPtrs->trdTrackletIdxFirst, &ioPtrs->nTRDTriggerRecords, InOutPointerType::TRD_TRIGGERRECORDS);
   DumpData(fp, &ioPtrs->trdTrigRecMask, &ioPtrs->nTRDTriggerRecords, InOutPointerType::TRD_TRIGGERRECORDS);
-  fclose(fp);
 }
 
 int32_t GPUChainTracking::ReadData(const char* filename)
 {
   ClearIOPointers();
-  FILE* fp = fopen(filename, "rb");
+  unique_file file(fopen(filename, "rb"));
+  FILE* fp = file.get();
   if (fp == nullptr) {
     return (1);
   }
@@ -173,14 +175,12 @@ int32_t GPUChainTracking::ReadData(const char* filename)
   [[maybe_unused]] size_t r = fread(buf, 1, DUMP_HEADER_SIZE, fp);
   if (strncmp(DUMP_HEADER, buf, DUMP_HEADER_SIZE)) {
     GPUError("Invalid file header");
-    fclose(fp);
     return -1;
   }
   GeometryType geo;
   r = fread(&geo, sizeof(geo), 1, fp);
   if (geo != GPUReconstruction::geometryType) {
     GPUError("File has invalid geometry (%s v.s. %s)", GPUReconstruction::GEOMETRY_TYPE_NAMES[(int32_t)geo], GPUReconstruction::GEOMETRY_TYPE_NAMES[(int32_t)GPUReconstruction::geometryType]);
-    fclose(fp);
     return 1;
   }
   GPUTPCClusterData* ptrClusterData[NSECTORS];
@@ -262,7 +262,6 @@ int32_t GPUChainTracking::ReadData(const char* filename)
   size_t fptr = ftell(fp);
   fseek(fp, 0, SEEK_END);
   size_t fend = ftell(fp);
-  fclose(fp);
   if (fptr != fend) {
     GPUError("Error reading data file, reading incomplete");
     return 1;

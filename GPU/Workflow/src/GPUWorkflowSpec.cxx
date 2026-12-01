@@ -52,6 +52,7 @@
 #include "CommonUtils/NameConf.h"
 #include "TPCBase/RDHUtils.h"
 #include "GPUO2InterfaceConfiguration.h"
+#include "utils/unique_file.h"
 #include "GPUO2InterfaceQA.h"
 #include "GPUO2Interface.h"
 #include "GPUO2InterfaceUtils.h"
@@ -852,17 +853,20 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
     mNDebugDumps++;
     if (mConfParam->dumpBadTFMode <= 1) {
       std::string filename = std::format("tpc_dump_{}_{}.dump", pc.services().get<const o2::framework::DeviceSpec>().inputTimesliceId, mNDebugDumps);
-      FILE* fp = fopen(filename.c_str(), "w+b");
-      std::vector<InputSpec> filter = {{"check", ConcreteDataTypeMatcher{gDataOriginTPC, "RAWDATA"}, Lifetime::Timeframe}};
-      for (auto const& ref : InputRecordWalker(pc.inputs(), filter)) {
-        auto data = pc.inputs().get<std::span<char>>(ref);
-        if (mConfParam->dumpBadTFMode == 1) {
-          uint64_t size = data.size();
-          fwrite(&size, 1, sizeof(size), fp);
+      unique_file fp(fopen(filename.c_str(), "w+b"));
+      if (!fp) {
+        LOG(error) << "Error opening TF dump file " << filename;
+      } else {
+        std::vector<InputSpec> filter = {{"check", ConcreteDataTypeMatcher{gDataOriginTPC, "RAWDATA"}, Lifetime::Timeframe}};
+        for (auto const& ref : InputRecordWalker(pc.inputs(), filter)) {
+          auto data = pc.inputs().get<std::span<char>>(ref);
+          if (mConfParam->dumpBadTFMode == 1) {
+            uint64_t size = data.size();
+            fwrite(&size, 1, sizeof(size), fp.get());
+          }
+          fwrite(data.data(), 1, data.size(), fp.get());
         }
-        fwrite(data.data(), 1, data.size(), fp);
       }
-      fclose(fp);
     } else if (mConfParam->dumpBadTFMode == 2) {
       mGPUReco->DumpEvent(mNDebugDumps - 1, ptrsDump.get(), threadIndex);
     }

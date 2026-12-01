@@ -81,11 +81,10 @@ int32_t GPUReconstructionCPUDevice::genRTC(std::string& filename, uint32_t& nCom
       rtchelpers::writeSource(fileBase + RTC_SRC_EXTENSION, deterministic, rtcparam, launchBounds, rtcSource, proc.rtc.compilePerKernel ? kernels[i] : kernelsall);
 
       // Export only the kernel entry points, everything else stays local to the RTC library to avoid symbol collisions
-      FILE* fp = fopen((fileBase + RTC_MAP_EXTENSION).c_str(), "w+b");
-      if (fp == nullptr || fprintf(fp, "{ global: krnl_*; local: *; };\n") < 0) {
+      unique_file fp(fopen((fileBase + RTC_MAP_EXTENSION).c_str(), "w+b"));
+      if (!fp || fprintf(fp.get(), "{ global: krnl_*; local: *; };\n") < 0) {
         throw std::runtime_error("Error writing version script");
       }
-      fclose(fp);
 
       const std::string command = baseCommand + (deterministic ? " " + noFastMath : "") + " -Wl,--version-script=" + fileBase + RTC_MAP_EXTENSION + " -x c++ " + fileBase + RTC_SRC_EXTENSION + " -o " + fileBase + RTC_BIN_EXTENSION;
       rtchelpers::runCommand(proc, command, fileBase + RTC_SRC_EXTENSION, "Error during CPUDevice RTC compilation");
