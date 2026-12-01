@@ -72,6 +72,15 @@ struct GPUReconstructionPipelineContext {
   bool workerRunning = false;
   bool terminate = false;
 };
+
+struct GPUReconstruction::NonPersistentMemoryState {
+  void* hostPoolEnd;
+  void* devicePoolEnd;
+  size_t nIndividualAllocations;
+  size_t nIndividualDirectAllocations;
+  uint64_t tag;
+};
+
 } // namespace o2::gpu
 
 using namespace o2::gpu;
@@ -920,16 +929,16 @@ void GPUReconstruction::PopNonPersistentMemory(RecoStep step, uint64_t tag, cons
   if (mNonPersistentMemoryStack.size() == 0) {
     GPUFatal("Trying to pop memory state from empty stack");
   }
-  if (tag != 0 && std::get<4>(mNonPersistentMemoryStack.back()) != tag) {
-    GPUFatal("Tag mismatch when popping non persistent memory from stack : pop %s vs on stack %s", qTag2Str(tag).c_str(), qTag2Str(std::get<4>(mNonPersistentMemoryStack.back())).c_str());
+  if (tag != 0 && mNonPersistentMemoryStack.back().tag != tag) {
+    GPUFatal("Tag mismatch when popping non persistent memory from stack : pop %s vs on stack %s", qTag2Str(tag).c_str(), qTag2Str(mNonPersistentMemoryStack.back().tag).c_str());
   }
   if (!proc && (GetProcessingSettings().debugLevel >= 3 || GetProcessingSettings().allocDebugLevel) && !GetProcessingSettings().debugSilent && (IsGPU() || GetProcessingSettings().forceHostMemoryPoolSize)) {
-    printf("Allocated memory after %30s (%8s) (Stack %zu): ", gpudatatypes::RECO_STEP_NAMES[getRecoStepNum(step, true)], qTag2Str(std::get<4>(mNonPersistentMemoryStack.back())).c_str(), mNonPersistentMemoryStack.size());
+    printf("Allocated memory after %30s (%8s) (Stack %zu): ", gpudatatypes::RECO_STEP_NAMES[getRecoStepNum(step, true)], qTag2Str(mNonPersistentMemoryStack.back().tag).c_str(), mNonPersistentMemoryStack.size());
     PrintMemoryOverview();
     printf("%76s", "");
     PrintMemoryMax();
   }
-  for (uint32_t i = std::get<2>(mNonPersistentMemoryStack.back()); i < mNonPersistentIndividualAllocations.size(); i++) {
+  for (uint32_t i = mNonPersistentMemoryStack.back().nIndividualAllocations; i < mNonPersistentIndividualAllocations.size(); i++) {
     GPUMemoryResource* res = mNonPersistentIndividualAllocations[i];
     if (proc && res->mProcessor != proc) {
       continue;
@@ -945,10 +954,11 @@ void GPUReconstruction::PopNonPersistentMemory(RecoStep step, uint64_t tag, cons
   }
   if (!proc) {
     stdspinlock spinlock(mMemoryMutex);
-    mHostMemoryPoolEnd = std::get<0>(mNonPersistentMemoryStack.back());
-    mDeviceMemoryPoolEnd = std::get<1>(mNonPersistentMemoryStack.back());
-    mNonPersistentIndividualAllocations.resize(std::get<2>(mNonPersistentMemoryStack.back()));
-    mNonPersistentIndividualDirectAllocations.resize(std::get<3>(mNonPersistentMemoryStack.back()));
+    const auto& state = mNonPersistentMemoryStack.back();
+    mHostMemoryPoolEnd = state.hostPoolEnd;
+    mDeviceMemoryPoolEnd = state.devicePoolEnd;
+    mNonPersistentIndividualAllocations.resize(state.nIndividualAllocations);
+    mNonPersistentIndividualDirectAllocations.resize(state.nIndividualDirectAllocations);
     mNonPersistentMemoryStack.pop_back();
   }
   if (!proc && GetProcessingSettings().queryHostMemoryUSS) {
@@ -1060,7 +1070,11 @@ void GPUReconstruction::PrintMemoryOverview()
 
 void GPUReconstruction::PrintMemoryStatistics()
 {
-  std::map<std::string, std::array<size_t, 3>> sizes;
+  struct AllocationSizes {
+    size_t host = 0, device = 0;
+    bool permanent = false;
+  };
+  std::map<std::string, AllocationSizes> sizes;
   for (uint32_t i = 0; i < mMemoryResources.size(); i++) {
     auto& res = mMemoryResources[i];
     if (res.mReuse >= 0) {
@@ -1068,18 +1082,18 @@ void GPUReconstruction::PrintMemoryStatistics()
     }
     auto& x = sizes[res.mName];
     if (res.mPtr) {
-      x[0] += res.mSize;
+      x.host += res.mSize;
     }
     if (res.mPtrDevice) {
-      x[1] += res.mSize;
+      x.device += res.mSize;
     }
     if (res.mType & GPUMemoryResource::MemoryType::MEMORY_PERMANENT) {
-      x[2] = 1;
+      x.permanent = true;
     }
   }
   printf("%59s CPU / %9s GPU\n", "", "");
-  for (auto it = sizes.begin(); it != sizes.end(); it++) {
-    printf("Allocation %50s %s: Size %'14zu / %'14zu\n", it->first.c_str(), it->second[2] ? "P" : " ", it->second[0], it->second[1]);
+  for (const auto& [name, s] : sizes) {
+    printf("Allocation %50s %s: Size %'14zu / %'14zu\n", name.c_str(), s.permanent ? "P" : " ", s.host, s.device);
   }
   PrintMemoryOverview();
   for (uint32_t i = 0; i < mChains.size(); i++) {
