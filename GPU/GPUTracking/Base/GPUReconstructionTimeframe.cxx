@@ -64,9 +64,6 @@ GPUReconstructionTimeframe::GPUReconstructionTimeframe(GPUChainTracking* chain, 
   mEventStride = configStandalone.seed;
   mSimBunchNoRepeatEvent = configStandalone.StartEvent;
   mEventUsed.resize(mNEventsInDirectory);
-  if (config.noEventRepeat == 2) {
-    memset(mEventUsed.data(), 0, mNEventsInDirectory * sizeof(mEventUsed[0]));
-  }
 }
 
 int32_t GPUReconstructionTimeframe::ReadEventShifted(int32_t iEvent, float shiftZ, float minZ, float maxZ, bool silent)
