@@ -10,13 +10,13 @@
 // or submit itself to any jurisdiction.
 
 #if !defined(__CLING__) || defined(__ROOTCLING__)
-#include "Framework/Logger.h"
 #include "CCDB/CcdbApi.h"
 #include <TFile.h>
 #include <map>
 #include <string>
 #endif
 
+#include "Framework/Logger.h" // outside the guard: the LOG macro is needed also when the macro is interpreted
 #include "ZDCSimulation/FastSimModel.h"
 #include "ZDCBase/Constants.h"
 
