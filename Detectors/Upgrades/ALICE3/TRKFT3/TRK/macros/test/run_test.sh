@@ -67,8 +67,8 @@ run_step digiTRK \
 # Check digits
 ########################################
 
-run_step CheckDigits \
-    root.exe -b -q CheckDigits.C+
+run_step CheckDigitsTRK \
+    root.exe -b -q CheckDigitsTRK.C+
 
 ########################################
 # Optional reconstruction
