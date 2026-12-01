@@ -15,6 +15,7 @@
 #include "GPUROOTDump.h"
 #include "GPUTrackingRefitKernel.h"
 #include "GPUTrackingRefit.h"
+#include "DataFormatsTPC/TrackTPC.h"
 
 using namespace o2::gpu;
 
@@ -22,24 +23,40 @@ template <int32_t I>
 GPUdii() void GPUTrackingRefitKernel::Thread(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors)
 {
   auto& refit = processors.trackingRefit;
-  for (uint32_t i = get_global_id(0); i < processors.ioPtrs.nMergedTracks; i += get_global_size(0)) {
-    if (refit.mPTracks[i].OK()) {
-      GPUTPCGMMergedTrack trk = refit.mPTracks[i];
-      int32_t retval;
-      if constexpr (I == mode0asGPU) {
-        retval = refit.RefitTrackAsGPU(trk, false, true);
-      } else if constexpr (I == mode1asTrackParCov) {
-        retval = refit.RefitTrackAsTrackParCov(trk, false, true);
-      }
-      /*#pragma omp critical
+  auto refitTrack = [&refit](auto& trk) {
+    if constexpr (I == mode0asGPU || I == mode2O2asGPU) {
+      return refit.RefitTrackAsGPU(trk, false, true);
+    } else if constexpr (I == mode1asTrackParCov || I == mode3O2asTrackParCov) {
+      return refit.RefitTrackAsTrackParCov(trk, false, true);
+    } else {
+      static_assert(I == mode0asGPU || I == mode1asTrackParCov || I == mode2O2asGPU || I == mode3O2asTrackParCov, "Invalid refit mode");
+    }
+  };
+  if constexpr (I == mode2O2asGPU || I == mode3O2asTrackParCov) {
+    for (uint32_t i = get_global_id(0); i < refit.mNTracksO2; i += get_global_size(0)) {
+      o2::tpc::TrackTPC trk = refit.mPTracksO2[i];
+      const int32_t retval = refitTrack(trk);
       if (retval > 0) {
-        static auto cldump = GPUROOTDump<GPUTPCGMMergedTrack, GPUTPCGMMergedTrack>::getNew("org", "refit", "debugTree");
-        cldump.Fill(refit.mPTracks[i], trk);
-      }*/
-      if (retval > 0) {
-        refit.mPTracks[i] = trk;
+        refit.mPTracksO2[i] = trk;
       } else {
-        refit.mPTracks[i].SetOK(false);
+        refit.mPTracksO2[i].setClusterRef(refit.mPTracksO2[i].getClusterRef().getFirstEntry(), 0); // TrackTPC has no OK flag
+      }
+    }
+  } else {
+    for (uint32_t i = get_global_id(0); i < processors.ioPtrs.nMergedTracks; i += get_global_size(0)) {
+      if (refit.mPTracks[i].OK()) {
+        GPUTPCGMMergedTrack trk = refit.mPTracks[i];
+        const int32_t retval = refitTrack(trk);
+        /*#pragma omp critical
+        if (retval > 0) {
+          static auto cldump = GPUROOTDump<GPUTPCGMMergedTrack, GPUTPCGMMergedTrack>::getNew("org", "refit", "debugTree");
+          cldump.Fill(refit.mPTracks[i], trk);
+        }*/
+        if (retval > 0) {
+          refit.mPTracks[i] = trk;
+        } else {
+          refit.mPTracks[i].SetOK(false);
+        }
       }
     }
   }
@@ -47,4 +64,6 @@ GPUdii() void GPUTrackingRefitKernel::Thread(int32_t nBlocks, int32_t nThreads, 
 #if !defined(GPUCA_GPUCODE) || defined(GPUCA_GPUCODE_DEVICE) // FIXME: DR: WORKAROUND to avoid CUDA bug creating host symbols for device code.
 template GPUdni() void GPUTrackingRefitKernel::Thread<0>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors);
 template GPUdni() void GPUTrackingRefitKernel::Thread<1>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors);
+template GPUdni() void GPUTrackingRefitKernel::Thread<2>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors);
+template GPUdni() void GPUTrackingRefitKernel::Thread<3>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors);
 #endif
