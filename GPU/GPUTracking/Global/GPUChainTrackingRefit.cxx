@@ -67,5 +67,10 @@ int32_t GPUChainTracking::RunRefit()
     TransferMemoryResourceLinkToHost(RecoStep::Refit, Merger.MemoryResOutput(), 0);
   }
   SynchronizeStream(0);
+  if (o2Tracks) {
+    DoDebugAndDump(RecoStep::Refit, GPUChainTrackingDebugFlags::TrackingRefit, false, Merger, &GPUTPCGMMerger::DumpFinalO2, *mDebugFile, "Tracking Refit O2 Tracks");
+  } else {
+    DoDebugAndDump(RecoStep::Refit, GPUChainTrackingDebugFlags::TrackingRefit, false, Merger, &GPUTPCGMMerger::DumpRefit, *mDebugFile, "Tracking Refit");
+  }
   return 0;
 }

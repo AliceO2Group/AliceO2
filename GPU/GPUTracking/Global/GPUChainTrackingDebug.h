@@ -47,7 +47,8 @@ enum GPUChainTrackingDebugFlags : uint32_t {
   TPCClustererChargeMap = 1 << 21,
   TPCClustererChargeMapSplit = 1 << 22,
   TPCClustererZeroedCharges = 1 << 23,
-  TPCOccupancyMap = 1 << 24
+  TPCOccupancyMap = 1 << 24,
+  TrackingRefit = 1 << 25
 };
 
 template <class T, class S, typename... Args>
