@@ -86,7 +86,8 @@ GPUReconstruction* GPUReconstruction_Create_METAL(const GPUSettingsDeviceBackend
 GPUReconstructionMetal::GPUReconstructionMetal(const GPUSettingsDeviceBackend& cfg) : GPUReconstructionProcessing::KernelInterface<GPUReconstructionMetal, GPUReconstructionDeviceBase>(cfg, sizeof(GPUReconstructionDeviceBase))
 {
   if (mMaster == nullptr) {
-    mInternals = new GPUReconstructionMetalInternals;
+    mInternalsOwner = std::make_unique<GPUReconstructionMetalInternals>();
+    mInternals = mInternalsOwner.get();
     *mParDevice = o2::gpu::internal::GPUDefParametersLoad();
   }
   mDeviceBackendSettings->deviceType = DeviceType::METAL;
@@ -95,9 +96,6 @@ GPUReconstructionMetal::GPUReconstructionMetal(const GPUSettingsDeviceBackend& c
 GPUReconstructionMetal::~GPUReconstructionMetal()
 {
   Exit();  // Make sure we destroy everything (in particular the ITS tracker) before we exit
-  if (mMaster == nullptr) {
-    delete mInternals;
-  }
 }
 
 int32_t GPUReconstructionMetal::InitDevice_Runtime()

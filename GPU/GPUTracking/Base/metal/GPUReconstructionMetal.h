@@ -54,6 +54,7 @@ class GPUReconstructionMetal : public GPUReconstructionProcessing::KernelInterfa
   template <class T, int32_t I = 0>
   int32_t AddKernel();
 
+  std::unique_ptr<GPUReconstructionMetalInternals> mInternalsOwner;
   GPUReconstructionMetalInternals* mInternals;
 
   template <class S, class T, int32_t I>

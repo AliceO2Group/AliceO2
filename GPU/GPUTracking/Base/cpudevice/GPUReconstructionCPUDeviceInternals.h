@@ -70,12 +70,15 @@ struct GPUReconstructionCPUDeviceInternals {
   std::array<GPUReconstructionCPUDeviceQueue, constants::GPU_MAX_STREAMS> queues;
   std::atomic<int32_t> error{0}; // Set if a command in a command queue has failed
 
-  char* deviceMemory = nullptr;   // "Device" memory, a separate host memory region
-  char* hostMemory = nullptr;     // Host memory, corresponds to page-locked host memory of real GPUs
-  char* constantMemory = nullptr; // "Device" constant memory, holding the device copy of GPUConstantMem
+  std::unique_ptr<char[], GPUReconstruction::alignedDefaultBufferDeleter> deviceMemory;   // "Device" memory, a separate host memory region
+  std::unique_ptr<char[], GPUReconstruction::alignedDefaultBufferDeleter> hostMemory;     // Host memory, corresponds to page-locked host memory of real GPUs
+  std::unique_ptr<char[], GPUReconstruction::alignedDefaultBufferDeleter> constantMemory; // "Device" constant memory, holding the device copy of GPUConstantMem
 
-  std::vector<void*> rtcLibraries; // dlopen handles of RTC-compiled kernel libraries
-  std::vector<void*> rtcKernels;   // RTC kernel entry points, indexed by kernel number
+  struct libraryDeleter {
+    void operator()(void* lib) const;
+  };
+  std::vector<std::unique_ptr<void, libraryDeleter>> rtcLibraries; // dlopen handles of RTC-compiled kernel libraries
+  std::vector<void*> rtcKernels;                                   // RTC kernel entry points, indexed by kernel number
 
   void enqueue(int32_t stream, GPUReconstructionCPUDeviceTask&& task);
   void startQueue(int32_t stream);

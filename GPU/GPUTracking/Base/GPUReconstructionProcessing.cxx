@@ -25,8 +25,10 @@ using namespace o2::gpu;
 GPUReconstructionProcessing::GPUReconstructionProcessing(const GPUSettingsDeviceBackend& cfg) : GPUReconstruction(cfg)
 {
   if (mMaster == nullptr) {
-    mParCPU = new GPUDefParameters(o2::gpu::internal::GPUDefParametersLoad());
-    mParDevice = new GPUDefParameters();
+    mParCPUOwner = std::make_unique<GPUDefParameters>(o2::gpu::internal::GPUDefParametersLoad());
+    mParDeviceOwner = std::make_unique<GPUDefParameters>();
+    mParCPU = mParCPUOwner.get();
+    mParDevice = mParDeviceOwner.get();
   } else {
     GPUReconstructionProcessing* master = dynamic_cast<GPUReconstructionProcessing*>(mMaster);
     mParCPU = master->mParCPU;
@@ -34,13 +36,7 @@ GPUReconstructionProcessing::GPUReconstructionProcessing(const GPUSettingsDevice
   }
 }
 
-GPUReconstructionProcessing::~GPUReconstructionProcessing()
-{
-  if (mMaster == nullptr) {
-    delete mParCPU;
-    delete mParDevice;
-  }
-}
+GPUReconstructionProcessing::~GPUReconstructionProcessing() = default;
 
 int32_t GPUReconstructionProcessing::getNKernelHostThreads(bool splitCores)
 {
@@ -107,7 +103,7 @@ GPUReconstructionProcessing::timerMeta* GPUReconstructionProcessing::insertTimer
     if (J >= 0) {
       name += std::to_string(J);
     }
-    mTimers[id].reset(new timerMeta{std::unique_ptr<HighResTimer[]>{new HighResTimer[num]}, std::move(name), num, type, 1u, step, (size_t)0});
+    mTimers[id] = std::make_unique<timerMeta>(std::make_unique<HighResTimer[]>(num), std::move(name), num, type, 1u, step, (size_t)0);
   } else {
     mTimers[id]->count++;
   }

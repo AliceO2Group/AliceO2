@@ -200,6 +200,7 @@ class GPUReconstructionProcessing : public GPUReconstruction
   template <class T, int32_t J = -1>
   HighResTimer& getTimer(const char* name, int32_t num = -1);
 
+  std::unique_ptr<GPUDefParameters> mParCPUOwner, mParDeviceOwner;
   GPUDefParameters* mParCPU = nullptr;
   GPUDefParameters* mParDevice = nullptr;
 

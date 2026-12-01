@@ -110,13 +110,13 @@ GPUReconstruction::~GPUReconstruction()
 void GPUReconstruction::GetITSTraits(std::unique_ptr<o2::its::TrackerTraits<7>>* trackerTraits, std::unique_ptr<o2::its::VertexerTraits<7>>* vertexerTraits, std::unique_ptr<o2::its::TimeFrame<7>>* timeFrame)
 {
   if (trackerTraits) {
-    trackerTraits->reset(new o2::its::TrackerTraits<7>);
+    *trackerTraits = std::make_unique<o2::its::TrackerTraits<7>>();
   }
   if (vertexerTraits) {
-    vertexerTraits->reset(new o2::its::VertexerTraits<7>);
+    *vertexerTraits = std::make_unique<o2::its::VertexerTraits<7>>();
   }
   if (timeFrame) {
-    timeFrame->reset(new o2::its::TimeFrame<7>);
+    *timeFrame = std::make_unique<o2::its::TimeFrame<7>>();
   }
 }
 
@@ -365,7 +365,7 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
     return 1;
   }
   if (mMaster == nullptr && GetProcessingSettings().doublePipeline) {
-    mPipelineContext.reset(new GPUReconstructionPipelineContext);
+    mPipelineContext = std::make_unique<GPUReconstructionPipelineContext>();
   }
 
   if (mMaster && GetProcessingSettings().rtc.enable && (GetProcessingSettings().rtc.optConstexpr || GetProcessingSettings().rtc.optSpecialCode) && !GetProcessingSettings().rtctech.allowOptimizedSlaveReconstruction) {
@@ -1192,26 +1192,23 @@ int32_t GPUReconstruction::EnqueuePipeline(bool terminate)
 {
   ClearAllocatedMemory(true);
   GPUReconstruction* rec = mMaster ? mMaster : this;
-  std::unique_ptr<GPUReconstructionPipelineQueue> qu(new GPUReconstructionPipelineQueue);
-  GPUReconstructionPipelineQueue* q = qu.get();
-  q->chain = terminate ? nullptr : mChains[0].get();
-  q->op = terminate ? 1 : 0;
-  std::unique_lock<std::mutex> lkdone(q->m);
+  GPUReconstructionPipelineQueue q{.op = terminate ? 1u : 0u, .chain = terminate ? nullptr : mChains[0].get()};
+  std::unique_lock<std::mutex> lkdone(q.m);
   {
     std::lock_guard<std::mutex> lkpipe(rec->mPipelineContext->mutex);
     if (rec->mPipelineContext->terminate) {
       throw std::runtime_error("Must not enqueue work after termination request");
     }
-    rec->mPipelineContext->pipelineQueue.push(q);
+    rec->mPipelineContext->pipelineQueue.push(&q);
     rec->mPipelineContext->terminate = terminate;
     rec->mPipelineContext->cond.notify_one();
   }
-  q->c.wait(lkdone, [&q]() { return q->done; });
-  if (terminate || (q->retVal && (q->retVal != 3 || !GetProcessingSettings().ignoreNonFatalGPUErrors))) {
-    return q->retVal;
+  q.c.wait(lkdone, [&q]() { return q.done; });
+  if (terminate || (q.retVal && (q.retVal != 3 || !GetProcessingSettings().ignoreNonFatalGPUErrors))) {
+    return q.retVal;
   }
   int32_t retVal2 = mChains[0]->FinalizePipelinedProcessing();
-  return retVal2 ? retVal2 : q->retVal;
+  return retVal2 ? retVal2 : q.retVal;
 }
 
 GPUChain* GPUReconstruction::GetNextChainInQueue()

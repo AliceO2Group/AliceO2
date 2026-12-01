@@ -39,7 +39,8 @@ GPUReconstruction* GPUReconstruction_Create_CPUDEVICE(const GPUSettingsDeviceBac
 GPUReconstructionCPUDevice::GPUReconstructionCPUDevice(const GPUSettingsDeviceBackend& cfg) : GPUReconstructionProcessing::KernelInterface<GPUReconstructionCPUDevice, GPUReconstructionDeviceBase>(cfg, sizeof(GPUReconstructionDeviceBase))
 {
   if (mMaster == nullptr) {
-    mInternals = new GPUReconstructionCPUDeviceInternals;
+    mInternalsOwner = std::make_unique<GPUReconstructionCPUDeviceInternals>();
+    mInternals = mInternalsOwner.get();
     *mParDevice = *mParCPU; // We run the host-compiled CPU kernels on the "device", so the device parameters must be the CPU kernel parameters. Other values are possible only with RTC (genRTC), checked in InitDevice_Runtime
     for (auto& v : mParDevice->par_LB_maxThreads) {
       v = 1;
@@ -51,9 +52,13 @@ GPUReconstructionCPUDevice::GPUReconstructionCPUDevice(const GPUSettingsDeviceBa
 GPUReconstructionCPUDevice::~GPUReconstructionCPUDevice()
 {
   Exit();
-  if (mMaster == nullptr) {
-    delete mInternals;
-  }
+}
+
+void GPUReconstructionCPUDeviceInternals::libraryDeleter::operator()(void* lib) const
+{
+#ifndef _WIN32
+  dlclose(lib);
+#endif
 }
 
 int32_t GPUReconstructionCPUDevice::GPUChkErrInternal(const int64_t retval, const char* file, int32_t line) const
@@ -95,16 +100,16 @@ int32_t GPUReconstructionCPUDevice::InitDevice_Runtime()
     // The arena does not own threads, it limits the concurrency of the command queues and kernels to the configured number of host threads
     mInternals->arena = std::make_unique<tbb::task_arena>(std::max<int32_t>(1, mMaxHostThreads));
 
-    mInternals->deviceMemory = alignedDefaultBufferAllocator<char>(mDeviceMemorySize);
-    mInternals->hostMemory = alignedDefaultBufferAllocator<char>(mHostMemorySize);
-    mInternals->constantMemory = alignedDefaultBufferAllocator<char>(sizeof(GPUConstantMem));
+    mInternals->deviceMemory.reset(alignedDefaultBufferAllocator<char>(mDeviceMemorySize));
+    mInternals->hostMemory.reset(alignedDefaultBufferAllocator<char>(mHostMemorySize));
+    mInternals->constantMemory.reset(alignedDefaultBufferAllocator<char>(sizeof(GPUConstantMem)));
     if ((mDeviceMemorySize && mInternals->deviceMemory == nullptr) || (mHostMemorySize && mInternals->hostMemory == nullptr) || mInternals->constantMemory == nullptr) {
       GPUError("CPUDevice memory allocation error (trying %ld bytes device / %ld bytes host memory)", (int64_t)mDeviceMemorySize, (int64_t)mHostMemorySize);
       return 1;
     }
-    mDeviceMemoryBase = mDeviceMemoryHostView = mInternals->deviceMemory;
-    mHostMemoryBase = mInternals->hostMemory;
-    mDeviceConstantMem = (GPUConstantMem*)mInternals->constantMemory;
+    mDeviceMemoryBase = mDeviceMemoryHostView = mInternals->deviceMemory.get();
+    mHostMemoryBase = mInternals->hostMemory.get();
+    mDeviceConstantMem = (GPUConstantMem*)mInternals->constantMemory.get();
     if (GetProcessingSettings().debugLevel >= 1) {
       GPUInfo("Memory ptrs: Device (%ld bytes): %p - Host (%ld bytes): %p", (int64_t)mDeviceMemorySize, mDeviceMemoryBase, (int64_t)mHostMemorySize, mHostMemoryBase);
       memset(mHostMemoryBase, 0xDD, mHostMemorySize);
@@ -145,18 +150,12 @@ int32_t GPUReconstructionCPUDevice::ExitDevice_Runtime()
   mEventStorage.clear();
 
   if (mMaster == nullptr) {
-#ifndef _WIN32
-    for (auto* lib : mInternals->rtcLibraries) {
-      dlclose(lib);
-    }
-#endif
     mInternals->rtcLibraries.clear();
     mInternals->rtcKernels.clear();
     mInternals->arena.reset();
-    alignedDefaultBufferDeleter()(mInternals->deviceMemory);
-    alignedDefaultBufferDeleter()(mInternals->hostMemory);
-    alignedDefaultBufferDeleter()(mInternals->constantMemory);
-    mInternals->deviceMemory = mInternals->hostMemory = mInternals->constantMemory = nullptr;
+    mInternals->deviceMemory.reset();
+    mInternals->hostMemory.reset();
+    mInternals->constantMemory.reset();
     GPUInfo("CPUDevice Uninitialized");
   }
   mDeviceMemoryBase = mDeviceMemoryHostView = nullptr;
