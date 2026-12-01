@@ -89,6 +89,7 @@ class TPCITSMatchingDPL : public Task
   const o2::gpu::TPCFastTransformPOD* mTPCCorrMaps{};
   o2::globaltracking::MatchTPCITS mMatching; // matching engine
   bool mUseFT0 = false;
+  bool mInitOnceDone = false;
   bool mCalibMode = false;
   bool mSkipTPCOnly = false; // to use only externally constrained tracks (for test only)
   bool mUseMC = true;
@@ -204,7 +205,7 @@ void TPCITSMatchingDPL::updateTimeDependentParams(ProcessingContext& pc)
   mTPCCorrMaps = &o2::gpu::TPCFastTransformPOD::get(raw);
   float lumiCTP = mRequestCTPLumi ? pc.inputs().get<float>("lumiCTP") : 0;
 
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (!initOnceDone) { // this params need to be queried only once
     initOnceDone = true;
     pc.inputs().get<o2::globaltracking::MatchTPCITSParams*>("MatchParam");
