@@ -138,12 +138,12 @@ const double effectiveCarbonThickness_Stave = staveMaterialBudget * 27.0; // ~18
 const double flatLaneFpcCopperThickness = copperThickness;
 const double flatLaneFpcKaptonThickness = kaptonThickness;
 const double flatLaneFpcThickness = flatLaneFpcCopperThickness + flatLaneFpcKaptonThickness; // 360 um
-const double flatLaneGlueThickness = epoxyThickness;                        // between all layers of the stack
-const double flatLaneCarbonBaseThickness = 0.06;                            // the plate: 0.6 mm
-const double flatLaneSheetThickness = 0.06;                                 // the corrugated sheet: 0.6 mm
-const double flatLaneOverhang = 0.29;                                       // plate beyond the FPC, each side (2.9 mm)
-const double flatLaneSheetReach = 0.06;                                     // the flats of the sheet reach this far under the overhang
-const double flatLaneSheetMinClearance = 0.005;                             // the sheet must stay 50 um clear of the silicon
+const double flatLaneGlueThickness = epoxyThickness;                                         // between all layers of the stack
+const double flatLaneCarbonBaseThickness = 0.06;                                             // the plate: 0.6 mm
+const double flatLaneSheetThickness = 0.06;                                                  // the corrugated sheet: 0.6 mm
+const double flatLaneOverhang = 0.29;                                                        // plate beyond the FPC, each side (2.9 mm)
+const double flatLaneSheetReach = 0.06;                                                      // the flats of the sheet reach this far under the overhang
+const double flatLaneSheetMinClearance = 0.005;                                              // the sheet must stay 50 um clear of the silicon
 // distance from the silicon back face to the front face of the plate (towards the sheet side)
 const double flatLaneStackToPlate = 2 * flatLaneGlueThickness + flatLaneFpcThickness;
 // everything behind the silicon mid-plane, up to the back of the plate
@@ -154,8 +154,8 @@ const double cosTheta = TMath::Cos(staveOpeningAngle / 2);
 const double alpha = TMath::Pi() / 2 - staveOpeningAngle / 2; // bottom angles
 const double staveSensorGap = 0.21;                           // 2.1mm bonding region on each side: 54.4mm stave width
 const double staveWidth = sensor1x2_width + 2 * staveSensorGap;
-const double flatLaneFpcWidth = staveWidth;                                   // FPC and its glue: 54.4 mm
-const double flatLanePlateWidth = flatLaneFpcWidth + 2 * flatLaneOverhang;    // the plate: 60.2 mm
+const double flatLaneFpcWidth = staveWidth;                                // FPC and its glue: 54.4 mm
+const double flatLanePlateWidth = flatLaneFpcWidth + 2 * flatLaneOverhang; // the plate: 60.2 mm
 /*
  * The stave is created from two carbon legs, and the FPC is its face -- being glued
  * onto carbon wings that stick out:
@@ -395,26 +395,26 @@ const std::vector<bool> staveOnFront = [] {
  * lowest sensor; the modules follow upwards, 0.2 mm apart, so every fill is a single stack.
  */
 const std::vector<std::vector<StaveFill>> exactStaveFills = {
-  {{-8.75, {6}}}, // ID -10 (753 mm)
-  {{-16.05, {11}}}, // ID -9 (747 mm)
-  {{-21.89, {15}}}, // ID -8 (753 mm)
-  {{-24.81, {17}}}, // ID -7 (747 mm)
-  {{-27.73, {19}}}, // ID -6 (753 mm)
-  {{-30.65, {21}}}, // ID -5 (747 mm)
-  {{-32.11, {22}}}, // ID -4 (753 mm)
+  {{-8.75, {6}}},                   // ID -10 (753 mm)
+  {{-16.05, {11}}},                 // ID -9 (747 mm)
+  {{-21.89, {15}}},                 // ID -8 (753 mm)
+  {{-24.81, {17}}},                 // ID -7 (747 mm)
+  {{-27.73, {19}}},                 // ID -6 (753 mm)
+  {{-30.65, {21}}},                 // ID -5 (747 mm)
+  {{-32.11, {22}}},                 // ID -4 (753 mm)
   {{-33.9195, {9}}, {7.6595, {9}}}, // ID -3 (747 mm)
-  {{-32.961, {8}}, {9.621, {8}}}, // ID -2 (753 mm)
+  {{-32.961, {8}}, {9.621, {8}}},   // ID -2 (753 mm)
   {{-33.3117, {8}}, {9.9717, {8}}}, // ID -1 (747 mm)
   {{-33.3117, {8}}, {9.9717, {8}}}, // ID +1 (753 mm)
-  {{-32.961, {8}}, {9.621, {8}}}, // ID +2 (747 mm)
+  {{-32.961, {8}}, {9.621, {8}}},   // ID +2 (747 mm)
   {{-33.9195, {9}}, {7.6595, {9}}}, // ID +3 (753 mm)
-  {{-32.11, {22}}}, // ID +4 (747 mm)
-  {{-30.65, {21}}}, // ID +5 (753 mm)
-  {{-27.73, {19}}}, // ID +6 (747 mm)
-  {{-24.81, {17}}}, // ID +7 (753 mm)
-  {{-21.89, {15}}}, // ID +8 (747 mm)
-  {{-16.05, {11}}}, // ID +9 (753 mm)
-  {{-8.75, {6}}}, // ID +10 (747 mm)
+  {{-32.11, {22}}},                 // ID +4 (747 mm)
+  {{-30.65, {21}}},                 // ID +5 (753 mm)
+  {{-27.73, {19}}},                 // ID +6 (747 mm)
+  {{-24.81, {17}}},                 // ID +7 (753 mm)
+  {{-21.89, {15}}},                 // ID +8 (747 mm)
+  {{-16.05, {11}}},                 // ID +9 (753 mm)
+  {{-8.75, {6}}},                   // ID +10 (747 mm)
 };
 } // namespace ML_StavePositions
 

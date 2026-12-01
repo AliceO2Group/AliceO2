@@ -421,17 +421,10 @@ void FT3Layer::createLayer(TGeoVolume* motherVolume)
       staveConfig.corrugationDepth +
       2 * o2::ft3::ModuleConstants::flatLaneStackBehindSilicon +
       o2::ft3::ModuleConstants::siliconThickness + // front half of the silicon on each plane
-      0.5; // add some extra room to ensure all volumes are encapsulated
+      0.5;                                         // add some extra room to ensure all volumes are encapsulated
 
-    double z_layer_thickness = // need to shift internally with this
-      mIsMiddleLayer ? flatLayerThickness :
-      o2::ft3::ModuleConstants::staveHeight +
-      o2::ft3::ModuleConstants::z_offsetStave(staveConfig.x_midpoint_spacing) +
-      o2::ft3::ModuleConstants::siliconThickness +
-      o2::ft3::ModuleConstants::copperThickness +
-      o2::ft3::ModuleConstants::kaptonThickness +
-      o2::ft3::ModuleConstants::epoxyThickness * 2 +
-      0.5; // add some extra room to ensure all volumes are encapsulated
+    double z_layer_thickness =                                                                                                                                                                                                                                                                                                                         // need to shift internally with this
+      mIsMiddleLayer ? flatLayerThickness : o2::ft3::ModuleConstants::staveHeight + o2::ft3::ModuleConstants::z_offsetStave(staveConfig.x_midpoint_spacing) + o2::ft3::ModuleConstants::siliconThickness + o2::ft3::ModuleConstants::copperThickness + o2::ft3::ModuleConstants::kaptonThickness + o2::ft3::ModuleConstants::epoxyThickness * 2 + 0.5; // add some extra room to ensure all volumes are encapsulated
 
     // shift stave volumes into layer volume, since nominal z_{stave face} = 0
     // (the flat middle-disk lanes are symmetric about the layer centre, so no shift there)

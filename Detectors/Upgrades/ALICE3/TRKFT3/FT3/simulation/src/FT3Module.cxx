@@ -958,7 +958,7 @@ void FT3Module::create_layout_flatLanes(
 
     unsigned sensor_count = 0; // reset for each lane
     unsigned fill_idx = 0;
-    double y_tip = -1e9; // top end of the lane
+    double y_tip = -1e9;      // top end of the lane
     double y_bottomTip = 1e9; // bottom end of the lane
     for (const auto& fill : staveConfig.exactStaveFills[i_lane]) {
       // yStart is the bottom edge of the first sensor of the fill
