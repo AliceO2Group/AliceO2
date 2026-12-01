@@ -335,11 +335,10 @@ void printDeviceProp(int32_t deviceId)
             << " Mhz" << std::endl;
   std::cout << std::setw(w1) << "totalGlobalMem: " << std::fixed << std::setprecision(2)
             << bytesToGB(props.totalGlobalMem) << " GB" << std::endl;
-#if !defined(__CUDACC__)
+#ifndef __HIPCC__ // CUDA
   std::cout << std::setw(w1) << "maxSharedMemoryPerMultiProcessor: " << std::fixed << std::setprecision(2)
             << bytesToconfig(props.sharedMemPerMultiprocessor) << " config" << std::endl;
-#endif
-#if defined(__HIPCC__)
+#else
   std::cout << std::setw(w1) << "maxSharedMemoryPerMultiProcessor: " << std::fixed << std::setprecision(2)
             << bytesToconfig(props.maxSharedMemoryPerMultiProcessor) << " config" << std::endl;
 #endif
