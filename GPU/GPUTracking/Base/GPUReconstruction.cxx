@@ -33,6 +33,7 @@
 #include "GPUConstantMem.h"
 #include "GPUCommonHelpers.h"
 #include "GPUSettings.h"
+#include "GPUDefParametersRuntime.h"
 
 #include "GPUMemoryResource.h"
 #include "GPUChain.h"
@@ -441,6 +442,18 @@ void GPUReconstruction::WriteConstantParams(int32_t stream)
     const auto holdContext = GetThreadContext();
     WriteToConstantMemory(ptrDiff(&processors()->param, processors()), &param(), sizeof(param()), stream);
   }
+}
+
+int32_t GPUReconstruction::GetTPCCompressionGatherMode() const
+{
+  int32_t mode = GetProcessingSettings().tpcCompressionGatherMode; // TODO: Move this to GPUChainTracking, once the interface allows for SetPointers...
+  if (mode == -1) {
+    mode = getGPUParameters(GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCCompression).par_COMP_GATHER_MODE;
+    if (mode == 1 && GetProcessingSettings().doublePipeline) {
+      mode = 0;
+    }
+  }
+  return mode;
 }
 
 int32_t GPUReconstruction::Finalize()
