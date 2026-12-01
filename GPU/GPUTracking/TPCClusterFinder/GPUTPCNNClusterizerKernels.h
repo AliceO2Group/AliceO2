@@ -64,6 +64,11 @@ class GPUTPCNNClusterizerKernels : public GPUKernelTemplate
   static GPUd() int32_t rowOffset(int32_t, int32_t);
   static GPUd() bool isBoundary(int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
   static GPUd() bool isBoundaryPublish(int32_t, int32_t, float&, float&);
+  static GPUdi() void writeInput(GPUTPCNNClusterizer&, int8_t, uint32_t, float);
+  static GPUdi() float readProbability(const GPUTPCNNClusterizer&, int8_t, uint32_t);
+  template <class T>
+  static GPUdi() void setClusterFromNN(ClusterAccumulator&, const T*, const int8_t*, const CfChargePos&, float, tpccf::TPCTime, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, bool, bool);
+  static GPUdi() bool storeCluster(GPUTPCClusterFinder&, const GPUTPCNNClusterizer&, ClusterAccumulator&, const CfChargePos&, float, const CfArray2D<PackedCharge>&, uint32_t, uint32_t, MCLabelAccumulator*, bool);
 };
 
 } // namespace o2::gpu
