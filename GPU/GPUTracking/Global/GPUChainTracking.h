@@ -221,6 +221,7 @@ class GPUChainTracking : public GPUChain
   struct eventStruct // Must consist only of void* ptr that will hold the GPU event ptrs!
   {
     deviceEvent sector[NSECTORS];
+    deviceEvent extrapolationTrackingDone[NSECTORS];
     deviceEvent stream[constants::GPU_MAX_STREAMS];
     deviceEvent init;
     deviceEvent single;
@@ -234,8 +235,6 @@ class GPUChainTracking : public GPUChain
   };
 
   GPUChainTracking(GPUReconstruction* rec, uint32_t maxTPCHits = constants::GPU_MEM_MAX_TPC_CLUSTERS, uint32_t maxTRDTracklets = constants::GPU_MEM_MAX_TRD_TRACKLETS);
-
-  int32_t ExtrapolationTracking(int32_t leftSector, int32_t rightSector, int32_t stream);
 
   int32_t PrepareProfile();
   int32_t DoProfile();
