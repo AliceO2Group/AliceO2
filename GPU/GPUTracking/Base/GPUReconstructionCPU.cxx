@@ -121,7 +121,7 @@ GPUConstantMem* GPUReconstructionCPU::DeviceProcessorOnHostView(const krnlSetupT
     return mDeviceConstantMem;
   }
   static_assert(alignof(GPUConstantMem) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__);
-  copy = std::make_unique<char[]>(sizeof(GPUConstantMem));
+  copy = std::make_unique_for_overwrite<char[]>(sizeof(GPUConstantMem));
   GPUConstantMem* mem = (GPUConstantMem*)copy.get();
   memcpy((void*)mem, (const void*)mProcessorsShadow, sizeof(GPUConstantMem));
   auto onHost = [&](const GPUProcessor* p) {

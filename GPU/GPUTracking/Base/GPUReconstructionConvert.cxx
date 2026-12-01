@@ -59,7 +59,7 @@ void GPUReconstructionConvert::ConvertRun2RawToNative(o2::tpc::ClusterNativeAcce
     }
     native.nClustersTotal += nRawClusters[i];
   }
-  nativeBuffer.reset(new ClusterNative[native.nClustersTotal]);
+  nativeBuffer = std::make_unique_for_overwrite<ClusterNative[]>(native.nClustersTotal);
   native.clustersLinear = nativeBuffer.get();
   native.setOffsetPtrs();
   for (uint32_t i = 0; i < NSECTORS; i++) {
@@ -1350,7 +1350,7 @@ void GPUReconstructionConvert::RunZSEncoder(const S& in, std::unique_ptr<uint64_
     return red; });
 
   if (outBuffer) {
-    outBuffer->reset(new uint64_t[reduced.totalPages * TPCZSHDR::TPC_ZS_PAGE_SIZE / sizeof(uint64_t)]);
+    *outBuffer = std::make_unique_for_overwrite<uint64_t[]>(reduced.totalPages * TPCZSHDR::TPC_ZS_PAGE_SIZE / sizeof(uint64_t));
     uint64_t offset = 0;
     for (uint32_t i = 0; i < NSECTORS; i++) {
       for (uint32_t j = 0; j < GPUTrackingInOutZS::NENDPOINTS; j++) {
