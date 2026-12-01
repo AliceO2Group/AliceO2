@@ -254,7 +254,7 @@ void Detector::buildFT3ScopingV3()
 {
   // Build the FT3 detector according to v3 layout
   // https://indico.cern.ch/event/1596309/contributions/6728167/attachments/3190117/5677220/2025-12-10-AW-ALICE3planning.pdf
-  // Middle disks (layers 0-2), flat corrugated lanes: Rin 9 cm, Rout 37 cm
+  // Middle disks (layers 0-2): flat corrugated lanes: Rin 9 cm, Rout 37 cm
   //   (ML_StavePositions in FT3ModuleConstants.h)
   // Outer  disks (layers 3-5) inner radius 20 cm
 

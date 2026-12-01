@@ -130,10 +130,19 @@ class FT3Module
     TGeoVolume* motherVolume, int layerNumber, int direction, unsigned stave_idx,
     unsigned volume_count, double x_mid, double y_mid, double z_mid, double moduleHeight);
 
-  // Continuous carbon strip (flat plate) that the modules of one fill of a flat lane are glued to
-  void addLaneCarbonStripVolume(
-    TGeoVolume* motherVolume, int layerNumber, int direction, unsigned stave_idx,
-    unsigned fill_idx, double x_mid, double y_mid, double z_mid, double halfLength);
+  // Box of one material for the flat lanes (glue, FPC copper and kapton, carbon plate, flat of the
+  // corrugated sheet). Half lengths are in x, y, z of the layer.
+  void addLaneBox(
+    TGeoVolume* motherVolume, const std::string& name, Materials::MaterialID material,
+    unsigned volume_count, double x_mid, double y_mid, double z_mid,
+    double x_half_length, double y_half_length, double z_half_length);
+
+  // Wall of the corrugated sheet: a slanted slab between two flats, extruded along y from y_lo to
+  // y_hi. xa, xb are the x of its two vertical end faces and zLo/zHi the z of its two surfaces there.
+  void addLaneSheetWall(
+    TGeoVolume* motherVolume, const std::string& name, unsigned volume_count,
+    double xa, double zaLo, double zaHi, double xb, double zbLo, double zbHi,
+    double y_lo, double y_hi);
 
   void addSingleSensorVolume(
     TGeoVolume* motherVolume, int layerNumber, int direction, unsigned stave_idx,

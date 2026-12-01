@@ -205,7 +205,7 @@ void FT3Layer::createReferenceCircles(TGeoVolume* motherVolume, const std::strin
 
   motherVolume->AddNode(innerCircleVol, 1, new TGeoTranslation(0, 0, z_position));
   motherVolume->AddNode(outerCircleVol, 1, new TGeoTranslation(0, 0, z_position));
-  // the outer edge circle marks the OT tolerance, outside the small-disk air volume
+  // the outer edge circle marks the OT tolerance, outside the middle-disk air volume
   if (!mIsMiddleLayer) {
     motherVolume->AddNode(outerCircleEdgeVol, 1, new TGeoTranslation(0, 0, z_position));
   }
@@ -369,7 +369,7 @@ void FT3Layer::createLayer(TGeoVolume* motherVolume)
     LOG(info) << "Inserting " << layerVol->GetName() << " inside " << motherVolume->GetName();
     motherVolume->AddNode(layerVol, 1, FwdDiskCombiTrans);
   } else if (ft3Params.layoutFT3 == kSegmented ||
-            (ft3Params.layoutFT3 == kSegmentedStaveOTOnly && mIsMiddleLayer)) {
+             (ft3Params.layoutFT3 == kSegmentedStaveOTOnly && mIsMiddleLayer)) {
     FT3Module module;
 
     // layer structure
@@ -396,7 +396,7 @@ void FT3Layer::createLayer(TGeoVolume* motherVolume)
     LOG(info) << "Inserting " << layerVol->GetName() << " (Rmin=" << mInnerRadius << ", Rmax=" << mOuterRadius << ", z=" << mZ << "cm) inside " << motherVolume->GetName();
     motherVolume->AddNode(layerVol, 1, FwdDiskCombiTrans);
   } else if (ft3Params.layoutFT3 == kSegmentedStave ||
-            ft3Params.layoutFT3 == kSegmentedStaveOTOnly) {
+             ft3Params.layoutFT3 == kSegmentedStaveOTOnly) {
     FT3Module module;
 
     // layer structure
@@ -407,20 +407,20 @@ void FT3Layer::createLayer(TGeoVolume* motherVolume)
     TGeoMedium* medAir = getMedium(Materials::MaterialID::Air);
     TGeoVolume* layerVol = nullptr;
 
-    // set up stave config: middle disks (flat lanes), OT disks (triangular staves)
+    // set up stave config: middle layers (flat lanes), outer disks (triangular staves)
     const Constants::StaveConfig& staveConfig = Constants::getStaveConfig(mIsMiddleLayer);
 
     // need a thicker air layer to encompass the staves (4.5cm high, 1.2cm offsets)
     // stave face is at z=0 (or +-z_offset_stave), meaning that volumes are at
     // ~-+1cm < z < ~+-6cm, the +- referring forward/backward discs
-    // Middle layers (small disks): flat corrugated lanes, so two sensor planes corrugationDepth apart,
-    // each with its sensor materials (silicon, glue, carbon base) behind it, centred on the layer.
-    // The corrugated sheet is not included yet.
+    // Middle layers: flat corrugated lanes, so two sensor planes corrugationDepth apart,
+    // each with its glue, FPC and carbon plate behind it, centred on the layer. The corrugated sheet
+    // lies between the two planes, so it needs no extra room; the end-of-stave cards are added through
+    // the envelope extension below.
     const double flatLayerThickness =
       staveConfig.corrugationDepth +
-      2 * (o2::ft3::ModuleConstants::siliconThickness +
-          o2::ft3::ModuleConstants::epoxyThickness +
-          o2::ft3::ModuleConstants::flatLaneCarbonBaseThickness) +
+      2 * o2::ft3::ModuleConstants::flatLaneStackBehindSilicon +
+      o2::ft3::ModuleConstants::siliconThickness + // front half of the silicon on each plane
       0.5; // add some extra room to ensure all volumes are encapsulated
 
     double z_layer_thickness = // need to shift internally with this
@@ -434,20 +434,19 @@ void FT3Layer::createLayer(TGeoVolume* motherVolume)
       0.5; // add some extra room to ensure all volumes are encapsulated
 
     // shift stave volumes into layer volume, since nominal z_{stave face} = 0
-    // (the flat small-disk lanes are symmetric about the layer centre, so no shift there)
+    // (the flat middle-disk lanes are symmetric about the layer centre, so no shift there)
     double z_local_offset = mIsMiddleLayer ? 0. : z_layer_thickness / 2.0;
     // ensure staves fully encapsulated in the layer volume,
     // but don't cross out of max nominal radii of 38.5cm & 71.5cm respectively (3.5cm tolerance)
     // Allow 3, 9cm outward, inward for OT:
-    // Middle disks: no tolerance in or out, the lanes sit inside the nominal radii
+    // Middle layers: no tolerance in or out, the lanes sit inside the nominal radii for now
     double innerRadiusForAirTube = mIsMiddleLayer ? mInnerRadius : mInnerRadius - 9.0;
     double outerRadiusForAirTube = mIsMiddleLayer ? mOuterRadius : mOuterRadius + 3.0;
     // MvL: try 70.5 // 2.5 cm tolerance instead
     const double rInEnv = innerRadiusForAirTube - 0.2;
     const double rOutEnv = outerRadiusForAirTube;
     const double H0 = z_layer_thickness / 2;
-    // (the small disks have no end-of-stave cards yet, so they keep the plain envelope)
-    if (ft3Params.addDiskEosCards && !mIsMiddleLayer) {
+    if (ft3Params.addDiskEosCards) {
       // Extend the envelope DOWNSTREAM only (away from the IP) with a union, so the
       // end-of-stave cards fit without growing toward the IP / the neighbouring disk.
       const double ext = o2::ft3::ModuleConstants::eosCardEnvelopeExtension(mIsMiddleLayer);
@@ -472,7 +471,7 @@ void FT3Layer::createLayer(TGeoVolume* motherVolume)
 
     // need the -0.5 added to local offset to ensure all sensor modules are inside the layer
     module.createModule_staveGeo(0., mLayerNumber, mDirection, mInnerRadius,
-                                mOuterRadius, z_local_offset, staveConfig, layerVol);
+                                 mOuterRadius, z_local_offset, staveConfig, layerVol);
     // Finally put everything in the mother volume
     auto* FwdDiskRotation = new TGeoRotation("FwdDiskRotation", 0, 0, 180);
     // need to shift outwards always, so + forwards and - backwards

@@ -124,15 +124,38 @@ const double staveMaterialBudget =
 // for the eff. thickness, we use the CarbonFiber X0 = 27 cm from FT3Materials.h
 const double effectiveCarbonThickness_Stave = staveMaterialBudget * 27.0; // ~187 um
 
-// Carbon base the modules of the flat middle disks are glued to.
-// Taken from the stave value above until the thickness of the flat plate is known.
-const double flatLaneCarbonBaseThickness = effectiveCarbonThickness_Stave;
+/*
+ * Flat (middle) disks. Every lane is a flat stack, from the silicon backwards (away from the IP):
+ *   silicon | glue | FPC (copper, then kapton) | glue | carbon plate | glue | corrugated sheet
+ * The plate is one continuous strip per fill, wider than the FPC by flatLaneOverhang on each
+ * side. The overhang of the plate rests, through a layer of glue, on the flats of one
+ * continuous corrugated carbon sheet that runs across all lanes (see FT3Module::create_layout_flatLanes).
+ * The FPC (and its two layers of glue) is a module wide, 54.4 mm: the silicon with its periphery, plus the
+ * 2.1 mm bond area on each side. The flats of the sheet reach under the overhang of the plate, through
+ * the same depth as the FPC, so the FPC must end before them.
+ */
+// The FPC and the sensors are the same on all disks, so the flat lanes use the same copper and kapton as the staves
+const double flatLaneFpcCopperThickness = copperThickness;
+const double flatLaneFpcKaptonThickness = kaptonThickness;
+const double flatLaneFpcThickness = flatLaneFpcCopperThickness + flatLaneFpcKaptonThickness; // 360 um
+const double flatLaneGlueThickness = epoxyThickness;                        // between all layers of the stack
+const double flatLaneCarbonBaseThickness = 0.06;                            // the plate: 0.6 mm
+const double flatLaneSheetThickness = 0.06;                                 // the corrugated sheet: 0.6 mm
+const double flatLaneOverhang = 0.29;                                       // plate beyond the FPC, each side (2.9 mm)
+const double flatLaneSheetReach = 0.06;                                     // the flats of the sheet reach this far under the overhang
+const double flatLaneSheetMinClearance = 0.005;                             // the sheet must stay 50 um clear of the silicon
+// distance from the silicon back face to the front face of the plate (towards the sheet side)
+const double flatLaneStackToPlate = 2 * flatLaneGlueThickness + flatLaneFpcThickness;
+// everything behind the silicon mid-plane, up to the back of the plate
+const double flatLaneStackBehindSilicon = siliconThickness / 2 + flatLaneStackToPlate + flatLaneCarbonBaseThickness;
 const double staveOpeningAngle = 60 * TMath::DegToRad();
 const double sinTheta = TMath::Sin(staveOpeningAngle / 2);
 const double cosTheta = TMath::Cos(staveOpeningAngle / 2);
 const double alpha = TMath::Pi() / 2 - staveOpeningAngle / 2; // bottom angles
 const double staveSensorGap = 0.21;                           // 2.1mm bonding region on each side: 54.4mm stave width
 const double staveWidth = sensor1x2_width + 2 * staveSensorGap;
+const double flatLaneFpcWidth = staveWidth;                                   // FPC and its glue: 54.4 mm
+const double flatLanePlateWidth = flatLaneFpcWidth + 2 * flatLaneOverhang;    // the plate: 60.2 mm
 /*
  * The stave is created from two carbon legs, and the FPC is its face -- being glued
  * onto carbon wings that stick out:
@@ -221,7 +244,7 @@ struct StaveConfig {
    * overlap in x. For such a config staveTriangleHeight and z_offsetStave do not apply.
    * laneSensorGap and laneStackGap are the gaps used to place the modules of a flat lane:
    * between sensors inside a stack, and between stacks along the lane.
-   * All of these default to the triangular-stave behaviour used by the large disks.
+   * All of these default to the triangular-stave behaviour used by the outer disks.
    */
   const bool isFlatCorrugated = false;
   const double corrugationDepth = 0.;
@@ -310,7 +333,8 @@ namespace ML_StavePositions
 {
 /*
  * Middle disks: flat corrugated lanes instead of triangular staves.
- * Rin 9, Rout 37 cm, nearest corner of an active area is at 9.87 cm and the furthest at 36.35 cm, or 9.72 and
+ * Layout from the sensor table coords_custom.txt: Rin 9, Rout 37 cm (envelope; the
+ * nearest corner of an active area is at 9.87 cm and the furthest at 36.35 cm, or 9.72 and
  * 36.49 cm with the inactive rims of the sensors), 20 lanes of Nx2
  * modules of 23.5 x 29 mm active sensors, 0.2 mm between all sensors (so the stack gap
  * equals the sensor gap), 644 sensors per disk. Lanes alternate between two z planes
@@ -395,7 +419,7 @@ const std::vector<std::vector<StaveFill>> exactStaveFills = {
 } // namespace ML_StavePositions
 
 // Get stave configuration based on tracker type: the inner (middle) disks are flat corrugated
-// lanes, the outer disks are triangular staves
+// lanes (the middle disks), the outer disks are triangular staves
 inline StaveConfig getStaveConfig(bool isInnerDisk)
 {
   if (isInnerDisk) {
@@ -409,7 +433,7 @@ inline StaveConfig getStaveConfig(bool isInnerDisk)
       ML_StavePositions::maxToleranceOuter,
       ML_StavePositions::staveOnFront,
       ML_StavePositions::exactStaveFills,
-      true, // isFlatCorrugated: the middle disks are the small disks
+      true, // isFlatCorrugated: the middle disks have flat corrugated lanes
       ML_StavePositions::corrugationDepth,
       ML_StavePositions::sensorGap,
       ML_StavePositions::stackGap};
