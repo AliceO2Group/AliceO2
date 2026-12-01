@@ -275,7 +275,7 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
       return (1);
     }
     if (GPUChkErrI(cudaDeviceSetLimit(cudaLimitMallocHeapSize, GetProcessingSettings().deterministicGPUReconstruction ? std::max<size_t>(1024 * 1024 * 1024, constants::GPU_HEAP_SIZE) : constants::GPU_HEAP_SIZE))) {
-      GPUError("Error setting CUDA stack size");
+      GPUError("Error setting CUDA heap size");
       GPUChkErrI(cudaDeviceReset());
       return (1);
     }

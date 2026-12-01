@@ -1125,7 +1125,7 @@ constexpr static inline int32_t getStepNum(T step, bool validCheck, int32_t N, c
     if (!validCheck) {
       return -1;
     }
-    throw std::runtime_error("Invalid General Step");
+    throw std::runtime_error(err);
   }
   return retVal;
 }
