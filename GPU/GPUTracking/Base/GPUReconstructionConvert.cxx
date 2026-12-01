@@ -842,7 +842,7 @@ void zsEncoderDenseLinkBased::decodePage(std::vector<o2::tpc::Digit>& outputBuff
   std::vector<uint8_t> tmpBuffer;
   bool extendFailure = false;
   uint32_t nOutput = 0;
-  uint32_t minTimeBin = -1, maxTimeBin = 0;
+  int32_t minTimeBin = 0x7FFFFFFF, maxTimeBin = 0;
   for (uint32_t i = 0; i < decHDR->nTimebinHeaders; i++) {
     int32_t sizeLeftInPage = payloadEnd - decPagePtr;
     if (sizeLeftInPage <= 0) {

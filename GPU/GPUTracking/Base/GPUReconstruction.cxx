@@ -222,7 +222,7 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
     if (mSlaves.size() || mMaster) {
       printf("\nConfig Dump %s\n", mMaster ? "Slave" : "Master");
     }
-    const GPUChainTracking* chTrk;
+    const GPUChainTracking* chTrk = nullptr;
     for (uint32_t i = 0; i < mChains.size(); i++) {
       if ((chTrk = dynamic_cast<GPUChainTracking*>(mChains[i].get()))) {
         break;
@@ -1379,7 +1379,7 @@ void GPUReconstruction::SetDebugLevelTmp(int32_t level, int32_t silent)
 
 ThrustVolatileAllocator::ThrustVolatileAllocator(GPUReconstruction* r)
 {
-  mAlloc = [&r](size_t n) { return (char*)r->AllocateVolatileDeviceMemory(n); };
+  mAlloc = [r](size_t n) { return (char*)r->AllocateVolatileDeviceMemory(n); };
 }
 ThrustVolatileAllocator GPUReconstruction::getThrustVolatileDeviceAllocator()
 {
