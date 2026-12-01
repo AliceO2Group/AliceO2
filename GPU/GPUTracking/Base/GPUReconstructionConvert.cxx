@@ -33,6 +33,7 @@
 #include <span>
 #include <format>
 #include <iterator>
+#include <tuple>
 
 #include "clusterFinderDefs.h"
 #include "DataFormatsTPC/ZeroSuppression.h"
@@ -245,16 +246,7 @@ inline bool zsEncoderRow::sort(const o2::tpc::Digit a, const o2::tpc::Digit b)
   int32_t endpointb = GPUTPCGeometry::GetRegion(b.getRow());
   endpointa = 2 * endpointa + (a.getRow() >= GPUTPCGeometry::GetRegionStart(endpointa) + GPUTPCGeometry::GetRegionRows(endpointa) / 2);
   endpointb = 2 * endpointb + (b.getRow() >= GPUTPCGeometry::GetRegionStart(endpointb) + GPUTPCGeometry::GetRegionRows(endpointb) / 2);
-  if (endpointa != endpointb) {
-    return endpointa <= endpointb;
-  }
-  if (a.getTimeStamp() != b.getTimeStamp()) {
-    return a.getTimeStamp() < b.getTimeStamp();
-  }
-  if (a.getRow() != b.getRow()) {
-    return a.getRow() < b.getRow();
-  }
-  return a.getPad() < b.getPad();
+  return std::tuple{endpointa, a.getTimeStamp(), a.getRow(), a.getPad()} < std::tuple{endpointb, b.getTimeStamp(), b.getRow(), b.getPad()};
 }
 
 bool zsEncoderRow::checkInput(std::vector<o2::tpc::Digit>& tmpBuffer, uint32_t k)
@@ -517,16 +509,7 @@ bool zsEncoderLinkBased::sort(const o2::tpc::Digit a, const o2::tpc::Digit b)
 
   int32_t endpointa = 2 * cruinsectora + (fecInPartitiona >= (mapper.getPartitionInfo(cru.partition()).getNumberOfFECs() + 1) / 2);
   int32_t endpointb = 2 * cruinsectorb + (fecInPartitionb >= (mapper.getPartitionInfo(cru.partition()).getNumberOfFECs() + 1) / 2);
-  if (endpointa != endpointb) {
-    return endpointa < endpointb;
-  }
-  if (a.getTimeStamp() != b.getTimeStamp()) {
-    return a.getTimeStamp() < b.getTimeStamp();
-  }
-  if (fecInPartitiona != fecInPartitionb) {
-    return fecInPartitiona < fecInPartitionb;
-  }
-  return inverseChannelMapping[feca.getSampaChip()][feca.getSampaChannel()] < inverseChannelMapping[fecb.getSampaChip()][fecb.getSampaChannel()];
+  return std::tuple{endpointa, a.getTimeStamp(), fecInPartitiona, inverseChannelMapping[feca.getSampaChip()][feca.getSampaChannel()]} < std::tuple{endpointb, b.getTimeStamp(), fecInPartitionb, inverseChannelMapping[fecb.getSampaChip()][fecb.getSampaChannel()]};
 }
 
 // ------------------------------------------------- TPC Improved Link Based ZS -------------------------------------------------

@@ -322,7 +322,7 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
     if (fread(&cachedSettings, sizeof(cachedSettings), 1, fp) != 1) {
       throw std::runtime_error("Cache file corrupt");
     }
-    if (!mProc.rtctech.ignoreCacheValid && !(cachedSettings == mProc.rtc)) {
+    if (!mProc.rtctech.ignoreCacheValid && cachedSettings != mProc.rtc) {
       GPUInfo("Cache file content outdated (rtc parameters)");
       return false;
     }
