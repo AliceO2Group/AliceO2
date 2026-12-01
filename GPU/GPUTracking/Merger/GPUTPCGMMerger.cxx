@@ -17,12 +17,13 @@
 // #define GPUCA_CADEBUG_ENABLED
 
 #include "GPUCommonDef.h"
-#include "GPUDef.h"
 
 #if !defined(GPUCA_GPUCODE) && (defined(GPUCA_MERGER_BY_MC_LABEL) || defined(GPUCA_CADEBUG_ENABLED) || GPUCA_MERGE_LOOPER_MC)
-#include "AliHLTTPCClusterMCData.h"
 #include "GPUROOTDump.h"
+#include "AliHLTTPCClusterMCData.h"
 #endif
+
+#include "GPUDef.h"
 
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <cstdio>
@@ -190,7 +191,7 @@ int64_t GPUTPCGMMerger::GetTrackLabelA(const S& trk) const
 {
   GPUTPCGMSectorTrack* sectorTrack = nullptr;
   int32_t nClusters = 0;
-  if constexpr (std::is_same_v<S, GPUTPCGMBorderTrack&>) {
+  if constexpr (std::is_same_v<S, GPUTPCGMBorderTrack>) {
     sectorTrack = &mSectorTrackInfos[trk.TrackID()];
     nClusters = sectorTrack->OrigTrack(this)->NHits();
   } else if constexpr (std::is_same_v<S, GPUTPCGMMergedTrack>) {
@@ -201,7 +202,7 @@ int64_t GPUTPCGMMerger::GetTrackLabelA(const S& trk) const
   auto acc = GPUTPCTrkLbl<false, GPUTPCTrkLbl_ret>(resolveMCLabels<T>(GetConstantMem()->ioPtrs.clustersNative ? GetConstantMem()->ioPtrs.clustersNative->clustersMCTruth : nullptr, GetConstantMem()->ioPtrs.mcLabelsTPC), 0.5f);
   for (int32_t i = 0; i < nClusters; i++) {
     int32_t id;
-    if constexpr (std::is_same_v<S, GPUTPCGMBorderTrack&>) {
+    if constexpr (std::is_same_v<S, GPUTPCGMBorderTrack>) {
       const GPUTPCTracker& tracker = GetConstantMem()->tpcTrackers[sectorTrack->Sector()];
       const GPUTPCHitId& ic = tracker.TrackHits()[sectorTrack->OrigTrack(this)->FirstHitID() + i];
       id = tracker.Data().ClusterDataIndex(tracker.Data().Row(ic.RowIndex()), ic.HitIndex()) + GetConstantMem()->ioPtrs.clustersNative->clusterOffset[sectorTrack->Sector()][0];
