@@ -114,7 +114,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     cl_uint device_freq, device_shaders, device_nbits;
     cl_bool device_endian;
     auto queryDevice = [&](auto device) {
-      platform_name = query(clGetDeviceInfo, device, CL_DEVICE_NAME);
+      device_name = query(clGetDeviceInfo, device, CL_DEVICE_NAME);
       device_vendor = query(clGetDeviceInfo, device, CL_DEVICE_VENDOR);
       device_il_version = query(clGetDeviceInfo, device, CL_DEVICE_IL_VERSION);
       clGetDeviceInfo(device, CL_DEVICE_TYPE, sizeof(device_type), &device_type, nullptr);
