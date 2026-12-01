@@ -75,6 +75,7 @@ class SecondaryVertexingSpec : public Task
   const o2::gpu::TPCFastTransformPOD* mTPCCorrMaps{nullptr};
   GTrackID::mask_t mSrc{};
   bool mEnableCCDBParams = false;
+  bool mInitOnceDone = false;
   bool mEnableCascades = false;
   bool mEnable3BodyVertices = false;
   bool mEnableStrangenessTracking = false;
@@ -207,7 +208,7 @@ void SecondaryVertexingSpec::updateTimeDependentParams(ProcessingContext& pc)
     auto const& raw = pc.inputs().get<const char*>("corrMap");
     mTPCCorrMaps = &gpu::TPCFastTransformPOD::get(raw);
   }
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (!initOnceDone) { // this params need to be queried only once
     initOnceDone = true;
     mVertexer.init();
