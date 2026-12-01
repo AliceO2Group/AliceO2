@@ -489,9 +489,23 @@ void TrackMCStudy::process(const o2::globaltracking::RecoContainer& recoData)
               break;
             }
             auto& trackFamilyOfFake = entryOfFake->second;
-            auto& trfOfFake = trackFamilyOfFake.recTracks.emplace_back();
-            trfOfFake.gid = gidSet[GTrackID::ITS]; //  account(iv, vid);
+            if (!trackFamilyOfFake.contains(gidSet[GTrackID::ITS])) {
+              auto& trfOfFake = trackFamilyOfFake.recTracks.emplace_back();
+              trfOfFake.gid = gidSet[GTrackID::ITS]; //  account(iv, vid);
+            }
             break;
+          }
+          if (is != GTrackID::ITS && is != GTrackID::TPC) { // global track: store also its standalone ITS and TPC contributors (if any)
+            auto gidSet = recoData.getSingleDetectorRefs(vid);
+            for (auto src : {GTrackID::ITS, GTrackID::TPC}) {
+              const auto& gidC = gidSet[src];
+              if (gidC.isSourceSet() && !trackFamily.contains(gidC)) {
+                auto& trfC = trackFamily.recTracks.emplace_back();
+                trfC.gid = gidC;
+                trfC.pvID = pvID;
+                trfC.pvLabel = pvLbl;
+              }
+            }
           }
           if (mVerbose > 1) {
             LOGP(info, "Matched rec track {} to MC track {}", vid.asString(), entry->first.asString());
@@ -519,13 +533,25 @@ void TrackMCStudy::process(const o2::globaltracking::RecoContainer& recoData)
     if (mVerbose > 1) {
       LOGP(info, "Processing MC track#{} {} -> {} reconstructed tracks", mcnt - 1, entry.first.asString(), tracks.size());
     }
-    // sort according to the gid complexity (in principle, should be already sorted due to the backwards loop over NSources above
-    std::sort(tracks.begin(), tracks.end(), [](const RecTrack& lhs, const RecTrack& rhs) {
-      const auto mskL = lhs.gid.getSourceDetectorsMask();
-      const auto mskR = rhs.gid.getSourceDetectorsMask();
-      bool itstpcL = mskL[DetID::ITS] && mskL[DetID::TPC], itstpcR = mskR[DetID::ITS] && mskR[DetID::TPC];
-      if (itstpcL && !itstpcR) { // to avoid TPC/TRD or TPC/TOF shadowing ITS/TPC
-        return true;
+    // sort to have tracks of the same type contiguous: 1st the tracks with ITS and TPC, then standalone ITS, then standalone TPC, then the rest.
+    // Within each group sort according to the gid complexity
+    auto trackGroup = [](const RecTrack& t) {
+      const auto msk = t.gid.getSourceDetectorsMask();
+      if (msk[DetID::ITS] && msk[DetID::TPC]) {
+        return 0;
+      }
+      if (t.gid.getSource() == GTrackID::ITS) {
+        return 1;
+      }
+      if (t.gid.getSource() == GTrackID::TPC) {
+        return 2;
+      }
+      return 3;
+    };
+    std::sort(tracks.begin(), tracks.end(), [&trackGroup](const RecTrack& lhs, const RecTrack& rhs) {
+      int grL = trackGroup(lhs), grR = trackGroup(rhs);
+      if (grL != grR) {
+        return grL < grR;
       }
       return lhs.gid.getSource() > rhs.gid.getSource();
     });
@@ -540,8 +566,26 @@ void TrackMCStudy::process(const o2::globaltracking::RecoContainer& recoData)
     }
     // fill track params
     int tcnt = 0;
+    bool tpcT0Set = false;
     for (auto& tref : tracks) {
       if (tref.gid.isSourceSet()) {
+        int grp = trackGroup(tref);
+        if (grp == 0) {
+          if (trackFam.entITSTPC < 0) {
+            trackFam.entITSTPC = tcnt;
+          }
+          trackFam.nEntITSTPC++;
+        } else if (grp == 1) {
+          if (trackFam.entITS < 0) {
+            trackFam.entITS = tcnt;
+          }
+          trackFam.nEntITS++;
+        } else if (grp == 2) {
+          if (trackFam.entTPC < 0) {
+            trackFam.entTPC = tcnt;
+          }
+          trackFam.nEntTPC++;
+        }
         auto gidSet = recoData.getSingleDetectorRefs(tref.gid);
         tref.track = recoData.getTrackParam(tref.gid);
         if (recoData.getTrackMCLabel(tref.gid).isFake()) {
@@ -551,14 +595,11 @@ void TrackMCStudy::process(const o2::globaltracking::RecoContainer& recoData)
         if (msk[DetID::ITS]) {
           if (gidSet[GTrackID::ITS].isSourceSet()) { // has ITS track rather than AB tracklet
             tref.pattITS = getITSPatt(gidSet[GTrackID::ITS], tref.nClITS);
-            if (trackFam.entITS < 0) {
-              trackFam.entITS = tcnt;
-            }
             auto lblITS = recoData.getTrackMCLabel(gidSet[GTrackID::ITS]);
             if (lblITS.isFake()) {
               tref.flags |= RecTrack::FakeITS;
             }
-            if (lblITS == trackFam.mcTrackInfo.label) {
+            if (grp == 1 && trackFam.entITSFound < 0 && lblITS == trackFam.mcTrackInfo.label) {
               trackFam.entITSFound = tcnt;
             }
           } else { // AB ITS tracklet
@@ -568,9 +609,6 @@ void TrackMCStudy::process(const o2::globaltracking::RecoContainer& recoData)
             }
           }
           if (msk[DetID::TPC]) {
-            if (trackFam.entITSTPC < 0) { // has both ITS and TPC contribution
-              trackFam.entITSTPC = tcnt;
-            }
             if (recoData.getTrackMCLabel(gidSet[GTrackID::ITSTPC]).isFake()) {
               tref.flags |= RecTrack::FakeITSTPC;
             }
@@ -601,8 +639,8 @@ void TrackMCStudy::process(const o2::globaltracking::RecoContainer& recoData)
           }
           fillTPCClusterInfo(trtpc, tref);
           flagTPCClusters(trtpc, entry.first);
-          if (trackFam.entTPC < 0) {
-            trackFam.entTPC = tcnt;
+          if (!tpcT0Set) {
+            tpcT0Set = true;
             trackFam.tpcT0 = trtpc.getTime0();
           }
           if (recoData.getTrackMCLabel(gidSet[GTrackID::TPC]).isFake()) {
@@ -640,9 +678,9 @@ void TrackMCStudy::process(const o2::globaltracking::RecoContainer& recoData)
       }
       tcnt++;
     }
-    if (trackFam.entITS > -1 && trackFam.entTPC > -1) { // ITS and TPC were found but matching failed
-      auto vidITS = recoData.getITSContributorGID(tracks[trackFam.entITS].gid);
-      auto vidTPC = recoData.getTPCContributorGID(tracks[trackFam.entTPC].gid);
+    if (trackFam.nEntITS > 0 && trackFam.nEntTPC > 0) { // ITS and TPC standalone tracks were found (matched or not)
+      auto vidITS = trackFam.getTrackWithITS().gid;
+      auto vidTPC = trackFam.getTrackWithTPC().gid;
       auto trcTPC = recoData.getTrackParam(vidTPC);
       auto trcITS = recoData.getTrackParamOut(vidITS);
       if (propagateToRefX(trcTPC, trcITS)) {
