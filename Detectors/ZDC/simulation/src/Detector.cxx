@@ -35,6 +35,7 @@
 #include "ZDCSimulation/FastSim.h"
 #include "CCDB/BasicCCDBManager.h"
 #include "SimConfig/SimConfig.h"
+#include "SimConfig/SimParams.h"
 #include "CommonUtils/NameConf.h"
 #include <TFile.h>
 #include <algorithm>
@@ -2593,8 +2594,12 @@ void Detector::processFastSim(const std::vector<TParticle>& primaries)
     LOG(fatal) << "ZDC fast simulation is not initialized";
   }
   const auto& model = mFastSim->getModel();
+  // with per-track seeding the output of each primary must depend only on the primary itself, as for the
+  // transported tracks: the generator is reseeded with its hash before drawing its random numbers
+  const bool trackSeed = o2::conf::SimCutParams::Instance().trackSeed;
   mFastSimIndices.clear();
   mFastSimInput.clear();
+  mFastSimSeeds.clear();
   for (int ip = 0; ip < (int)primaries.size(); ip++) {
     const auto& p = primaries[ip];
     // particles not transported in the full simulation (beam particles, intermediate states of the
@@ -2607,12 +2612,15 @@ void Detector::processFastSim(const std::vector<TParticle>& primaries)
     mFastSimIndices.push_back(ip);
     mFastSimInput.insert(mFastSimInput.end(), {float(p.GetPdgCode()), float(p.Energy()), float(p.Vx()), float(p.Vy()), zsign * float(p.Vz()),
                                                float(p.Px()), float(p.Py()), zsign * float(p.Pz())}); // order expected by the model
+    if (trackSeed) {
+      mFastSimSeeds.push_back(o2::data::Stack::getHash(p)); // hash of the actual (not mirrored) primary
+    }
   }
   const int nPart = mFastSimIndices.size();
   if (!nPart) {
     return;
   }
-  mFastSim->run(mFastSimInput, nPart, mFastSimOutput);
+  mFastSim->run(mFastSimInput, nPart, mFastSimOutput, mFastSimSeeds);
 
   const math_utils::Vector3D<float> xImp(0., 0., 0.); // not provided by the model
   auto stack = static_cast<o2::data::Stack*>(fMC->GetStack());

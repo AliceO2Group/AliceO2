@@ -181,6 +181,10 @@ class Stack : public FairGenericStack
   /// \param iPrimary  Index of the primary in the current (sub-)event
   void addHitFromPrimary(int iDet, int iPrimary);
 
+  /// Hash of the particle properties (start vertex, momentum, PDG code): the seed of the track
+  /// in the per-track seeding mode (SimCutParams.trackSeed)
+  static ULong_t getHash(TParticle const& p);
+
   TClonesArray* GetListOfParticles() override;
 
   std::vector<MCTrack> const* const getMCTracks() const { return mTracks; }

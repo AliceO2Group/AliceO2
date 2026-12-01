@@ -342,7 +342,7 @@ void Stack::SetCurrentTrack(Int_t iTrack)
 
 // calculates a hash based on particle properties
 // hash may serve as seed for this track
-ULong_t getHash(TParticle const& p)
+ULong_t Stack::getHash(TParticle const& p)
 {
   auto asLong = [](double x) {
     return (ULong_t) * (reinterpret_cast<ULong_t*>(&x));

@@ -16,6 +16,7 @@
 #define O2_ZDC_FASTSIM_H_
 
 #include "ZDCSimulation/FastSimModel.h"
+#include <Rtypes.h>
 #include <memory>
 #include <vector>
 
@@ -42,7 +43,11 @@ class FastSim
   /// Evaluate the model for a batch of particles
   /// \param conditions flat array of nParticles * FastSimModel::NConditions values
   /// \param photons    flat array of nParticles * FastSimModel::NOutputs values (resized by the function)
-  void run(const std::vector<float>& conditions, int nParticles, std::vector<float>& photons);
+  /// \param seeds      empty, or one seed per particle: o2::base::simRandom() is then reseeded before drawing
+  ///                   the random numbers of each particle, so that they do not depend on the other particles
+  ///                   of the batch (used for SimCutParams.trackSeed)
+  void run(const std::vector<float>& conditions, int nParticles, std::vector<float>& photons,
+           const std::vector<ULong_t>& seeds = {});
 
  private:
   struct Impl;

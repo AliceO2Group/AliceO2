@@ -119,7 +119,8 @@ void FastSim::init(const FastSimModel& model)
   mModel.print();
 }
 
-void FastSim::run(const std::vector<float>& conditions, int nParticles, std::vector<float>& photons)
+void FastSim::run(const std::vector<float>& conditions, int nParticles, std::vector<float>& photons,
+                  const std::vector<ULong_t>& seeds)
 {
   photons.clear();
   if (nParticles <= 0) {
@@ -131,21 +132,43 @@ void FastSim::run(const std::vector<float>& conditions, int nParticles, std::vec
   if (conditions.size() != size_t(nParticles) * FastSimModel::NConditions) {
     LOG(fatal) << "ZDC fast simulation: inconsistent size of input " << conditions.size() << " for " << nParticles << " particles";
   }
+  const bool perParticleSeeds = !seeds.empty();
+  if (perParticleSeeds && seeds.size() != size_t(nParticles)) {
+    LOG(fatal) << "ZDC fast simulation: " << seeds.size() << " seeds for " << nParticles << " particles";
+  }
+  const bool hasUniform = mImpl->inputNames.size() > 2; // uniform numbers for the stochastic rounding done inside the model
   auto* rnd = o2::base::simRandom(); // the generator of the transport of this thread
   mNoise.resize(size_t(nParticles) * FastSimModel::NOutputs);
-  for (auto& v : mNoise) {
-    v = rnd->Gaus(0., 1.);
+  mUniform.resize(hasUniform ? mNoise.size() : 0);
+  if (perParticleSeeds) {
+    // the generator is reseeded before drawing the numbers of each particle (noise, then uniform numbers),
+    // so that they depend only on the particle itself
+    for (int i = 0; i < nParticles; i++) {
+      rnd->SetSeed(seeds[i] == 0 ? 1 : seeds[i]); // TRandom::SetSeed(0) means "seed from the clock"
+      float* noise = &mNoise[size_t(i) * FastSimModel::NOutputs];
+      for (int k = 0; k < FastSimModel::NOutputs; k++) {
+        noise[k] = rnd->Gaus(0., 1.);
+      }
+      if (hasUniform) {
+        float* uniform = &mUniform[size_t(i) * FastSimModel::NOutputs];
+        for (int k = 0; k < FastSimModel::NOutputs; k++) {
+          uniform[k] = rnd->Rndm();
+        }
+      }
+    }
+  } else {
+    for (auto& v : mNoise) {
+      v = rnd->Gaus(0., 1.);
+    }
+    for (auto& v : mUniform) {
+      v = rnd->Rndm();
+    }
   }
   const std::array<int64_t, 2> shapeCond{nParticles, FastSimModel::NConditions}, shapeNoise{nParticles, FastSimModel::NOutputs};
   std::vector<Ort::Value> inputs;
   inputs.emplace_back(Ort::Value::CreateTensor<float>(mImpl->memInfo, const_cast<float*>(conditions.data()), conditions.size(), shapeCond.data(), shapeCond.size()));
   inputs.emplace_back(Ort::Value::CreateTensor<float>(mImpl->memInfo, mNoise.data(), mNoise.size(), shapeNoise.data(), shapeNoise.size()));
-  if (mImpl->inputNames.size() > 2) {
-    // uniform numbers for the stochastic rounding done inside the model
-    mUniform.resize(mNoise.size());
-    for (auto& v : mUniform) {
-      v = rnd->Rndm();
-    }
+  if (hasUniform) {
     inputs.emplace_back(Ort::Value::CreateTensor<float>(mImpl->memInfo, mUniform.data(), mUniform.size(), shapeNoise.data(), shapeNoise.size()));
   }
   std::vector<const char*> inNames;

@@ -241,6 +241,7 @@ class Detector : public o2::base::DetImpl<Detector>
   std::unique_ptr<FastSim> mFastSim; //!
   std::vector<int> mFastSimIndices;  //! indices of the primaries given to the model
   std::vector<float> mFastSimInput;  //! flat input of the model
+  std::vector<ULong_t> mFastSimSeeds; //! per-primary seeds of the model (SimCutParams.trackSeed only)
   std::vector<float> mFastSimOutput; //! flat output of the model
   size_t mFastSimNInvalid = 0;       //! number of primaries with an invalid model output
 

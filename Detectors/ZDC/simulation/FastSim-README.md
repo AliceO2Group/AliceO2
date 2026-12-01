@@ -29,7 +29,13 @@ At the end of each (sub-)event, `Detector::finishEventHook()` receives the prima
 
 1. keeps the primaries to be transported (`kToBeDone`) inside the model validity domain (`FastSimModel::accepts()`: PDG, energy, |η|, vertex);
 2. mirrors in z the particles with `pz < 0` (the model is trained on the A side only);
-3. runs the model on all of them in one batch, with the noise drawn from `o2::base::simRandom()` (reproducible with the seed);
+3. runs the model on all of them in one batch. The random inputs of the model (noise and uniform numbers) are drawn
+   from `o2::base::simRandom()`:
+   - by default, the result is reproducible for the same seed and the same splitting of the events into
+     sub-events (chunk size);
+   - with `SimCutParams.trackSeed=true`, the generator is reseeded before every particle with the hash of the
+     particle (`o2::data::Stack::getHash()`, as for the transported tracks): the result of each spectator depends only
+     on the spectator itself, whatever the other particles of the event and the splitting into sub-events;
 4. creates one hit per primary and channel on the A or C side.
    The common channel is stored as PMC light, the towers as PMQ light.
    On the C side the towers are renumbered (Ch1↔Ch4, Ch2↔Ch3, for both ZN and ZP): the towers are defined in the
