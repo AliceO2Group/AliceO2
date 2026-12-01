@@ -59,6 +59,7 @@ class GPUReconstructionOCL : public GPUReconstructionProcessing::KernelInterface
   template <class T, int32_t I = 0>
   int32_t AddKernel();
 
+  std::unique_ptr<GPUReconstructionOCLInternals> mInternalsOwner;
   GPUReconstructionOCLInternals* mInternals;
   float mOclVersion;
   bool mOclPoCL = false;

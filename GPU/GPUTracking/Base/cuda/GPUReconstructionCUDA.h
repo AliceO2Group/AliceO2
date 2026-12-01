@@ -56,6 +56,7 @@ class GPUReconstructionCUDA : public GPUReconstructionProcessing::KernelInterfac
   friend GPUh() void GPUCommonAlgorithm::sortOnDevice(auto* rec, int32_t stream, T* begin, size_t N, const S& comp);
 
  protected:
+  std::unique_ptr<GPUReconstructionCUDAInternals> mInternalsOwner;
   GPUReconstructionCUDAInternals* mInternals;
 
   int32_t InitDevice_Runtime() override;

@@ -64,6 +64,7 @@ class GPUReconstructionCPUDevice : public GPUReconstructionProcessing::KernelInt
   void ReleaseEvent(deviceEvent ev) override {}
   void RecordMarker(deviceEvent* ev, int32_t stream) override;
 
+  std::unique_ptr<GPUReconstructionCPUDeviceInternals> mInternalsOwner;
   GPUReconstructionCPUDeviceInternals* mInternals = nullptr;
 
  private:

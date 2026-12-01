@@ -140,7 +140,7 @@ class GPUReconstruction
 
   // Global steering functions
   template <class T, typename... Args>
-  T* AddChain(Args... args);
+  T* AddChain(Args&&... args);
 
   int32_t Init();
   int32_t Finalize();
@@ -445,10 +445,10 @@ class GPUReconstruction
 };
 
 template <class T, typename... Args>
-inline T* GPUReconstruction::AddChain(Args... args)
+inline T* GPUReconstruction::AddChain(Args&&... args)
 {
-  mChains.emplace_back(new T(this, args...));
-  return (T*)mChains.back().get();
+  std::unique_ptr<T> chain(new T(this, std::forward<Args>(args)...)); // Not make_unique: the chain constructors are protected
+  return (T*)mChains.emplace_back(std::move(chain)).get();
 }
 
 template <class T>

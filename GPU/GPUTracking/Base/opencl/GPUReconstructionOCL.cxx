@@ -38,7 +38,8 @@ GPUReconstruction* GPUReconstruction_Create_OCL(const GPUSettingsDeviceBackend& 
 GPUReconstructionOCL::GPUReconstructionOCL(const GPUSettingsDeviceBackend& cfg) : GPUReconstructionProcessing::KernelInterface<GPUReconstructionOCL, GPUReconstructionDeviceBase>(cfg, sizeof(GPUReconstructionDeviceBase))
 {
   if (mMaster == nullptr) {
-    mInternals = new GPUReconstructionOCLInternals;
+    mInternalsOwner = std::make_unique<GPUReconstructionOCLInternals>();
+    mInternals = mInternalsOwner.get();
     *mParDevice = o2::gpu::internal::GPUDefParametersLoad();
   }
   mDeviceBackendSettings->deviceType = DeviceType::OCL;
@@ -47,9 +48,6 @@ GPUReconstructionOCL::GPUReconstructionOCL(const GPUSettingsDeviceBackend& cfg) 
 GPUReconstructionOCL::~GPUReconstructionOCL()
 {
   Exit(); // Make sure we destroy everything (in particular the ITS tracker) before we exit
-  if (mMaster == nullptr) {
-    delete mInternals;
-  }
 }
 
 static_assert(sizeof(cl_int) <= sizeof(int64_t) && CL_SUCCESS == 0);
@@ -85,9 +83,8 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     }
 
     // Query platforms and devices
-    std::unique_ptr<cl_platform_id[]> platforms;
-    platforms.reset(new cl_platform_id[num_platforms]);
-    if (GPUChkErrI(clGetPlatformIDs(num_platforms, platforms.get(), nullptr))) {
+    std::vector<cl_platform_id> platforms(num_platforms);
+    if (GPUChkErrI(clGetPlatformIDs(num_platforms, platforms.data(), nullptr))) {
       GPUErrorReturn("Error getting OpenCL Platforms");
     }
 
@@ -388,11 +385,6 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     mDeviceName = master->mDeviceName;
     mDeviceConstantMem = master->mDeviceConstantMem;
     mInternals = master->mInternals;
-  }
-
-  for (uint32_t i = 0; i < mEvents.size(); i++) {
-    cl_event* events = (cl_event*)mEvents[i].data();
-    new (events) cl_event[mEvents[i].size()];
   }
 
   return (0);

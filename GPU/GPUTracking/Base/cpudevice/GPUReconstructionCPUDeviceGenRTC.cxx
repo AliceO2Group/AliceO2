@@ -123,14 +123,14 @@ void GPUReconstructionCPUDevice::genAndLoadRTC()
   const bool perKernel = GetProcessingSettings().rtc.compilePerKernel;
   mInternals->rtcKernels.resize(GetNKernels());
   uint32_t j = 0;
-#define GPUCA_KRNL(x_class, ...)                                                                                                               \
-  if (GetKernelNum<GPUCA_M_KRNL_TEMPLATE(x_class)>() != j) {                                                                                   \
-    GPUFatal("kernel numbers out of sync");                                                                                                    \
-  }                                                                                                                                            \
-  mInternals->rtcKernels[j] = dlsym(mInternals->rtcLibraries[perKernel ? j : 0], GPUCA_M_STR(GPUCA_M_CAT(krnl_, GPUCA_M_KRNL_NAME(x_class)))); \
-  if (mInternals->rtcKernels[j] == nullptr && !kernelWithoutRTC(GetKernelName(j))) {                                                           \
-    GPUFatal("Error loading RTC kernel %s", GPUCA_M_STR(GPUCA_M_CAT(krnl_, GPUCA_M_KRNL_NAME(x_class))));                                      \
-  }                                                                                                                                            \
+#define GPUCA_KRNL(x_class, ...)                                                                                                                     \
+  if (GetKernelNum<GPUCA_M_KRNL_TEMPLATE(x_class)>() != j) {                                                                                         \
+    GPUFatal("kernel numbers out of sync");                                                                                                          \
+  }                                                                                                                                                  \
+  mInternals->rtcKernels[j] = dlsym(mInternals->rtcLibraries[perKernel ? j : 0].get(), GPUCA_M_STR(GPUCA_M_CAT(krnl_, GPUCA_M_KRNL_NAME(x_class)))); \
+  if (mInternals->rtcKernels[j] == nullptr && !kernelWithoutRTC(GetKernelName(j))) {                                                                 \
+    GPUFatal("Error loading RTC kernel %s", GPUCA_M_STR(GPUCA_M_CAT(krnl_, GPUCA_M_KRNL_NAME(x_class))));                                            \
+  }                                                                                                                                                  \
   j++;
 #include "GPUReconstructionKernelList.h"
 #undef GPUCA_KRNL

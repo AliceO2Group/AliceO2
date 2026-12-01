@@ -62,7 +62,8 @@ __global__ void dummyInitKernel(void*) {}
 GPUReconstructionCUDA::GPUReconstructionCUDA(const GPUSettingsDeviceBackend& cfg) : GPUReconstructionProcessing::KernelInterface<GPUReconstructionCUDA, GPUReconstructionDeviceBase>(cfg, sizeof(GPUReconstructionDeviceBase))
 {
   if (mMaster == nullptr) {
-    mInternals = new GPUReconstructionCUDAInternals;
+    mInternalsOwner = std::make_unique<GPUReconstructionCUDAInternals>();
+    mInternals = mInternalsOwner.get();
     *mParDevice = o2::gpu::internal::GPUDefParametersLoad();
   }
   mDeviceBackendSettings->deviceType = DeviceType::CUDA;
@@ -78,9 +79,6 @@ GPUReconstructionCUDA::GPUReconstructionCUDA(const GPUSettingsDeviceBackend& cfg
 GPUReconstructionCUDA::~GPUReconstructionCUDA()
 {
   Exit(); // Make sure we destroy everything (in particular the ITS tracker) before we exit CUDA
-  if (mMaster == nullptr) {
-    delete mInternals;
-  }
 }
 
 static_assert(sizeof(cudaError_t) <= sizeof(int64_t) && cudaSuccess == 0);
