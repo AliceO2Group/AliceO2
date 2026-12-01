@@ -32,20 +32,6 @@ GeneratorHybrid& GeneratorHybrid::Instance(const std::string& inputgens)
   return instance;
 }
 
-namespace
-{
-// Canonical description of a parsed generator configuration
-template <typename T>
-std::string canonicalConfig(T const* conf)
-{
-  if (!conf) {
-    return {};
-  }
-  auto json = TBufferJSON::ToJSON(conf);
-  return std::string(json.Data(), json.Length());
-}
-} // namespace
-
 GeneratorHybrid::GeneratorHybrid(const std::string& inputgens)
 {
   // This generator has trivial unit conversions
@@ -78,7 +64,7 @@ GeneratorHybrid::GeneratorHybrid(const std::string& inputgens)
     exit(1);
   }
   mRandomize = GeneratorHybridParam::Instance().randomize;
-  if (mConfigs.size() != mInputGens.size() || mGenSignatures.size() != mInputGens.size()) {
+  if (mConfigs.size() != mInputGens.size()) {
     LOG(fatal) << "Number of configurations does not match the number of generators";
     exit(1);
   }
@@ -88,48 +74,23 @@ GeneratorHybrid::GeneratorHybrid(const std::string& inputgens)
     }
   }
   int index = 0;
+  // Parallel mode ignores the fractions.
+  if (mGenerationMode != GenMode::kParallel && mGroups.size() != mFractions.size()) {
+    LOG(fatal) << "Number of fractions does not match the number of entries in the generators list";
+    return;
+  }
   if (!(mRandomize || mGenerationMode == GenMode::kParallel)) {
-    if (mCocktailMode) {
-      if (mGroups.size() != mFractions.size()) {
-        LOG(fatal) << "Number of groups does not match the number of fractions";
-        return;
-      }
-    } else {
-      if (mFractions.size() != mInputGens.size()) {
-        LOG(fatal) << "Number of fractions does not match the number of generators";
-        return;
-      }
-    }
     // Check if all elements of mFractions are 0
     if (std::all_of(mFractions.begin(), mFractions.end(), [](int i) { return i == 0; })) {
       LOG(fatal) << "All fractions provided are 0, no simulation will be performed";
       return;
     }
   }
-  // Only in sequential mode, generators which are configured in exactly the same way are
-  // instantiated only once and the corresponding slots are served by that single instance.
-  // If num_workers <= 1, the reuse of identical generators is automatically disabled.
-  const bool reuseIdentical = (mGenerationMode == GenMode::kSeq) && GeneratorHybridParam::Instance().reuseIdenticalGenerators && GeneratorHybridParam::Instance().num_workers <= 1;
-  std::unordered_map<std::string, int> signatureToInstance;
   for (auto gen : mInputGens) {
     // Search if the generator name is inside generatorNames (which is a vector of strings)
     LOG(info) << "Checking if generator " << gen << " is in the list of available generators \n";
     if (std::find(generatorNames.begin(), generatorNames.end(), gen) != generatorNames.end()) {
       LOG(info) << "Found generator " << gen << " in the list of available generators \n";
-      if (reuseIdentical) {
-        auto const& signature = mGenSignatures[index];
-        auto known = signatureToInstance.find(signature);
-        if (known != signatureToInstance.end()) {
-          LOG(info) << "Generator " << gen << " (slot " << index << ") is configured exactly as instance "
-                    << known->second << ": reusing it instead of creating a new one";
-          mSlotToInstance.push_back(known->second);
-          mGens.push_back(gen);
-          index++;
-          continue;
-        }
-        // the instance about to be created will be the last one of 'gens'
-        signatureToInstance[signature] = gens.size();
-      }
       if (gen.compare("boxgen") == 0) {
         if (mConfigs[index].compare("") == 0) {
           gens.push_back(std::make_shared<o2::eventgen::BoxGenerator>());
@@ -219,16 +180,7 @@ GeneratorHybrid::GeneratorHybrid(const std::string& inputgens)
       LOG(fatal) << "Generator " << gen << " not found in the list of available generators \n";
       exit(1);
     }
-    // a new instance has just been created for this slot
-    mSlotToInstance.push_back(gens.size() - 1);
     index++;
-  }
-  LOG(info) << "Hybrid generator: " << mInputGens.size() << " configured generator(s) served by "
-            << gens.size() << " generator instance(s)";
-  if (reuseIdentical) {
-    for (size_t slot = 0; slot < mSlotToInstance.size(); ++slot) {
-      LOG(info) << "  slot " << slot << " (" << mInputGens[slot] << ") -> instance " << mSlotToInstance[slot];
-    }
   }
 }
 
@@ -268,39 +220,28 @@ Bool_t GeneratorHybrid::Init()
     return true;
   }
   // init all sub-gens
-  mGenIsInitialized.resize(gens.size(), false);
   int count = 0;
   for (auto& gen : mGens) {
-    // slots sharing one instance must configure, initialise and equip it only once
-    const auto instance = mSlotToInstance[count];
-    if (mGenIsInitialized[instance]) {
-      LOG(info) << "Generator " << gen << " (slot " << count << ") is served by the already initialized instance " << instance;
-      addSubGenerator(count, gen);
-      count++;
-      continue;
-    }
     if (gen == "pythia8pp") {
       auto config = std::string(std::getenv("O2_ROOT")) + "/share/Generators/egconfig/pythia8_inel.cfg";
       LOG(info) << "Setting \'Pythia8\' base configuration: " << config << std::endl;
-      dynamic_cast<o2::eventgen::GeneratorPythia8*>(gens[instance].get())->setConfig(config);
+      dynamic_cast<o2::eventgen::GeneratorPythia8*>(gens[count].get())->setConfig(config);
     } else if (gen == "pythia8hf") {
       auto config = std::string(std::getenv("O2_ROOT")) + "/share/Generators/egconfig/pythia8_hf.cfg";
       LOG(info) << "Setting \'Pythia8\' base configuration: " << config << std::endl;
-      dynamic_cast<o2::eventgen::GeneratorPythia8*>(gens[instance].get())->setConfig(config);
+      dynamic_cast<o2::eventgen::GeneratorPythia8*>(gens[count].get())->setConfig(config);
     } else if (gen == "pythia8hi") {
       auto config = std::string(std::getenv("O2_ROOT")) + "/share/Generators/egconfig/pythia8_hi.cfg";
       LOG(info) << "Setting \'Pythia8\' base configuration: " << config << std::endl;
-      dynamic_cast<o2::eventgen::GeneratorPythia8*>(gens[instance].get())->setConfig(config);
+      dynamic_cast<o2::eventgen::GeneratorPythia8*>(gens[count].get())->setConfig(config);
     } else if (gen == "pythia8powheg") {
       auto config = std::string(std::getenv("O2_ROOT")) + "/share/Generators/egconfig/pythia8_powheg.cfg";
       LOG(info) << "Setting \'Pythia8\' base configuration: " << config << std::endl;
-      dynamic_cast<o2::eventgen::GeneratorPythia8*>(gens[instance].get())->setConfig(config);
+      dynamic_cast<o2::eventgen::GeneratorPythia8*>(gens[count].get())->setConfig(config);
     }
-    gens[instance]->Init(); // TODO: move this to multi-threaded
-    mGenIsInitialized[instance] = true;
-    addSubGenerator(count, gen);
+    gens[count]->Init(); // TODO: move this to multi-threaded
     if (mTriggerModes[count] != o2::eventgen::Generator::kTriggerOFF) {
-      gens[instance]->setTriggerMode(mTriggerModes[count]);
+      gens[count]->setTriggerMode(mTriggerModes[count]);
       LOG(info) << "Setting Trigger mode of generator " << gen << " to: " << mTriggerModes[count];
       o2::eventgen::Trigger trigger = nullptr;
       o2::eventgen::DeepTrigger deeptrigger = nullptr;
@@ -326,9 +267,9 @@ Bool_t GeneratorHybrid::Init()
           LOG(info) << "Trigger " << trg << " of generator " << gen << " successfully set";
         }
         if (trigger) {
-          gens[instance]->addTrigger(trigger);
+          gens[count]->addTrigger(trigger);
         } else {
-          gens[instance]->addDeepTrigger(deeptrigger);
+          gens[count]->addDeepTrigger(deeptrigger);
         }
         ++nTriggersSet;
       }
@@ -339,6 +280,23 @@ Bool_t GeneratorHybrid::Init()
     }
     count++;
   }
+  // A sub-generator ID identifies an entry of the generators list rather than a single generator:
+  // an entry can be served by several generators (a cocktail) or share one with another entry (a
+  // 'ref'). Descriptions are therefore registered per entry, under the ID that entry reports, so
+  // that every ID written to the event header has one. Entries sharing an ID (a 'ref' and the
+  // entry it points to) are served by the same generators, and addSubGenerator keeps the first.
+  for (size_t entry = 0; entry < mGroups.size(); ++entry) {
+    std::string description;
+    for (const auto generator : mGroups[entry]) {
+      if (!description.empty()) {
+        description += "+";
+      }
+      description += mGens[generator];
+    }
+    LOG(debug) << "Sub-generator " << mGroupSubGenIds[entry] << " (entry " << entry << "): " << description;
+    addSubGenerator(mGroupSubGenIds[entry], description);
+  }
+
   // Label for groups: concatenation of the names of the generators in the group, separated by '+'.
   // Currently used only if randomisation is enabled
   auto groupLabel = [this](int k) {
@@ -380,6 +338,7 @@ Bool_t GeneratorHybrid::Init()
     LOG(info) << "Generators will be used in sequence, following provided fractions";
   }
 
+  mGenIsInitialized.resize(gens.size(), false);
   if (mGenerationMode == GenMode::kParallel) {
     // in parallel mode we just use one queue --> collaboration
     mResultQueue.resize(1);
@@ -497,7 +456,7 @@ bool GeneratorHybrid::generateEvent()
       }
       mIndex = mCurrentFraction;
     }
-    notifySubGenerator(mIndex);
+    notifySubGenerator(mGroupSubGenIds[mIndex]);
   }
   return true;
 }
@@ -509,11 +468,11 @@ bool GeneratorHybrid::importParticles()
     // this means parallel mode ---> we have a common queue
     mResultQueue[0].pop(genIndex);
   } else if (!mCocktailMode) {
-    // need to pop from the queue of the instance serving this generator slot
-    mResultQueue[mSlotToInstance[mIndex]].pop(genIndex);
+    // need to pop from the queue of the generator serving this entry of the list
+    mResultQueue[mGroups[mIndex].front()].pop(genIndex);
   }
   // in cocktail mode the events of the group members are popped one by one while they are
-  // imported, so that one instance shared by two members of the same group can serve both of them.
+  // imported, so that one generator shared by two members of the same group can serve both
 
   auto unit_transformer = [](auto& p, auto pos_unit, auto time_unit, auto en_unit, auto mom_unit) {
     p.SetMomentum(p.Px() * mom_unit, p.Py() * mom_unit, p.Pz() * mom_unit, p.Energy() * en_unit);
@@ -544,14 +503,16 @@ bool GeneratorHybrid::importParticles()
   // Once the event budget is exhausted there is no further event to prepare, and re-queueing a
   // sub-generator would start an event nobody consumes and that stop() then has to wait for
   const bool queueNextEvent = getTotalNEvents() == 0 || mEventCounter + 1 < getTotalNEvents();
-  if (mCocktailMode && mIndex >= 0) {
+  if (mCocktailMode) {
     // in cocktail mode we need to merge the particles from the different generators
-    for (size_t pos = 0; pos < mGroups[mIndex].size(); ++pos) {
-      const auto slotIndex = mGroups[mIndex][pos];
+    const auto& group = mGroups[mIndex];
+    for (size_t pos = 0; pos < group.size(); ++pos) {
+      const auto member = group[pos];
       int subIndex = -1;
-      mResultQueue[mSlotToInstance[slotIndex]].pop(subIndex);
+      // wait for the event of this generator; the queue index is the generator index
+      mResultQueue[member].pop(subIndex);
       if (!mIsHyperloop) {
-        LOG(info) << "Getting generator " << mGens[slotIndex] << " from cocktail group " << mIndex;
+        LOG(info) << "Getting generator " << mGens[subIndex] << " from cocktail group " << mIndex;
         LOG(info) << "Importing particles for task " << subIndex;
       }
       auto subParticles = gens[subIndex]->getParticles();
@@ -578,7 +539,12 @@ bool GeneratorHybrid::importParticles()
         gens[subIndex]->updateHeader(&mMCEventHeader);
         mHeaderGeneratorIndex = subIndex; // store index of generator updating the header
       }
-      if (queueNextEvent) {
+      // One generator can serve several members of the same group on the reference/label mechanism,
+      // and each of them consumes one event of it. The remaining members would then wait forever for an event nobody
+      // prepares, so such a generator is queued again even when the event budget is over.
+      // The event is consumed before this loop ends, hence nothing is left running.
+      const bool neededAgainInThisGroup = std::find(group.begin() + pos + 1, group.end(), member) != group.end();
+      if (queueNextEvent || neededAgainInThisGroup) {
         mInputTaskQueue.push(subIndex);
         mTasksStarted++;
       }
@@ -650,32 +616,27 @@ Bool_t GeneratorHybrid::confSetter(const auto& gen)
 {
   std::string name = gen["name"].GetString();
   mInputGens.push_back(name);
-  std::string cfgSignature{"default"}; // canonical description of the configuration parsed below
   if (gen.HasMember("config")) {
     if (name == "boxgen") {
       const auto& boxconf = gen["config"];
       auto boxConfig = TBufferJSON::FromJSON<o2::eventgen::BoxGenConfig>(jsonValueToString(boxconf).c_str());
       mBoxGenConfigs.push_back(std::move(boxConfig));
       mConfigs.push_back("boxgen_" + std::to_string(mBoxGenConfigs.size() - 1));
-      cfgSignature = canonicalConfig(mBoxGenConfigs.back().get());
     } else if (name == "pythia8") {
       const auto& pythia8conf = gen["config"];
       auto pythia8Config = TBufferJSON::FromJSON<o2::eventgen::Pythia8GenConfig>(jsonValueToString(pythia8conf).c_str());
       mPythia8GenConfigs.push_back(std::move(pythia8Config));
       mConfigs.push_back("pythia8_" + std::to_string(mPythia8GenConfigs.size() - 1));
-      cfgSignature = canonicalConfig(mPythia8GenConfigs.back().get());
     } else if (name == "evtpool") {
       const auto& o2kineconf = gen["config"];
       auto poolConfig = TBufferJSON::FromJSON<o2::eventgen::EventPoolGenConfig>(jsonValueToString(o2kineconf).c_str());
       mEventPoolConfigs.push_back(*poolConfig);
       mConfigs.push_back("evtpool_" + std::to_string(mEventPoolConfigs.size() - 1));
-      cfgSignature = canonicalConfig(&mEventPoolConfigs.back());
     } else if (name == "external") {
       const auto& extconf = gen["config"];
       auto extConfig = TBufferJSON::FromJSON<o2::eventgen::ExternalGenConfig>(jsonValueToString(extconf).c_str());
       mExternalGenConfigs.push_back(std::move(extConfig));
       mConfigs.push_back("external_" + std::to_string(mExternalGenConfigs.size() - 1));
-      cfgSignature = canonicalConfig(mExternalGenConfigs.back().get());
     } else if (name == "hepmc") {
       const auto& genconf = gen["config"];
       const auto& cmdconf = genconf["configcmd"];
@@ -685,7 +646,6 @@ Bool_t GeneratorHybrid::confSetter(const auto& gen)
       mFileOrCmdGenConfigs.push_back(std::move(cmdConfig));
       mHepMCGenConfigs.push_back(std::move(hepmcConfig));
       mConfigs.push_back("hepmc_" + std::to_string(mFileOrCmdGenConfigs.size() - 1));
-      cfgSignature = canonicalConfig(mFileOrCmdGenConfigs.back().get()) + canonicalConfig(mHepMCGenConfigs.back().get());
     } else {
       mConfigs.push_back("");
     }
@@ -697,12 +657,6 @@ Bool_t GeneratorHybrid::confSetter(const auto& gen)
       mConfigs.push_back("");
     }
   }
-  // Slots are served by one shared instance only when their signatures match, so a
-  // configuration which could not be serialised must never compare equal to another one.
-  if (cfgSignature.empty()) {
-    cfgSignature = "slot:" + std::to_string(mInputGens.size() - 1);
-  }
-  mGenSignatures.push_back(name + "|cfg:" + cfgSignature);
   if (gen.HasMember("triggers")) {
     const auto& trigger = gen["triggers"];
     auto trigger_specs = [this, &trigger]() {
@@ -765,14 +719,6 @@ Bool_t GeneratorHybrid::confSetter(const auto& gen)
     mTriggerMacros.push_back({""});
     mTriggerFuncs.push_back({""});
   }
-  // the triggers are attached to the generator instance, hence they are part of its identity
-  mGenSignatures.back() += "|trg:" + std::to_string(static_cast<int>(mTriggerModes.back()));
-  for (size_t trg = 0; trg < mTriggerMacros.back().size(); ++trg) {
-    mGenSignatures.back() += "|" + mTriggerMacros.back()[trg];
-    if (trg < mTriggerFuncs.back().size()) {
-      mGenSignatures.back() += ":" + mTriggerFuncs.back()[trg];
-    }
-  }
   return true;
 }
 
@@ -816,18 +762,104 @@ Bool_t GeneratorHybrid::parseJSON(const std::string& path)
 
   // Put the generator names in mInputGens
   if (doc.HasMember("generators")) {
+    // A generator, or a whole cocktail, can be given a name with 'label' and reused by any later
+    // entry with {"ref": "<label>"}. A referring entry does not configure a new generator: it is
+    // served by the very same one and it reports its sub-generator ID.
+    struct LabelledEntry {
+      std::vector<int> generators; // the generators declared under the label
+      int subGenId;                // ID reported by the labelled entry; -1 if the label is on a
+                                   // cocktail member, which has no ID of its own (see below)
+    };
+    std::unordered_map<std::string, LabelledEntry> labelled;
+    // declares the label of an entry, if it has one
+    auto declareLabel = [&labelled](const auto& gen, const std::vector<int>& generators, int subGenId) {
+      if (!gen.HasMember("label")) {
+        return true;
+      }
+      if (!gen["label"].IsString() || gen["label"].GetStringLength() == 0) {
+        LOG(fatal) << "The 'label' of a generator entry must be a non-empty string";
+        return false;
+      }
+      std::string label = gen["label"].GetString();
+      if (!labelled.emplace(label, LabelledEntry{generators, subGenId}).second) {
+        LOG(fatal) << "Label '" << label << "' is declared by more than one generator entry";
+        return false;
+      }
+      LOG(debug) << "Generator entry labelled '" << label << R"(' can be reused with {"ref": ")" << label << "\"}";
+      return true;
+    };
+    // resolves the 'ref' of an entry to the label it points to
+    auto resolveRef = [&labelled](const auto& gen) -> const LabelledEntry* {
+      for (const auto& member : {"name", "config", "triggers", "cocktail", "label"}) {
+        if (gen.HasMember(member)) {
+          LOG(fatal) << "A 'ref' generator entry must not define '" << member
+                     << "': it reuses the referenced generator exactly as it is declared";
+          return nullptr;
+        }
+      }
+      if (!gen["ref"].IsString()) {
+        LOG(fatal) << "The 'ref' of a generator entry must be a string";
+        return nullptr;
+      }
+      const auto target = labelled.find(gen["ref"].GetString());
+      if (target == labelled.end()) {
+        LOG(fatal) << "Generator entry refers to '" << gen["ref"].GetString()
+                   << "', which is not the label of any entry declared before it";
+        return nullptr;
+      }
+      return &target->second;
+    };
     const auto& gens = doc["generators"];
     for (const auto& gen : gens.GetArray()) {
       mGroups.push_back({});
-      // Check if gen is an array (cocktail mode)
-      if (gen.HasMember("cocktail")) {
+      // by default an entry reports its own position in the generators list as sub-generator ID
+      mGroupSubGenIds.push_back(mGroups.size() - 1);
+      if (gen.HasMember("ref")) {
+        const auto* target = resolveRef(gen);
+        if (!target) {
+          return false;
+        }
+        // the entry is served by the generators of the entry it points to.
+        // It reports its sub-generator ID as well, unless the label is on a cocktail
+        // member (-1), which has no ID to pass on and leaves this entry with its own
+        mGroups.back() = target->generators;
+        if (target->subGenId >= 0) {
+          mGroupSubGenIds.back() = target->subGenId;
+        }
+        LOG(debug) << "Generator entry " << mGroups.size() - 1 << " reuses the generator(s) labelled '"
+                   << gen["ref"].GetString() << "'";
+        if (mGenerationMode == GenMode::kParallel) {
+          LOG(warn) << "In parallel mode the generators collaborate on a single stream of events and the "
+                    << "entries of the generators list are not used one by one: a 'ref' entry has no effect";
+        }
+      } else if (gen.HasMember("cocktail")) {
+        // Check if gen is an array (cocktail mode)
         mCocktailMode = true;
         for (const auto& subgen : gen["cocktail"].GetArray()) {
-          if (confSetter(subgen)) {
+          if (subgen.HasMember("ref")) {
+            const auto* target = resolveRef(subgen);
+            if (!target) {
+              return false;
+            }
+            if (target->generators.size() != 1) {
+              LOG(fatal) << "A cocktail member refers to '" << subgen["ref"].GetString()
+                         << "', which is a cocktail itself: cocktails cannot be nested";
+              return false;
+            }
+            mGroups.back().push_back(target->generators.front());
+          } else if (confSetter(subgen)) {
             mGroups.back().push_back(mInputGens.size() - 1);
+            // Sub-generator IDs are assigned per entry of the 'generators' list, and a cocktail
+            // member is not an entry of its own.
+            if (!declareLabel(subgen, {mGroups.back().back()}, -1)) {
+              return false;
+            }
           } else {
             return false;
           }
+        }
+        if (!declareLabel(gen, mGroups.back(), mGroupSubGenIds.back())) {
+          return false;
         }
       } else {
         if (!confSetter(gen)) {
@@ -838,6 +870,9 @@ Bool_t GeneratorHybrid::parseJSON(const std::string& path)
         // of grouping single generators. If no cocktail is defined
         // groups will be ignored nonetheless.
         mGroups.back().push_back(mInputGens.size() - 1);
+        if (!declareLabel(gen, mGroups.back(), mGroupSubGenIds.back())) {
+          return false;
+        }
       }
     }
   }
@@ -846,6 +881,16 @@ Bool_t GeneratorHybrid::parseJSON(const std::string& path)
   if (mGenerationMode == GenMode::kParallel && mCocktailMode) {
     LOG(fatal) << "Cocktails cannot be used in parallel mode: use the sequential mode";
     return false;
+  }
+
+  // Without cocktails every entry is served by exactly one generator, and a 'ref' entry makes the
+  // position of an entry in the list differ from the index of that generator. Reporting the index
+  // keeps the IDs of such a configuration the same as those of the equivalent one without any
+  // 'ref', instead of leaving gaps where the referring entries are.
+  if (!mCocktailMode) {
+    for (size_t entry = 0; entry < mGroups.size(); ++entry) {
+      mGroupSubGenIds[entry] = mGroups[entry].front();
+    }
   }
 
   // Get fractions and put them in mFractions
