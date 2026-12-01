@@ -460,11 +460,11 @@ void GPUDisplayFrontend::add_gui_binding(Args&&... args)
   auto addElement = [&](auto& element) {
     using Type = GPUDisplayGUIChannel::ElementType;
     if (element.type.bitMask) { // The element sets / shows only these bits of the option
-      element.set = [this, set = element.set, get = element.get, mask = element.type.bitMask](const GPUDisplayGUIValue& v) {
+      element.set = [this, set = std::move(element.set), get = element.get, mask = element.type.bitMask](const GPUDisplayGUIValue& v) {
         const int64_t current = std::get<int64_t>(get({mDisplay->mCfgH, mDisplay->mCfgL, mDisplay->mCfgR, mDisplay->mCfgO, mDisplay->mCfgC}));
         set(std::get<int64_t>(v) ? (current | mask) : (current & ~mask));
       };
-      element.get = [get = element.get, mask = element.type.bitMask](const GPUDisplayGUIChannel::Settings& cfg) -> GPUDisplayGUIValue { return (int64_t)((std::get<int64_t>(get(cfg)) & mask) != 0); };
+      element.get = [get = std::move(element.get), mask = element.type.bitMask](const GPUDisplayGUIChannel::Settings& cfg) -> GPUDisplayGUIValue { return (int64_t)((std::get<int64_t>(get(cfg)) & mask) != 0); };
     }
     static const GPUDisplayGUIChannel::Settings defaults; // Only for the types of the values
     const uint32_t id = mConfiguration->guiElements.size();

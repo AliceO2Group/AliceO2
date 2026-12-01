@@ -151,7 +151,7 @@ Type MultivariatePolynomialHelper<0, 0, false>::combination_with_repetiton(const
             term += fmt::format("x[{}] * ", pos[i]);
           }
           term += fmt::format("par[{}]", indexPar++);
-          val.emplace_back(term);
+          val.emplace_back(std::move(term));
         }
       }
 

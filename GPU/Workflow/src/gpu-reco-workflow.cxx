@@ -201,7 +201,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfgc)
 
   specs.emplace_back(DataProcessorSpec{
     "gpu-reconstruction",
-    taskInputs,
+    std::move(taskInputs),
     task->outputs(),
     AlgorithmSpec{adoptTask<GPURecoWorkflowSpec>(task)},
     task->options()});
@@ -215,7 +215,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfgc)
     std::move(ggInputsPrepare.begin(), ggInputsPrepare.end(), std::back_inserter(taskInputsPrepare));
     specs.emplace_back(DataProcessorSpec{
       "gpu-reconstruction-prepare",
-      taskInputsPrepare,
+      std::move(taskInputsPrepare),
       taskPrepare->outputs(),
       AlgorithmSpec{adoptTask<GPURecoWorkflowSpec>(taskPrepare)},
       taskPrepare->options()});

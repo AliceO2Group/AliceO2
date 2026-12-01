@@ -101,10 +101,10 @@ GPUSettingsO2 GPUO2InterfaceConfiguration::ReadConfigurableParam(GPUO2InterfaceC
 #undef AddHelp
 #undef AddShortcut
 
-  obj.configProcessing = proc;
-  obj.configReconstruction = rec;
-  obj.configDisplay = display;
-  obj.configQA = QA;
+  obj.configProcessing = std::move(proc);
+  obj.configReconstruction = std::move(rec);
+  obj.configDisplay = std::move(display);
+  obj.configQA = std::move(QA);
   if (obj.configGRP.grpContinuousMaxTimeBin < 0) {
     if (global.setMaxTimeBin != -2) {
       obj.configGRP.grpContinuousMaxTimeBin = global.setMaxTimeBin;
