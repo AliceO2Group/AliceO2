@@ -86,10 +86,6 @@ struct GPUReconstruction::NonPersistentMemoryState {
 
 using namespace o2::gpu;
 
-constexpr const char* const GPUReconstruction::GEOMETRY_TYPE_NAMES[];
-constexpr const char* const GPUReconstruction::IOTYPENAMES[];
-constexpr GPUReconstruction::GeometryType GPUReconstruction::geometryType;
-
 static ptrdiff_t ptrDiff(void* a, void* b) { return (char*)a - (char*)b; }
 
 GPUReconstruction::GPUReconstruction(const GPUSettingsDeviceBackend& cfg) : mHostConstantMem(std::make_unique<GPUConstantMem>()), mGRPSettings(std::make_unique<GPUSettingsGRP>()), mDeviceBackendSettings(std::make_unique<GPUSettingsDeviceBackend>(cfg)), mProcessingSettings(std::make_unique<GPUSettingsProcessing>()), mMemoryScalers(std::make_unique<GPUMemorySizeScalers>())
@@ -545,10 +541,8 @@ int16_t GPUReconstruction::RegisterMemoryAllocationHelper(GPUProcessor* proc, vo
   }
   uint16_t retVal = mMemoryResources.size() - 1;
   if (re.type != GPUMemoryReuse::NONE && !GetProcessingSettings().disableMemoryReuse) {
-    const auto& it = mMemoryReuse1to1.find(re.id);
-    if (it == mMemoryReuse1to1.end()) {
-      mMemoryReuse1to1[re.id] = {proc, retVal};
-    } else {
+    auto [it, inserted] = mMemoryReuse1to1.try_emplace(re.id, proc, retVal);
+    if (!inserted) {
       mMemoryResources[retVal].mReuse = it->second.res[0];
       it->second.res.emplace_back(retVal);
     }
@@ -1119,9 +1113,7 @@ int32_t GPUReconstruction::unregisterMemoryForGPU(const void* ptr)
   if (GetProcessingSettings().noGPUMemoryRegistration) {
     return 0;
   }
-  const auto& pos = mRegisteredMemoryPtrs.find(ptr);
-  if (pos != mRegisteredMemoryPtrs.end()) {
-    mRegisteredMemoryPtrs.erase(pos);
+  if (mRegisteredMemoryPtrs.erase(ptr)) {
     return unregisterMemoryForGPU_internal(ptr);
   }
   return 1;

@@ -33,6 +33,7 @@
 #include "GPUReconstructionProcessingKernels.inc"
 #include "GPUTPCClusterOccupancyMap.h"
 
+#include <array>
 #include <atomic>
 #include <ctime>
 #include <format>
@@ -43,9 +44,6 @@
 #endif
 
 using namespace o2::gpu;
-
-constexpr GPUReconstructionCPU::krnlRunRange GPUReconstructionCPU::krnlRunRangeNone;
-constexpr GPUReconstructionCPU::krnlEvent GPUReconstructionCPU::krnlEventNone;
 
 GPUReconstruction* GPUReconstruction::GPUReconstruction_Create_CPU(const GPUSettingsDeviceBackend& cfg) { return new GPUReconstructionCPU(cfg); }
 
@@ -318,7 +316,7 @@ int32_t GPUReconstructionCPU::RunChains()
     nEventReport += std::format("   (average of {} runs)", mStatNEvents);
   }
   double kernelTotal = 0;
-  std::vector<double> kernelStepTimes(gpudatatypes::N_RECO_STEPS, 0.);
+  std::array<double, gpudatatypes::N_RECO_STEPS> kernelStepTimes{};
 
   debugWriter writer(GetProcessingSettings().debugCSV, GetProcessingSettings().debugMarkdown, mStatNEvents, GetProcessingSettings().debugSilent);
 
@@ -363,13 +361,7 @@ int32_t GPUReconstructionCPU::RunChains()
         writer.row('D', mTimersRecoSteps[i].countToHost, std::string(gpudatatypes::RECO_STEP_NAMES[i]) + " (DMA to Host)", mTimersRecoSteps[i].timerToHost.GetElapsedTime(), -1.0, -1.0, mTimersRecoSteps[i].bytesToHost);
       }
       if (GetProcessingSettings().resetTimers) {
-        mTimersRecoSteps[i].bytesToGPU = mTimersRecoSteps[i].bytesToHost = 0;
-        mTimersRecoSteps[i].timerToGPU.Reset();
-        mTimersRecoSteps[i].timerToHost.Reset();
-        mTimersRecoSteps[i].timerTotal.Reset();
-        mTimersRecoSteps[i].timerCPU = 0;
-        mTimersRecoSteps[i].countToGPU = 0;
-        mTimersRecoSteps[i].countToHost = 0;
+        mTimersRecoSteps[i] = {};
       }
     }
     for (int32_t i = 0; i < gpudatatypes::N_GENERAL_STEPS; i++) {

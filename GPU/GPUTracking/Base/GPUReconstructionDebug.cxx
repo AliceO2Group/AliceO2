@@ -57,8 +57,7 @@ void GPUReconstruction::debugInit()
     }
     mDebugEnabled = true;
     if ((GetProcessingSettings().debugOnFailure & 1) || (GetProcessingSettings().debugOnFailure & 2)) {
-      struct sigaction sa, oldsa;
-      memset(&sa, 0, sizeof(sa));
+      struct sigaction sa{}, oldsa;
       sa.sa_sigaction = GPUReconstruction::debugInternal::globalCallback;
       sa.sa_flags = SA_SIGINFO;
       uint32_t mask = GetProcessingSettings().debugOnFailureSignalMask == (uint32_t)-1 ? ((1 << SIGINT) | (1 << SIGABRT) | (1 << SIGBUS) | (1 << SIGTERM) | (1 << SIGSEGV)) : GetProcessingSettings().debugOnFailureSignalMask;
@@ -231,13 +230,13 @@ void GPUReconstructionCPU::debugWriter::row(char type, uint32_t count, const std
     }
     std::cout << std::endl;
   } else if (!mSilent) {
-    if (name.substr(0, 3) == "GPU") {
+    if (name.starts_with("GPU")) {
       char bandwidth[256] = "";
       if (memSize && mStatNEvents && gpu_time != 0.0) {
         snprintf(bandwidth, 256, " (%8.3f GB/s - %'14zu bytes - %'14zu per call)", memSize / gpu_time * 1e-9, memSize / mStatNEvents, memSize / mStatNEvents / count);
       }
       printf("Execution Time: Task (%c %8ux): %50s Time: %'10.0f us%s\n", type, count, name.c_str(), gpu_time * scale, bandwidth);
-    } else if (name.substr(0, 3) == "TPC") {
+    } else if (name.starts_with("TPC")) {
       std::size_t n = name.find('(');
       std::string basename = name.substr(0, n - 1);
       std::string postfix = name.substr(n + 1, name.size() - n - 2);
