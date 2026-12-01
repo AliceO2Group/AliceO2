@@ -69,11 +69,11 @@ class Spline2DContainerBase : public FlatBase
 #if !defined(GPUCA_GPUCODE) && !defined(GPUCA_STANDALONE)
   /// approximate a function F with this spline
   void approximateFunction(double x1Min, double x1Max, double x2Min, double x2Max,
-                           std::function<void(double x1, double x2, double f[/*mYdim*/])> F,
+                           const std::function<void(double x1, double x2, double f[/*mYdim*/])>& F,
                            int32_t nAuxiliaryDataPointsU1 = 4, int32_t nAuxiliaryDataPointsU2 = 4);
 
   void approximateFunctionViaDataPoints(double x1Min, double x1Max, double x2Min, double x2Max,
-                                        std::function<void(double x1, double x2, double f[])> F,
+                                        const std::function<void(double x1, double x2, double f[])>& F,
                                         int32_t nAuxiliaryDataPointsX1, int32_t nAuxiliaryDataPointsX2);
 #endif
 

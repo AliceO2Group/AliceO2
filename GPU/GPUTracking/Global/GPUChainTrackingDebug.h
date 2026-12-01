@@ -68,7 +68,7 @@ inline bool GPUChain::DoDebugAndDump(GPUChain::RecoStep step, uint32_t mask, boo
 }
 
 template <typename... Args>
-inline bool GPUChain::DoDebugDump(uint32_t mask, std::function<void(Args&...)> func, Args&... args)
+inline bool GPUChain::DoDebugDump(uint32_t mask, const std::function<void(Args&...)>& func, Args&... args)
 {
   if (GetProcessingSettings().debugLevel >= 6 && (mask == 0 || (GetProcessingSettings().debugMask & mask))) {
     func(args...);

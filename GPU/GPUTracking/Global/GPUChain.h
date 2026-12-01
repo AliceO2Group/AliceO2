@@ -243,7 +243,7 @@ class GPUChain
   template <class T, class S, typename... Args>
   bool DoDebugAndDump(RecoStep step, uint32_t mask, bool transfer, T& processor, S T::* func, Args&&... args);
   template <typename... Args>
-  bool DoDebugDump(uint32_t mask, std::function<void(Args&...)> func, Args&... args);
+  bool DoDebugDump(uint32_t mask, const std::function<void(Args&...)>& func, Args&... args);
   template <class S, typename... Args>
   bool DoDebugDump(uint32_t mask, S* func, Args&&... args)
   {
