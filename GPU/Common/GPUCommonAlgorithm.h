@@ -357,24 +357,14 @@ GPUhdi() I GPUCommonAlgorithm::partitionPoint(I first, I count, const P& pred)
 #pragma OPENCL EXTENSION cl_khr_subgroups : enable
 
 template <class T>
-GPUdi() T warp_scan_inclusive_add_FUNC(T v)
+GPUdi() auto warp_scan_inclusive_add_FUNC(T v) -> decltype(+v) // OpenCL has no 8 / 16 bit subgroup operations: widen, and return the sum promoted (callers pass !!pred, a bool would truncate it)
 {
-  return sub_group_scan_inclusive_add(v);
-}
-template <> // FIXME: It seems OpenCL does not support 8 and 16 bit subgroup operations
-GPUdi() uint8_t warp_scan_inclusive_add_FUNC<uint8_t>(uint8_t v)
-{
-  return sub_group_scan_inclusive_add((uint32_t)v);
+  return sub_group_scan_inclusive_add(+v);
 }
 template <class T>
 GPUdi() T warp_broadcast_FUNC(T v, int32_t i)
 {
-  return sub_group_broadcast(v, i);
-}
-template <>
-GPUdi() uint8_t warp_broadcast_FUNC<uint8_t>(uint8_t v, int32_t i)
-{
-  return sub_group_broadcast((uint32_t)v, i);
+  return (T)sub_group_broadcast(+v, i);
 }
 
 #define warp_scan_inclusive_add(v) warp_scan_inclusive_add_FUNC(v)
