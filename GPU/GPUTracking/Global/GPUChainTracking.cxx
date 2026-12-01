@@ -271,6 +271,10 @@ bool GPUChainTracking::ValidateSettings()
     GPUError("NStreams of %d insufficient for %d nTPCClustererLanes", mRec->NStreams(), (int32_t)GetProcessingSettings().nTPCClustererLanes);
     return false;
   }
+  if (mRec->IsGPU() && (GetRecoStepsGPU() & RecoStep::TPCSectorTracking) && (int32_t)GetProcessingSettings().nStreamsTPCSectorTracking > GetProcessingSettings().nStreams || GetProcessingSettings().nStreamsTPCSectorTracking < 1) {
+    GPUError("Invalid value for nStreamsTPCSectorTracking: %d (positive and must not exceed nStreams: %d)", GetProcessingSettings().nStreamsTPCSectorTracking, (int32_t)GetProcessingSettings().nStreams);
+    return false;
+  }
   if ((mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCCompression) && GetProcessingSettings().noGPUMemoryRegistration && gatherMode != 3) {
     GPUError("noGPUMemoryRegistration only possible with gather mode 3 (set to %d / %d)", mRec->GetProcessingSettings().tpcCompressionGatherMode, gatherMode);
     return false;
