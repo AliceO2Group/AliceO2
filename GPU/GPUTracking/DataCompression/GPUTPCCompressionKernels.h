@@ -106,6 +106,9 @@ class GPUTPCCompressionGatherKernels : public GPUKernelTemplate
   template <typename T>
   GPUdi() static void compressorMemcpy(GPUgeneric() T* dst, GPUgeneric() const T* src, uint32_t size, int32_t nThreads, int32_t iThread);
 
+  template <typename T, typename V, typename... Vs>
+  GPUdi() static void compressorMemcpyVec(T* dst, const T* src, uint32_t size, int32_t nThreads, int32_t iThread);
+
   template <typename Scalar, typename Vector>
   GPUdi() static void compressorMemcpyVectorised(Scalar* dst, const Scalar* src, uint32_t size, int32_t nThreads, int32_t iThread);
 

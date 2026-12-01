@@ -551,7 +551,7 @@ bool zsEncoderImprovedLinkBased::checkInput(std::vector<o2::tpc::Digit>& tmpBuff
   if (!finishPage) {
     uint32_t sizeChk = (uint32_t)(pagePtr - reinterpret_cast<uint8_t*>(page));
     sizeChk += sizeof(o2::tpc::zerosupp_link_based::CommonHeader);
-    if (TPCZSHDRV2::TIGHTLY_PACKED_V3) {
+    if constexpr (TPCZSHDRV2::TIGHTLY_PACKED_V3) {
       sizeChk += (nSamples * TPCZSHDRV2::TPC_ZS_NBITS_V34 + 127) / 128 * 16;
     } else {
       sizeChk += (nSamples + 2 * TPCZSHDRV2::SAMPLESPER64BIT - 1) / (2 * TPCZSHDRV2::SAMPLESPER64BIT) * 16;
@@ -575,7 +575,7 @@ uint32_t zsEncoderImprovedLinkBased::encodeSequence(std::vector<o2::tpc::Digit>&
   tbHdr->fecInPartition = link;
   hdr->nTimeBinSpan = tmpBuffer[k].getTimeStamp() - firstTimebinInPage;
   hdr->nTimebinHeaders++;
-  if (TPCZSHDRV2::TIGHTLY_PACKED_V3) {
+  if constexpr (TPCZSHDRV2::TIGHTLY_PACKED_V3) {
     tbHdr->numWordsPayload = (nSamples * TPCZSHDRV2::TPC_ZS_NBITS_V34 + 127) / 128; // tightly packed ADC samples
     uint32_t tmp = 0;
     uint32_t tmpIn = nSamples;
@@ -656,7 +656,7 @@ void zsEncoderImprovedLinkBased::decodePage(std::vector<o2::tpc::Digit>& outputB
     const auto& bitmask = tbHdr->getChannelBits();
     int32_t nADC = bitmask.count();
     std::vector<uint16_t> decBuffer(nADC);
-    if (TPCZSHDRV2::TIGHTLY_PACKED_V3) {
+    if constexpr (TPCZSHDRV2::TIGHTLY_PACKED_V3) {
       uint32_t byte = 0, bits = 0, posXbits = 0;
       while (posXbits < nADC) {
         byte |= *(adcData++) << bits;

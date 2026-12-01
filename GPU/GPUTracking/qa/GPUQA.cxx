@@ -266,25 +266,20 @@ inline auto& GPUQA::GetMCTrackObj(T& obj, const GPUQA::mcLabelI_t& l)
   return obj[mMCEventOffset[l.getSourceID()] + l.getEventID()][l.getTrackID()];
 }
 
-template <>
-auto GPUQA::getHistArray<TH1F>()
+template <class T>
+auto GPUQA::getHistArray()
 {
-  return std::make_pair(mHist1D, &mHist1D_pos);
-}
-template <>
-auto GPUQA::getHistArray<TH2F>()
-{
-  return std::make_pair(mHist2D, &mHist2D_pos);
-}
-template <>
-auto GPUQA::getHistArray<TH1D>()
-{
-  return std::make_pair(mHist1Dd, &mHist1Dd_pos);
-}
-template <>
-auto GPUQA::getHistArray<TGraphAsymmErrors>()
-{
-  return std::make_pair(mHistGraph, &mHistGraph_pos);
+  if constexpr (std::is_same_v<T, TH1F>) {
+    return std::make_pair(mHist1D, &mHist1D_pos);
+  } else if constexpr (std::is_same_v<T, TH2F>) {
+    return std::make_pair(mHist2D, &mHist2D_pos);
+  } else if constexpr (std::is_same_v<T, TH1D>) {
+    return std::make_pair(mHist1Dd, &mHist1Dd_pos);
+  } else if constexpr (std::is_same_v<T, TGraphAsymmErrors>) {
+    return std::make_pair(mHistGraph, &mHistGraph_pos);
+  } else {
+    static_assert(sizeof(T) == 0, "unsupported histogram type");
+  }
 }
 template <class T, typename... Args>
 void GPUQA::createHist(T*& h, const char* name, Args... args)

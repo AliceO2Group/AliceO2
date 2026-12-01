@@ -59,31 +59,14 @@ template <typename T>
 static int32_t qAddOptionMinMax(qConfigSettings<T>& settings, T& ref, const char* arg);
 
 template <typename T>
-struct qConfigTypeSpecialized {
-  static inline int32_t qAddOptionMain(qConfigSettings<T>& settings, T& ref, int32_t& i, const char** argv, const int argc, T def);
+struct qConfigArgType { // First argument of an option of this type can be omitted
+  static constexpr bool isTuple = false, optional = std::is_same_v<T, bool>;
 };
-template <typename... X>
-struct qConfigTypeSpecialized<std::tuple<X...>> {
-  static inline int32_t qAddOptionMain(qConfigSettings<typename qSettingsType<std::tuple<X...>>::settingsType>& settings, std::tuple<X...>& ref, int32_t& i, const char** argv, const int argc, std::tuple<X...>& def);
+template <typename A, typename... X>
+struct qConfigArgType<std::tuple<A, X...>> {
+  static constexpr bool isTuple = true, optional = std::is_same_v<A, bool>;
 };
 
-// Main processing function for arguments
-template <class T>
-inline int32_t qConfigTypeSpecialized<T>::qAddOptionMain(qConfigSettings<T>& settings, T& ref, int32_t& i, const char** argv, const int argc, T def)
-{
-  int32_t retVal = 0;
-  int32_t iOrg = i;
-  if (settings.doSet) {
-    ref = settings.set;
-  } else if ((retVal = qAddOptionType<T>(settings, ref, i, argv, argc, std::move(def)))) {
-    return (retVal);
-  }
-  if ((retVal = qAddOptionMinMax<T>(settings, ref, iOrg < argc ? argv[iOrg] : ""))) {
-    return (retVal);
-  }
-  qAddOptionMessage<T>(settings, ref);
-  return (0);
-}
 template <typename T>
 static inline int32_t qAddOptionMainTupleElem(qConfigSettings<typename qSettingsType<T>::settingsType> settingsTup, T& ref, int32_t& i, const char** argv, const int argc)
 {
@@ -91,10 +74,10 @@ static inline int32_t qAddOptionMainTupleElem(qConfigSettings<typename qSettings
   qConfigSettings<T> settings = settingsTup;
   return (qAddOptionType<T>(settings, ref, i, argv, argc, std::move(def)));
 }
-template <typename T, int32_t index = 0, int32_t left = std::tuple_size_v<T>>
-struct qAddOptionMainTupleStruct {
-  static inline int32_t qAddOptionMainTuple(qConfigSettings<typename qSettingsType<T>::settingsType> settings, T& tup, int32_t& i, const char** argv, const int argc)
-  {
+template <typename T, int32_t index = 0>
+static inline int32_t qAddOptionMainTuple(qConfigSettings<typename qSettingsType<T>::settingsType> settings, T& tup, int32_t& i, const char** argv, const int argc)
+{
+  if constexpr (index < std::tuple_size_v<T>) {
     auto& ref = std::get<index>(tup);
     int32_t retVal = qAddOptionMainTupleElem(settings, ref, i, argv, argc);
     if (retVal) {
@@ -104,27 +87,33 @@ struct qAddOptionMainTupleStruct {
       }
       return (retVal);
     }
-    return (qAddOptionMainTupleStruct<T, index + 1, left - 1>::qAddOptionMainTuple(settings, tup, i, argv, argc));
+    return (qAddOptionMainTuple<T, index + 1>(settings, tup, i, argv, argc));
+  } else {
+    return 0;
   }
-};
-template <typename T, int32_t index>
-struct qAddOptionMainTupleStruct<T, index, 0> {
-  static inline int32_t qAddOptionMainTuple(qConfigSettings<typename qSettingsType<T>::settingsType> /*settings*/, T& /*tup*/, int32_t& /*i*/, const char** /*argv*/, const int32_t /*argc*/) { return 0; }
-};
-template <typename... X>
-inline int32_t qConfigTypeSpecialized<std::tuple<X...>>::qAddOptionMain(qConfigSettings<typename qSettingsType<std::tuple<X...>>::settingsType>& settings, std::tuple<X...>& ref, int32_t& i, const char** argv, const int argc, std::tuple<X...>& /*def*/)
-{
-  return (qAddOptionMainTupleStruct<std::tuple<X...>>::qAddOptionMainTuple(settings, ref, i, argv, argc));
 }
 
-template <typename T>
-struct qConfigArgType { // First argument of an option of this type can be omitted
-  static constexpr bool isTuple = false, optional = std::is_same_v<T, bool>;
-};
-template <typename A, typename... X>
-struct qConfigArgType<std::tuple<A, X...>> {
-  static constexpr bool isTuple = true, optional = std::is_same_v<A, bool>;
-};
+// Main processing function for arguments
+template <class T>
+static inline int32_t qAddOptionMain(qConfigSettings<typename qSettingsType<T>::settingsType>& settings, T& ref, int32_t& i, const char** argv, const int argc, T& def)
+{
+  if constexpr (qConfigArgType<T>::isTuple) {
+    return (qAddOptionMainTuple<T>(settings, ref, i, argv, argc));
+  } else {
+    int32_t retVal = 0;
+    int32_t iOrg = i;
+    if (settings.doSet) {
+      ref = settings.set;
+    } else if ((retVal = qAddOptionType<T>(settings, ref, i, argv, argc, std::move(def)))) {
+      return (retVal);
+    }
+    if ((retVal = qAddOptionMinMax<T>(settings, ref, iOrg < argc ? argv[iOrg] : ""))) {
+      return (retVal);
+    }
+    qAddOptionMessage<T>(settings, ref);
+    return (0);
+  }
+}
 
 template <typename T>
 struct qConfigType : public qConfigSettingsParser<T> {
@@ -141,7 +130,7 @@ struct qConfigType : public qConfigSettingsParser<T> {
   static inline int32_t qAddOption(T& ref, int32_t& i, const char** argv, const int argc, T def, const char* /*help*/, Args&&... args)
   {
     auto settings = qConfigGetSettings(args...);
-    return qConfigTypeSpecialized<T>::qAddOptionMain(settings, ref, i, argv, argc, def);
+    return qAddOptionMain<T>(settings, ref, i, argv, argc, def);
   }
 
   template <typename... Args>
@@ -153,7 +142,7 @@ struct qConfigType : public qConfigSettingsParser<T> {
       iLast = i;
       T tmp = T(), def = T();
       settings.allowEmpty = (i != iFirst);
-      int32_t retVal = qConfigTypeSpecialized<T>::qAddOptionMain(settings, tmp, i, argv, argc, def);
+      int32_t retVal = qAddOptionMain<T>(settings, tmp, i, argv, argc, def);
       if (retVal) {
         return (retVal != qcrArgMissing || i == iFirst ? retVal : 0);
       }
@@ -173,7 +162,7 @@ struct qConfigType : public qConfigSettingsParser<T> {
       iLast = i;
       T tmp = T(), def = T();
       settings.allowEmpty = (i != iFirst);
-      int32_t retVal = qConfigTypeSpecialized<T>::qAddOptionMain(settings, tmp, i, argv, argc, def);
+      int32_t retVal = qAddOptionMain<T>(settings, tmp, i, argv, argc, def);
       if (retVal) {
         return (retVal != qcrArgMissing || i == iFirst ? retVal : 0);
       }
@@ -263,142 +252,55 @@ static inline int32_t qAddOptionGeneric(qConfigSettings<T>& settings, T& ref, in
 }
 
 // Handling of all supported types
-template <>
-inline int32_t qAddOptionType<bool>(qConfigSettings<bool>& settings, bool& ref, int32_t& i, const char** argv, const int argc, bool /*def*/)
+template <typename T>
+static inline int32_t qAddOptionType(qConfigSettings<T>& settings, T& ref, int32_t& i, const char** argv, const int argc, T def)
 {
-  return qAddOptionGeneric<bool>(
-    settings, ref, i, argv, argc, settings.doDefault ? settings.set : true, [](const char* a) -> bool {
-      return atoi(a);
+  constexpr bool isBool = std::is_same_v<T, bool>;
+  if constexpr (isBool) {
+    def = settings.doDefault ? settings.set : true;
+  } else {
+    def = settings.set;
+  }
+  return qAddOptionGeneric<T>(
+    settings, ref, i, argv, argc, std::move(def), [](const char* a) -> T {
+      if constexpr (isBool || std::is_same_v<T, int8_t> || std::is_same_v<T, uint8_t> || std::is_same_v<T, int32_t> || std::is_same_v<T, int16_t>) {
+        return atoi(a);
+      } else if constexpr (std::is_same_v<T, uint32_t> || std::is_same_v<T, uint16_t>) {
+        return strtoul(a, nullptr, 0);
+      } else if constexpr (std::is_same_v<T, int64_t>) {
+        return strtoll(a, nullptr, 0);
+      } else if constexpr (std::is_same_v<T, uint64_t>) {
+        return strtoull(a, nullptr, 0);
+      } else if constexpr (std::is_same_v<T, float>) {
+        return (float)atof(a);
+      } else if constexpr (std::is_same_v<T, double>) {
+        return atof(a);
+      } else if constexpr (std::is_same_v<T, const char*> || std::is_same_v<T, std::string>) {
+        return a;
+      } else {
+        static_assert(sizeof(T) == 0, "unsupported qconfig type");
+      }
     },
-    true);
-}
-template <>
-inline int32_t qAddOptionType<int8_t>(qConfigSettings<int8_t>& settings, int8_t& ref, int32_t& i, const char** argv, const int argc, int8_t /*def*/)
-{
-  return qAddOptionGeneric<int8_t>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> int8_t {
-      return atoi(a);
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<uint8_t>(qConfigSettings<uint8_t>& settings, uint8_t& ref, int32_t& i, const char** argv, const int argc, uint8_t /*def*/)
-{
-  return qAddOptionGeneric<uint8_t>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> uint8_t {
-      return atoi(a);
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<int32_t>(qConfigSettings<int32_t>& settings, int32_t& ref, int32_t& i, const char** argv, const int argc, int32_t /*def*/)
-{
-  return qAddOptionGeneric<int32_t>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> int32_t {
-      return atoi(a);
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<uint32_t>(qConfigSettings<uint32_t>& settings, uint32_t& ref, int32_t& i, const char** argv, const int argc, uint32_t /*def*/)
-{
-  return qAddOptionGeneric<uint32_t>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> uint32_t {
-      return strtoul(a, nullptr, 0);
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<int16_t>(qConfigSettings<int16_t>& settings, int16_t& ref, int32_t& i, const char** argv, const int argc, int16_t /*def*/)
-{
-  return qAddOptionGeneric<int16_t>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> int16_t {
-      return atoi(a);
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<uint16_t>(qConfigSettings<uint16_t>& settings, uint16_t& ref, int32_t& i, const char** argv, const int argc, uint16_t /*def*/)
-{
-  return qAddOptionGeneric<uint16_t>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> uint16_t {
-      return strtoul(a, nullptr, 0);
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<int64_t>(qConfigSettings<int64_t>& settings, int64_t& ref, int32_t& i, const char** argv, const int argc, int64_t /*def*/)
-{
-  return qAddOptionGeneric<int64_t>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> int64_t {
-      return strtoll(a, nullptr, 0);
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<uint64_t>(qConfigSettings<uint64_t>& settings, uint64_t& ref, int32_t& i, const char** argv, const int argc, uint64_t /*def*/)
-{
-  return qAddOptionGeneric<uint64_t>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> uint64_t {
-      return strtoull(a, nullptr, 0);
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<float>(qConfigSettings<float>& settings, float& ref, int32_t& i, const char** argv, const int argc, float /*def*/)
-{
-  return qAddOptionGeneric<float>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> float {
-      return (float)atof(a);
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<double>(qConfigSettings<double>& settings, double& ref, int32_t& i, const char** argv, const int argc, double /*def*/)
-{
-  return qAddOptionGeneric<double>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> double {
-      return atof(a);
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<const char*>(qConfigSettings<const char*>& settings, const char*& ref, int32_t& i, const char** argv, const int argc, const char* /*def*/)
-{
-  return qAddOptionGeneric<const char*>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> const char* {
-      return a;
-    },
-    settings.doDefault);
-}
-template <>
-inline int32_t qAddOptionType<std::string>(qConfigSettings<std::string>& settings, std::string& ref, int32_t& i, const char** argv, const int argc, std::string /*def*/)
-{
-  return qAddOptionGeneric<std::string>(
-    settings, ref, i, argv, argc, settings.set, [](const char* a) -> std::string {
-      return a;
-    },
-    settings.doDefault);
+    isBool || settings.doDefault);
 }
 
 // Checks and messages for additional settings
 template <typename T>
 static inline int32_t qAddOptionMinMax(qConfigSettings<T>& settings, T& ref, const char* arg)
 {
-  if (settings.checkMin && ref < settings.min) {
-    std::cout << "Invalid setting for " << arg << ": minimum threshold exceeded (" << ref << " < " << settings.min << ")!\n";
-    return (qcrMinFailure);
+  if constexpr (std::is_same_v<T, bool>) {
+    return 0;
+  } else {
+    if (settings.checkMin && ref < settings.min) {
+      std::cout << "Invalid setting for " << arg << ": minimum threshold exceeded (" << ref << " < " << settings.min << ")!\n";
+      return (qcrMinFailure);
+    }
+    if (settings.checkMax && ref > settings.max) {
+      std::cout << "Invalid setting for " << arg << ": maximum threshold exceeded (" << ref << " > " << settings.max << ")!\n";
+      return (qcrMaxFailure);
+    }
+    return (0);
   }
-  if (settings.checkMax && ref > settings.max) {
-    std::cout << "Invalid setting for " << arg << ": maximum threshold exceeded (" << ref << " > " << settings.max << ")!\n";
-    return (qcrMaxFailure);
-  }
-  return (0);
-}
-template <>
-inline int32_t qAddOptionMinMax<bool>(qConfigSettings<bool>& /*settings*/, bool& /*ref*/, const char* /*arg*/)
-{
-  return (0);
 }
 
 template <typename T>

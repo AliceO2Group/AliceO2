@@ -87,7 +87,7 @@ int32_t GPUChainTracking::RunTRDTrackingInternal()
         return 1;
       }
     }
-  } else {
+  } else if constexpr (I == GPUTRDTrackerKernels::o2Version) {
     for (uint32_t i = 0; i < mIOPtrs.nOutputTracksTPCO2; i++) {
       const auto& trk = mIOPtrs.outputTracksTPCO2[i];
 
@@ -116,6 +116,8 @@ int32_t GPUChainTracking::RunTRDTrackingInternal()
         return 1;
       }
     }
+  } else {
+    static_assert(I == GPUTRDTrackerKernels::gpuVersion || I == GPUTRDTrackerKernels::o2Version, "Invalid TRD tracker version");
   }
 
   DoTRDGPUTracking<I>();
@@ -124,9 +126,11 @@ int32_t GPUChainTracking::RunTRDTrackingInternal()
   if constexpr (I == GPUTRDTrackerKernels::gpuVersion) {
     mIOPtrs.trdTracks = Tracker.Tracks();
     mIOPtrs.trdTracksO2 = nullptr;
-  } else {
+  } else if constexpr (I == GPUTRDTrackerKernels::o2Version) {
     mIOPtrs.trdTracks = nullptr;
     mIOPtrs.trdTracksO2 = Tracker.Tracks();
+  } else {
+    static_assert(I == GPUTRDTrackerKernels::gpuVersion || I == GPUTRDTrackerKernels::o2Version, "Invalid TRD tracker version");
   }
   mRec->PopNonPersistentMemory(RecoStep::TRDTracking, qStr2Tag("TRDTRACK"));
 

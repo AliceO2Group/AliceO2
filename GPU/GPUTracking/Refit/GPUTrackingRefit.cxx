@@ -70,141 +70,108 @@ namespace o2::gpu::internal
 {
 namespace // anonymous
 {
-template <class T>
-struct refitTrackTypes;
-template <>
-struct refitTrackTypes<GPUTPCGMTrackParam> {
-  using propagator = GPUTPCGMPropagator;
-};
-template <>
-struct refitTrackTypes<TrackParCov> {
-  using propagator = const Propagator*;
-};
+template <class S>
+using refitPropagator = std::conditional_t<std::is_same_v<S, GPUTPCGMTrackParam>, GPUTPCGMPropagator, const Propagator*>;
 } // anonymous namespace
 } // namespace o2::gpu::internal
 
-template <>
-GPUd() void GPUTrackingRefit::initProp<GPUgeneric() GPUTPCGMPropagator>(GPUTPCGMPropagator& prop) // GPUgeneric() needed due to C++ for OpenCL template deduction
+template <class T, class S, class P>
+GPUd() void GPUTrackingRefit::loadTrack(S& trk, const T& trkX, P& prop, float& chi2)
 {
-  prop.SetMaterialTPC();
-  prop.SetMaxSinPhi(constants::MAX_SIN_PHI);
-  prop.SetSeedingErrors(false);
-  prop.SetFitInProjections(mPparam->rec.fitInProjections != 0);
-  prop.SetPropagateBzOnly(false);
-  prop.SetPolynomialField(&mPparam->polynomialField);
-  prop.SetMatLUT(mPmatLUT);
-}
-
-template <>
-GPUd() void GPUTrackingRefit::initProp<const Propagator * GPUgeneric()>(const Propagator*& prop) // GPUgeneric() needed due to C++ for OpenCL template deduction
-{
-  prop = mPpropagator;
-}
-
-template <class T, class S, class U>
-GPUd() void GPUTrackingRefit::convertTrack(T& trk, const S& trkX, U& prop, float* chi2)
-{
-  trk = trkX;
-}
-
-// Generic
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<GPUTPCGMTrackParam, TrackParCov, GPUTPCGMPropagator>(GPUTPCGMTrackParam& trk, const TrackParCov& trkX, GPUTPCGMPropagator& prop, float* chi2)
-{
-  convertTrackParam(trk, trkX);
-  prop.SetTrack(&trk, trkX.getAlpha());
-}
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<TrackParCov, GPUTPCGMTrackParam, GPUTPCGMPropagator>(TrackParCov& trk, const GPUTPCGMTrackParam& trkX, GPUTPCGMPropagator& prop, float* chi2)
-{
-  convertTrackParam(trk, trkX);
-  trk.setAlpha(prop.GetAlpha());
-}
-// GPUTPCGMMergedTrack input
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<TrackParCov, GPUTPCGMMergedTrack, const Propagator*>(TrackParCov& trk, const GPUTPCGMMergedTrack& trkX, const Propagator*& prop, float* chi2)
-{
-  initProp(prop);
-  convertTrackParam(trk, trkX.GetParam());
-  trk.setAlpha(trkX.GetAlpha());
-  *chi2 = trkX.GetParam().GetChi2();
-}
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<GPUTPCGMMergedTrack, TrackParCov, const Propagator*>(GPUTPCGMMergedTrack& trk, const TrackParCov& trkX, const Propagator*& prop, float* chi2)
-{
-  convertTrackParam(trk.Param(), trkX);
-  trk.SetAlpha(trkX.getAlpha());
-  trk.Param().SetChi2(*chi2);
-}
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<GPUTPCGMTrackParam, GPUTPCGMMergedTrack, GPUTPCGMPropagator>(GPUTPCGMTrackParam& trk, const GPUTPCGMMergedTrack& trkX, GPUTPCGMPropagator& prop, float* chi2)
-{
-  initProp(prop);
-  trk = trkX.GetParam();
-  prop.SetTrack(&trk, trkX.GetAlpha());
-}
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<GPUTPCGMMergedTrack, GPUTPCGMTrackParam, GPUTPCGMPropagator>(GPUTPCGMMergedTrack& trk, const GPUTPCGMTrackParam& trkX, GPUTPCGMPropagator& prop, float* chi2)
-{
-  trk.SetParam(trkX);
-  trk.SetAlpha(prop.GetAlpha());
-}
-// TrackTPC input
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<TrackParCov, TrackTPC, const Propagator*>(TrackParCov& trk, const TrackTPC& trkX, const Propagator*& prop, float* chi2)
-{
-  initProp(prop);
-  convertTrack<TrackParCov, TrackParCov, const Propagator*>(trk, trkX, prop, nullptr);
-  *chi2 = trkX.getChi2();
-}
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<TrackTPC, TrackParCov, const Propagator*>(TrackTPC& trk, const TrackParCov& trkX, const Propagator*& prop, float* chi2)
-{
-  convertTrack<TrackParCov, TrackParCov, const Propagator*>(trk, trkX, prop, nullptr);
-  trk.setChi2(*chi2);
-}
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<GPUTPCGMTrackParam, TrackTPC, GPUTPCGMPropagator>(GPUTPCGMTrackParam& trk, const TrackTPC& trkX, GPUTPCGMPropagator& prop, float* chi2)
-{
-  initProp(prop);
-  convertTrack<GPUTPCGMTrackParam, TrackParCov, GPUTPCGMPropagator>(trk, trkX, prop, nullptr);
-  trk.SetChi2(trkX.getChi2());
-}
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<TrackTPC, GPUTPCGMTrackParam, GPUTPCGMPropagator>(TrackTPC& trk, const GPUTPCGMTrackParam& trkX, GPUTPCGMPropagator& prop, float* chi2)
-{
-  convertTrack<TrackParCov, GPUTPCGMTrackParam, GPUTPCGMPropagator>(trk, trkX, prop, nullptr);
-  trk.setChi2(trkX.GetChi2());
-}
-// TrackParCovWithArgs input
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<TrackParCov, GPUTrackingRefit::TrackParCovWithArgs, const Propagator*>(TrackParCov& trk, const GPUTrackingRefit::TrackParCovWithArgs& trkX, const Propagator*& prop, float* chi2)
-{
-  initProp(prop);
-  convertTrack<TrackParCov, TrackParCov, const Propagator*>(trk, trkX.trk, prop, nullptr);
-  *chi2 = trkX.chi2 ? *trkX.chi2 : 0.f;
-}
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<GPUTrackingRefit::TrackParCovWithArgs, TrackParCov, const Propagator*>(GPUTrackingRefit::TrackParCovWithArgs& trk, const TrackParCov& trkX, const Propagator*& prop, float* chi2)
-{
-  convertTrack<TrackParCov, TrackParCov, const Propagator*>(trk.trk, trkX, prop, nullptr);
-  if (trk.chi2) {
-    *trk.chi2 = *chi2;
+  if constexpr (std::is_same_v<S, GPUTPCGMTrackParam>) {
+    prop.SetMaterialTPC();
+    prop.SetMaxSinPhi(constants::MAX_SIN_PHI);
+    prop.SetSeedingErrors(false);
+    prop.SetFitInProjections(mPparam->rec.fitInProjections != 0);
+    prop.SetPropagateBzOnly(false);
+    prop.SetPolynomialField(&mPparam->polynomialField);
+    prop.SetMatLUT(mPmatLUT);
+  } else if constexpr (std::is_same_v<S, TrackParCov>) {
+    prop = mPpropagator;
+  } else {
+    static_assert(sizeof(S) == 0, "Invalid template");
+  }
+  if constexpr (std::is_same_v<T, GPUTPCGMMergedTrack>) {
+    if constexpr (std::is_same_v<S, GPUTPCGMTrackParam>) {
+      trk = trkX.GetParam();
+      prop.SetTrack(&trk, trkX.GetAlpha());
+    } else if constexpr (std::is_same_v<S, TrackParCov>) {
+      convertTrackParam(trk, trkX.GetParam());
+      trk.setAlpha(trkX.GetAlpha());
+      chi2 = trkX.GetParam().GetChi2();
+    } else {
+      static_assert(sizeof(S) == 0, "Invalid template");
+    }
+  } else if constexpr (std::is_same_v<T, TrackTPC> || std::is_same_v<T, TrackParCovWithArgs>) {
+    const TrackParCov* src; // TrackParCov part of TrackTPC / TrackParCovWithArgs
+    float srcChi2;
+    if constexpr (std::is_same_v<T, TrackTPC>) {
+      src = &trkX;
+      srcChi2 = trkX.getChi2();
+    } else if constexpr (std::is_same_v<T, TrackParCovWithArgs>) {
+      src = &trkX.trk;
+      srcChi2 = trkX.chi2 ? *trkX.chi2 : 0.f;
+    } else {
+      static_assert(sizeof(T) == 0, "Invalid template");
+    }
+    if constexpr (std::is_same_v<S, GPUTPCGMTrackParam>) {
+      convertTrackParam(trk, *src);
+      prop.SetTrack(&trk, src->getAlpha());
+      trk.SetChi2(srcChi2);
+    } else if constexpr (std::is_same_v<S, TrackParCov>) {
+      trk = *src;
+      chi2 = srcChi2;
+    } else {
+      static_assert(sizeof(S) == 0, "Invalid template");
+    }
+  } else {
+    static_assert(sizeof(T) == 0, "Invalid template");
   }
 }
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<GPUTPCGMTrackParam, GPUTrackingRefit::TrackParCovWithArgs, GPUTPCGMPropagator>(GPUTPCGMTrackParam& trk, const GPUTrackingRefit::TrackParCovWithArgs& trkX, GPUTPCGMPropagator& prop, float* chi2)
+
+template <class T, class S, class P>
+GPUd() void GPUTrackingRefit::storeTrack(T& trkX, const S& trk, const P& prop, float chi2)
 {
-  initProp(prop);
-  convertTrack<GPUTPCGMTrackParam, TrackParCov, GPUTPCGMPropagator>(trk, trkX.trk, prop, nullptr);
-  trk.SetChi2(trkX.chi2 ? *trkX.chi2 : 0.f);
-}
-template <>
-GPUd() void GPUTrackingRefit::convertTrack<GPUTrackingRefit::TrackParCovWithArgs, GPUTPCGMTrackParam, GPUTPCGMPropagator>(GPUTrackingRefit::TrackParCovWithArgs& trk, const GPUTPCGMTrackParam& trkX, GPUTPCGMPropagator& prop, float* chi2)
-{
-  convertTrack<TrackParCov, GPUTPCGMTrackParam, GPUTPCGMPropagator>(trk.trk, trkX, prop, chi2);
-  if (trk.chi2) {
-    *trk.chi2 = trkX.GetChi2();
+  if constexpr (std::is_same_v<T, GPUTPCGMMergedTrack>) {
+    if constexpr (std::is_same_v<S, GPUTPCGMTrackParam>) {
+      trkX.SetParam(trk);
+      trkX.SetAlpha(prop.GetAlpha());
+    } else if constexpr (std::is_same_v<S, TrackParCov>) {
+      convertTrackParam(trkX.Param(), trk);
+      trkX.SetAlpha(trk.getAlpha());
+      trkX.Param().SetChi2(chi2);
+    } else {
+      static_assert(sizeof(S) == 0, "Invalid template");
+    }
+  } else if constexpr (std::is_same_v<T, TrackTPC> || std::is_same_v<T, TrackParCovWithArgs>) {
+    TrackParCov* dst; // only the TrackParCov part of TrackTPC is assigned
+    if constexpr (std::is_same_v<T, TrackTPC>) {
+      dst = &trkX;
+    } else if constexpr (std::is_same_v<T, TrackParCovWithArgs>) {
+      dst = &trkX.trk;
+    } else {
+      static_assert(sizeof(T) == 0, "Invalid template");
+    }
+    if constexpr (std::is_same_v<S, GPUTPCGMTrackParam>) {
+      convertTrackParam(*dst, trk);
+      dst->setAlpha(prop.GetAlpha());
+      chi2 = trk.GetChi2();
+    } else if constexpr (std::is_same_v<S, TrackParCov>) {
+      *dst = trk;
+    } else {
+      static_assert(sizeof(S) == 0, "Invalid template");
+    }
+    if constexpr (std::is_same_v<T, TrackTPC>) {
+      trkX.setChi2(chi2);
+    } else if constexpr (std::is_same_v<T, TrackParCovWithArgs>) {
+      if (trkX.chi2) {
+        *trkX.chi2 = chi2;
+      }
+    } else {
+      static_assert(sizeof(T) == 0, "Invalid template");
+    }
+  } else {
+    static_assert(sizeof(T) == 0, "Invalid template");
   }
 }
 
@@ -215,10 +182,10 @@ template <class T, class S>
 GPUd() int32_t GPUTrackingRefit::RefitTrack(T& trkX, bool outward, bool resetCov)
 {
   CADEBUG(int32_t ii; printf("\nRefitting track\n"));
-  typename internal::refitTrackTypes<S>::propagator prop;
+  internal::refitPropagator<S> prop;
   S trk;
   float TrackParCovChi2 = 0.f;
-  convertTrack<S, T, typename internal::refitTrackTypes<S>::propagator>(trk, trkX, prop, &TrackParCovChi2);
+  loadTrack<T, S, internal::refitPropagator<S>>(trk, trkX, prop, TrackParCovChi2);
   int32_t begin = 0, count;
   float tOffset;
   [[maybe_unused]] int32_t eLossSign = 0; // energy-loss sign of the TrackParCov propagations (0: from the direction, outward = loss)
@@ -414,7 +381,7 @@ GPUd() int32_t GPUTrackingRefit::RefitTrack(T& trkX, bool outward, bool resetCov
     static_assert("Invalid template");
   }
 
-  convertTrack<T, S, typename internal::refitTrackTypes<S>::propagator>(trkX, trk, prop, &TrackParCovChi2);
+  storeTrack<T, S, internal::refitPropagator<S>>(trkX, trk, prop, TrackParCovChi2);
   return nFitted;
 }
 

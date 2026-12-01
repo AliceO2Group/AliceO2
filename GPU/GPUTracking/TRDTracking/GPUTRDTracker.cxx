@@ -243,16 +243,16 @@ void GPUTRDTracker_t<TRDTRK, PROP>::StartDebugging()
 
 #endif //! GPUCA_GPUCODE
 
-template <>
-GPUdi() const GPUTRDPropagatorGPU::propagatorParam* GPUTRDTracker_t<GPUTRDTrackGPU, GPUTRDPropagatorGPU>::getPropagatorParam()
-{
-  return &Param().polynomialField;
-}
-
 template <class TRDTRK, class PROP>
 GPUdi() const typename PROP::propagatorParam* GPUTRDTracker_t<TRDTRK, PROP>::getPropagatorParam()
 {
-  return GetConstantMem()->calibObjects.o2Propagator;
+  if constexpr (std::is_same_v<PROP, GPUTRDPropagatorGPU>) {
+    return &Param().polynomialField;
+  } else if constexpr (std::is_same_v<PROP, GPUTRDPropagator>) {
+    return GetConstantMem()->calibObjects.o2Propagator;
+  } else {
+    static_assert(sizeof(PROP) == 0, "Invalid template");
+  }
 }
 
 template <class TRDTRK, class PROP>

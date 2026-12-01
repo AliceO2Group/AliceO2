@@ -148,7 +148,7 @@ class Spline1DContainer<DataT, FlatObject> : public Spline1DContainerBase<DataT,
   template <SafetyLevel SafeT = SafetyLevel::kSafe>
   GPUd() const Knot<DataT>& getKnot(int32_t i) const
   {
-    if (SafeT == SafetyLevel::kSafe) {
+    if constexpr (SafeT == SafetyLevel::kSafe) {
       i = (i < 0) ? 0 : (i >= this->getNumberOfKnots() ? this->getNumberOfKnots() - 1 : i);
     }
     return getKnots()[i];
@@ -229,7 +229,7 @@ class Spline1DContainer<DataT, NoFlatObject> : public Spline1DContainerBase<Data
   GPUd() int32_t getLeftKnotIndexForUFromBuffer(const char* flatBuf, DataT u) const
   {
     int32_t iu = u < 0 ? 0 : (u > (float)this->mUmax ? this->mUmax : (int32_t)u);
-    if (SafeT == SafetyLevel::kSafe) {
+    if constexpr (SafeT == SafetyLevel::kSafe) {
       iu = (iu < 0) ? 0 : (iu > this->mUmax ? this->mUmax : iu);
     }
     return getUtoKnotMapFromBuffer(flatBuf)[iu];
@@ -245,7 +245,7 @@ class Spline1DContainer<DataT, NoFlatObject> : public Spline1DContainerBase<Data
   template <SafetyLevel SafeT = SafetyLevel::kSafe>
   GPUd() const Knot<DataT>& getKnotFromBuffer(const char* flatBuf, int32_t i) const
   {
-    if (SafeT == SafetyLevel::kSafe) {
+    if constexpr (SafeT == SafetyLevel::kSafe) {
       i = (i < 0) ? 0 : (i >= this->getNumberOfKnots() ? this->getNumberOfKnots() - 1 : i);
     }
     return getKnotsFromBuffer(flatBuf)[i];
@@ -286,7 +286,7 @@ GPUdi() int32_t Spline1DContainer<DataT, FlatObject>::getLeftKnotIndexForU(DataT
   /// Get i: u is in [knot_i, knot_{i+1}) segment
   /// when u is otside of [0, mUmax], return a corresponding edge segment
   int32_t iu = u < 0 ? 0 : (u > (float)this->mUmax ? this->mUmax : (int32_t)u);
-  if (SafeT == SafetyLevel::kSafe) {
+  if constexpr (SafeT == SafetyLevel::kSafe) {
     iu = (iu < 0) ? 0 : (iu > this->mUmax ? this->mUmax : iu);
   }
   return getUtoKnotMap()[iu];
