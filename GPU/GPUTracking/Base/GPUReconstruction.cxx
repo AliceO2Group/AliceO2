@@ -58,8 +58,8 @@ namespace // anonymous
 struct GPUReconstructionPipelineQueue {
   uint32_t op = 0; // For now, 0 = process, 1 = terminate
   GPUChain* chain = nullptr;
-  std::mutex m;
-  std::condition_variable c;
+  std::mutex m{};
+  std::condition_variable c{};
   bool done = false;
   int32_t retVal = 0;
 };
@@ -82,7 +82,7 @@ constexpr GPUReconstruction::GeometryType GPUReconstruction::geometryType;
 
 static ptrdiff_t ptrDiff(void* a, void* b) { return (char*)a - (char*)b; }
 
-GPUReconstruction::GPUReconstruction(const GPUSettingsDeviceBackend& cfg) : mHostConstantMem(new GPUConstantMem), mGRPSettings(new GPUSettingsGRP), mDeviceBackendSettings(new GPUSettingsDeviceBackend(cfg)), mProcessingSettings(new GPUSettingsProcessing)
+GPUReconstruction::GPUReconstruction(const GPUSettingsDeviceBackend& cfg) : mHostConstantMem(std::make_unique<GPUConstantMem>()), mGRPSettings(std::make_unique<GPUSettingsGRP>()), mDeviceBackendSettings(std::make_unique<GPUSettingsDeviceBackend>(cfg)), mProcessingSettings(std::make_unique<GPUSettingsProcessing>()), mMemoryScalers(std::make_unique<GPUMemorySizeScalers>())
 {
   if (cfg.master) {
     if (cfg.master->GetDeviceBackendSettings().deviceType != cfg.deviceType) {
@@ -96,7 +96,6 @@ GPUReconstruction::GPUReconstruction(const GPUSettingsDeviceBackend& cfg) : mHos
     cfg.master->mSlaves.emplace_back(this);
   }
   param().SetDefaults(mGRPSettings.get());
-  mMemoryScalers.reset(new GPUMemorySizeScalers);
 }
 
 GPUReconstruction::~GPUReconstruction()
