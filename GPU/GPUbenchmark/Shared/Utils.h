@@ -22,7 +22,7 @@
 #include <iostream>
 #include <sstream>
 #include <iomanip>
-#include <typeinfo>
+#include <type_traits>
 #include <boost/program_options.hpp>
 #include <vector>
 #include <string>
@@ -137,19 +137,17 @@ inline std::ostream& operator<<(std::ostream& os, KernelConfig config)
 template <class T>
 inline std::string getType()
 {
-  if (typeid(T).name() == typeid(int8_t).name()) {
+  if constexpr (std::is_same_v<T, int8_t>) {
     return std::string{"int8_t"};
-  }
-  if (typeid(T).name() == typeid(size_t).name()) {
+  } else if constexpr (std::is_same_v<T, size_t>) {
     return std::string{"uint64_t"};
-  }
-  if (typeid(T).name() == typeid(int32_t).name()) {
+  } else if constexpr (std::is_same_v<T, int32_t>) {
     return std::string{"int32_t"};
-  }
-  if (typeid(T).name() == typeid(int4).name()) {
+  } else if constexpr (std::is_same_v<T, int4>) {
     return std::string{"int4"};
+  } else {
+    return std::string{"unknown"};
   }
-  return std::string{"unknown"};
 }
 
 inline std::string getTestName(Mode mode, Test test, KernelConfig blocks)
