@@ -22,6 +22,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <array>
+#include <format>
 
 #include "GPUReconstruction.h"
 #include "GPUReconstructionIncludes.h"
@@ -603,7 +604,7 @@ size_t GPUReconstruction::AllocateRegisteredMemoryHelper(GPUMemoryResource* res,
       throw std::bad_alloc();
     }
     if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
-      std::cout << "Reused (" << device << ") " << res->mName << ": " << retVal << "\n";
+      std::cout << std::format("Reused ({}) {}: {}\n", device, res->mName, retVal);
     }
     return retVal;
   }
@@ -634,11 +635,11 @@ size_t GPUReconstruction::AllocateRegisteredMemoryHelper(GPUMemoryResource* res,
     memorypool = (void*)((char*)memorypool + GPUProcessor::getAlignment<constants::GPU_MEMALIGN>(memorypool));
   }
   if (memorypoolend ? (memorypool > memorypoolend) : ((size_t)ptrDiff(memorypool, memorybase) > memorysize)) {
-    std::cerr << "Memory pool size exceeded (" << device << ") (" << res->mName << ": " << (memorypoolend ? (memorysize + ptrDiff(memorypool, memorypoolend)) : ptrDiff(memorypool, memorybase)) << " > " << memorysize << "\n";
+    std::cerr << std::format("Memory pool size exceeded ({}) ({}: {} > {}\n", device, res->mName, memorypoolend ? (memorysize + ptrDiff(memorypool, memorypoolend)) : ptrDiff(memorypool, memorybase), memorysize);
     throw std::bad_alloc();
   }
   if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
-    std::cout << "Allocated (" << device << ") " << res->mName << ": " << retVal << " - available: " << (memorypoolend ? ptrDiff(memorypoolend, memorypool) : (memorysize - ptrDiff(memorypool, memorybase))) << "\n";
+    std::cout << std::format("Allocated ({}) {}: {} - available: {}\n", device, res->mName, retVal, memorypoolend ? ptrDiff(memorypoolend, memorypool) : (memorysize - ptrDiff(memorypool, memorybase)));
   }
   return retVal;
 }
@@ -663,7 +664,7 @@ void GPUReconstruction::AllocateRegisteredMemoryInternal(GPUMemoryResource* res,
       res->mPtr = GPUProcessor::alignPointer<constants::GPU_BUFFER_ALIGNMENT>(res->mPtrDevice);
       res->SetPointers(res->mPtr);
       if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
-        std::cout << (res->mReuse >= 0 ? "Reused " : "Allocated ") << res->mName << ": " << res->mSize << " (individual" << ((res->mType & GPUMemoryResource::MEMORY_STACK) ? " stack" : "") << ")\n";
+        std::cout << std::format("{} {}: {} (individual{})\n", res->mReuse >= 0 ? "Reused" : "Allocated", res->mName, res->mSize, (res->mType & GPUMemoryResource::MEMORY_STACK) ? " stack" : "");
       }
       if (res->mType & GPUMemoryResource::MEMORY_STACK) {
         stdspinlock spinlock(mMemoryMutex);
@@ -689,7 +690,7 @@ void GPUReconstruction::AllocateRegisteredMemoryInternal(GPUMemoryResource* res,
           res->mPtr = control->allocator(CAMath::nextMultipleOf<constants::GPU_BUFFER_ALIGNMENT>(res->mSize));
           res->mSize = std::max<size_t>(ptrDiff(res->SetPointers(res->mPtr), res->mPtr), res->mOverrideSize);
           if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
-            std::cout << "Allocated (from callback) " << res->mName << ": " << res->mSize << "\n";
+            std::cout << std::format("Allocated (from callback) {}: {}\n", res->mName, res->mSize);
           }
         } else {
           void* dummy = nullptr;
@@ -785,7 +786,7 @@ void* GPUReconstruction::AllocateDirectMemory(size_t size, int32_t type)
   }
   UpdateMaxMemoryUsed();
   if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
-    std::cout << "Allocated (direct " << ((type & GPUMemoryResource::MEMORY_GPU) ? "gpu" : "host") << "): " << size << " - available: " << ptrDiff(poolend, pool) << "\n";
+    std::cout << std::format("Allocated (direct {}): {} - available: {}\n", (type & GPUMemoryResource::MEMORY_GPU) ? "gpu" : "host", size, ptrDiff(poolend, pool));
   }
   return retVal;
 }
@@ -807,7 +808,7 @@ void* GPUReconstruction::AllocateVolatileDeviceMemory(size_t size)
   }
   UpdateMaxMemoryUsed();
   if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
-    std::cout << "Allocated (volatile GPU): " << size << " - available: " << ptrDiff(mDeviceMemoryPoolEnd, mDeviceMemoryPool) << "\n";
+    std::cout << std::format("Allocated (volatile GPU): {} - available: {}\n", size, ptrDiff(mDeviceMemoryPoolEnd, mDeviceMemoryPool));
   }
   return retVal;
 }
@@ -837,7 +838,7 @@ void GPUReconstruction::ReturnVolatileDeviceMemory()
     mVolatileMemoryStart = nullptr;
   }
   if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent) {
-    std::cout << "Freed (volatile GPU) - available: " << ptrDiff(mDeviceMemoryPoolEnd, mDeviceMemoryPool) << "\n";
+    std::cout << std::format("Freed (volatile GPU) - available: {}\n", ptrDiff(mDeviceMemoryPoolEnd, mDeviceMemoryPool));
   }
 }
 
@@ -863,7 +864,7 @@ void GPUReconstruction::ResetRegisteredMemoryPointers(int16_t ires)
     void* basePtr = res->mReuse >= 0 ? mMemoryResources[res->mReuse].mPtr : res->mPtr;
     size_t size = ptrDiff(res->SetPointers(basePtr), basePtr);
     if (basePtr && size > std::max(res->mSize, res->mOverrideSize)) {
-      std::cerr << "Updated pointers exceed available memory size: " << size << " > " << std::max(res->mSize, res->mOverrideSize) << " - host - " << res->mName << "\n";
+      std::cerr << std::format("Updated pointers exceed available memory size: {} > {} - host - {}\n", size, std::max(res->mSize, res->mOverrideSize), res->mName);
       throw std::bad_alloc();
     }
   }
@@ -871,7 +872,7 @@ void GPUReconstruction::ResetRegisteredMemoryPointers(int16_t ires)
     void* basePtr = res->mReuse >= 0 ? mMemoryResources[res->mReuse].mPtrDevice : res->mPtrDevice;
     size_t size = ptrDiff(res->SetDevicePointers(basePtr), basePtr);
     if (basePtr && size > std::max(res->mSize, res->mOverrideSize)) {
-      std::cerr << "Updated pointers exceed available memory size: " << size << " > " << std::max(res->mSize, res->mOverrideSize) << " - GPU - " << res->mName << "\n";
+      std::cerr << std::format("Updated pointers exceed available memory size: {} > {} - GPU - {}\n", size, std::max(res->mSize, res->mOverrideSize), res->mName);
       throw std::bad_alloc();
     }
   }
@@ -894,7 +895,7 @@ void GPUReconstruction::FreeRegisteredMemory(int16_t ires)
 void GPUReconstruction::FreeRegisteredMemory(GPUMemoryResource* res)
 {
   if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent && (res->mPtr || res->mPtrDevice)) {
-    std::cout << "Freeing " << res->mName << ": size " << res->mSize << " (reused " << res->mReuse << ")\n";
+    std::cout << std::format("Freeing {}: size {} (reused {})\n", res->mName, res->mSize, res->mReuse);
   }
   if (GetProcessingSettings().memoryAllocationStrategy == GPUMemoryResource::ALLOCATION_INDIVIDUAL && res->mReuse < 0) {
     alignedDefaultBufferDeleter()(res->mPtrDevice);
@@ -934,7 +935,7 @@ void GPUReconstruction::PopNonPersistentMemory(RecoStep step, uint64_t tag, cons
       continue;
     }
     if (GetProcessingSettings().allocDebugLevel >= 2 && !GetProcessingSettings().debugSilent && (res->mPtr || res->mPtrDevice)) {
-      std::cout << "Freeing NonPersistent " << res->mName << ": size " << res->mSize << " (reused " << res->mReuse << ")\n";
+      std::cout << std::format("Freeing NonPersistent {}: size {} (reused {})\n", res->mName, res->mSize, res->mReuse);
     }
     if (res->mReuse < 0) {
       alignedDefaultBufferDeleter()(res->mPtrDevice);

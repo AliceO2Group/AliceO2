@@ -85,10 +85,8 @@ void GPUDisplay::buildConfigInfo()
     if (val == GPUDisplayBackend::FPS_LIMIT_RATE) {
       SetInfo("FPS limit: %d FPS", mCfgR.fpsRate);
     } else if (val == GPUDisplayBackend::FPS_LIMIT_VSYNC) {
-      char rate[32] = "unknown rate";
-      if (mFrontend->getRefreshRate() > 0.f) {
-        snprintf(rate, sizeof(rate), "%.1f Hz", mFrontend->getRefreshRate());
-      }
+      const std::string rateStr = mFrontend->getRefreshRate() > 0.f ? std::format("{:.1f} Hz", mFrontend->getRefreshRate()) : "unknown rate";
+      const char* rate = rateStr.c_str();
       const int32_t mode = mBackend->fpsLimitMode();
       if (mode == GPUDisplayBackend::FPS_LIMIT_NONE) {
         SetInfo("FPS limit: refresh rate (%s) - VSync disabled, no limit", rate);

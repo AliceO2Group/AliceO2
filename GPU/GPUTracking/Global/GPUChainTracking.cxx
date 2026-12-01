@@ -16,6 +16,7 @@
 #include "SimulationDataFormat/MCTruthContainer.h"
 #include <fstream>
 #include <chrono>
+#include <format>
 
 #include "GPUChainTracking.h"
 #include "GPUChainTrackingGetters.inc"
@@ -392,7 +393,7 @@ int32_t GPUChainTracking::Init()
   }
 
   if (GetProcessingSettings().debugLevel >= 6 || GetProcessingSettings().debugDumpFinal) {
-    std::string filename = std::string(mRec->IsGPU() ? "GPU" : "CPU") + (mRec->slaveId() != -1 ? (std::string("_slave") + std::to_string(mRec->slaveId())) : std::string(mRec->slavesExist() ? "_master" : "")) + GetProcessingSettings().debugLogSuffix + ".out";
+    std::string filename = std::format("{}{}{}.out", mRec->IsGPU() ? "GPU" : "CPU", mRec->slaveId() != -1 ? std::format("_slave{}", mRec->slaveId()) : std::string(mRec->slavesExist() ? "_master" : ""), GetProcessingSettings().debugLogSuffix);
 
     bool hashOnly = GetProcessingSettings().debugDumpChecksum;
 

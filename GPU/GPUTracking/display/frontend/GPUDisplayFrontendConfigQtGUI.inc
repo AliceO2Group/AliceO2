@@ -124,9 +124,9 @@ void GPUDisplay::buildConfigQtGUI()
   for (uint32_t i = 0; i < mConfig.filterMacros.size(); i++) {
     std::string name = mConfig.filterMacros[i];
     std::erase_if(name, [](char c) { return c == '\n' || c == '\r'; });
-    filterChoices.emplace_back(std::to_string(i + 1) + ": " + name.substr(0, 16), (int64_t)(i + 1));
+    filterChoices.emplace_back(std::format("{}: {}", i + 1, name.substr(0, 16)), (int64_t)(i + 1));
   }
-  filterChoices.emplace_back(std::to_string(mConfig.filterMacros.size() + 1) + ": Custom Macro", (int64_t)(mConfig.filterMacros.size() + 1));
+  filterChoices.emplace_back(std::format("{}: Custom Macro", mConfig.filterMacros.size() + 1), (int64_t)(mConfig.filterMacros.size() + 1));
   mFrontend->add_gui_binding(
     GUI_LAMBDA("TPC", mCfgH, drawTPCTracks, GUI_CHECKBOX),
     GUI_LAMBDA("TRD", mCfgH, drawTRDTracks, GUI_CHECKBOX),

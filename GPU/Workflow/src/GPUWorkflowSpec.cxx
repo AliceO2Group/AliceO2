@@ -102,6 +102,7 @@
 #include <chrono>
 #include <unordered_set>
 #include <span>
+#include <format>
 
 using namespace o2::framework;
 using namespace o2::header;
@@ -850,7 +851,7 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
   if (debugTFDump && mNDebugDumps < mConfParam->dumpBadTFs) {
     mNDebugDumps++;
     if (mConfParam->dumpBadTFMode <= 1) {
-      std::string filename = std::string("tpc_dump_") + std::to_string(pc.services().get<const o2::framework::DeviceSpec>().inputTimesliceId) + "_" + std::to_string(mNDebugDumps) + ".dump";
+      std::string filename = std::format("tpc_dump_{}_{}.dump", pc.services().get<const o2::framework::DeviceSpec>().inputTimesliceId, mNDebugDumps);
       FILE* fp = fopen(filename.c_str(), "w+b");
       std::vector<InputSpec> filter = {{"check", ConcreteDataTypeMatcher{gDataOriginTPC, "RAWDATA"}, Lifetime::Timeframe}};
       for (auto const& ref : InputRecordWalker(pc.inputs(), filter)) {
@@ -1132,7 +1133,7 @@ void GPURecoWorkflowSpec::doCalibUpdates(o2::framework::ProcessingContext& pc, c
     for (int i = 0; i < 3; i++) {
       newCalibObjects.nnClusterizerNetworks[i] = mConfig->configCalib.nnClusterizerNetworks[i];
       if (mSpecConfig.nnDumpToFile && newCalibObjects.nnClusterizerNetworks[i]) {
-        std::string path = "tpc_nn_clusterizer_" + std::to_string(i) + ".onnx";
+        std::string path = std::format("tpc_nn_clusterizer_{}.onnx", i);
         dumpToFile(newCalibObjects.nnClusterizerNetworks[i]->getONNXModel(), newCalibObjects.nnClusterizerNetworks[i]->getONNXModelSize(), path);
         LOG(info) << "Dumped TPC clusterizer NN " << i << " to file " << path;
       }
@@ -1152,7 +1153,7 @@ Options GPURecoWorkflowSpec::options()
     char* o2jobid = getenv("O2JOBID");
     char* numaid = getenv("NUMAID");
     int32_t chanid = o2jobid ? atoi(o2jobid) : (numaid ? atoi(numaid) : 0);
-    std::string chan = std::string("name=gpu-prepare-channel,type=") + (send ? "push" : "pull") + ",method=" + (send ? "connect" : "bind") + ",address=ipc://@gpu-prepare-channel-" + std::to_string(chanid) + "-{timeslice0},transport=shmem,rateLogging=0";
+    std::string chan = std::format("name=gpu-prepare-channel,type={},method={},address=ipc://@gpu-prepare-channel-{}-{{timeslice0}},transport=shmem,rateLogging=0", send ? "push" : "pull", send ? "connect" : "bind", chanid);
     opts.emplace_back(o2::framework::ConfigParamSpec{"channel-config", o2::framework::VariantType::String, std::move(chan), {"Out-of-band channel config"}});
   }
   if (mSpecConfig.enableDoublePipeline == 2) {

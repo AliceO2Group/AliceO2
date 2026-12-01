@@ -35,6 +35,7 @@
 
 #include <atomic>
 #include <ctime>
+#include <format>
 #include <string>
 
 #ifndef _WIN32
@@ -317,7 +318,7 @@ int32_t GPUReconstructionCPU::RunChains()
   mStatWallTime = (mTimerTotal.GetElapsedTime() * 1000000. / mStatNEvents);
   std::string nEventReport;
   if (GetProcessingSettings().debugLevel >= 0 && mStatNEvents > 1) {
-    nEventReport += "   (avergage of " + std::to_string(mStatNEvents) + " runs)";
+    nEventReport += std::format("   (average of {} runs)", mStatNEvents);
   }
   double kernelTotal = 0;
   std::vector<double> kernelStepTimes(gpudatatypes::N_RECO_STEPS, 0.);

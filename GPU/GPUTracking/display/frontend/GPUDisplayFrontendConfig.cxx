@@ -31,15 +31,14 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <limits>
 #include <optional>
 #include <span>
-#include <sstream>
 #include <array>
 #include <cctype>
 #include <fstream>
 #include <functional>
-#include <iomanip>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -593,9 +592,7 @@ void GPUDisplayFrontend::listKeys(const std::function<void(const std::string&)>&
   print("");
   print("Key down mappings (id, name, key):");
   for (uint32_t i = 0; i < KEY_MAP_MAX; i++) {
-    char line[128];
-    snprintf(line, sizeof(line), "  %2u %-28s %s", i, rtti.keyMapNames[i].c_str(), rtti.currentMappedKeys[i] < 0 ? "[N/A]" : ("[" + rtti.getKeyName(rtti.currentMappedKeys[i]) + "]").c_str());
-    print(line);
+    print(std::format("  {:2} {:<28} {}", i, rtti.keyMapNames[i], rtti.currentMappedKeys[i] < 0 ? "[N/A]" : "[" + rtti.getKeyName(rtti.currentMappedKeys[i]) + "]"));
   }
 }
 
@@ -841,9 +838,7 @@ std::optional<std::string> GPUDisplayFrontend::GPUDisplayConfiguration::valueStr
     return qConfig::print_type(*(const bool*)ptr);
   } else if (e.type == "float") {
     if (precise) {
-      std::ostringstream s;
-      s << std::setprecision(std::numeric_limits<float>::max_digits10) << *(const float*)ptr;
-      return s.str();
+      return std::format("{:.{}g}", *(const float*)ptr, std::numeric_limits<float>::max_digits10);
     }
     return qConfig::print_type(*(const float*)ptr);
   } else if (e.type == "int8_t") {

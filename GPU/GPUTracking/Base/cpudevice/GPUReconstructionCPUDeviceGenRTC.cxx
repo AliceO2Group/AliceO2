@@ -15,6 +15,7 @@
 #include "GPUReconstructionCPUDevice.h"
 #include "GPULogging.h"
 
+#include <format>
 #include <stdexcept>
 #include <string>
 
@@ -72,7 +73,7 @@ int32_t GPUReconstructionCPUDevice::genRTC(std::string& filename, uint32_t& nCom
   rtchelpers::Cache cache(proc, "cpudevice", {rtcSource, rtcparam, baseCommand, kernelsall, launchBounds, compilerVersions});
   if (!cache.load(filename, RTC_BIN_EXTENSION, nCompile)) {
     rtchelpers::compile(proc, nCompile, "CPUDevice", [&](uint32_t i) {
-      const std::string fileBase = filename + "_" + std::to_string(i);
+      const std::string fileBase = std::format("{}_{}", filename, i);
       if (proc.debugLevel >= 3 && !proc.debugSilent) {
         printf("Compiling %s\n", (fileBase + RTC_SRC_EXTENSION).c_str());
       }
@@ -102,7 +103,7 @@ void GPUReconstructionCPUDevice::genAndLoadRTC()
     throw std::runtime_error("Runtime compilation failed");
   }
   for (uint32_t i = 0; i < nCompile; i++) {
-    const std::string fileBase = filename + "_" + std::to_string(i);
+    const std::string fileBase = std::format("{}_{}", filename, i);
     if (GetProcessingSettings().rtctech.runTest != 2) {
       void* lib = dlopen((fileBase + RTC_BIN_EXTENSION).c_str(), RTLD_NOW | RTLD_LOCAL);
       if (lib == nullptr) {

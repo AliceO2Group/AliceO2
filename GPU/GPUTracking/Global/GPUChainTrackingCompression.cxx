@@ -29,6 +29,7 @@
 #include "utils/strtag.h"
 
 #include <numeric>
+#include <format>
 
 using namespace o2::gpu;
 using namespace o2::tpc;
@@ -284,10 +285,10 @@ int32_t GPUChainTracking::RunTPCDecompression()
     CompressedClusters& inputGPUShadow = DecompressorShadow.mInputGPU;
 
     if (cmprClsHost.nTracks && cmprClsHost.solenoidBz != -1e6f && cmprClsHost.solenoidBz != param().bzkG) {
-      throw std::runtime_error("Configured solenoid Bz " + std::to_string(param().bzkG) + " does not match value used for track model encoding " + std::to_string(cmprClsHost.solenoidBz));
+      throw std::runtime_error(std::format("Configured solenoid Bz {:f} does not match value used for track model encoding {:f}", param().bzkG, cmprClsHost.solenoidBz));
     }
     if (cmprClsHost.nTracks && cmprClsHost.maxTimeBin != -1e6 && cmprClsHost.maxTimeBin != param().continuousMaxTimeBin) {
-      throw std::runtime_error("Configured max time bin " + std::to_string(param().continuousMaxTimeBin) + " does not match value used for track model encoding " + std::to_string(cmprClsHost.maxTimeBin));
+      throw std::runtime_error(std::format("Configured max time bin {} does not match value used for track model encoding {}", param().continuousMaxTimeBin, cmprClsHost.maxTimeBin));
     }
 
     int32_t unattachedStream = mRec->NStreams() - 1;

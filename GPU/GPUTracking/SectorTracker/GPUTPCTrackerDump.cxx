@@ -20,9 +20,9 @@
 
 #include <iostream>
 #include <cstring>
-#include <iomanip>
 #include <algorithm>
 #include <numeric>
+#include <format>
 
 using namespace o2::gpu;
 
@@ -144,10 +144,10 @@ void GPUTPCTracker::DumpTrackletHits(std::ostream& out)
   for (int32_t jj = 0; jj < nTracklets; jj++) {
     const int32_t j = Ids[jj];
     const auto& tracklet = Tracklets()[j];
-    out << "Tracklet " << std::setw(4) << jj << " (Rows: " << Tracklets()[j].FirstRow() << " - " << tracklet.LastRow() << ", Weight " << Tracklets()[j].HitWeight() << ") ";
+    out << std::format("Tracklet {:4} (Rows: {} - {}, Weight {}) ", jj, tracklet.FirstRow(), tracklet.LastRow(), tracklet.HitWeight());
     if (tracklet.LastRow() > tracklet.FirstRow() && (tracklet.FirstRow() >= GPUTPCGeometry::NROWS || tracklet.LastRow() >= GPUTPCGeometry::NROWS)) {
       GPUError("Error: Tracklet %d First %d Last %d", j, tracklet.FirstRow(), tracklet.LastRow());
-      out << " (Error: Tracklet " << j << " First " << tracklet.FirstRow() << " Last " << tracklet.LastRow() << ") ";
+      out << std::format(" (Error: Tracklet {} First {} Last {}) ", j, tracklet.FirstRow(), tracklet.LastRow());
       for (uint32_t i = 0; i < GPUTPCGeometry::NROWS; i++) {
         // if (tracklet.RowHit(i) != CALINK_INVAL)
         out << i << "-" << mTrackletRowHits[tracklet.FirstHit() + (i - tracklet.FirstRow())] << ", ";

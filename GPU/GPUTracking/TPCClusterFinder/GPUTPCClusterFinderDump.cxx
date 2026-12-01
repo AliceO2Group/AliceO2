@@ -17,6 +17,7 @@
 #include "CfArray2D.h"
 #include "DataFormatsTPC/ClusterNative.h"
 #include "GPUSettings.h"
+#include <format>
 
 using namespace o2::gpu;
 using namespace o2::gpu::tpccf;
@@ -171,7 +172,7 @@ void GPUTPCClusterFinder::DumpClusters(std::ostream& out)
       if (cl.isSaturated()) {
         sigmaTime = cl.getSaturatedTailLength();
       }
-      out << std::hex << cl.timeFlagsPacked << std::dec << " " << cl.padPacked << " " << sigmaTime << " " << int32_t{cl.sigmaPadPacked} << " " << cl.qMax << " " << qTot << "\n";
+      out << std::format("{:x} {} {} {} {} {}\n", cl.timeFlagsPacked, cl.padPacked, sigmaTime, cl.sigmaPadPacked, cl.qMax, qTot);
     }
   }
 }

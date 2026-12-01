@@ -29,6 +29,7 @@ using namespace o2::gpu;
 #include "TMethodCall.h"
 #include "TInterpreter.h"
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <unistd.h>
 
@@ -46,7 +47,7 @@ int32_t GPUDisplay::buildTrackFilter()
         return 1;
       }
       static uint32_t nCustomMacro = 0;
-      name = (std::filesystem::temp_directory_path() / ("o2_gpu_display_track_filter_" + std::to_string(getpid()) + "_" + std::to_string(nCustomMacro++) + ".C")).string();
+      name = (std::filesystem::temp_directory_path() / std::format("o2_gpu_display_track_filter_{}_{}.C", getpid(), nCustomMacro++)).string();
       std::ofstream(name) << mCfgO.filterMacroCustom << "\n";
     }
     if (!mTrackFilterMacroLoaded.empty()) {                                    // All macros define gpuDisplayTrackFilter, the previous one must be unloaded

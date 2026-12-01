@@ -25,6 +25,7 @@
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <format>
 
 #include "utils/qconfig_helpers.h"
 #include "utils/qconfig_internal_helpers.h"
@@ -53,10 +54,7 @@ void GPUConfigDump::dumpConfig(const GPUSettingsRec* rec, const GPUSettingsProce
     qConfigPrint(*display, "display.");
   }
   if (device) {
-    std::cout << "\n\tGPUSettingsDeviceBackend:\n"
-              << "\tdeviceType = " << (int32_t)device->deviceType << "\n"
-              << "\tforceDeviceType = " << (device->forceDeviceType ? "true" : "false") << "\n"
-              << "\tslave = " << (device->master ? "true" : "false") << "\n";
+    std::cout << std::format("\n\tGPUSettingsDeviceBackend:\n\tdeviceType = {}\n\tforceDeviceType = {}\n\tslave = {}\n", (int32_t)device->deviceType, (bool)device->forceDeviceType, (bool)device->master);
   }
   if (workflow) {
     printf("\n\tReconstruction steps / inputs / outputs:\n\tReco Steps = 0x%08x\n\tReco Steps GPU = 0x%08x\n\tInputs = 0x%08x\n\tOutputs = 0x%08x\n", (uint32_t)workflow->steps, (uint32_t)workflow->stepsGPUMask, (uint32_t)workflow->inputs, (uint32_t)workflow->outputs);
