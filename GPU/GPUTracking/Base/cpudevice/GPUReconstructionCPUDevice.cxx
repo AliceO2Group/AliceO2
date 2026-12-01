@@ -43,9 +43,7 @@ GPUReconstructionCPUDevice::GPUReconstructionCPUDevice(const GPUSettingsDeviceBa
     mInternalsOwner = std::make_unique<GPUReconstructionCPUDeviceInternals>();
     mInternals = mInternalsOwner.get();
     *mParDevice = *mParCPU; // We run the host-compiled CPU kernels on the "device", so the device parameters must be the CPU kernel parameters. Other values are possible only with RTC (genRTC), checked in InitDevice_Runtime
-    for (auto& v : mParDevice->par_LB_maxThreads) {
-      v = 1;
-    }
+    std::ranges::fill(mParDevice->par_LB_maxThreads, 1);
   }
   mDeviceBackendSettings->deviceType = DeviceType::CPUDEVICE;
 }
@@ -237,14 +235,9 @@ void GPUReconstructionCPUDeviceInternals::completeEvent(GPUReconstructionCPUDevi
   {
     std::lock_guard lock(e->mutex);
     e->nCompleted = std::max(e->nCompleted, value);
-    for (auto it = e->waiting.begin(); it != e->waiting.end();) {
-      if (it->value <= e->nCompleted) {
-        resume.emplace_back(*it);
-        it = e->waiting.erase(it);
-      } else {
-        it++;
-      }
-    }
+    auto done = std::ranges::stable_partition(e->waiting, [e](const auto& w) { return w.value > e->nCompleted; });
+    resume.assign(done.begin(), done.end());
+    e->waiting.erase(done.begin(), done.end());
     e->cv.notify_all();
   }
   for (auto& w : resume) {

@@ -21,6 +21,7 @@
 #include <queue>
 #include <mutex>
 #include <condition_variable>
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <format>
@@ -1244,13 +1245,7 @@ void GPUReconstruction::PrepareEvent() // TODO: Clean this up, this should not b
 
 int32_t GPUReconstruction::CheckErrorCodes(bool cpuOnly, bool forceShowErrors, std::vector<std::array<uint32_t, 4>>* fillErrors)
 {
-  int32_t retVal = 0;
-  for (auto& chain : mChains) {
-    if (chain->CheckErrorCodes(cpuOnly, forceShowErrors, fillErrors)) {
-      retVal++;
-    }
-  }
-  return retVal;
+  return std::ranges::count_if(mChains, [&](auto& chain) { return chain->CheckErrorCodes(cpuOnly, forceShowErrors, fillErrors) != 0; });
 }
 
 int32_t GPUReconstruction::GPUChkErrA(const int64_t retval, const char* file, int32_t line, bool failOnError)

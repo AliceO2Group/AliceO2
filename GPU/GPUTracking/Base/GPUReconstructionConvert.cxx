@@ -744,16 +744,7 @@ bool zsEncoderDenseLinkBased::writeSubPage()
 {
   uint32_t offset = sequenceBuffer.size();
   if (sequenceBufferADC.size()) {
-    bool need12bit = zsVersion != ZSVersion::ZSVersionDenseLinkBasedV2;
-    uint32_t needNow = 0;
-    if (zsVersion == ZSVersion::ZSVersionDenseLinkBasedV2) {
-      for (uint32_t i = 0; i < sequenceBufferADC.size(); i++) {
-        if (sequenceBufferADC[i] >= (1 << v2nbits)) {
-          need12bit = true;
-          break;
-        }
-      }
-    }
+    bool need12bit = zsVersion != ZSVersion::ZSVersionDenseLinkBasedV2 || std::ranges::any_of(sequenceBufferADC, [](auto v) { return v >= (1 << v2nbits); });
     uint32_t encodeBitsBlock = encodeBits;
     if (!need12bit) {
       encodeBitsBlock = v2nbits;
@@ -1047,7 +1038,7 @@ inline uint32_t zsEncoderRun<T>::run(std::vector<zsPage>* buffer, std::vector<o2
   [[maybe_unused]] int32_t rawendpoint = 0;
   encodeBitsFactor = (1 << (encodeBits - 10));
 
-  std::sort(tmpBuffer.begin(), tmpBuffer.end(), [this](const o2::tpc::Digit a, const o2::tpc::Digit b) { return sort(a, b); });
+  std::ranges::sort(tmpBuffer, [this](const o2::tpc::Digit a, const o2::tpc::Digit b) { return sort(a, b); });
   for (uint32_t k = 0; k <= tmpBuffer.size();) {
     bool mustWritePage = false, mustWriteSubPage = false;
     if (needAnotherPage) {
