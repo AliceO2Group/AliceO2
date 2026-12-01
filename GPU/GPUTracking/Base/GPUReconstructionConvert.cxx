@@ -1038,6 +1038,7 @@ struct zsEncoderRun : public T {
 template <class T>
 inline uint32_t zsEncoderRun<T>::run(std::vector<zsPage>* buffer, std::vector<o2::tpc::Digit>& tmpBuffer, size_t* totalSize)
 {
+  static constexpr bool isDense = std::is_same_v<T, struct zsEncoderDenseLinkBased>;
   uint32_t totalPages = 0;
   zsPage singleBuffer;
 #ifndef GPUCA_STANDALONE
@@ -1081,7 +1082,7 @@ inline uint32_t zsEncoderRun<T>::run(std::vector<zsPage>* buffer, std::vector<o2
       mustWritePage |= writeSubPage();
 
       if (page && mustWritePage) {
-        if constexpr (std::is_same_v<T, struct zsEncoderDenseLinkBased>) {
+        if constexpr (isDense) {
           if ((pagePtr - (uint8_t*)page) % o2::raw::RDHUtils::GBTWord128) {
             pagePtr += o2::raw::RDHUtils::GBTWord128 - (pagePtr - (uint8_t*)page) % o2::raw::RDHUtils::GBTWord128;
           }
@@ -1118,9 +1119,9 @@ inline uint32_t zsEncoderRun<T>::run(std::vector<zsPage>* buffer, std::vector<o2
         }
         const rdh_utils::FEEIDType rawfeeid = rdh_utils::getFEEID(rawcru, rawendpoint, this->RAWLNK);
         if (totalSize) {
-          *totalSize += !std::is_same_v<T, struct zsEncoderDenseLinkBased> && (lastEndpoint == -1 || hbf == nexthbf) ? TPCZSHDR::TPC_ZS_PAGE_SIZE : (pagePtr - (uint8_t*)page);
+          *totalSize += !isDense && (lastEndpoint == -1 || hbf == nexthbf) ? TPCZSHDR::TPC_ZS_PAGE_SIZE : (pagePtr - (uint8_t*)page);
         }
-        size_t size = !std::is_same_v<T, struct zsEncoderDenseLinkBased> && (padding || lastEndpoint == -1 || hbf == nexthbf) ? TPCZSHDR::TPC_ZS_PAGE_SIZE : (pagePtr - (uint8_t*)page);
+        size_t size = !isDense && (padding || lastEndpoint == -1 || hbf == nexthbf) ? TPCZSHDR::TPC_ZS_PAGE_SIZE : (pagePtr - (uint8_t*)page);
         size = CAMath::nextMultipleOf<o2::raw::RDHUtils::GBTWord128>(size);
 #ifndef GPUCA_STANDALONE
         if (raw) {
@@ -1174,7 +1175,7 @@ inline uint32_t zsEncoderRun<T>::run(std::vector<zsPage>* buffer, std::vector<o2
       pagePtr = reinterpret_cast<uint8_t*>(page);
       std::fill(page->begin(), page->end(), 0);
       pagePtr += sizeof(o2::header::RAWDataHeader);
-      if constexpr (std::is_same_v<T, struct zsEncoderDenseLinkBased>) {
+      if constexpr (isDense) {
         hdr = &this->hdrBuffer;
       } else {
         hdr = reinterpret_cast<decltype(hdr)>(pagePtr);

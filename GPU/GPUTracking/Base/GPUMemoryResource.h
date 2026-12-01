@@ -79,9 +79,7 @@ class GPUMemoryResource
                         ALLOCATION_INDIVIDUAL = 1, // Individual memory allocations with malloc (host only)
                         ALLOCATION_GLOBAL = 2 };   // Allocate memory blocks from large preallocated memory range with internal allocator (host and GPU)
 
-  GPUMemoryResource(GPUProcessor* proc, void* (GPUProcessor::*setPtr)(void*), MemoryType type, const char* name = "") : mProcessor(proc), mPtr(nullptr), mPtrDevice(nullptr), mSetPointers(setPtr), mName(name), mSize(0), mOverrideSize(0), mReuse(-1), mType(type)
-  {
-  }
+  GPUMemoryResource(GPUProcessor* proc, void* (GPUProcessor::*setPtr)(void*), MemoryType type, const char* name = "") : mProcessor(proc), mSetPointers(setPtr), mName(name), mType(type) {}
   GPUMemoryResource(const GPUMemoryResource&) = default;
 
   void* SetPointers(void* ptr) const;
@@ -94,13 +92,13 @@ class GPUMemoryResource
 
  private:
   GPUProcessor* mProcessor;
-  void* mPtr;
-  void* mPtrDevice;
+  void* mPtr = nullptr;
+  void* mPtrDevice = nullptr;
   void* (GPUProcessor::*mSetPointers)(void*);
   const char* mName;
-  size_t mSize;
-  size_t mOverrideSize;
-  int32_t mReuse;
+  size_t mSize = 0;
+  size_t mOverrideSize = 0;
+  int32_t mReuse = -1;
   MemoryType mType;
 };
 } // namespace o2::gpu

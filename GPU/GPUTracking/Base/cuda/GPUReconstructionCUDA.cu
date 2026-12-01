@@ -377,8 +377,7 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
     mMaxBackendThreads = master->mMaxBackendThreads;
     mDeviceName = master->mDeviceName;
     mDeviceConstantMem = master->mDeviceConstantMem;
-    mDeviceConstantMemList.resize(master->mDeviceConstantMemList.size());
-    std::copy(master->mDeviceConstantMemList.begin(), master->mDeviceConstantMemList.end(), mDeviceConstantMemList.begin());
+    mDeviceConstantMemList = master->mDeviceConstantMemList;
     mInternals = master->mInternals;
     GPUChkErr(cudaSetDevice(mDeviceId));
 
@@ -650,7 +649,7 @@ void GPUReconstructionCUDA::SetONNXGPUStream(Ort::SessionOptions& sessionOptions
   const char* keys[] = {"device_id", "trt_int8_enable"};
   const char* values[] = {device.c_str(), "1"};
 
-  ORTCHK(api->UpdateTensorRTProviderOptions(trtOptions, keys, values, sizeof(keys) / sizeof(keys[0])));
+  ORTCHK(api->UpdateTensorRTProviderOptions(trtOptions, keys, values, std::size(keys)));
   ORTCHK(api->UpdateTensorRTProviderOptionsWithValue(trtOptions, "user_compute_stream", mInternals->Streams[stream]));
   ORTCHK(api->SessionOptionsAppendExecutionProvider_TensorRT_V2(sessionOptions, trtOptions)); // Register TensorRT first: it consequently has higher priority.
   api->ReleaseTensorRTProviderOptions(trtOptions);

@@ -181,8 +181,8 @@ GPUReconstruction* GPUReconstruction::LibraryLoader::GetPtr(const GPUSettingsDev
   if (mGPUEntry == nullptr) {
     return nullptr;
   }
-  GPUReconstruction* (*tmp)(const GPUSettingsDeviceBackend& cfg) = (GPUReconstruction * (*)(const GPUSettingsDeviceBackend& cfg)) mGPUEntry;
-  return tmp(cfg);
+  using CreateFn = GPUReconstruction* (*)(const GPUSettingsDeviceBackend&);
+  return reinterpret_cast<CreateFn>(mGPUEntry)(cfg);
 }
 
 int32_t GPUReconstruction::LibraryLoader::CloseLibrary()

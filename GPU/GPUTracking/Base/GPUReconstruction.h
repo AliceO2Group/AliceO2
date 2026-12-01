@@ -389,7 +389,6 @@ class GPUReconstruction
 
   // Management for GPUProcessors
   struct ProcessorData {
-    ProcessorData(GPUProcessor* p, void (GPUProcessor::*r)(), void (GPUProcessor::*i)(), void (GPUProcessor::*d)(const GPUTrackingInOutPointers&)) : proc(p), RegisterMemoryAllocation(r), InitializeProcessor(i), SetMaxData(d) {}
     GPUProcessor* proc;
     void (GPUProcessor::*RegisterMemoryAllocation)();
     void (GPUProcessor::*InitializeProcessor)();
@@ -409,7 +408,7 @@ class GPUReconstruction
   std::vector<std::unique_ptr<char[], alignedDefaultBufferDeleter>> mNonPersistentIndividualDirectAllocations;
   std::vector<std::unique_ptr<char[], alignedDefaultBufferDeleter>> mDirectMemoryChunks;
   std::vector<std::unique_ptr<char[], alignedDefaultBufferDeleter>> mVolatileChunks;
-  std::atomic_flag mMemoryMutex = ATOMIC_FLAG_INIT;
+  std::atomic_flag mMemoryMutex;
 
   std::unique_ptr<GPUReconstructionPipelineContext> mPipelineContext;
 
