@@ -281,6 +281,10 @@ bool GPUChainTracking::ValidateSettings()
     GPUError("Clusterizer and merger Sanity checks only supported when not running on GPU");
     return false;
   }
+  if ((GetRecoSteps() & RecoStep::Refit) && param().rec.trackingRefitO2Tracks && (GetProcessingSettings().createO2Output == 0 || ((GetRecoStepsGPU() & RecoStep::Refit) && GetProcessingSettings().clearO2OutputFromGPU))) {
+    GPUError("trackingRefitO2Tracks needs the O2 track output (createO2Output > 0), and on the GPU it must not be freed (clearO2OutputFromGPU)");
+    return false;
+  }
   if (mRec->IsGPU() && GetProcessingSettings().debug.tpcMergerFitOnCPUSingleThread) {
     GPUError("tpcMergerFitOnCPUSingleThread only supported when not running on GPU");
     return false;
