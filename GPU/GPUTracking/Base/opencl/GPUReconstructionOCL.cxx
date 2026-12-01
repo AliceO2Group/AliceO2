@@ -17,6 +17,7 @@
 #include "GPUConstantMem.h"
 
 #include <map>
+#include <format>
 
 static_assert(std::is_convertible_v<cl_event, void*>, "OpenCL event type incompatible to deviceEvent");
 
@@ -197,7 +198,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
             }
             if (pos == std::string::npos) {
               deviceOK = false;
-              deviceFailure += " - No SPIR-V " + std::to_string(GPUCA_OCL_SPIRV_VERSION) + " (" + device_il_version + ")";
+              deviceFailure += std::format(" - No SPIR-V {} ({})", GPUCA_OCL_SPIRV_VERSION, device_il_version);
             }
           }
 

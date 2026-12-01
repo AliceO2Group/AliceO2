@@ -26,14 +26,16 @@
 
 #import <Foundation/Foundation.h>
 
-#include <vector>
-#include <string>
+#include <mach/mach_time.h>
+#include <condition_variable>
+#include <cstdio>
+#include <format>
+#include <iterator>
 #include <memory>
 #include <mutex>
-#include <condition_variable>
+#include <string>
 #include <unordered_map>
-#include <cstdio>
-#include <mach/mach_time.h>
+#include <vector>
 #include "GPULogging.h"
 
 #include "GPUReconstructionMetal.h"
@@ -154,9 +156,7 @@ inline double metalHostTime()
 inline void metalTimelineAdd(GPUReconstructionMetalInternals* internals, int32_t stream, const char* op, const void* id, uint64_t value)
 {
   if (internals->timeline) {
-    char buf[96];
-    snprintf(buf, sizeof(buf), " %s:%p=%llu", op, id, (unsigned long long)value);
-    internals->timelineOps[stream] += buf;
+    std::format_to(std::back_inserter(internals->timelineOps[stream]), " {}:{}={}", op, id, value);
   }
 }
 // Runs after each kernel in its encoder, so a kernel that ran while the pool

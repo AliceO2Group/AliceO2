@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <format>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -254,7 +255,7 @@ void GPUReconstructionCPUDeviceInternals::completeEvent(GPUReconstructionCPUDevi
 void GPUReconstructionCPUDevice::EnqueueTask(int32_t stream, deviceEvent* evList, int32_t nEvents, deviceEvent* ev, std::function<void()>&& work)
 {
   if (stream < 0 || stream >= mNStreams) {
-    throw std::runtime_error("CPUDevice: invalid stream " + std::to_string(stream));
+    throw std::runtime_error(std::format("CPUDevice: invalid stream {}", stream));
   }
   GPUReconstructionCPUDeviceTask task;
   if (evList) { // Capture the event states at enqueue time, such that the queue waits for the markers recorded so far, like cudaStreamWaitEvent

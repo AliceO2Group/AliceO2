@@ -152,9 +152,7 @@ std::string GPUReconstruction::getDebugFolder(const std::string& prefix)
     return "";
   }
 
-  auto currentTime = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::ostringstream dateTime;
-  dateTime << std::put_time(std::localtime(&currentTime), "%Y-%m-%d_%H-%M-%S");
+  const std::string dateTime = std::format("{:%Y-%m-%d_%H-%M-%S}_UTC", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())); // UTC, since std::chrono::current_zone() can throw
 
   int32_t attempt = 0;
   std::string outname;
@@ -164,7 +162,7 @@ std::string GPUReconstruction::getDebugFolder(const std::string& prefix)
       return "";
     }
 
-    outname = GetProcessingSettings().debugOnFailureDirectory + "/debug_" + prefix + (prefix == "" ? "" : "_") + dateTime.str() + "_" + std::to_string(attempt);
+    outname = std::format("{}/debug_{}{}{}_{}", GetProcessingSettings().debugOnFailureDirectory, prefix, prefix == "" ? "" : "_", dateTime, attempt);
     std::error_code ec;
     bool created = std::filesystem::create_directory(outname, ec);
     if (!ec && created) {
@@ -212,29 +210,12 @@ void GPUReconstructionCPU::debugWriter::header()
 void GPUReconstructionCPU::debugWriter::row(char type, uint32_t count, const std::string& name, double gpu_time, double cpu_time, double total_time, std::size_t memSize, const std::string& nEventReport)
 {
   double scale = 1000000.0 / mStatNEvents;
+  auto cell = [](bool valid, double v, int32_t width, int32_t prec, const char* sep) { return valid ? std::format("{:{}.{}f}{}", v, width, prec, sep) : std::format("{:{}}{}", "", width, sep); };
+  const std::string countStr = count ? std::to_string(count) : "";
+  const bool hasGPU = gpu_time != -1.0, hasCPU = cpu_time != -1.0, hasTotal = total_time != -1.0;
 
   if (streamCSV.is_open()) {
-    streamCSV << type << ",";
-    if (count != 0) {
-      streamCSV << count;
-    }
-    streamCSV << "," << name << ",";
-    if (gpu_time != -1.0) {
-      streamCSV << std::format("{:.0f}", gpu_time * scale);
-    }
-    streamCSV << ",";
-    if (cpu_time != -1.0) {
-      streamCSV << std::format("{:.0f}", cpu_time * scale);
-    }
-    streamCSV << ",";
-    if (cpu_time != -1.0 && total_time != -1.0) {
-      streamCSV << std::format("{:.2f}", cpu_time / total_time);
-    }
-    streamCSV << ",";
-    if (total_time != -1.0) {
-      streamCSV << std::format("{:.0f}", total_time * scale);
-    }
-    streamCSV << ",";
+    streamCSV << std::format("{},{},{},{}{}{}{}", type, countStr, name, cell(hasGPU, gpu_time * scale, 0, 0, ","), cell(hasCPU, cpu_time * scale, 0, 0, ","), cell(hasCPU && hasTotal, cpu_time / total_time, 0, 2, ","), cell(hasTotal, total_time * scale, 0, 0, ","));
     if (memSize != 0 && count != 0) {
       streamCSV << std::format("{:.3f},{},{}", memSize / gpu_time * 1e-9, memSize / mStatNEvents, memSize / mStatNEvents / count);
     } else {
@@ -244,33 +225,7 @@ void GPUReconstructionCPU::debugWriter::row(char type, uint32_t count, const std
   }
 
   if (mMarkdown) {
-    std::cout << "| " << type << " | ";
-    if (count != 0) {
-      std::cout << std::format("{:6} |", count);
-    } else {
-      std::cout << "       |";
-    }
-    std::cout << std::format(" {:42}|", name);
-    if (gpu_time != -1.0) {
-      std::cout << std::format("{:10.0f} |", gpu_time * scale);
-    } else {
-      std::cout << "           |";
-    }
-    if (cpu_time != -1.0) {
-      std::cout << std::format("{:10.0f} |", cpu_time * scale);
-    } else {
-      std::cout << "           |";
-    }
-    if (cpu_time != -1.0 && total_time != -1.0) {
-      std::cout << std::format("{:8.2f} |", cpu_time / total_time);
-    } else {
-      std::cout << "         |";
-    }
-    if (total_time != -1.0) {
-      std::cout << std::format("{:10.0f} |", total_time * scale);
-    } else {
-      std::cout << "           |";
-    }
+    std::cout << std::format("| {} | {:>6} | {:42}|{}{}{}{}", type, countStr, name, cell(hasGPU, gpu_time * scale, 10, 0, " |"), cell(hasCPU, cpu_time * scale, 10, 0, " |"), cell(hasCPU && hasTotal, cpu_time / total_time, 8, 2, " |"), cell(hasTotal, total_time * scale, 10, 0, " |"));
     if (memSize != 0 && count != 0) {
       std::cout << std::format("{:10.3f} |{:14} |{:14} |", memSize / gpu_time * 1e-9, memSize / mStatNEvents, memSize / mStatNEvents / count);
     } else {

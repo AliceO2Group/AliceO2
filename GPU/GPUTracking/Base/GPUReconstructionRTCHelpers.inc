@@ -27,6 +27,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <format>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -53,7 +55,7 @@ static std::string paramCode(const GPUSettingsProcessing& proc, const GPUParam& 
 
 static void tmpFilename(std::string& filename, const char* defaultPrefix)
 {
-  filename = (filename == "" ? defaultPrefix : filename) + std::to_string(getpid()) + "_" + std::to_string(rand());
+  filename = std::format("{}{}_{}", filename == "" ? defaultPrefix : filename, getpid(), rand());
 }
 
 static std::string joinKernels(const std::vector<std::string>& kernels)
@@ -103,7 +105,7 @@ static void loadLaunchBounds(const GPUSettingsProcessing& proc, GPUDefParameters
 
 static std::string launchBoundsCode(const GPUSettingsProcessing& proc, const GPUDefParameters& par, int32_t minBlockFactor, uint32_t warpSize)
 {
-  std::string retVal = GPUDefParametersExport(par, true, minBlockFactor) + "#define GPUCA_WARP_SIZE " + std::to_string(warpSize) + "\n";
+  std::string retVal = std::format("{}#define GPUCA_WARP_SIZE {}\n", GPUDefParametersExport(par, true, minBlockFactor), warpSize);
   if (proc.rtctech.printLaunchBounds || (proc.debugLevel >= 3 && !proc.debugSilent)) {
     GPUInfo("RTC Launch Bounds:\n%s", retVal.c_str());
     fflush(stdout);
@@ -187,9 +189,7 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
         id ^= block;
       }
     }
-    char idStr[11];
-    snprintf(idStr, sizeof(idStr), "%010llX", (unsigned long long)id);
-    mFileName = mProc.rtctech.ignoreCacheValid ? mPrefix.substr(0, mPrefix.size() - 1) : (mPrefix + idStr); // Without id for ignoreCacheValid, to find the cache file for any input
+    mFileName = mProc.rtctech.ignoreCacheValid ? mPrefix.substr(0, mPrefix.size() - 1) : std::format("{}{:010X}", mPrefix, id); // Without id for ignoreCacheValid, to find the cache file for any input
     mFile = mProc.rtctech.cacheFolder + "/" + mFileName;
     if (mProc.rtctech.cacheFolder != ".") {
       std::filesystem::create_directories(mProc.rtctech.cacheFolder);
@@ -259,7 +259,7 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
     }
     std::vector<char> buffer;
     for (uint32_t i = 0; i < nCompile; i++) {
-      FILE* fp2 = fopen((filename + "_" + std::to_string(i) + binExtension).c_str(), "rb");
+      FILE* fp2 = fopen(std::format("{}_{}{}", filename, i, binExtension).c_str(), "rb");
       if (fp2 == nullptr) {
         throw std::runtime_error("Cannot open RTC binary file");
       }
@@ -311,12 +311,14 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
         throw std::runtime_error("Cache file corrupt");
       }
       if (mProc.debugLevel >= 3) {
-        char shaprint1[41], shaprint2[41];
-        for (uint32_t j = 0; j < 20; j++) {
-          snprintf(shaprint1 + 2 * j, 3, "%02X", (uint8_t)mSHA[i][j]);
-          snprintf(shaprint2 + 2 * j, 3, "%02X", (uint8_t)sharead[j]);
-        }
-        GPUInfo("SHA for %s: expected %s, read %s", names[i], shaprint1, shaprint2);
+        auto hex = [](const char* sha) {
+          std::string retVal;
+          for (uint32_t j = 0; j < 20; j++) {
+            std::format_to(std::back_inserter(retVal), "{:02X}", (uint8_t)sha[j]);
+          }
+          return retVal;
+        };
+        GPUInfo("SHA for %s: expected %s, read %s", names[i], hex(mSHA[i]).c_str(), hex(sharead).c_str());
       }
       if (!mProc.rtctech.ignoreCacheValid && memcmp(sharead, mSHA[i], 20)) {
         GPUInfo("Cache file content outdated (%s)", names[i]);
@@ -342,7 +344,7 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
       if (fread(buffer.data(), 1, len, fp) != len) {
         throw std::runtime_error("Cache file corrupt");
       }
-      FILE* fp2 = fopen((filename + "_" + std::to_string(i) + binExtension).c_str(), "w+b");
+      FILE* fp2 = fopen(std::format("{}_{}{}", filename, i, binExtension).c_str(), "w+b");
       if (fp2 == nullptr) {
         throw std::runtime_error("Cannot open tmp file");
       }

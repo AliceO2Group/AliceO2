@@ -21,6 +21,7 @@
 #include <memory>
 #include <string>
 #include <numeric>
+#include <format>
 
 #ifdef GPUCA_TRACKLET_CONSTRUCTOR_DO_PROFILE
 #include "bitmapfile.h"
@@ -246,7 +247,7 @@ void GPUChainTracking::PrintOutputStat()
     nCompressedClusters = c.nAttachedClusters + c.nUnattachedClusters;
   }
 
-  char trdText[1024] = "";
+  std::string trdText;
   if (GetRecoSteps() & gpudatatypes::RecoStep::TRDTracking) {
     int32_t nTRDTracks = 0;
     int32_t nTRDTracklets = 0;
@@ -261,15 +262,15 @@ void GPUChainTracking::PrintOutputStat()
         nTRDTracks += trk.getNtracklets() != 0;
       }
     }
-    snprintf(trdText, 1024, " - TRD Tracker reconstructed %d tracks (%d tracklets)", nTRDTracks, nTRDTracklets);
+    trdText = std::format(" - TRD Tracker reconstructed {} tracks ({} tracklets)", nTRDTracks, nTRDTracklets);
   }
-  GPUInfo("Output Tracks (%s): %d - Clusters: %d / %d / %d / %d / %d (attached / total / compressed / fitted / adjacent)%s", outputType, nTracks, nAttachedClusters, nCls, nCompressedClusters, nAttachedClustersFitted, nAdjacentClusters, trdText);
+  GPUInfo("Output Tracks (%s): %d - Clusters: %d / %d / %d / %d / %d (attached / total / compressed / fitted / adjacent)%s", outputType, nTracks, nAttachedClusters, nCls, nCompressedClusters, nAttachedClustersFitted, nAdjacentClusters, trdText.c_str());
 }
 
 void GPUChainTracking::DumpOccupancyMap(std::ostream& out)
 {
   const uint32_t* map = mInputsHost->mTPCClusterOccupancyMap;
-  out << "\nTPC Occupancy Map: total " << map[0] << ", bins " << (map[1] >> 16) << ", average " << (map[1] & 0xFFFF) << ", entries " << mInputsHost->mTPCClusterOccupancyMapSize << "\n";
+  out << std::format("\nTPC Occupancy Map: total {}, bins {}, average {}, entries {}\n", map[0], map[1] >> 16, map[1] & 0xFFFF, mInputsHost->mTPCClusterOccupancyMapSize);
   for (uint32_t i = 0; i < mInputsHost->mTPCClusterOccupancyMapSize; i++) {
     out << map[2 + i] << (i % 100 == 99 ? "\n" : " ");
   }
@@ -398,7 +399,7 @@ void GPUChainTracking::DumpClusters(std::ostream& out, const o2::tpc::ClusterNat
       out << "  Row: " << i << ": " << clusters->nClusters[iSec][i] << " clusters:\n";
       for (uint32_t j = 0; j < clusters->nClusters[iSec][i]; j++) {
         const auto& cl = clusters->clusters[iSec][i][j];
-        out << "    " << std::hex << cl.timeFlagsPacked << std::dec << " " << cl.padPacked << " " << int32_t{cl.sigmaTimePacked} << " " << int32_t{cl.sigmaPadPacked} << " " << cl.qMax << " " << cl.qTotPacked << "\n";
+        out << std::format("    {:x} {} {} {} {} {}\n", cl.timeFlagsPacked, cl.padPacked, cl.sigmaTimePacked, cl.sigmaPadPacked, cl.qMax, cl.qTotPacked);
       }
     }
   }

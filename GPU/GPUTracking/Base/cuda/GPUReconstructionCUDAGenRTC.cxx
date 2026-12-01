@@ -18,6 +18,7 @@
 #include "GPUReconstructionRTCHelpers.inc"
 #include "GPUKernelsWith1Warp.inc"
 #include <algorithm>
+#include <format>
 
 using namespace o2::gpu;
 namespace rtchelpers = o2::gpu::internal::rtchelpers;
@@ -66,7 +67,7 @@ int32_t GPUReconstructionCUDA::genRTC(std::string& filename, uint32_t& nCompile)
   rtchelpers::Cache cache(proc, "cuda", {rtcSource, rtcparam, baseCommand, kernelsall, launchBounds, compilerVersions});
   if (!cache.load(filename, mRtcBinExtension, nCompile)) {
     rtchelpers::compile(proc, nCompile, "CUDA", [&](uint32_t i) {
-      const std::string fileBase = filename + "_" + std::to_string(i);
+      const std::string fileBase = std::format("{}_{}", filename, i);
       if (proc.debugLevel >= 3 && !proc.debugSilent) {
         printf("Compiling %s\n", (fileBase + mRtcSrcExtension).c_str());
       }

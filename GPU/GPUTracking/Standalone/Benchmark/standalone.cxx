@@ -61,6 +61,7 @@
 #include <vector>
 #include <map>
 #include <sstream>
+#include <format>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -682,7 +683,7 @@ int32_t ReadEvent(int32_t n)
   if (configStandalone.inputcontrolmem && !configStandalone.preloadEvents) {
     rec->SetInputControl(inputmemory.get(), configStandalone.inputcontrolmem);
   }
-  int32_t r = chainTracking->ReadData((eventsDir + GPUCA_EVDUMP_FILE "." + std::to_string(n) + ".dump").c_str());
+  int32_t r = chainTracking->ReadData(std::format("{}" GPUCA_EVDUMP_FILE ".{}.dump", eventsDir, n).c_str());
   if (r) {
     return r;
   }
@@ -691,7 +692,7 @@ int32_t ReadEvent(int32_t n)
     GPUChainTracking* chain = (configStandalone.testSyncAsyncMC && !configStandalone.testSyncAsyncQcInSync) ? chainTrackingAsync : chainTracking;
     chain->ForceInitQA();
     chain->GetQA()->UpdateChain(chain);
-    if (chain->GetQA()->ReadO2MCData((eventsDir + "mc." + std::to_string(n) + ".dump").c_str()) &&
+    if (chain->GetQA()->ReadO2MCData(std::format("{}mc.{}.dump", eventsDir, n).c_str()) &&
         chain->GetQA()->ReadO2MCData((eventsDir + "mc.0.dump").c_str()) && configStandalone.proc.runQA) {
       throw std::runtime_error("Error reading O2 MC dump");
     }
@@ -855,9 +856,7 @@ int32_t RunBenchmark(GPUReconstruction* recUse, GPUChainTracking* chainTrackingU
         chainTrackingAsync->GenerateCompressionMCLabels(*chainTracking);
       }
       if (configStandalone.dumpEvents == 2 && iRun == 0) {
-        char fname[1024];
-        snprintf(fname, 1024, "event.%d.dump", iEvent - configStandalone.StartEvent);
-        chainTrackingAsync->DumpData(fname);
+        chainTrackingAsync->DumpData(std::format("event.{}.dump", iEvent - configStandalone.StartEvent).c_str());
         if (iEvent == configStandalone.StartEvent) {
           GPUSettingsGRP grpAsync = recAsync->GetGRPSettings();
           grpAsync.needsClusterer = 0;
@@ -976,7 +975,7 @@ int32_t main(int argc, char** argv)
   if (!configStandalone.noEvents) {
     while (true) {
       std::ifstream in;
-      in.open((eventsDir + GPUCA_EVDUMP_FILE "." + std::to_string(nEventsInDirectory) + ".dump").c_str(), std::ifstream::binary);
+      in.open(std::format("{}" GPUCA_EVDUMP_FILE ".{}.dump", eventsDir, nEventsInDirectory), std::ifstream::binary);
       if (in.fail()) {
         break;
       }
@@ -1065,9 +1064,7 @@ int32_t main(int argc, char** argv)
           goto breakrun;
         }
         if (configStandalone.dumpEvents == 1) {
-          char fname[1024];
-          snprintf(fname, 1024, "event.%d.dump", nEventsProcessed);
-          chainTracking->DumpData(fname);
+          chainTracking->DumpData(std::format("event.{}.dump", nEventsProcessed).c_str());
           if (nEventsProcessed == 0) {
             rec->DumpSettings();
           }
@@ -1127,13 +1124,12 @@ int32_t main(int argc, char** argv)
           const double nClsPerTF = 755851. * nOrbits * colRate / orbitRate;
           double timePerTF = (configStandalone.proc.doublePipeline ? pipelineWalltime : ((configStandalone.proc.debugLevel ? rec->GetStatKernelTime() : rec->GetStatWallTime()) / 1000000.)) * nClsPerTF / nClusters;
           const double nGPUsReq = timePerTF * orbitRate / nOrbits;
-          char stat[1024];
-          snprintf(stat, 1024, "Sync phase: %.2f sec per %d orbit TF, %.1f GPUs required", timePerTF, nOrbits, nGPUsReq);
+          std::string stat = std::format("Sync phase: {:.2f} sec per {} orbit TF, {:.1f} GPUs required", timePerTF, nOrbits, nGPUsReq);
           if (configStandalone.testSyncAsync) {
             timePerTF = (configStandalone.proc.debugLevel ? recAsync->GetStatKernelTime() : recAsync->GetStatWallTime()) / 1000000. * nClsPerTF / nClusters;
-            snprintf(stat + strlen(stat), 1024 - strlen(stat), " - Async phase: %f sec per TF", timePerTF);
+            stat += std::format(" - Async phase: {:f} sec per TF", timePerTF);
           }
-          printf("%s (Measured %s time - Extrapolated from %d clusters to %d)\n", stat, configStandalone.proc.debugLevel ? "kernel" : "wall", (int32_t)nClusters, (int32_t)nClsPerTF);
+          printf("%s (Measured %s time - Extrapolated from %d clusters to %d)\n", stat.c_str(), configStandalone.proc.debugLevel ? "kernel" : "wall", (int32_t)nClusters, (int32_t)nClsPerTF);
         }
       }
       if (configStandalone.testSyncAsync && chainTracking->mIOPtrs.clustersNative && chainTrackingAsync->mIOPtrs.clustersNative) {

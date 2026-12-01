@@ -354,9 +354,8 @@ void GPUDisplayFrontend::buildConsoleCommands()
                                     out << "set " << optionName(i) << " " << text << "\n";
                                   }
                                   const float toDeg = 180.f / CAMath::Pi();
-                                  out << std::setprecision(std::numeric_limits<float>::max_digits10); // Camera position exact, angles up to the conversion to degrees
-                                  out << "setXYZ " << mDisplay->mXYZ[0] << " " << mDisplay->mXYZ[1] << " " << mDisplay->mXYZ[2] << "\n";
-                                  out << "setCameraAngles " << mDisplay->mAngle[1] * toDeg << " " << mDisplay->mAngle[0] * toDeg << " " << mDisplay->mAngle[2] * toDeg << "\n";
+                                  out << std::format("setXYZ {:.9g} {:.9g} {:.9g}\n", mDisplay->mXYZ[0], mDisplay->mXYZ[1], mDisplay->mXYZ[2]); // max_digits10 of float: camera position exact, angles up to the conversion to degrees
+                                  out << std::format("setCameraAngles {:.9g} {:.9g} {:.9g}\n", mDisplay->mAngle[1] * toDeg, mDisplay->mAngle[0] * toDeg, mDisplay->mAngle[2] * toDeg);
                                 });
                               },
                               "s", "Save all settings and the camera as console script (run it with runScript)"};

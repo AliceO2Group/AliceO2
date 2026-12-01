@@ -24,6 +24,7 @@
 #endif
 
 #include "oneapi/tbb.h"
+#include <format>
 
 using namespace o2::gpu;
 
@@ -60,7 +61,7 @@ void GPUDisplay::takeScreenshot()
 {
   static int32_t nScreenshot = 1;
   mCfgC.requestScreenshot = true;
-  mScreenshotFile = mCfgO.mscreenShotName + std::to_string(nScreenshot++) + ".bmp";
+  mScreenshotFile = std::format("{}{}.bmp", mCfgO.mscreenShotName, nScreenshot++);
 }
 
 void GPUDisplay::SaveGLPos()

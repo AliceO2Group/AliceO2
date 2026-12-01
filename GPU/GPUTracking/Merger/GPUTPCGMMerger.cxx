@@ -59,6 +59,7 @@
 #ifndef GPUCA_GPUCODE
 #include "SimulationDataFormat/ConstMCTruthContainer.h"
 #include "SimulationDataFormat/MCCompLabel.h"
+#include <format>
 #endif
 
 using namespace o2::gpu;
@@ -363,11 +364,9 @@ void GPUTPCGMMerger::PrintMergeGraph(const GPUTPCGMSectorTrack* trk, std::ostrea
     while (nextId >= 0) {
       GPUTPCGMSectorTrack* trk2 = &mSectorTrackInfos[nextId];
       if (trk != trk2 && (trk2->PrevNeighbour() >= 0 || trk2->NextNeighbour() >= 0)) {
-        out << "   (TRACK TREE INVALID!!! " << trk2->PrevNeighbour() << " <-- " << nextId << " --> " << trk2->NextNeighbour() << ")   ";
+        out << std::format("   (TRACK TREE INVALID!!! {} <-- {} --> {})   ", trk2->PrevNeighbour(), nextId, trk2->NextNeighbour());
       }
-      char tmp[128];
-      snprintf(tmp, 128, " %s%5d(%5.2f)", trk2 == orgTrack ? "!" : " ", nextId, trk2->QPt());
-      out << tmp;
+      out << std::format(" {}{:5d}({:5.2f})", trk2 == orgTrack ? "!" : " ", nextId, trk2->QPt());
       nextId = trk2->NextSegmentNeighbour();
     }
     out << "\n";

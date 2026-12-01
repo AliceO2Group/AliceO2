@@ -24,6 +24,7 @@
 #include <stdexcept>
 #include <mutex>
 #include <condition_variable>
+#include <format>
 
 #ifndef _WIN32
 #include "../utils/linux_helpers.h"
@@ -765,11 +766,7 @@ void GPUDisplay::DrawGLScene_internal(bool suspended, float animateTime, bool re
   if (doScreenshot) {
     mCfgC.requestScreenshot = false;
     std::vector<char> pixels = mBackend->getPixels();
-    char tmpFileName[48];
-    if (animateScreenshot) {
-      snprintf(tmpFileName, 48, "%d_%05d.bmp", mAnimationExport, mAnimationFrame);
-    }
-    DoScreenshot(animateScreenshot ? (mCfgO.mscreenShotName + tmpFileName).c_str() : mScreenshotFile.c_str(), pixels);
+    DoScreenshot(animateScreenshot ? std::format("{}{}_{:05d}.bmp", mCfgO.mscreenShotName, mAnimationExport, mAnimationFrame).c_str() : mScreenshotFile.c_str(), pixels);
   }
 }
 

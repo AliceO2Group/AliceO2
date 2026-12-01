@@ -31,6 +31,8 @@
 #include <algorithm>
 #include <vector>
 #include <span>
+#include <format>
+#include <iterator>
 
 #include "clusterFinderDefs.h"
 #include "DataFormatsTPC/ZeroSuppression.h"
@@ -47,7 +49,6 @@
 using namespace o2::gpu;
 using namespace o2::tpc;
 using namespace o2::tpc::constants;
-using namespace std::string_literals;
 
 void GPUReconstructionConvert::ConvertRun2RawToNative(o2::tpc::ClusterNativeAccess& native, std::unique_ptr<ClusterNative[]>& nativeBuffer, const AliHLTTPCRawCluster** rawClusters, uint32_t* nRawClusters)
 {
@@ -360,7 +361,7 @@ void zsEncoderRow::decodePage(std::vector<o2::tpc::Digit>& outputBuffer, const z
   const TPCZSHDR* decHDR = reinterpret_cast<const TPCZSHDR*>(decPagePtr);
   decPagePtr += sizeof(*decHDR);
   if (decHDR->version != 1 && decHDR->version != 2) {
-    throw std::runtime_error("invalid ZS version "s + std::to_string(decHDR->version) + " (1 or 2 expected)"s);
+    throw std::runtime_error(std::format("invalid ZS version {} (1 or 2 expected)", decHDR->version));
   }
   const float decodeBitsFactor = 1.f / (1 << (encodeBits - 10));
   uint32_t mask = (1 << encodeBits) - 1;
@@ -617,7 +618,7 @@ void zsEncoderImprovedLinkBased::decodePage(std::vector<o2::tpc::Digit>& outputB
   const TPCZSHDRV2* decHDR = reinterpret_cast<const TPCZSHDRV2*>(decPagePtr);
   decPagePtr += sizeof(*decHDR);
   if (decHDR->version != ZSVersion::ZSVersionLinkBasedWithMeta) {
-    throw std::runtime_error("invalid ZS version "s + std::to_string(decHDR->version) + " ("s + std::to_string(ZSVersion::ZSVersionLinkBasedWithMeta) + " expected)"s);
+    throw std::runtime_error(std::format("invalid ZS version {} ({} expected)", decHDR->version, (int32_t)ZSVersion::ZSVersionLinkBasedWithMeta));
   }
   if (decHDR->magicWord != o2::tpc::zerosupp_link_based::CommonHeader::MagicWordLinkZSMetaHeader) {
     throw std::runtime_error("Magic word missing");
@@ -694,7 +695,7 @@ struct zsEncoderDenseLinkBased : public zsEncoderLinkBased {
   void decodePage(std::vector<o2::tpc::Digit>& outputBuffer, const zsPage* page, uint32_t endpoint, uint32_t firstOrbit, uint32_t triggerBC = 0);
   bool writeSubPage();
   void initPage();
-  void amendPageErrorMessage(std::ostringstream& oss, const o2::header::RAWDataHeader* rdh, const TPCZSHDRV2* decHDR, const uint8_t* payloadEnd, const uint8_t* decPagePtr, uint32_t nOutput);
+  void amendPageErrorMessage(std::string& msg, const o2::header::RAWDataHeader* rdh, const TPCZSHDRV2* decHDR, const uint8_t* payloadEnd, const uint8_t* decPagePtr, uint32_t nOutput);
 
   uint16_t curTimeBin = 0;
   std::vector<uint8_t> sequenceBuffer;
@@ -825,7 +826,7 @@ void zsEncoderDenseLinkBased::decodePage(std::vector<o2::tpc::Digit>& outputBuff
   const TPCZSHDRV2* decHDR = reinterpret_cast<const TPCZSHDRV2*>(decPagePtr + o2::raw::RDHUtils::getMemorySize(*rdh) - sizeof(TPCZSHDRV2));
   decPagePtr += sizeof(o2::header::RAWDataHeader);
   if (decHDR->version < ZSVersion::ZSVersionDenseLinkBased || decHDR->version > ZSVersion::ZSVersionDenseLinkBasedV2) {
-    throw std::runtime_error("invalid ZS version "s + std::to_string(decHDR->version) + " ("s + std::to_string(ZSVersion::ZSVersionDenseLinkBased) + " - "s + std::to_string(ZSVersion::ZSVersionDenseLinkBasedV2) + " expected)"s);
+    throw std::runtime_error(std::format("invalid ZS version {} ({} - {} expected)", decHDR->version, (int32_t)ZSVersion::ZSVersionDenseLinkBased, (int32_t)ZSVersion::ZSVersionDenseLinkBasedV2));
   }
   if (decHDR->magicWord != o2::tpc::zerosupp_link_based::CommonHeader::MagicWordLinkZSMetaHeader) {
     throw std::runtime_error("Magic word missing");
@@ -963,50 +964,46 @@ void zsEncoderDenseLinkBased::decodePage(std::vector<o2::tpc::Digit>& outputBuff
   int32_t hdrMaxTimeBin = hdrMinTimeBin + decHDR->nTimeBinSpan + ((decHDR->flags & TPCZSHDRV2::ZSFlags::nTimeBinSpanBit8) ? 256 : 0);
 
   if (!extendFailure && nOutput != decHDR->nADCsamples) {
-    std::ostringstream oss;
-    oss << "Number of decoded digits " << nOutput << " does not match value from MetaInfo " << decHDR->nADCsamples;
-    amendPageErrorMessage(oss, rdh, decHDR, nullptr, nullptr, nOutput);
-    throw std::runtime_error(oss.str());
+    std::string msg = std::format("Number of decoded digits {} does not match value from MetaInfo {}", nOutput, decHDR->nADCsamples);
+    amendPageErrorMessage(msg, rdh, decHDR, nullptr, nullptr, nOutput);
+    throw std::runtime_error(msg);
   }
 
   if (decHDR->nADCsamples && (minTimeBin < hdrMinTimeBin || maxTimeBin > hdrMaxTimeBin)) {
-    std::ostringstream oss;
-    oss << "Incorrect time bin range in MetaInfo, header reports " << hdrMinTimeBin << " - " << hdrMaxTimeBin << "(timeOffset: " << decHDR->timeOffset << " + (orbit: " << o2::raw::RDHUtils::getHeartBeatOrbit(*rdh) << " - firstOrbit " << firstOrbit << ") * LHCMaxBunches - triggerBC: " << triggerBC << ", decoded data is " << minTimeBin << " - " << maxTimeBin;
-    amendPageErrorMessage(oss, rdh, decHDR, payloadEnd, decPagePtr, nOutput);
-    throw std::runtime_error(oss.str());
+    std::string msg = std::format("Incorrect time bin range in MetaInfo, header reports {} - {}(timeOffset: {} + (orbit: {} - firstOrbit {}) * LHCMaxBunches - triggerBC: {}, decoded data is {} - {}", hdrMinTimeBin, hdrMaxTimeBin, decHDR->timeOffset, o2::raw::RDHUtils::getHeartBeatOrbit(*rdh), firstOrbit, triggerBC, minTimeBin, maxTimeBin);
+    amendPageErrorMessage(msg, rdh, decHDR, payloadEnd, decPagePtr, nOutput);
+    throw std::runtime_error(msg);
   }
 
   if (decHDR->nTimebinHeaders && payloadEnd - decPagePtr < 0) {
-    std::ostringstream oss;
-    oss << "Decoding ran over end of page";
-    amendPageErrorMessage(oss, rdh, decHDR, payloadEnd, decPagePtr, nOutput);
-    throw std::runtime_error(oss.str());
+    std::string msg = "Decoding ran over end of page";
+    amendPageErrorMessage(msg, rdh, decHDR, payloadEnd, decPagePtr, nOutput);
+    throw std::runtime_error(msg);
   }
   if (decHDR->nTimebinHeaders && payloadEnd - decPagePtr >= 2 * o2::raw::RDHUtils::GBTWord128) {
-    std::ostringstream oss;
-    oss << "Decoding didn't reach end of page";
-    amendPageErrorMessage(oss, rdh, decHDR, payloadEnd, decPagePtr, nOutput);
-    throw std::runtime_error(oss.str());
+    std::string msg = "Decoding didn't reach end of page";
+    amendPageErrorMessage(msg, rdh, decHDR, payloadEnd, decPagePtr, nOutput);
+    throw std::runtime_error(msg);
   }
 }
 
-void zsEncoderDenseLinkBased::amendPageErrorMessage(std::ostringstream& oss, const o2::header::RAWDataHeader* rdh, const TPCZSHDRV2* decHDR, const uint8_t* payloadEnd, const uint8_t* decPagePtr, uint32_t nOutput)
+void zsEncoderDenseLinkBased::amendPageErrorMessage(std::string& msg, const o2::header::RAWDataHeader* rdh, const TPCZSHDRV2* decHDR, const uint8_t* payloadEnd, const uint8_t* decPagePtr, uint32_t nOutput)
 {
+  auto out = std::back_inserter(msg);
   if (payloadEnd && decPagePtr) {
-    oss << " (payloadEnd " << (void*)payloadEnd << " - decPagePtr " << (void*)decPagePtr << " - " << (payloadEnd - decPagePtr) << " bytes left, " << nOutput << " of " << decHDR->nADCsamples << " digits decoded)\n";
+    std::format_to(out, " (payloadEnd {} - decPagePtr {} - {} bytes left, {} of {} digits decoded)\n", (const void*)payloadEnd, (const void*)decPagePtr, payloadEnd - decPagePtr, nOutput, decHDR->nADCsamples);
   } else {
-    oss << "\n";
+    msg += "\n";
   }
-  constexpr size_t bufferSize = 3 * std::max(sizeof(*rdh), sizeof(*decHDR)) + 1;
-  char dumpBuffer[bufferSize];
+  msg += "RDH of page: ";
   for (size_t i = 0; i < sizeof(*rdh); i++) {
-    snprintf(dumpBuffer + 3 * i, 4, "%02X ", (int32_t)((uint8_t*)rdh)[i]);
+    std::format_to(out, "{:02X} ", ((const uint8_t*)rdh)[i]);
   }
-  oss << "RDH of page: " << dumpBuffer << "\n";
+  msg += "\nMeta header of page: ";
   for (size_t i = 0; i < sizeof(*decHDR); i++) {
-    snprintf(dumpBuffer + 3 * i, 4, "%02X ", (int32_t)((uint8_t*)decHDR)[i]);
+    std::format_to(out, "{:02X} ", ((const uint8_t*)decHDR)[i]);
   }
-  oss << "Meta header of page: " << dumpBuffer << "\n";
+  msg += "\n";
 }
 
 #endif // !GPUCA_STANDALONE
@@ -1340,7 +1337,7 @@ void GPUReconstructionConvert::RunZSEncoder(const S& in, std::unique_ptr<uint64_
         throw std::runtime_error("Link based ZS encoding not supported in standalone build");
 #endif
       } else {
-        throw std::runtime_error("Invalid ZS version "s + std::to_string(version) + ", cannot decode"s);
+        throw std::runtime_error(std::format("Invalid ZS version {}, cannot decode", version));
       }
     }
     return red; }, [&](const auto& red1, const auto& red2) {
@@ -1456,7 +1453,7 @@ std::function<void(std::vector<o2::tpc::Digit>&, const void*, uint32_t, uint32_t
   } else if (version >= o2::tpc::ZSVersion::ZSVersionDenseLinkBased && version <= o2::tpc::ZSVersion::ZSVersionDenseLinkBasedV2) {
     return o2::gpu::internal::GetDecoder_internal<zsEncoderDenseLinkBased>(param, version);
   } else {
-    throw std::runtime_error("Invalid ZS version "s + std::to_string(version) + ", cannot create decoder"s);
+    throw std::runtime_error(std::format("Invalid ZS version {}, cannot create decoder", version));
   }
 }
 #endif
