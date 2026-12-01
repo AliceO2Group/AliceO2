@@ -151,7 +151,7 @@ void GPUO2Interface::DumpEvent(int32_t nEvent, GPUTrackingInOutPointers* data, u
     if (mConfig->configProcessing.runMC) {
       mCtx[iThread].mChain->ForceInitQA();
       mCtx[iThread].mChain->GetQA()->UpdateChain(mCtx[iThread].mChain);
-      mCtx[iThread].mChain->GetQA()->DumpO2MCData(std::format("mc.{}.dump", nEvent).c_str());
+      mCtx[iThread].mChain->GetQA()->DumpO2MCData(std::format("{}mc.{}.dump", dir, nEvent).c_str());
     }
 #endif
   }
