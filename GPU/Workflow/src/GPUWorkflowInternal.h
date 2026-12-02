@@ -22,6 +22,7 @@
 #include <queue>
 #include <array>
 #include <atomic>
+#include <exception>
 #include <fairmq/States.h>
 
 namespace o2::gpu
@@ -48,6 +49,7 @@ struct GPURecoWorkflow_QueueObject {
   bool jobSubmitted = false;
   bool jobFinished = false;
   int32_t jobReturnValue = 0;
+  std::exception_ptr jobException;
   std::atomic<int32_t> jobThreadIndex = -1;
   std::mutex jobFinishedMutex;
   std::condition_variable jobFinishedNotify;

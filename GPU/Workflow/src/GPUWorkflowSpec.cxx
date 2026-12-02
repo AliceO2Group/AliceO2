@@ -831,6 +831,9 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
     }
     std::unique_lock lk(pipelineContext->jobFinishedMutex);
     pipelineContext->jobFinishedNotify.wait(lk, [context = pipelineContext.get()]() { return context->jobFinished; });
+    if (pipelineContext->jobException) {
+      std::rethrow_exception(pipelineContext->jobException);
+    }
     retVal = pipelineContext->jobReturnValue;
     threadIndex = pipelineContext->jobThreadIndex;
   } else {
