@@ -244,7 +244,9 @@ int32_t GPUChainTracking::RunTPCTrackingSectors_internal()
       ReleaseEvent(mEvents->init);
       for (uint32_t iSector = 0; iSector < NSECTORS; iSector++) {
         ReleaseEvent(mEvents->sector[iSector]);
-        ReleaseEvent(mEvents->extrapolationTrackingDone[iSector]);
+        if (param().rec.tpc.extrapolationTracking) {
+          ReleaseEvent(mEvents->extrapolationTrackingDone[iSector]);
+        }
       }
     }
   } else {
