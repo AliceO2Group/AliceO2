@@ -13,15 +13,11 @@
 /// \author David Rohr
 
 #include "timer.h"
-#ifdef _WIN32
-#include <windows.h>
-#include <winbase.h>
-#elif defined(__MACH__) || defined(__APPLE__)
-#include <mach/clock.h>
-#include <mach/mach.h>
-#else
-#include <ctime>
-#endif
+#include <chrono>
+#include <ratio>
+
+using HighResTimerClock = std::chrono::steady_clock; // Monotonic: vDSO clock_gettime(CLOCK_MONOTONIC) on Linux, QueryPerformanceCounter on Windows, mach_absolute_time on macOS (high_resolution_clock is the non-monotonic system_clock in libstdc++)
+static_assert(std::ratio_less_equal_v<HighResTimerClock::period, std::micro>, "Timer resolution must be better than 1 us");
 
 HighResTimer::HighResTimer(bool start)
 {
@@ -30,36 +26,7 @@ HighResTimer::HighResTimer(bool start)
   }
 }
 
-inline double HighResTimer::GetTime()
-{
-#ifdef _WIN32
-  __int64 istart;
-  QueryPerformanceCounter((LARGE_INTEGER*)&istart);
-  return ((double)istart);
-#elif defined(__MACH__) || defined(__APPLE__)
-  clock_serv_t cclock;
-  mach_timespec_t mts;
-  host_get_clock_service(mach_host_self(), CALENDAR_CLOCK, &cclock);
-  clock_get_time(cclock, &mts);
-  mach_port_deallocate(mach_task_self(), cclock);
-  return ((double)mts.tv_sec * 1.0e9 + (double)mts.tv_nsec);
-#else
-  timespec tv;
-  clock_gettime(CLOCK_REALTIME, &tv);
-  return ((double)tv.tv_sec * 1.0e9 + (double)tv.tv_nsec);
-#endif
-}
-
-inline double HighResTimer::GetFrequency()
-{
-#ifdef _WIN32
-  __int64 ifreq;
-  QueryPerformanceFrequency((LARGE_INTEGER*)&ifreq);
-  return ((double)ifreq);
-#else
-  return (1.0e9);
-#endif
-}
+inline int64_t HighResTimer::GetTime() { return std::chrono::duration_cast<std::chrono::nanoseconds>(HighResTimerClock::now().time_since_epoch()).count(); }
 
 void HighResTimer::Start()
 {
@@ -79,15 +46,13 @@ void HighResTimer::Stop()
     return;
   }
   running = 0;
-  double EndTime = 0;
-  EndTime = GetTime();
-  ElapsedTime += EndTime - StartTime;
+  ElapsedTime += (GetTime() - StartTime) * 1.e-9;
   StartTime = 0;
 }
 
 void HighResTimer::Abort()
 {
-  StartTime = 0.;
+  StartTime = 0;
   running = 0;
 }
 
@@ -97,9 +62,8 @@ void HighResTimer::StopAndStart(HighResTimer& startTimer)
     return;
   }
   running = 0;
-  double EndTime = 0;
-  EndTime = GetTime();
-  ElapsedTime += EndTime - StartTime;
+  const int64_t EndTime = GetTime();
+  ElapsedTime += (EndTime - StartTime) * 1.e-9;
   StartTime = 0;
   startTimer.StartTime = EndTime;
   startTimer.running = 1;
@@ -112,7 +76,7 @@ void HighResTimer::Reset()
   running = 0;
 }
 
-double HighResTimer::GetElapsedTime() { return ElapsedTime / Frequency; }
+double HighResTimer::GetElapsedTime() { return ElapsedTime; }
 
 double HighResTimer::GetCurrentElapsedTime(bool reset)
 {
@@ -123,8 +87,7 @@ double HighResTimer::GetCurrentElapsedTime(bool reset)
     }
     return (retVal);
   }
-  double CurrentTime = GetTime();
-  double retVal = (CurrentTime - StartTime + ElapsedTime) / Frequency;
+  double retVal = (GetTime() - StartTime) * 1.e-9 + ElapsedTime;
   if (reset) {
     ElapsedTime = 0;
     Start();
@@ -132,6 +95,4 @@ double HighResTimer::GetCurrentElapsedTime(bool reset)
   return (retVal);
 }
 
-void HighResTimer::AddTime(double t) { ElapsedTime += t * Frequency; }
-
-double HighResTimer::Frequency = HighResTimer::GetFrequency();
+void HighResTimer::AddTime(double t) { ElapsedTime += t; }
