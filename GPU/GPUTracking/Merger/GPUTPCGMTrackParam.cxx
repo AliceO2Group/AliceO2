@@ -216,11 +216,11 @@ GPUd() bool GPUTPCGMTrackParam::Fit(GPUTPCGMMerger& GPUrestrict() merger, GPUTPC
       lastPropagateRow = cluster.row;
 
       auto& inter = interpolation.hit[interpolationIndex];
-      const int8_t retValProp = prop.PropagateToXAlpha(xx, clAlpha, inFlyDirection);
-      if ((retValProp == -2 &&                                                  // Rotation failed, try to bring to new x with old alpha first, rotate, and then propagate to x, alpha
-           (prop.PropagateToXAlpha(xx, prop.GetAlpha(), inFlyDirection) != 0 || // Cannot rotate to new alpha at all
-            prop.PropagateToXAlpha(xx, clAlpha, inFlyDirection))) ||            // propagation fails nonetheless
-          retValProp) {                                                         // failed for other reason but rotation
+      int8_t retValProp = prop.PropagateToXAlpha(xx, clAlpha, inFlyDirection);
+      if (retValProp == -2 && prop.PropagateToXAlpha(xx, prop.GetAlpha(), inFlyDirection) == 0) {
+        retValProp = prop.PropagateToXAlpha(xx, clAlpha, inFlyDirection); // Rotation failed, try to bring to new x with old alpha first, then rotate and propagate to x, alpha
+      }
+      if (retValProp) { // Still failed after recover, or failed for another reason
         CADEBUG(printf(" --- break-prop\n"));
         MarkClusters(clusters, ihitMergeFirst, ihit, wayDirection, GPUTPCGMMergedTrackHit::flagHighIncl);
         nMissedHard++;
