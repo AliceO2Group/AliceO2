@@ -124,7 +124,7 @@ void DataProcessingStats::processCommandQueue(bool onlyIfFull)
 
   // Process the commands in the order we have just computed.
   for (int i = 0; i < range; ++i) {
-    auto& cmd = cmds[i];
+    auto& cmd = cmds[order[i]];
     assert(cmd.id < updateInfos.size());
     auto& update = updateInfos[cmd.id];
     switch (cmd.op) {
