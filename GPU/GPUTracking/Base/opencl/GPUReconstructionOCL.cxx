@@ -291,6 +291,14 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     if (GPUChkErrI(ocl_error)) {
       GPUErrorReturn("Could not create OPENCL Device Context!");
     }
+    bool initDone = false;
+    const auto releaseOnError = [&](void*) { // Releases the context and all objects in it on any error return below
+      if (!initDone) {
+        mInternals->release(mHostMemoryBase);
+        mHostMemoryBase = nullptr;
+      }
+    };
+    std::unique_ptr<void, decltype(releaseOnError)> releaseGuard(this, releaseOnError);
 
     if (GetOCLPrograms()) {
       return 1;
@@ -302,14 +310,11 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
 
     mInternals->mem_gpu = clCreateBuffer(mInternals->context, CL_MEM_READ_WRITE, mDeviceMemorySize, nullptr, &ocl_error);
     if (GPUChkErrI(ocl_error)) {
-      clReleaseContext(mInternals->context);
       GPUErrorReturn("OPENCL Memory Allocation Error");
     }
 
     mInternals->mem_constant = clCreateBuffer(mInternals->context, CL_MEM_READ_ONLY, gGPUConstantMemBufferSize, nullptr, &ocl_error);
     if (GPUChkErrI(ocl_error)) {
-      clReleaseMemObject(mInternals->mem_gpu);
-      clReleaseContext(mInternals->context);
       GPUErrorReturn("OPENCL Constant Memory Allocation Error");
     }
 
@@ -391,6 +396,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
       memset(mHostMemoryBase, 0xDD, mHostMemorySize);
     }
 
+    initDone = true;
     GPUInfo("OPENCL Initialization successful (%d: %s %s (Frequency %d, Shaders %d), %ld / %ld bytes host / global memory, Stack frame %d, Constant memory %ld)", bestDevice, dev.vendor.c_str(), dev.name.c_str(), (int32_t)dev.freq, (int32_t)dev.shaders, (int64_t)mHostMemorySize, (int64_t)mDeviceMemorySize, -1, (int64_t)gGPUConstantMemBufferSize);
   } else {
     GPUReconstructionOCL* master = dynamic_cast<GPUReconstructionOCL*>(mMaster);
@@ -411,24 +417,7 @@ int32_t GPUReconstructionOCL::ExitDevice_Runtime()
   SynchronizeGPU();
 
   if (mMaster == nullptr) {
-    if (mDeviceMemoryBase) {
-      clReleaseMemObject(mInternals->mem_gpu);
-      clReleaseMemObject(mInternals->mem_constant);
-      for (auto& kernel : mInternals->kernels) {
-        clReleaseKernel(kernel);
-      }
-      mInternals->kernels.clear();
-    }
-    if (mHostMemoryBase) {
-      clEnqueueUnmapMemObject(mInternals->command_queue[0], mInternals->mem_host, mHostMemoryBase, 0, nullptr, nullptr);
-      for (int32_t i = 0; i < mNStreams; i++) {
-        clReleaseCommandQueue(mInternals->command_queue[i]);
-      }
-      clReleaseMemObject(mInternals->mem_host);
-    }
-
-    clReleaseProgram(mInternals->program);
-    clReleaseContext(mInternals->context);
+    mInternals->release(mHostMemoryBase);
     GPUInfo("OPENCL Uninitialized");
   }
   mDeviceMemoryBase = nullptr;

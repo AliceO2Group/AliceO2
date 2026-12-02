@@ -87,10 +87,8 @@ inline size_t GPUReconstruction::ReadData(FILE* fp, const T** entries, S* num, s
     return 0;
   }
   InOutPointerType inType;
-  [[maybe_unused]] size_t r;
   size_t pos = ftell(fp);
-  r = fread(&inType, sizeof(inType), 1, fp);
-  if (r != 1 || inType != type) {
+  if (fread(&inType, sizeof(inType), 1, fp) != 1 || inType != type) {
     fseek(fp, pos, SEEK_SET);
     return 0;
   }
@@ -98,13 +96,18 @@ inline size_t GPUReconstruction::ReadData(FILE* fp, const T** entries, S* num, s
   int32_t count = getNIOTypeMultiplicity(type);
   size_t numTotal = 0;
   for (int32_t i = 0; i < count; i++) {
-    r = fread(&num[i], sizeof(num[i]), 1, fp);
+    if (fread(&num[i], sizeof(num[i]), 1, fp) != 1) {
+      num[i] = 0;
+      GPUError("Error reading %s, file truncated", IOTYPENAMES[type]);
+      throw std::runtime_error("invalid file");
+    }
     T* m = AllocateIOMemoryHelper(num[i], entries[i], mem[i]);
     if (nonConstPtrs) {
       nonConstPtrs[i] = m;
     }
-    if (num[i]) {
-      r = fread(m, sizeof(*entries[i]), num[i], fp);
+    if (num[i] && fread(m, sizeof(*entries[i]), num[i], fp) != (size_t)num[i]) {
+      GPUError("Error reading %s, file truncated", IOTYPENAMES[type]);
+      throw std::runtime_error("invalid file");
     }
     numTotal += num[i];
   }

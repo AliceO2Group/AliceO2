@@ -49,11 +49,14 @@ std::shared_ptr<GPUROOTDumpCore> GPUROOTDumpCore::getAndCreate(const char* filen
     retVal = std::make_shared<GPUROOTDumpCore>(GPUROOTDumpCorePrivate());
     sInstance = retVal;
   }
-  if (*filename != 0 && retVal->mFileName != "" && retVal->mFileName != filename) {
+  const bool fileNameMismatch = *filename != 0 && retVal->mFileName != "" && retVal->mFileName != filename;
+  if (!fileNameMismatch) {
+    retVal->mFileName = filename;
+  }
+  lock.clear(std::memory_order_release);
+  if (fileNameMismatch) {
     throw std::runtime_error("GPUROOTDump reinitialized with different file name");
   }
-  retVal->mFileName = filename;
-  lock.clear(std::memory_order_release);
   return retVal;
 }
 

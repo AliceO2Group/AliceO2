@@ -295,6 +295,9 @@ int32_t GPUReconstructionCPU::RunChains()
     }
     for (auto& chain : mChains) {
       retVal = chain->RunChain();
+      if (retVal != 0) {
+        break;
+      }
     }
   }
   if (retVal != GPUReconstruction::retValValue::retOk && retVal != GPUReconstruction::retValValue::retDoExit) {

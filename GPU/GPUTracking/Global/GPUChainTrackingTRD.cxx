@@ -42,6 +42,9 @@ int32_t GPUChainTracking::RunTRDTrackingInternal()
 
   Tracker.Reset();
   if (mIOPtrs.nTRDTracklets == 0) {
+    mIOPtrs.nTRDTracks = 0;
+    mIOPtrs.trdTracks = nullptr;
+    mIOPtrs.trdTracksO2 = nullptr;
     return 0;
   }
 
