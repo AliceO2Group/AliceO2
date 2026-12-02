@@ -117,7 +117,7 @@ GPUdi() void GPUTPCTrackingData::CreateGrid(GPUconstantref() const GPUConstantMe
     tfFactor = dz / GPUTPCGeometry::TPCLength();
     dz = GPUTPCGeometry::TPCLength();
   }
-  const float norm = CAMath::InvSqrt(row->mNHits / tfFactor);
+  const float norm = CAMath::FastInvSqrt(row->mNHits / tfFactor);
   float sy = CAMath::Min(CAMath::Max((yMax - yMin) * norm, constants::GRID_MIN_BIN_SIZE), constants::GRID_MAX_BIN_SIZE);
   float sz = CAMath::Min(CAMath::Max(dz * norm, constants::GRID_MIN_BIN_SIZE), constants::GRID_MAX_BIN_SIZE);
   int32_t maxy, maxz;

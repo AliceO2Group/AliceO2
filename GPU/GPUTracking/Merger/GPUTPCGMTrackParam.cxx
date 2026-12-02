@@ -500,7 +500,7 @@ GPUdii() int32_t GPUTPCGMTrackParam::FitHit(GPUTPCGMMerger& GPUrestrict() merger
     float err2Y, err2Z;
     const ClusterNative& GPUrestrict() cl = merger.GetConstantMem()->ioPtrs.clustersNative->clustersLinear[cluster.num];
     const float time = cl.getTime();
-    const float invSqrtCharge = CAMath::InvSqrt(cl.qMax);
+    const float invSqrtCharge = CAMath::FastInvSqrt(cl.qMax);
     const float invCharge = 1.f / cl.qMax;
     float invAvgCharge = (sumInvSqrtCharge += invSqrtCharge) / ++nAvgCharge;
     invAvgCharge *= invAvgCharge;
@@ -727,7 +727,7 @@ GPUdi() uint8_t GPUTPCGMTrackParam::ExtrapolateRows(GPUTPCGMMerger& GPUrestrict(
         break;
       }
       const float time = cl.getTime();
-      const float invSqrtCharge = CAMath::InvSqrt(cl.qMax);
+      const float invSqrtCharge = CAMath::FastInvSqrt(cl.qMax);
       const float invCharge = 1.f / cl.qMax;
       float invAvgCharge = 0.f;
       if constexpr (!followOnly) {
@@ -913,7 +913,7 @@ GPUdii() float GPUTPCGMTrackParam::FindBestInterpolatedHit(GPUTPCGMMerger& GPUre
             const ClusterNative& GPUrestrict() cl = merger.GetConstantMem()->ioPtrs.clustersNative->clustersLinear[idOffset + ids[ih]];
             const auto clflags = cl.getFlags() & GPUTPCGMMergedTrackHit::clustererAndSharedFlags;
             const float time = cl.getTime();
-            const float invSqrtCharge = CAMath::InvSqrt(cl.qMax);
+            const float invSqrtCharge = CAMath::FastInvSqrt(cl.qMax);
             const float invCharge = 1.f / cl.qMax;
             float invAvgCharge = 0.f;
             if constexpr (!follow) {
