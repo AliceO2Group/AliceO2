@@ -81,7 +81,7 @@ class CalibdEdxContainer : public o2::gpu::FlatObject
   /// \param z z position
   /// \param relPad relative pad position of the cluster
   /// \param relTime relative time position of the cluster
-  /// \param threshold zero supression threshold
+  /// \param threshold zero suppression threshold
   /// \param charge charge of the cluster
   GPUd() float getTopologyCorrection(const int32_t region, const ChargeType chargeT, const float tanTheta, const float sinPhi, const float z, const float relPad, const float relTime, const float threshold, const float charge) const
   {
@@ -102,14 +102,14 @@ class CalibdEdxContainer : public o2::gpu::FlatObject
   GPUd() float getDefaultTopologyCorrection(const float tanTheta, const float sinPhi) const { return gpu::CAMath::Sqrt(tanTheta * tanTheta + 1 / (1 - sinPhi * sinPhi)); }
 
 #if !defined(GPUCA_GPUCODE)
-  /// \returns the minimum zero supression threshold for which the track topology correction is valid
+  /// \returns the minimum zero suppression threshold for which the track topology correction is valid
   float getMinZeroSupresssionThreshold() const;
 
-  /// \returns the maximum zero supression threshold for which the track topology correction is valid
+  /// \returns the maximum zero suppression threshold for which the track topology correction is valid
   float getMaxZeroSupresssionThreshold() const;
 #endif
 
-  /// \return returns zero supression threshold
+  /// \return returns zero suppression threshold
   /// \param sector tpc sector
   /// \param row global pad row
   GPUd() float getZeroSupressionThreshold(const int32_t sector, const gpu::tpccf::Row row, const gpu::tpccf::Pad pad) const { return mThresholdMap.getGainCorrection(sector, row, pad); }
@@ -187,16 +187,16 @@ class CalibdEdxContainer : public o2::gpu::FlatObject
   /// \param residualCorr residual gain calibration object
   void setResidualCorrection(const CalibdEdxCorrection& residualCorr) { mCalibResidualdEdx = residualCorr; }
 
-  // loading the zero supression threshold map from a file
+  // loading the zero suppression threshold map from a file
   /// \param fileName input file containing the CalDet map
   void loadZeroSupresssionThresholdFromFile(std::string_view fileName, std::string_view objName, const float minCorrectionFactor, const float maxCorrectionFactor);
 
-  /// setting the zero supression threshold map from a CalDet
-  /// \param thresholdMap CalDet containing the zero supression threshold
+  /// setting the zero suppression threshold map from a CalDet
+  /// \param thresholdMap CalDet containing the zero suppression threshold
   void setZeroSupresssionThreshold(const CalDet<float>& thresholdMap) { setZeroSupresssionThreshold(thresholdMap, getMinZeroSupresssionThreshold(), getMaxZeroSupresssionThreshold()); }
 
-  /// setting the zero supression threshold map from a CalDet
-  /// \param thresholdMap CalDet containing the zero supression threshold
+  /// setting the zero suppression threshold map from a CalDet
+  /// \param thresholdMap CalDet containing the zero suppression threshold
   void setZeroSupresssionThreshold(const CalDet<float>& thresholdMap, const float minCorrectionFactor, const float maxCorrectionFactor);
 
   /// setting the gain map map from a CalDet
@@ -208,7 +208,7 @@ class CalibdEdxContainer : public o2::gpu::FlatObject
   /// setting the gain map map from a CalDet
   void setGainMapResidual(const CalDet<float>& gainMapResidual, const float minResidualGain = 0.7f, const float maxResidualGain = 1.3f);
 
-  /// setting default zero supression threshold map (all values are set to getMinZeroSupresssionThreshold())
+  /// setting default zero suppression threshold map (all values are set to getMinZeroSupresssionThreshold())
   /// \param fileName input file containing the CalDet map
   void setDefaultZeroSupresssionThreshold();
 
@@ -237,7 +237,7 @@ class CalibdEdxContainer : public o2::gpu::FlatObject
  private:
   CalibdEdxTrackTopologySpline* mCalibTrackTopologySpline{nullptr}; ///< calibration for the track topology correction (splines)
   CalibdEdxTrackTopologyPol* mCalibTrackTopologyPol{nullptr};       ///< calibration for the track topology correction (polynomial)
-  o2::gpu::TPCPadGainCalib mThresholdMap{};                         ///< calibration object containing the zero supression threshold map
+  o2::gpu::TPCPadGainCalib mThresholdMap{};                         ///< calibration object containing the zero suppression threshold map
   o2::gpu::TPCPadGainCalib mGainMap{};                              ///< calibration object containing the gain map
   o2::gpu::TPCPadGainCalib mGainMapResidual{};                      ///< calibration object containing the residual gain map
   o2::gpu::TPCPadBitMap mDeadChannelMap{};                          ///< calibration object containing the residual gain map
@@ -273,7 +273,7 @@ class CalibdEdxContainer : public o2::gpu::FlatObject
 
   /// this functions 'smoothes' a CalDet by calculating for each value in a pad the average value using the neighbouring pads, but do not take into account the current pad
   /// \return returns 'smoothed' CalDet object
-  /// \param thresholdMap zero supression threshold map which will be 'smoothed'
+  /// \param thresholdMap zero suppression threshold map which will be 'smoothed'
   /// \param maxThreshold max threshold value which will be considered for averaging
   /// \param nPadsInRowCl number of pads in row direction which will be taken into account (+- nPadsInRowCl)
   /// \param nPadsInPadCl number of pads in pad direction which will be taken into account (+- nPadsInPadCl)

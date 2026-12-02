@@ -248,7 +248,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     }
 
     if (bestDevice == (cl_uint)-1) {
-      GPUErrorReturn("Did not find compatible OpenCL Platform / Device, aborting OPENCL Initialisation");
+      GPUErrorReturn("Did not find compatible OpenCL Platform / Device, aborting OPENCL Initialization");
     }
     mInternals->platform = platforms[bestPlatform];
     GPUChkErr(clGetDeviceIDs(mInternals->platform, CL_DEVICE_TYPE_ALL, devices.size(), devices.data(), nullptr));
@@ -391,7 +391,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
       memset(mHostMemoryBase, 0xDD, mHostMemorySize);
     }
 
-    GPUInfo("OPENCL Initialisation successfull (%d: %s %s (Frequency %d, Shaders %d), %ld / %ld bytes host / global memory, Stack frame %d, Constant memory %ld)", bestDevice, dev.vendor.c_str(), dev.name.c_str(), (int32_t)dev.freq, (int32_t)dev.shaders, (int64_t)mHostMemorySize, (int64_t)mDeviceMemorySize, -1, (int64_t)gGPUConstantMemBufferSize);
+    GPUInfo("OPENCL Initialization successful (%d: %s %s (Frequency %d, Shaders %d), %ld / %ld bytes host / global memory, Stack frame %d, Constant memory %ld)", bestDevice, dev.vendor.c_str(), dev.name.c_str(), (int32_t)dev.freq, (int32_t)dev.shaders, (int64_t)mHostMemorySize, (int64_t)mDeviceMemorySize, -1, (int64_t)gGPUConstantMemBufferSize);
   } else {
     GPUReconstructionOCL* master = dynamic_cast<GPUReconstructionOCL*>(mMaster);
     mMultiprocessorCount = master->mMultiprocessorCount;

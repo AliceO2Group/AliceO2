@@ -1484,7 +1484,7 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
       if (mWaitForFinalInputs()) {
         return GPUReconstruction::retValValue::retAbort;
       }
-      synchronizeCalibUpdate = DoQueuedUpdates(0, false);
+      synchronizeCalibUpdate = DoQueuedUpdates(0, false); // Needed only when sector tracking starts
     }
   }
   for (int32_t i = 0; i < GetProcessingSettings().nTPCClustererLanes; i++) {

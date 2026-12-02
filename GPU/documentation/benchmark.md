@@ -108,9 +108,9 @@ Created GPUReconstruction instance for device type CPUDEVICE (6) (slave)
 Read event settings from dir events/50kHz/ (solenoidBz: 5.006668, constBz 0, maxTimeBin 14257)
 Standalone Test Framework for CA Tracker - Using GPU
 Using RTC cache file rtc.cpudevice.cache.0854D04A70
-CPUDevice Initialisation successfull (32 blocks, 8 streams, 4294967296 / 12000000000 bytes host / device memory, Constant memory 26920)
-GPU Tracker initialization successfull
-CPUDevice Initialisation successfull (from master)
+CPUDevice Initialization successful (32 blocks, 8 streams, 4294967296 / 12000000000 bytes host / device memory, Constant memory 26920)
+GPU Tracker initialization successful
+CPUDevice Initialization successful (from master)
 Rescaling buffer size limits from 20500000000 to 12000000000 bytes of memory (factor 0.585366)
 Rescaling buffer size limits from 20500000000 to 11499264064 bytes of memory (factor 0.560940)
 Using random seed 95342693
@@ -153,8 +153,8 @@ $ ./ca -e 50kHz --benchmark sync-gpu-kernel --gpuType CPUDEVICE --runs 5
 Memory ptrs: Device (12000000000 bytes): 0x7f6703f4f040 - Host (2147483648 bytes): 0x7f6683f4e040
 Using RTC cache file rtc.cpudevice.cache.0854D04A70
 Loaded 104 CPUDevice RTC kernels from 104 libraries
-CPUDevice Initialisation successfull (32 blocks, 8 streams, 2147483648 / 12000000000 bytes host / device memory, Constant memory 26920)
-GPU Tracker initialization successfull
+CPUDevice Initialization successful (32 blocks, 8 streams, 2147483648 / 12000000000 bytes host / device memory, Constant memory 26920)
+GPU Tracker initialization successful
 Rescaling buffer size limits from 20500000000 to 12000000000 bytes of memory (factor 0.585366)
 Enabled Reconstruction Steps: 0x7ffffcef (on GPU: 0x7ffffcef) - TPC Transformation (G) - TPC Sector Tracking (G) - TPC Track Merging and Fit (G) - TPC Compression (G) - [...]
 Using random seed -473613791

@@ -64,7 +64,7 @@ namespace gpu
 ///
 /// Knots U0=0. and Un=1. are always present. They are added automatically when they are not set by an user.
 ///
-/// Number of knots and they U coordinates may change during initialisation!
+/// Number of knots and they U coordinates may change during initialization!
 ///
 /// User should provide function values Fi for all !constructed! knots.
 ///
@@ -244,7 +244,7 @@ class IrregularSpline1D : public FlatObject
   /// f0_corr = c0*f0 + c1*f1 + c2*f2 + c3*f3
   ///
   /// The coefficients ci are calculated in double precision because they are temporary
-  /// and used only at the initialisation phase. So we can pay a price for the higher accuracy here.
+  /// and used only at the initialization phase. So we can pay a price for the higher accuracy here.
   ///
   GPUd() static void getEdgeCorrectionCoefficients(double u0, double u1, double u2, double u3, double& c0, double& c1, double& c2, double& c3);
 

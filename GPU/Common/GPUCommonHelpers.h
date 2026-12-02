@@ -14,7 +14,7 @@
 
 // GPUChkErr and GPUChkErrI will both check x for an error, using the loaded backend of GPUReconstruction (requiring GPUReconstruction.h to be included by the user).
 // In case of an error, it will print out the corresponding CUDA / HIP / OpenCL error code
-// GPUChkErr will download GPUReconstruction error values from GPU, print them, and terminate the application with an exception if an error occured.
+// GPUChkErr will download GPUReconstruction error values from GPU, print them, and terminate the application with an exception if an error occurred.
 // GPUChkErrI will return 0 or 1, depending on whether an error has occurred.
 // These Macros must be called ona GPUReconstruction instance.
 // The GPUChkErrS and GPUChkErrSI are similar but static, without required GPUReconstruction instance.

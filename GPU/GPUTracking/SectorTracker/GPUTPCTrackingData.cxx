@@ -34,7 +34,7 @@ using namespace o2::gpu;
 
 void GPUTPCTrackingData::InitializeRows(const GPUParam& p)
 {
-  // initialisation of rows
+  // initialization of rows
   for (uint32_t i = 0; i < GPUTPCGeometry::NROWS + 1; i++) {
     new (&mRows[i]) GPUTPCRow;
   }

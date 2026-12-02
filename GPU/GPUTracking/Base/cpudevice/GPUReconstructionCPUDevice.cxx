@@ -119,7 +119,7 @@ int32_t GPUReconstructionCPUDevice::InitDevice_Runtime()
       genAndLoadRTC();
     }
 
-    GPUInfo("CPUDevice Initialisation successfull (%d blocks, %d streams, %ld / %ld bytes host / device memory, Constant memory %ld)", mMultiprocessorCount, mNStreams, (int64_t)mHostMemorySize, (int64_t)mDeviceMemorySize, (int64_t)sizeof(GPUConstantMem));
+    GPUInfo("CPUDevice Initialization successful (%d blocks, %d streams, %ld / %ld bytes host / device memory, Constant memory %ld)", mMultiprocessorCount, mNStreams, (int64_t)mHostMemorySize, (int64_t)mDeviceMemorySize, (int64_t)sizeof(GPUConstantMem));
   } else {
     GPUReconstructionCPUDevice* master = dynamic_cast<GPUReconstructionCPUDevice*>(mMaster);
     mMultiprocessorCount = master->mMultiprocessorCount;
@@ -129,7 +129,7 @@ int32_t GPUReconstructionCPUDevice::InitDevice_Runtime()
     mDeviceName = master->mDeviceName;
     mDeviceConstantMem = master->mDeviceConstantMem;
     mInternals = master->mInternals;
-    GPUInfo("CPUDevice Initialisation successfull (from master)");
+    GPUInfo("CPUDevice Initialization successful (from master)");
   }
 
   mEventStorage.reserve(mEvents.size());

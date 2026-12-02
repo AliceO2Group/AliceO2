@@ -75,7 +75,7 @@ class CalibdEdxTrackTopologyPol : public o2::gpu::FlatObject
   /// \param z z position of the cluster
   /// \param relPad absolute relative pad position of the track
   /// \param relTime relative time position of the track
-  /// \param threshold zero supression threshold
+  /// \param threshold zero suppression threshold
   /// \param charge charge of the cluster
   GPUd() float getCorrection(const int32_t region, const ChargeType chargeT, const float tanTheta, const float sinPhi, const float z, const float relPad, const float relTime, const float threshold, const float charge) const
   {
@@ -88,7 +88,7 @@ class CalibdEdxTrackTopologyPol : public o2::gpu::FlatObject
   /// \param tanTheta tan of local inclination angle theta
   /// \param sinPhi track parameter sinphi
   /// \param z z position of the cluster
-  /// \param threshold zero supression threshold
+  /// \param threshold zero suppression threshold
   /// \param charge charge of the cluster
   GPUd() float getCorrectionqTot(const int32_t region, const float tanTheta, const float sinPhi, const float z, const float threshold, const float charge) const
   {
@@ -111,11 +111,11 @@ class CalibdEdxTrackTopologyPol : public o2::gpu::FlatObject
     return corr;
   }
 
-  /// returns the minimum zero supression threshold for which the polynomials are valid
+  /// returns the minimum zero suppression threshold for which the polynomials are valid
   /// \param region region of the TPC
   GPUd() float getMinThreshold(const int32_t region = 0) const { return mCalibPolsqTot[region].getXMin(3); };
 
-  /// returns the maximum zero supression threshold for which the polynomials are valid
+  /// returns the maximum zero suppression threshold for which the polynomials are valid
   /// \param region region of the TPC
   GPUd() float getMaxThreshold(const int32_t region = 0) const { return mCalibPolsqTot[region].getXMax(3); };
 

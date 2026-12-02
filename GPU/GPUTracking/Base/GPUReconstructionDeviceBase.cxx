@@ -61,7 +61,7 @@ int32_t GPUReconstructionDeviceBase::GetGlobalLock(void*& pLock)
   clock_gettime(CLOCK_REALTIME, &semtime);
   semtime.tv_sec += 10;
   while (sem_timedwait(semLock, &semtime) != 0) {
-    GPUError("Global Lock for GPU initialisation was not released for 10 seconds, assuming another thread died");
+    GPUError("Global Lock for GPU initialization was not released for 10 seconds, assuming another thread died");
     GPUWarning("Resetting the global lock");
     sem_post(semLock);
   }
@@ -99,7 +99,7 @@ int32_t GPUReconstructionDeviceBase::InitDevice()
     return (1);
   }
   if ((size_t)GetProcessingSettings().nStreams > constants::GPU_MAX_STREAMS) {
-    GPUError("Too many straems requested %d > %zu\n", GetProcessingSettings().nStreams, constants::GPU_MAX_STREAMS);
+    GPUError("Too many streams requested %d > %zu\n", GetProcessingSettings().nStreams, constants::GPU_MAX_STREAMS);
     return (1);
   }
 
@@ -131,7 +131,7 @@ int32_t GPUReconstructionDeviceBase::InitDevice()
   AllocateRegisteredMemory(mProcShadow.mMemoryResProcessors);
 
   if (mMaster == nullptr || GetProcessingSettings().debugLevel >= 2) {
-    GPUInfo("GPU Tracker initialization successfull"); // Verbosity reduced because GPU backend will print GPUImportant message!
+    GPUInfo("GPU Tracker initialization successful"); // Verbosity reduced because GPU backend will print GPUImportant message!
   }
 
   return (retVal);

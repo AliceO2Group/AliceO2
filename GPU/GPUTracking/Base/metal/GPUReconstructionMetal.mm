@@ -198,7 +198,7 @@ int32_t GPUReconstructionMetal::InitDevice_Runtime()
       memset(mHostMemoryBase, 0xDD, mHostMemorySize);
     }
 
-    GPUInfo("Metal Initialisation successfull");
+    GPUInfo("Metal Initialization successful");
   } else {
     auto* master = dynamic_cast<GPUReconstructionMetal*>(mMaster);
     mWarpSize = master->mWarpSize;
