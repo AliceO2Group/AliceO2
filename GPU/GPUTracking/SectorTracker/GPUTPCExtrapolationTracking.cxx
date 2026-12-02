@@ -122,29 +122,25 @@ GPUd() int32_t GPUTPCExtrapolationTracking::PerformExtrapolationTrackingRun(GPUT
 template <>
 GPUdii() void GPUTPCExtrapolationTracking::Thread<0>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors, int32_t iSectorLeft, int32_t iSectorRight)
 {
-  GPUTPCTracker& GPUrestrict() leftSector = processors.tpcTrackers[iSectorLeft];
-  GPUTPCTracker& GPUrestrict() rightSector = processors.tpcTrackers[iSectorRight];
-  uint32_t leftToRightCandidates = *leftSector.NExtrapolationCandidatesRight();
-  uint32_t leftToRightCandidatesPadded = ((leftToRightCandidates + nThreads - 1) / nThreads) * nThreads;
+  const bool isLeftToRight = (iBlock % 2) == 0;
+  const int32_t iBlockLocal = iBlock / 2;
+  const int32_t nBlocksLocal = (nBlocks + (isLeftToRight ? 1 : 0)) / 2;
 
-  GPUCA_SHARED_CACHE(&smem.mRows[0], ((iBlock * nThreads) < (int32_t)leftToRightCandidatesPadded ? rightSector : leftSector).TrackingDataRows(), GPUTPCGeometry::NROWS * sizeof(GPUTPCRow));
+  GPUTPCTracker& GPUrestrict() source = processors.tpcTrackers[isLeftToRight ? iSectorLeft : iSectorRight];
+  GPUTPCTracker& GPUrestrict() target = processors.tpcTrackers[isLeftToRight ? iSectorRight : iSectorLeft];
+  const uint32_t nCandidates = isLeftToRight ? *source.NExtrapolationCandidatesRight() : *source.NExtrapolationCandidatesLeft();
+  GPUglobalref() const int32_t* GPUrestrict() candidates = isLeftToRight ? source.ExtrapolationCandidatesRight() : source.ExtrapolationCandidatesLeft();
+  const float angle = (isLeftToRight ? 1.f : -1.f) * source.Param().dAlpha;
+
+  GPUCA_SHARED_CACHE(&smem.mRows[0], target.TrackingDataRows(), GPUTPCGeometry::NROWS * sizeof(GPUTPCRow));
   GPUbarrier();
 
-  for (uint32_t i = iBlock * nThreads + iThread; i < leftToRightCandidatesPadded + *rightSector.NExtrapolationCandidatesLeft(); i += nThreads * nBlocks) {
-    if (i < leftToRightCandidates && rightSector.NHitsTotal() != 0) {
-      // Extrapolate from left sector to right sector
-      const int32_t extrapolationCandidate = leftSector.ExtrapolationCandidatesRight()[i];
-      const int32_t localTrackId = GPUTPCExtrapolationCandidate::GetLocalTrackId(extrapolationCandidate);
-      const int32_t direction = GPUTPCExtrapolationCandidate::GetDirection(extrapolationCandidate);
-      int32_t rowIndex = leftSector.TrackHits()[leftSector.Tracks()[localTrackId].FirstHitID() + (direction == 1 ? leftSector.Tracks()[localTrackId].NHits() - 1 : 0)].RowIndex();
-      PerformExtrapolationTrackingRun(rightSector, smem, leftSector, localTrackId, rowIndex, leftSector.Param().dAlpha, direction);
-    } else if (i >= leftToRightCandidatesPadded && leftSector.NHitsTotal() != 0) {
-      // Extrapolate from right sector to left sector
-      const int32_t extrapolationCandidate = rightSector.ExtrapolationCandidatesLeft()[i - leftToRightCandidatesPadded];
-      const int32_t localTrackId = GPUTPCExtrapolationCandidate::GetLocalTrackId(extrapolationCandidate);
-      const int32_t direction = GPUTPCExtrapolationCandidate::GetDirection(extrapolationCandidate);
-      int32_t rowIndex = rightSector.TrackHits()[rightSector.Tracks()[localTrackId].FirstHitID() + (direction == 1 ? rightSector.Tracks()[localTrackId].NHits() - 1 : 0)].RowIndex();
-      PerformExtrapolationTrackingRun(leftSector, smem, rightSector, localTrackId, rowIndex, -rightSector.Param().dAlpha, direction);
+  if (target.NHitsTotal() != 0) {
+    for (uint32_t i = iBlockLocal * nThreads + iThread; i < nCandidates; i += nThreads * nBlocksLocal) {
+      const int32_t localTrackId = GPUTPCExtrapolationCandidate::GetLocalTrackId(candidates[i]);
+      const int32_t direction = GPUTPCExtrapolationCandidate::GetDirection(candidates[i]);
+      int32_t rowIndex = source.TrackHits()[source.Tracks()[localTrackId].FirstHitID() + (direction == 1 ? source.Tracks()[localTrackId].NHits() - 1 : 0)].RowIndex();
+      PerformExtrapolationTrackingRun(target, smem, source, localTrackId, rowIndex, angle, direction);
     }
   }
 }
