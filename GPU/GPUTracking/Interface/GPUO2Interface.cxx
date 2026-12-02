@@ -143,9 +143,7 @@ void GPUO2Interface::DrainPipeline()
 
 void GPUO2Interface::DumpEvent(int32_t nEvent, GPUTrackingInOutPointers* data, uint32_t iThread, const char* dir)
 {
-  const auto oldPtrs = mCtx[iThread].mChain->mIOPtrs;
-  mCtx[iThread].mChain->mIOPtrs = *data;
-  mCtx[iThread].mChain->DumpData(std::format("{}event.{}.dump", dir, nEvent).c_str());
+  mCtx[iThread].mChain->DumpData(std::format("{}event.{}.dump", dir, nEvent).c_str(), data);
   if (nEvent == 0) {
 #ifdef GPUCA_BUILD_QA
     if (mConfig->configProcessing.runMC) {
@@ -158,7 +156,6 @@ void GPUO2Interface::DumpEvent(int32_t nEvent, GPUTrackingInOutPointers* data, u
     }
 #endif
   }
-  mCtx[iThread].mChain->mIOPtrs = oldPtrs;
 }
 
 void GPUO2Interface::DumpSettings(uint32_t iThread, const char* dir)
