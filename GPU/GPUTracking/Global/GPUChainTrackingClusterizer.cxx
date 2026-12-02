@@ -773,7 +773,24 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
   extraADCs = GenerateSaturatedSignals();
 #endif
 
+  auto notifyForeignChainFinished = [this]() {
+    if (mPipelineNotifyCtx) {
+      SynchronizeStream(OutputStream()); // Must finish before updating ioPtrs in (global) constant memory
+      std::lock_guard<std::mutex> lock(mPipelineNotifyCtx->mutex);
+      mPipelineNotifyCtx->ready = true;
+      mPipelineNotifyCtx->cond.notify_one();
+    }
+  };
+  auto releaseForeignChain = [&]() {
+    if (mPipelineNotifyCtx) {
+      notifyForeignChainFinished();
+      mRec->UnblockStackedMemory();
+      mPipelineNotifyCtx = nullptr;
+    }
+  };
+
   if (RunTPCClusterizer_prepare(mPipelineNotifyCtx && GetProcessingSettings().doublePipelineClusterizer, extraADCs)) {
+    releaseForeignChain();
     return GPUReconstruction::retValValue::retError;
   }
   if (GetProcessingSettings().autoAdjustHostThreads && !doGPU) {
@@ -983,14 +1000,6 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
   int8_t transferRunning[NSECTORS] = {0};
   uint32_t outputQueueStart = mOutputQueue.size();
 
-  auto notifyForeignChainFinished = [this]() {
-    if (mPipelineNotifyCtx) {
-      SynchronizeStream(OutputStream()); // Must finish before updating ioPtrs in (global) constant memory
-      std::lock_guard<std::mutex> lock(mPipelineNotifyCtx->mutex);
-      mPipelineNotifyCtx->ready = true;
-      mPipelineNotifyCtx->cond.notify_one();
-    }
-  };
   bool synchronizeCalibUpdate = false;
 
   for (uint32_t iSectorBase = 0; iSectorBase < NSECTORS; iSectorBase += GetProcessingSettings().nTPCClustererLanes) {
@@ -1482,6 +1491,7 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
     }
     if (mWaitForFinalInputs && iSectorBase >= 30 && (int32_t)iSectorBase < 30 + GetProcessingSettings().nTPCClustererLanes) {
       if (mWaitForFinalInputs()) {
+        releaseForeignChain();
         return GPUReconstruction::retValValue::retAbort;
       }
       synchronizeCalibUpdate = DoQueuedUpdates(0, false); // Needed only when sector tracking starts

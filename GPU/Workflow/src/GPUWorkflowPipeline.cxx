@@ -109,7 +109,10 @@ void GPURecoWorkflowSpec::enqueuePipelinedJob(GPUTrackingInOutPointers* ptrs, GP
 {
   {
     std::unique_lock lk(mPipeline->mayInjectMutex);
-    mPipeline->mayInjectCondition.wait(lk, [this, context]() { return mPipeline->mayInject && mPipeline->mayInjectTFId == context->mTFId; });
+    mPipeline->mayInjectCondition.wait(lk, [this, context]() { return mPipeline->shouldTerminate || (mPipeline->mayInject && mPipeline->mayInjectTFId == context->mTFId); });
+    if (mPipeline->shouldTerminate) {
+      return;
+    }
     mPipeline->mayInjectTFId = mPipeline->mayInjectTFId + 1;
     mPipeline->mayInject = false;
   }

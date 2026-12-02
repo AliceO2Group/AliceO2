@@ -1007,6 +1007,7 @@ void GPUReconstruction::ClearAllocatedMemory(bool clearOutputs)
   mNonPersistentIndividualDirectAllocations.clear();
   mVolatileChunks.clear();
   mVolatileMemoryStart = nullptr;
+  mDeviceMemoryAsVolatile = false;
   if (GetProcessingSettings().memoryAllocationStrategy == GPUMemoryResource::ALLOCATION_GLOBAL) {
     mHostMemoryPool = GPUProcessor::alignPointer<constants::GPU_MEMALIGN>(mHostMemoryPermanent);
     mDeviceMemoryPool = GPUProcessor::alignPointer<constants::GPU_MEMALIGN>(mDeviceMemoryPermanent);

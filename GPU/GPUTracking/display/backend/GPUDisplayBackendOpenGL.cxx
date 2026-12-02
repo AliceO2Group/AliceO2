@@ -398,11 +398,7 @@ void GPUDisplayBackendOpenGL::ExitBackendA()
   CHKERR(glDeleteVertexArrays(1, &VAO_texture));
 
   if (mFreetypeInitialized) {
-    CHKERR(glDeleteBuffers(1, &VBO_text));
-    CHKERR(glDeleteVertexArrays(1, &VAO_text));
-    for (auto& symbol : mFontSymbols) {
-      CHKERR(glDeleteTextures(1, &symbol.texId));
-    }
+    clearFontSymbols();
   }
   if (mMagneticFieldVisualization) {
     ExitMagFieldVisualization();

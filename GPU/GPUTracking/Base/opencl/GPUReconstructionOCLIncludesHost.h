@@ -52,6 +52,37 @@ struct GPUReconstructionOCLInternals {
   cl_program program;
 
   std::vector<cl_kernel> kernels;
+
+  void release(void* hostMemoryBase) // Releases all objects created so far, hostMemoryBase is the mapping of mem_host (if mapped)
+  {
+    for (auto& kernel : kernels) {
+      clReleaseKernel(kernel);
+    }
+    kernels.clear();
+    if (hostMemoryBase) {
+      clEnqueueUnmapMemObject(command_queue[0], mem_host, hostMemoryBase, 0, nullptr, nullptr);
+    }
+    for (auto& queue : command_queue) {
+      if (queue) {
+        clReleaseCommandQueue(queue);
+        queue = nullptr;
+      }
+    }
+    for (cl_mem* mem : {&mem_gpu, &mem_constant, &mem_host}) {
+      if (*mem) {
+        clReleaseMemObject(*mem);
+        *mem = nullptr;
+      }
+    }
+    if (program) {
+      clReleaseProgram(program);
+      program = nullptr;
+    }
+    if (context) {
+      clReleaseContext(context);
+      context = nullptr;
+    }
+  }
 };
 } // namespace o2::gpu
 

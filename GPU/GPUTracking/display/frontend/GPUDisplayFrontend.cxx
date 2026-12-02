@@ -64,7 +64,8 @@ GPUDisplayFrontend::GPUDisplayFrontend() : mConsole(std::make_unique<GPUDisplayC
 GPUDisplayFrontend::~GPUDisplayFrontend()
 {
   if (mFrontendThread.joinable()) {
-    mFrontendThread.detach();
+    GPUError("Display frontend destroyed while the frontend thread is running, StopDisplay() must be called before");
+    std::terminate();
   }
 }
 

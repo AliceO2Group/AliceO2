@@ -157,6 +157,7 @@ void GPUDisplayBackend::loadFont()
 void GPUDisplayBackend::ExitBackend()
 {
   ExitBackendA();
+  mFreetypeInitialized = false;
 }
 
 std::vector<char> GPUDisplayBackend::getPixels()

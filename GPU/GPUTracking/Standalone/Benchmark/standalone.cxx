@@ -885,6 +885,7 @@ int32_t RunBenchmark(GPUReconstruction* recUse, GPUChainTracking* chainTrackingU
       if (tmpRetVal != GPUReconstruction::retValValue::retDoExit) {
         printf("GPU Standalone Benchmark: Error occurred\n");
       }
+      nIteration.store(runs); // Stop also the other thread of the double pipeline
       return 1;
     }
     iRun++;
@@ -921,7 +922,7 @@ int32_t main(int argc, char** argv)
     recUniquePipeline.reset(GPUReconstruction::CreateInstance(deviceSet));
     recPipeline = recUniquePipeline.get();
   }
-  if (rec == nullptr || (configStandalone.testSyncAsync && recAsync == nullptr)) {
+  if (rec == nullptr || (configStandalone.testSyncAsync && recAsync == nullptr) || (configStandalone.proc.doublePipeline && recPipeline == nullptr)) {
     printf("Error initializing GPUReconstruction\n");
     return 1;
   }

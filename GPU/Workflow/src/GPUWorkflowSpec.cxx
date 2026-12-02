@@ -829,6 +829,9 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
     } else {
       finalizeInputPipelinedJob(&ptrs, &outputRegions, pipelineContext.get());
     }
+    if (!pipelineContext->jobSubmitted) {
+      throw std::runtime_error("Pipeline job not submitted, pipeline is terminating");
+    }
     std::unique_lock lk(pipelineContext->jobFinishedMutex);
     pipelineContext->jobFinishedNotify.wait(lk, [context = pipelineContext.get()]() { return context->jobFinished; });
     if (pipelineContext->jobException) {

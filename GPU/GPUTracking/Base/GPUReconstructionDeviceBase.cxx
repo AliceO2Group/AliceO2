@@ -83,6 +83,7 @@ void GPUReconstructionDeviceBase::ReleaseGlobalLock(void* sem)
 #elif !defined(__APPLE__) // GPU not supported on MacOS anyway
   sem_t* pSem = (sem_t*)sem;
   sem_post(pSem);
+  sem_close(pSem);
   sem_unlink(SemLockName);
 #endif
 }
@@ -113,13 +114,12 @@ int32_t GPUReconstructionDeviceBase::InitDevice()
   }
 
   int32_t retVal = InitDevice_Runtime();
+  if (GetProcessingSettings().globalInitMutex) {
+    ReleaseGlobalLock(semLock);
+  }
   if (retVal) {
     GPUImportant("GPU Tracker initialization failed");
     return (1);
-  }
-
-  if (GetProcessingSettings().globalInitMutex) {
-    ReleaseGlobalLock(semLock);
   }
 
   mDeviceMemoryPermanent = mDeviceMemoryBase;
