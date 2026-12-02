@@ -958,7 +958,6 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
           acc.reset();
           int32_t nClusters = 0;
           const GPUTPCGMMergedTrack& track = mTracking->mIOPtrs.mergedTracks[i];
-          std::vector<mcLabel_t> labels;
           for (uint32_t k = 0; k < track.NClusters(); k++) {
             if (mTracking->mIOPtrs.mergedTrackHits[track.FirstClusterRef() + k].state & GPUTPCGMMergedTrackHit::flagReject) {
               continue;

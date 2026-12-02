@@ -37,8 +37,6 @@ bool fullscreen = TRUE; // Fullscreen Flag Set To Fullscreen Mode By Default
 
 POINT mouseCursorPos;
 
-volatile int32_t mouseReset = false;
-
 void KillGLWindow() // Properly Kill The Window
 {
   if (fullscreen) // Are We In Fullscreen Mode?
@@ -313,11 +311,6 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
       return 0;
 
     case WM_MOUSEMOVE:
-      if (mouseReset) {
-        mMouseDnX = GET_X_LPARAM(lParam);
-        mMouseDnY = GET_Y_LPARAM(lParam);
-        mouseReset = 0;
-      }
       mMouseMvX = GET_X_LPARAM(lParam);
       mMouseMvY = GET_Y_LPARAM(lParam);
       return 0;
