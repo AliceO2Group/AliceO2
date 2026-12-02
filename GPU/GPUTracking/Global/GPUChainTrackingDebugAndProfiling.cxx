@@ -269,7 +269,8 @@ void GPUChainTracking::PrintOutputStat()
 void GPUChainTracking::DumpOccupancyMap(std::ostream& out)
 {
   const uint32_t* map = mInputsHost->mTPCClusterOccupancyMap;
-  out << std::format("\nTPC Occupancy Map: total {}, bins {}, average {}, entries {}\n", map[0], map[1] >> 16, map[1] & 0xFFFF, mInputsHost->mTPCClusterOccupancyMapSize);
+  const uint32_t binInfo = mInputsHost->mTPCClusterOccupancyMapSize ? map[1] : 0;
+  out << std::format("\nTPC Occupancy Map: total {}, bins {}, average {}, entries {}\n", map[0], binInfo >> 16, binInfo & 0xFFFF, mInputsHost->mTPCClusterOccupancyMapSize);
   for (uint32_t i = 0; i < mInputsHost->mTPCClusterOccupancyMapSize; i++) {
     out << map[2 + i] << (i % 100 == 99 ? "\n" : " ");
   }

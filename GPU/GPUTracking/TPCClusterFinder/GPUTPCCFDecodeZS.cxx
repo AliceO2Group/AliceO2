@@ -407,6 +407,7 @@ GPUd() void GPUTPCCFDecodeZSLinkBase::Decode(int32_t nBlocks, int32_t nThreads, 
         .pageDigitOffset = pageDigitOffset,
         .firstHBF = firstHBF,
         .tpcTimeBinCut = tpcTimeBinCut,
+        .hasNextPage = j + 1 < zs.nZSPtr[endpoint][i],
       };
 
       pageDigitOffset = Decoder::DecodePage(smem, ctx);
@@ -546,7 +547,7 @@ GPUd() uint32_t GPUTPCCFDecodeZSDenseLink::DecodePage(GPUSharedMemory& smem, Dec
         break;
       }
 
-      if ((uint16_t)(raw::RDHUtils::getPageCounter(rawDataHeader) + 1) == raw::RDHUtils::getPageCounter(nextPage)) {
+      if (ctx.hasNextPage && (uint16_t)(raw::RDHUtils::getPageCounter(rawDataHeader) + 1) == raw::RDHUtils::getPageCounter(nextPage)) {
         nSamplesWrittenTB = DecodeTB<true>(smem, ctx, rawDataHeader, decHeader->cruID, nSamplesLeftInPage, payloadEnd, nextPage);
       } else {
         err = GPUErrors::ERROR_TPCZS_INCOMPLETE_HBF;
@@ -581,7 +582,7 @@ GPUd() uint32_t GPUTPCCFDecodeZSDenseLink::DecodePage(GPUSharedMemory& smem, Dec
     } else if (err == GPUErrors::ERROR_TPCZS_INVALID_MAGIC_WORD) {
       ctx.clusterer.raiseError(err, decHeader->magicWord);
     } else if (err == GPUErrors::ERROR_TPCZS_INCOMPLETE_HBF) {
-      ctx.clusterer.raiseError(err, ctx.clusterer.mISector * 1000 + decHeader->cruID, raw::RDHUtils::getPageCounter(rawDataHeader), raw::RDHUtils::getPageCounter(nextPage));
+      ctx.clusterer.raiseError(err, ctx.clusterer.mISector * 1000 + decHeader->cruID, raw::RDHUtils::getPageCounter(rawDataHeader), ctx.hasNextPage ? raw::RDHUtils::getPageCounter(nextPage) : 0);
     } else if (err == GPUErrors::ERROR_TPCZS_PAGE_OVERFLOW) {
       ctx.clusterer.raiseError(err, extendsToNextPage);
       dumpPage = true;

@@ -116,7 +116,7 @@ class GPUTRDTracker_t : public GPUProcessor
   GPUd() bool FollowProlongation(PROP* prop, TRDTRK* t, int32_t iTrk, int32_t threadId, int32_t collisionId);
   GPUd() int32_t GetDetectorNumber(const float zPos, const float alpha, const int32_t layer) const;
   GPUd() bool AdjustSector(PROP* prop, TRDTRK* t) const;
-  GPUd() int32_t GetSector(float alpha) const;
+  GPUd() uint32_t GetSector(float alpha) const;
   GPUd() float GetAlphaOfSector(const int32_t sec) const;
   GPUd() float GetAngularPull(float dYtracklet, float snp, int occupancy) const;
   GPUd() void RecalcTrkltCov(const float tilt, const float snp, const float rowSize, const float pull, const int occupancy, float (&cov)[3]);

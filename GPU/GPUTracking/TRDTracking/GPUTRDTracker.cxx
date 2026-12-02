@@ -573,7 +573,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
           continue;
         }
         pad = mGeo->GetPadPlane(currDet);
-        int32_t currSec = mGeo->GetSector(currDet);
+        uint32_t currSec = mGeo->GetSector(currDet);
         if (currSec != GetSector(prop->getAlpha())) {
           if (!prop->rotate(GetAlphaOfSector(currSec))) {
             if (ENABLE_WARNING) {
@@ -773,7 +773,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       if (mNCandidates > 1) {
         prop->setTrack(trkWork);
       }
-      int32_t trkltSec = mGeo->GetSector(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetDetector());
+      uint32_t trkltSec = mGeo->GetSector(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetDetector());
       if (trkltSec != GetSector(prop->getAlpha())) {
         // if after a matching tracklet was found another sector was searched for tracklets the track needs to be rotated back
         prop->rotate(GetAlphaOfSector(trkltSec));
@@ -1074,7 +1074,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::AdjustSector(PROP* prop, TRDTRK* t) c
 }
 
 template <class TRDTRK, class PROP>
-GPUd() int32_t GPUTRDTracker_t<TRDTRK, PROP>::GetSector(float alpha) const
+GPUd() uint32_t GPUTRDTracker_t<TRDTRK, PROP>::GetSector(float alpha) const
 {
   //--------------------------------------------------------------------
   // TRD sector number for reference system alpha
@@ -1084,7 +1084,8 @@ GPUd() int32_t GPUTRDTracker_t<TRDTRK, PROP>::GetSector(float alpha) const
   } else if (alpha >= 2.f * CAMath::Pi()) {
     alpha -= 2.f * CAMath::Pi();
   }
-  return (int32_t)(alpha * (float)kNSectors / (2.f * CAMath::Pi()));
+  const uint32_t sector = (uint32_t)(alpha * (float)kNSectors / (2.f * CAMath::Pi()));
+  return sector < kNSectors ? sector : 0;
 }
 
 template <class TRDTRK, class PROP>
@@ -1212,7 +1213,7 @@ GPUd() void GPUTRDTracker_t<TRDTRK, PROP>::FindChambersInRoad(const TRDTRK* t, c
   float zTrk = t->getZ() + zShiftTrk;
 
   int32_t currStack = mGeo->GetStack(zTrk, iLayer);
-  int32_t currSec = GetSector(alpha);
+  uint32_t currSec = GetSector(alpha);
   int32_t currDet;
 
   int32_t nDets = 0;
