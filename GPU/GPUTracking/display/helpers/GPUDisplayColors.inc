@@ -167,7 +167,7 @@ inline void GPUDisplay::SetCollisionColor(int32_t col)
   int32_t red = (col * 2) % 5;
   int32_t blue = (2 + col * 3) % 7;
   int32_t green = (4 + col * 5) % 6;
-  if (mCfgL.invertColors && red == 4 && blue == 5 && green == 6) {
+  if (mCfgL.invertColors && red == 4 && blue == 6 && green == 5) {
     red = 0;
   }
   if (!mCfgL.invertColors && red == 0 && blue == 0 && green == 0) {

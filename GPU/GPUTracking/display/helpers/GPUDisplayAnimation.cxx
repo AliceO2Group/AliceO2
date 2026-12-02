@@ -37,7 +37,7 @@ void GPUDisplay::setAnimationPoint()
 {
   StopAnimation();
   auto& times = mCfgC.animationPoints.values;
-  times.emplace_back(times.size() ? times.back() + ((int32_t)(mCfgO.animationDelay * 20)) / 20.f : 0.f);
+  times.emplace_back(times.size() ? times.back() + std::max(0.001f, mCfgO.animationDelay) : 0.f);
   mAnimationVectors.push_back({{mXYZ[0], mXYZ[1], mXYZ[2], mAngle[0], mAngle[1], mAngle[2]}, mCfgL});
   mCfgC.animationPoints.selected = -1;
 }
@@ -218,7 +218,7 @@ void GPUDisplay::updateAnimationPointsGUI()
 {
   auto& gui = mCfgC.animationPoints;
   gui.progress = mAnimate ? gui.progress : 0;
-  gui.max = (gui.values.size() ? gui.values.back() : 0.) + ((int32_t)(mCfgO.animationDelay * 20)) / 20.f;
+  gui.max = (gui.values.size() ? gui.values.back() : 0.) + std::max(0.001f, mCfgO.animationDelay);
 }
 
 void GPUDisplay::runAnimation()

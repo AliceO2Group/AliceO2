@@ -315,14 +315,14 @@ void GPUChainTracking::OutputSanityCheck()
     if (ref.getFirstEntry() > mIOPtrs.nOutputClusRefsTPCO2) {
       if (nErrors++ < 1000) {
         GPUError("Invalid getFirst() entry in cluster reference: %u > %u", ref.getFirstEntry(), mIOPtrs.nOutputClusRefsTPCO2);
-        continue;
       }
+      continue;
     }
     if (ref.getFirstEntry() + (ref.getEntries() * 3 + 1) / 2 > mIOPtrs.nOutputClusRefsTPCO2) {
       if (nErrors++ < 1000) {
         GPUError("Invalid getEntries() entry in cluster reference: %u > %u", ref.getFirstEntry() + (ref.getEntries() * 3 + 1) / 2, mIOPtrs.nOutputClusRefsTPCO2);
-        continue;
       }
+      continue;
     }
     for (int32_t j = 0; j < trk.getNClusters(); j++) {
       uint8_t sector, row;
@@ -331,8 +331,8 @@ void GPUChainTracking::OutputSanityCheck()
       if (sector >= GPUTPCGeometry::NSECTORS || row >= GPUTPCGeometry::NROWS) {
         if (nErrors++ < 1000) {
           GPUError("Invalid sector / row %d / %d", (int32_t)sector, (int32_t)row);
-          continue;
         }
+        continue;
       }
       if (cl >= mIOPtrs.clustersNative->nClusters[sector][row]) {
         if (nErrors++ < 1000) {

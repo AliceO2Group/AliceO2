@@ -177,6 +177,16 @@ struct qConfigType : public qConfigSettingsParser<T> {
     return (0);
   }
 
+  template <typename S>
+  static inline decltype(auto) printable(const S& v) // 8 bit integers as numbers, not characters
+  {
+    if constexpr (std::is_same_v<S, int8_t> || std::is_same_v<S, uint8_t>) {
+      return (int32_t)v;
+    } else {
+      return (v);
+    }
+  }
+
   template <typename... Args>
   static inline void qConfigHelpOption(const char* name, const char* type, const char* def, const char* optname, char optnameshort, const char* preopt, char preoptshort, int32_t optionType, const char* help, Args&&... args)
   {
@@ -206,16 +216,16 @@ struct qConfigType : public qConfigSettingsParser<T> {
       std::cout << ", sets " << name << " to " << def;
     }
     if (settings.checkMin) {
-      std::cout << ", minimum: " << settings.min;
+      std::cout << ", minimum: " << printable(settings.min);
     }
     if (settings.checkMax) {
-      std::cout << ", maximum: " << settings.max;
+      std::cout << ", maximum: " << printable(settings.max);
     }
     std::cout << ")\n\t\t" << help << ".\n";
     if (settings.doSet) {
-      std::cout << "\t\tSets " << name << " to " << settings.set << ".\n";
+      std::cout << "\t\tSets " << name << " to " << printable(settings.set) << ".\n";
     } else if (settings.doDefault) {
-      std::cout << "\t\tIf no argument is supplied, " << name << " is set to " << settings.set << ".\n";
+      std::cout << "\t\tIf no argument is supplied, " << name << " is set to " << printable(settings.set) << ".\n";
     } else if (boolType) {
       std::cout << "\t\tIf no argument is supplied, " << name << " is set to true.\n";
     }

@@ -240,7 +240,7 @@ int32_t GPUReconstructionTimeframe::LoadCreateTimeFrame(int32_t iEvent)
     for (int32_t iTrain = 0; iTrain < config.bunchTrainCount && nBunch < lastBunch; iTrain++) {
       int32_t nCollisionsInTrain = 0;
       for (int32_t iBunch = 0; iBunch < config.bunchCount && nBunch < lastBunch; iBunch++) {
-        const bool inTF = nBunch >= 0 && nBunch < lastTFBunch && (config.nTotalEventsInTF == 0 || nCollisions < mNTotalCollisions + config.nTotalEventsInTF);
+        const bool inTF = nBunch >= 0 && nBunch < lastTFBunch && (config.nTotalEventsInTF == 0 || mNTotalCollisions + nCollisions < config.nTotalEventsInTF);
         if (mcMin == -1 && inTF) {
           mcMin = mChain->mIOPtrs.nMCInfosTPC;
         }

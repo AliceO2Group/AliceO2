@@ -64,7 +64,8 @@ bool GPUTPCClusterFilter::filter(uint32_t sector, uint32_t row, o2::tpc::Cluster
     const uint32_t globalStack = getGlobalStack(sector, row);
     const int clTime = static_cast<int>(cl.getTime());
     const float clQmax = cl.getQmax();
-    if ((mClusterStats[globalStack][clTime] > 40 && clQmax < 12) || (mClusterStats[globalStack][clTime] > 200)) {
+    const int nClusters = clTime < static_cast<int>(mClusterStats[globalStack].size()) ? mClusterStats[globalStack][clTime] : 0;
+    if ((nClusters > 40 && clQmax < 12) || (nClusters > 200)) {
       return false;
     }
   }

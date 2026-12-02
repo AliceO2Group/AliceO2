@@ -48,10 +48,10 @@ void GPUO2InterfaceRefit::fillSharedClustersAndOccupancyMap(const ClusterNativeA
   std::vector<uint32_t> tmp;
   uint32_t* binmap = nullptr;
   if (ocmap && nHbfPerTf) {
-    tmp.resize(param->rec.tpc.occupancyMapTimeBinsAverage ? GPUTPCClusterOccupancyMapBin::getNBins(*param) : 0, 0);
-    binmap = param->rec.tpc.occupancyMapTimeBinsAverage ? tmp.data() : (ocmap + 2);
     *ocmap = cl->nClustersTotal / nHbfPerTf;
     if (param->rec.tpc.occupancyMapTimeBins) {
+      tmp.resize(param->rec.tpc.occupancyMapTimeBinsAverage ? GPUTPCClusterOccupancyMapBin::getNBins(*param) : 0, 0);
+      binmap = param->rec.tpc.occupancyMapTimeBinsAverage ? tmp.data() : (ocmap + 2);
       ocmap[1] = param->rec.tpc.occupancyMapTimeBins * 0x10000 + param->rec.tpc.occupancyMapTimeBinsAverage;
     }
   }
@@ -63,7 +63,7 @@ void GPUO2InterfaceRefit::fillSharedClustersAndOccupancyMap(const ClusterNativeA
     }
   }
 
-  if (ocmap && nHbfPerTf && param->rec.tpc.occupancyMapTimeBinsAverage) {
+  if (binmap && param->rec.tpc.occupancyMapTimeBinsAverage) {
     for (uint32_t bin = 0; bin < GPUTPCClusterOccupancyMapBin::getNBins(*param); bin++) {
       int32_t binmin = CAMath::Max<int32_t>(0, bin - param->rec.tpc.occupancyMapTimeBinsAverage);
       int32_t binmax = CAMath::Min<int32_t>(GPUTPCClusterOccupancyMapBin::getNBins(*param), bin + param->rec.tpc.occupancyMapTimeBinsAverage + 1);
@@ -104,7 +104,7 @@ GPUO2InterfaceRefit::GPUO2InterfaceRefit(const ClusterNativeAccess* cl, const TP
     if (sharedmap == nullptr && trks == nullptr) {
       throw std::runtime_error("Must provide either shared cluster map or vector of tpc tracks to build the map");
     }
-    if ((sharedmap == nullptr) ^ (expectedOccMapSize && occupancymap == nullptr)) {
+    if (expectedOccMapSize && ((sharedmap == nullptr) != (occupancymap == nullptr))) {
       throw std::runtime_error("Must provide either both shared cluster map and occupancy map or none of them");
     }
     if (sharedmap == nullptr) {

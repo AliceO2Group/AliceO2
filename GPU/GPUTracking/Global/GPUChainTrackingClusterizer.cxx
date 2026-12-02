@@ -1641,7 +1641,7 @@ void GPUChainTracking::SortClusters(bool buildNativeGPU, bool propagateMCLabels,
     for (uint32_t i = 0; i < NSECTORS; i++) {
       for (uint32_t j = 0; j < GPUTPCGeometry::NROWS; j++) {
         const uint32_t offset = clusterAccess->clusterOffset[i][j];
-        std::sort(&clsOrder[offset], &clsOrder[offset + clusterAccess->nClusters[i][j]], [&clusters](const uint32_t a, const uint32_t b) {
+        std::sort(clsOrder.begin() + offset, clsOrder.begin() + offset + clusterAccess->nClusters[i][j], [&clusters](const uint32_t a, const uint32_t b) {
           return clusters[a] < clusters[b];
         });
         tmpClusters.resize(clusterAccess->nClusters[i][j]);
