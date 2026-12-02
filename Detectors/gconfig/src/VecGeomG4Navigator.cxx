@@ -592,8 +592,8 @@ G4double VecGeomG4Navigator::ComputeSafety(const G4ThreeVector& globalPoint, con
   }
   double safety = boundedSafety(mCurState, globalPoint, proposedMaxLength);
   if (mParallelWorld != nullptr && !mInParallelNode && safety > 0.) {
-    // Up to the caller's bound only; the bound returned for a farther node is a valid lower bound.
-    safety = mParallelWorld->safetyToIn(toVG(globalPoint), std::min(safety, proposedMaxLength) * kG4ToVG) * kVGToG4;
+    // Up to the full safety, so that a node farther away leaves it as it is without the parallel world.
+    safety = mParallelWorld->safetyToIn(toVG(globalPoint), safety * kG4ToVG) * kVGToG4;
   }
   if (safety < 0.) {
     ++mNegativeSafetyCount;

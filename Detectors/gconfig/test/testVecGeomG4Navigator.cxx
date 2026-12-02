@@ -13,7 +13,8 @@
 /// side by side that fill their mother, each a stack of tiles that reach the tower's faces, as in a sampling
 /// calorimeter. A ray has to visit the same volumes in the same order, and never stop for a zero-length step
 /// in a mother it only touches. Every case runs with the default locate and with the lean one. The propagating
-/// navigator has to answer a zero safety only on the face it crossed.
+/// navigator has to answer a zero safety only on the face it crossed. A parallel world node far from a point
+/// must not change its safety.
 
 #define BOOST_TEST_MODULE Test SimSetup VecGeomG4Navigator
 #define BOOST_TEST_MAIN
@@ -26,6 +27,7 @@
 #include "../src/VecGeomG4Map.h"
 #include "../src/VecGeomG4Navigator.h"
 #include "../src/VecGeomG4PropagatingNavigator.h"
+#include "../src/VecGeomParallelWorld.h"
 
 #include "TG4RootDetectorConstruction.h"
 
@@ -34,6 +36,9 @@
 #include "G4TouchableHistory.hh"
 #include "G4VExceptionHandler.hh"
 #include "G4VPhysicalVolume.hh"
+
+#include <VecGeom/management/GeoManager.h>
+#include <VecGeom/navigation/GlobalLocator.h>
 
 #include <TGeoManager.h>
 #include <TGeoMaterial.h>
@@ -52,6 +57,7 @@
 using o2::simsetup::VecGeomG4Map;
 using o2::simsetup::VecGeomG4Navigator;
 using o2::simsetup::VecGeomG4PropagatingNavigator;
+using o2::simsetup::VecGeomParallelWorld;
 
 namespace
 {
@@ -61,6 +67,8 @@ struct Fixture {
   std::unique_ptr<VecGeomG4Navigator> navigator;
   std::unique_ptr<VecGeomG4Navigator> lean; // the same with G4.vecgeomLeanLocate
   std::unique_ptr<VecGeomG4PropagatingNavigator> propagating;
+  VecGeomParallelWorld parallelWorld;               // one node: the first lead tile of module 3
+  std::unique_ptr<VecGeomG4Navigator> leanParallel; // the lean navigator with that parallel world
 
   Fixture()
   {
@@ -99,6 +107,14 @@ struct Fixture {
     lean->SetWorldVolume(world);
     propagating = std::make_unique<VecGeomG4PropagatingNavigator>(map, false);
     propagating->SetWorldVolume(world);
+    vecgeom::NavigationState node;
+    node.Clear();
+    vecgeom::GlobalLocator::LocateGlobalPoint(vecgeom::GeoManager::Instance().GetWorld(),
+                                              vecgeom::Vector3D<double>(35., 0., -8.75), node, true);
+    BOOST_REQUIRE_EQUAL(node.Top()->GetLogicalVolume()->GetName(), std::string("LEAD"));
+    parallelWorld.build({node});
+    leanParallel = std::make_unique<VecGeomG4Navigator>(map, 1.e-9, false, &parallelWorld, true);
+    leanParallel->SetWorldVolume(world);
   }
 };
 
@@ -528,4 +544,38 @@ BOOST_AUTO_TEST_CASE(a_resumed_track_after_a_crossing_is_not_on_a_boundary)
   enterLead(nav);
   nav.ResetHierarchyAndLocate(inPaper, up, *touchable);
   BOOST_CHECK_CLOSE(nav.ComputeSafety(inPaper), 0.5 * mm, 1.e-4);
+}
+
+BOOST_AUTO_TEST_CASE(a_far_parallel_world_node_does_not_change_the_safety)
+{
+  auto& plain = withSetup(*fixture().lean);
+  auto& withNode = *fixture().leanParallel;
+  std::mt19937_64 gen(5);
+  std::uniform_real_distribution<double> u(-99., 99.);
+  int checked = 0, different = 0;
+  std::string firstDifference;
+  for (int i = 0; i < 5000 && checked < 1000; ++i) {
+    // in the world volume, at least 1 cm from every module
+    const G4ThreeVector p(u(gen) * cm, u(gen) * cm, u(gen) * cm);
+    const bool nearModules = std::abs(p.x()) < 11. * cm && std::abs(p.y()) < 11. * cm && std::abs(p.z()) < 11. * cm;
+    const bool nearModule3 = std::abs(p.x() - 40. * cm) < 11. * cm && std::abs(p.y()) < 6. * cm && std::abs(p.z()) < 11. * cm;
+    if (nearModules || nearModule3) {
+      continue;
+    }
+    ++checked;
+    const G4ThreeVector dir(0., 0., 1.);
+    for (double bound : {0.1 * mm, 1. * mm, 10. * mm, 1.e4 * mm}) {
+      plain.LocateGlobalPointAndSetup(p, &dir, false, false);
+      withNode.LocateGlobalPointAndSetup(p, &dir, false, false);
+      const double expected = plain.ComputeSafety(p, bound);
+      const double found = withNode.ComputeSafety(p, bound);
+      if (std::abs(found - expected) > 1.e-9 * mm) {
+        if (different++ == 0) {
+          firstDifference = Form("at (%g, %g, %g) mm, bound %g mm: %g mm, without the node %g mm", p.x(), p.y(), p.z(), bound, found, expected);
+        }
+      }
+    }
+  }
+  BOOST_CHECK_GT(checked, 500);
+  BOOST_CHECK_MESSAGE(different == 0, different << " safeties changed by the node; " << firstDifference);
 }
