@@ -111,7 +111,7 @@ class TPCClusterDecompressionCore
           break;
         }
         uint32_t timeTmp = cmprClusters.timeResA[clusterOffset - trackIndex - 1];
-        if (timeTmp & 800000) {
+        if (timeTmp & 0x800000) {
           timeTmp |= 0xFF000000;
         }
         time = timeTmp + ClusterNative::packTime(CAMath::Max(0.f, geo.LinearZ2Time(slice, track.Z() + zOffset)));
@@ -174,7 +174,7 @@ class TPCClusterDecompressionCore
     for (uint32_t k = start; k < end; k++) {
       if (cmprClusters.nComppressionModes & GPUSettings::CompressionDifferences) {
         uint32_t timeTmp = cmprClusters.timeDiffU[k];
-        if (timeTmp & 800000) {
+        if (timeTmp & 0x800000) {
           timeTmp |= 0xFF000000;
         }
         time += timeTmp;
