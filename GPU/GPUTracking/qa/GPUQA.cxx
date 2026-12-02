@@ -1891,8 +1891,8 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
           clusterAttachNormalizedCountNonFake += clusterAttachCounts[i][2] / clusterAttachCounts[i][0];
         }
       }
-      mClusterCounts.nCorrectlyAttachedNormalized = clusterAttachNormalizedCount;
-      mClusterCounts.nCorrectlyAttachedNormalizedNonFake = clusterAttachNormalizedCountNonFake;
+      mClusterCounts.nCorrectlyAttachedNormalized += clusterAttachNormalizedCount;
+      mClusterCounts.nCorrectlyAttachedNormalizedNonFake += clusterAttachNormalizedCountNonFake;
       clusterAttachCounts.clear();
     }
 
