@@ -82,10 +82,10 @@ GPUd() int32_t GPUTRDTrack_t<T>::getNlayersFindable() const
 template <typename T>
 GPUd() int32_t GPUTRDTrack_t<T>::getNmissingConsecLayers(int32_t iLayer) const
 {
-  // returns number of consecutive layers in which the track was
-  // inside the deadzone up to (and including) the given layer
+  // returns number of consecutive layers without attached tracklet
+  // up to (and including) the given layer
   int32_t retVal = 0;
-  while (!getIsFindable(iLayer)) {
+  while (getTrackletIndex(iLayer) < 0) {
     ++retVal;
     --iLayer;
     if (iLayer < 0) {
