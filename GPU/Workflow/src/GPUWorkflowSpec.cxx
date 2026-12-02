@@ -322,6 +322,7 @@ void GPURecoWorkflowSpec::init(InitContext& ic)
       return;
     }
     if (mSpecConfig.enableDoublePipeline) {
+      std::lock_guard lk(mPipeline->regionInfoMutex);
       mRegionInfos.emplace_back(info);
     }
     if (mSpecConfig.enableDoublePipeline == 2) {

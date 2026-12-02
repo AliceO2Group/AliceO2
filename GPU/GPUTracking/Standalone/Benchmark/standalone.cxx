@@ -58,6 +58,7 @@
 #include <thread>
 #include <future>
 #include <atomic>
+#include "utils/stdspinlock.h"
 #include <vector>
 #include <map>
 #include <sstream>
@@ -778,6 +779,8 @@ void OutputStat(GPUChainTracking* t, size_t* nTracksTotal = nullptr, size_t* nCl
     }
   }
   if (nTracksTotal && nClustersTotal) {
+    static std::atomic_flag statMutex;
+    stdspinlock spinlock(statMutex);
     *nTracksTotal += nTracks;
     *nClustersTotal += t->mIOPtrs.nMergedTrackHits;
   }

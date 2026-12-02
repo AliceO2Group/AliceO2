@@ -47,6 +47,9 @@ int32_t GPUChainTracking::RunTRDTrackingInternal()
     mIOPtrs.trdTracksO2 = nullptr;
     return 0;
   }
+  if (GetRecoStepsGPU() & RecoStep::TPCMerging) {
+    SynchronizeStream(OutputStream()); // TODO: Improve the TRD tracking to select / load the TPC tracks on the GPU, and get rid of this synchronization. For now, we need the TPC tracks on the host.
+  }
 
   bool isTriggeredEvent = (param().continuousMaxTimeBin == 0);
 

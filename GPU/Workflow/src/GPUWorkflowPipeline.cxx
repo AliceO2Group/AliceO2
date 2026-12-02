@@ -165,7 +165,10 @@ void GPURecoWorkflowSpec::finalizeInputPipelinedJob(GPUTrackingInOutPointers* pt
 
 int32_t GPURecoWorkflowSpec::handlePipeline(ProcessingContext& pc, GPUTrackingInOutPointers& ptrs, GPURecoWorkflowSpec_TPCZSBuffers& tpcZSmeta, o2::gpu::GPUTrackingInOutZS& tpcZS, std::unique_ptr<GPURecoWorkflow_QueueObject>& context)
 {
-  mPipeline->runStarted = true;
+  {
+    std::lock_guard lk(mPipeline->stateMutex);
+    mPipeline->runStarted = true;
+  }
   mPipeline->stateNotify.notify_all();
 
   auto* device = pc.services().get<RawDeviceService>().device();
@@ -216,6 +219,7 @@ int32_t GPURecoWorkflowSpec::handlePipeline(ProcessingContext& pc, GPUTrackingIn
     size_t* ptrBuffer = messageBuffer + sizeof(preMessage) / sizeof(size_t);
     size_t ptrsCopied = 0;
     int32_t lastRegion = -1;
+    std::unique_lock lkRegions(mPipeline->regionInfoMutex);
     for (uint32_t i = 0; i < GPUTrackingInOutZS::NSECTORS; i++) {
       for (uint32_t j = 0; j < GPUTrackingInOutZS::NENDPOINTS; j++) {
         preMessage.pointerCounts[i][j] = ptrs.tpcZS->sector[i].count[j];
@@ -243,6 +247,8 @@ int32_t GPURecoWorkflowSpec::handlePipeline(ProcessingContext& pc, GPUTrackingIn
       }
     }
 
+    lkRegions.unlock();
+
     auto channel = device->GetChannels().find("gpu-prepare-channel");
     LOG(info) << "Sending gpu-reco-workflow prepare message of size " << prepareBufferSize;
     channel->second[0].Send(payload);
@@ -254,7 +260,10 @@ int32_t GPURecoWorkflowSpec::handlePipeline(ProcessingContext& pc, GPUTrackingIn
 void GPURecoWorkflowSpec::handlePipelineEndOfStream(EndOfStreamContext& ec)
 {
   if (mSpecConfig.enableDoublePipeline == 1) {
-    mPipeline->endOfStreamDplReceived = true;
+    {
+      std::lock_guard lk(mPipeline->stateMutex);
+      mPipeline->endOfStreamDplReceived = true;
+    }
     mPipeline->stateNotify.notify_all();
   }
   if (mSpecConfig.enableDoublePipeline == 2) {
@@ -273,12 +282,19 @@ void GPURecoWorkflowSpec::handlePipelineEndOfStream(EndOfStreamContext& ec)
 void GPURecoWorkflowSpec::handlePipelineStop()
 {
   if (mSpecConfig.enableDoublePipeline == 1) {
+    GPURecoWorkflow_QueueObject* pipelineAbort = nullptr;
     {
       std::unique_lock lk(mPipeline->queueMutex);
-      mPipeline->pipelineAbort = mPipeline->pipelineQueue.size();
+      if (mPipeline->pipelineQueue.size()) {
+        pipelineAbort = mPipeline->pipelineQueue.front().get(); // Stays valid, only this thread removes jobs from the queue
+      }
     }
-    if (mPipeline->pipelineAbort) {
-      mPipeline->pipelineQueue.front()->jobInputFinalNotify.notify_one();
+    if (pipelineAbort) {
+      {
+        std::lock_guard lk(pipelineAbort->jobInputFinalMutex); // The waiter checks pipelineAbort under this mutex
+        mPipeline->pipelineAbort = true;
+      }
+      pipelineAbort->jobInputFinalNotify.notify_one();
       mGPUReco->DrainPipeline();
       {
         std::unique_lock lk(mPipeline->queueMutex);
@@ -398,6 +414,7 @@ void GPURecoWorkflowSpec::RunReceiveThread()
     context->tpcZSmeta.Pointers[0][0].resize(m->pointersTotal);
     context->tpcZSmeta.Sizes[0][0].resize(m->pointersTotal);
     int32_t lastRegion = -1;
+    std::unique_lock lkRegions(mPipeline->regionInfoMutex);
     for (uint32_t i = 0; i < GPUTrackingInOutZS::NSECTORS; i++) {
       for (uint32_t j = 0; j < GPUTrackingInOutZS::NENDPOINTS; j++) {
         context->tpcZS.sector[i].count[j] = m->pointerCounts[i][j];
@@ -425,6 +442,7 @@ void GPURecoWorkflowSpec::RunReceiveThread()
         ptrsCopied += context->tpcZS.sector[i].count[j];
       }
     }
+    lkRegions.unlock();
     context->ptrs.tpcZS = &context->tpcZS;
     context->ptrs.settingsTF = &context->tfSettings;
     context->mTFId = mPipeline->mNTFReceived;
@@ -437,7 +455,10 @@ void GPURecoWorkflowSpec::RunReceiveThread()
     }
     mPipeline->queueNotify.notify_one();
   }
-  mPipeline->pipelineSenderTerminating = true;
+  {
+    std::lock_guard lk(mPipeline->completionPolicyMutex);
+    mPipeline->pipelineSenderTerminating = true;
+  }
   mPipeline->completionPolicyNotify.notify_one();
 }
 
@@ -446,8 +467,18 @@ void GPURecoWorkflowSpec::ExitPipeline()
   if (mSpecConfig.enableDoublePipeline == 1 && mPipeline->fmqDevice) {
     mPipeline->fmqDevice = nullptr;
     mPipeline->shouldTerminate = true;
+    { // Take each mutex once before notifying, so that a waiter that has just checked its predicate does not miss the wake-up
+      std::lock_guard lk(mPipeline->stateMutex);
+    }
     mPipeline->stateNotify.notify_all();
+    {
+      std::lock_guard lk(mPipeline->mayInjectMutex);
+    }
+    mPipeline->mayInjectCondition.notify_all();
     for (uint32_t i = 0; i < mPipeline->workers.size(); i++) {
+      {
+        std::lock_guard lk(mPipeline->workers[i].inputQueueMutex);
+      }
       mPipeline->workers[i].inputQueueNotify.notify_one();
     }
     if (mPipeline->receiveThread.joinable()) {
