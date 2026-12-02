@@ -472,14 +472,16 @@ size_t GPUReconstructionCUDA::GPUMemCpy(void* dst, const void* src, size_t size,
   if (GetProcessingSettings().debugLevel >= 3) {
     stream = -1;
   }
+  const cudaMemcpyKind kind = toGPU == -2 ? cudaMemcpyDeviceToDevice : (toGPU ? cudaMemcpyHostToDevice : cudaMemcpyDeviceToHost);
   if (stream == -1) {
     SynchronizeGPU();
-    GPUChkErr(cudaMemcpy(dst, src, size, toGPU ? cudaMemcpyHostToDevice : cudaMemcpyDeviceToHost));
+    GPUChkErr(cudaMemcpy(dst, src, size, kind));
+    SynchronizeGPU();
   } else {
     if (evList) {
       StreamWaitForEvents(stream, evList, nEvents);
     }
-    GPUChkErr(cudaMemcpyAsync(dst, src, size, toGPU == -2 ? cudaMemcpyDeviceToDevice : (toGPU ? cudaMemcpyHostToDevice : cudaMemcpyDeviceToHost), mInternals->Streams[stream]));
+    GPUChkErr(cudaMemcpyAsync(dst, src, size, kind, mInternals->Streams[stream]));
   }
   if (ev) {
     GPUChkErr(cudaEventRecord(ev->get<cudaEvent_t>(), mInternals->Streams[stream == -1 ? 0 : stream]));
@@ -499,6 +501,7 @@ size_t GPUReconstructionCUDA::WriteToConstantMemory(size_t offset, const void* s
     }
     if (stream == -1) {
       GPUChkErr(cudaMemcpy(((char*)basePtr) + offset, src, size, cudaMemcpyHostToDevice));
+      SynchronizeGPU();
     } else {
       GPUChkErr(cudaMemcpyAsync(((char*)basePtr) + offset, src, size, cudaMemcpyHostToDevice, mInternals->Streams[stream]));
     }
