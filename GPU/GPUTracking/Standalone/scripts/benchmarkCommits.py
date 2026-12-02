@@ -11,6 +11,7 @@
 # or submit itself to any jurisdiction.
 
 # Usage: benchmarkCommits.py RESULT_DIR STANDALONE_DIR FIRST_COMMIT LAST_COMMIT [ca options...], to be run in the environment of the standalone build (prepare.sh).
+# If the environment variable BENCHMARK_QA_ARGUMENTS is set, its content (split like a shell command line) replaces the ca options for the qa run.
 # Builds and benchmarks every commit in the range (any git revision: hash, branch, tag, HEAD~2, ...) that has no folder RESULT_DIR/benchmarkResults/<hash> yet, and stores the ca outputs there.
 # The checkouts may change or remove this file: that is safe, since Python has compiled the whole script before it runs, and it must stay a single file without imports after startup.
 
@@ -38,6 +39,8 @@ if len(sys.argv) < 5:
 resultDir = os.path.join(os.path.abspath(sys.argv[1]), "benchmarkResults")
 caDir = os.path.abspath(sys.argv[2])
 userArgs = sys.argv[5:]
+qaArgs = os.environ.get("BENCHMARK_QA_ARGUMENTS")
+qaArgs = userArgs if qaArgs is None else shlex.split(qaArgs)
 src = os.path.join(caDir, "src")
 if not os.path.isdir(resultDir):
     sys.exit("Folder " + resultDir + " does not exist")
@@ -81,7 +84,7 @@ try:
             continue
         with open(os.path.join(commitDir, "command.txt"), "w") as fCmd:
             for iRun, (name, args) in enumerate(RUNS):
-                cmd = ["./ca"] + args + userArgs
+                cmd = ["./ca"] + args + (qaArgs if name == "qa" else userArgs)
                 print("Benchmarking commit %d/%d (%s), runs %d/%d (%s)" % (iCommit + 1, len(todo), commit, iRun + 1, len(RUNS), shlex.join(cmd)), flush=True)
                 fCmd.write(name + ": " + shlex.join(cmd) + "\n")
                 fCmd.flush()
