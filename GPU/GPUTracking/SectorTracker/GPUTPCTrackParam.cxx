@@ -440,7 +440,7 @@ GPUd() void GPUTPCTrackParam::CalculateFitParameters(GPUTPCTrackFitParam& par, f
   float pp2 = (k2 > 1.e-8f) ? p2 / k2 : 10000; // impuls 2
 
   // par.bethe = BetheBlochGas( pp2/mass2);
-  par.bethe = ApproximateBetheBloch(pp2 / mass2);
+  par.bethe = ApproximateBetheBloch(beta2);
   par.e = CAMath::Sqrt(pp2 + mass2);
   par.theta2 = 14.1f * 14.1f / (beta2 * pp2 * 1e6f);
   par.EP2 = par.e / pp2;

@@ -815,7 +815,7 @@ GPUd() void GPUTPCGMPropagator::CalculateMaterialCorrection()
   float beta2 = w2 / (w2 + mass2 * pti2);
 
   float p2 = w2 / pti2; // impuls 2
-  float betheRho = ApproximateBetheBloch(p2 / mass2) * mMaterial.rho;
+  float betheRho = ApproximateBetheBloch(beta2) * mMaterial.rho;
   float E = CAMath::Sqrt(p2 + mass2);
   float theta2 = (14.1f * 14.1f / 1.e6f) / (beta2 * p2) * mMaterial.radLenInv;
 
