@@ -214,6 +214,8 @@ void DataProcessingStats::processCommandQueue(bool onlyIfFull)
 
 void DataProcessingStats::flushChangedMetrics(std::function<void(DataProcessingStats::MetricSpec const&, int64_t, int64_t)> const& callback)
 {
+  // Pool threads flushing the command queue write the same metrics.
+  std::scoped_lock lock(flushMutex);
   publishingInvokedTotal++;
   bool publish = false;
   auto currentTimestamp = getTimestamp(realTimeBase, initialTimeOffset);
