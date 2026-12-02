@@ -1160,6 +1160,7 @@ breakrun:
   if (rec->GetProcessingSettings().memoryAllocationStrategy == GPUMemoryResource::ALLOCATION_GLOBAL) {
     rec->PrintMemoryMax();
   }
+  fflush(stdout); // Deinitialization can print to stderr, which must not end up within buffered stdout lines
 
 #ifndef _WIN32
   if (configStandalone.proc.runQA && configStandalone.fpe) {
