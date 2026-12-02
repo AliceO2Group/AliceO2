@@ -162,7 +162,7 @@ GPUdii() void GPUTPCCFDecodeZS::decode(GPUTPCClusterFinder& clusterer, GPUshared
                   const CfFragment& frag = clusterer.mPmemory->frag;
                   TPCTime globalTime = timeBin + l;
                   bool discardTimeBin = not frag.contains(globalTime);
-                  discardTimeBin |= (tpcTimeBinCut > 0 && globalTime > tpcTimeBinCut);
+                  discardTimeBin |= (tpcTimeBinCut > 0 && globalTime >= tpcTimeBinCut);
 
                   Row row = rowOffset + m;
                   CfChargePos pos(row, Pad(pad), discardTimeBin ? INVALID_TIME_BIN : frag.toLocal(globalTime));
@@ -234,7 +234,7 @@ GPUd() size_t GPUTPCCFDecodeZSLink::DecodePage(GPUSharedMemory& smem, DecodeCtx&
     nDecoded += nAdc;
 
     bool discardTimeBin = not frag.contains(timeBin);
-    discardTimeBin |= (ctx.tpcTimeBinCut > 0 && timeBin > ctx.tpcTimeBinCut);
+    discardTimeBin |= (ctx.tpcTimeBinCut > 0 && timeBin >= ctx.tpcTimeBinCut);
 
     if (discardTimeBin) {
       FillWithInvalid(ctx.clusterer, ctx.iThread, ctx.nThreads, ctx.pageDigitOffset, nAdc);
@@ -713,7 +713,7 @@ GPUd() int16_t GPUTPCCFDecodeZSDenseLink::DecodeTB(
   MAYBE_PAGE_OVERFLOW(ctx.page);
 
   bool discardTimeBin = not frag.contains(timeBin);
-  discardTimeBin |= (ctx.tpcTimeBinCut > 0 && timeBin > ctx.tpcTimeBinCut);
+  discardTimeBin |= (ctx.tpcTimeBinCut > 0 && timeBin >= ctx.tpcTimeBinCut);
 
   if (discardTimeBin) {
     return FillWithInvalid(ctx.clusterer, ctx.iThread, NTHREADS, ctx.pageDigitOffset, nSamplesInTB);
