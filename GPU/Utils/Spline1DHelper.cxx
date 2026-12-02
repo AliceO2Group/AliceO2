@@ -587,7 +587,7 @@ int32_t Spline1DHelper<DataT>::test(const bool draw, const bool drawDataPoints)
       knotsU[nKnots - 1] = uMax;
       spline1.recreate(nKnots, knotsU);
       if (nKnots != spline1.getNumberOfKnots()) {
-        LOG(info) << "warning: n knots changed during the initialisation " << nKnots
+        LOG(info) << "warning: n knots changed during the initialization " << nKnots
                   << " -> " << spline1.getNumberOfKnots();
         continue;
       }

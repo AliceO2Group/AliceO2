@@ -151,7 +151,7 @@ void GPURecoWorkflowSpec::initFunctionTPCCalib(InitContext& ic)
       mCalibObjects.mdEdxCalibContainer->disableCorrectionCCDB(o2::tpc::CalibsdEdx::CalTopologyPol);
 
       if (std::filesystem::exists(mConfParam->thresholdCalibFile)) {
-        LOG(info) << "Loading tpc zero supression map from file " << mConfParam->thresholdCalibFile;
+        LOG(info) << "Loading tpc zero suppression map from file " << mConfParam->thresholdCalibFile;
         const auto* thresholdMap = o2::tpc::utils::readCalPads(mConfParam->thresholdCalibFile, "ThresholdMap")[0];
         mCalibObjects.mdEdxCalibContainer->setZeroSupresssionThreshold(*thresholdMap);
 
@@ -159,9 +159,9 @@ void GPURecoWorkflowSpec::initFunctionTPCCalib(InitContext& ic)
         mCalibObjects.mdEdxCalibContainer->disableCorrectionCCDB(o2::tpc::CalibsdEdx::CalThresholdMap);
       } else {
         if (not mConfParam->thresholdCalibFile.empty()) {
-          LOG(warn) << "Couldn't find tpc zero supression file " << mConfParam->thresholdCalibFile << ". Not setting any zero supression.";
+          LOG(warn) << "Couldn't find tpc zero suppression file " << mConfParam->thresholdCalibFile << ". Not setting any zero suppression.";
         }
-        LOG(info) << "Setting default zero supression map";
+        LOG(info) << "Setting default zero suppression map";
         mCalibObjects.mdEdxCalibContainer->setDefaultZeroSupresssionThreshold();
       }
     } else if (!mConfParam->dEdxSplineTopologyCorrFile.empty()) {

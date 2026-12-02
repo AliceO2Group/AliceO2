@@ -80,9 +80,9 @@ bool GPUErrors::printErrors(bool silent, uint64_t mask)
   }
   if (*mErrors > GPUCA_MAX_ERRORS) {
     if (silent) {
-      GPUWarning("Additional errors occured (codes not stored)");
+      GPUWarning("Additional errors occurred (codes not stored)");
     } else {
-      GPUError("Additional errors occured (codes not stored)");
+      GPUError("Additional errors occurred (codes not stored)");
     }
   }
   return retVal;

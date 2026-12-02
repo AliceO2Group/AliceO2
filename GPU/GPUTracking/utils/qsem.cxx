@@ -49,7 +49,7 @@ int32_t qSem::Unlock()
 {
   int32_t retVal;
   if ((retVal = sem_post(&sem))) {
-    fprintf(STD_OUT, "Error unlocking semaphire");
+    fprintf(STD_OUT, "Error unlocking semaphore");
   }
   return (retVal);
 }

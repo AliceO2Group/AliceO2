@@ -54,7 +54,7 @@ void IrregularSpline1D::construct(int32_t numberOfKnots, const float inputKnots[
   /// array inputKnots[] has numberOfKnots entries, ordered from 0. to 1.
   /// knots on the edges u==0. & u==1. are obligatory
   ///
-  /// The number of knots created and their values may change during initialisation:
+  /// The number of knots created and their values may change during initialization:
   /// - Edge knots 0.f and 1.f will be added if they are not present.
   /// - Knot values are rounded to closest axis bins: k*1./numberOfAxisBins.
   /// - Knots which are too close to each other will be merged

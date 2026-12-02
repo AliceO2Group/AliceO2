@@ -154,7 +154,7 @@ int32_t GPUReconstruction::LibraryLoader::LoadLibrary()
   hGPULib = LIBRARY_LOAD(mLibName);
   if (hGPULib == nullptr) {
 #ifndef _WIN32
-    GPUImportant("The following error occured during dlopen: %s", dlerror());
+    GPUImportant("The following error occurred during dlopen: %s", dlerror());
 #endif
     GPUError("Error Opening cagpu library for GPU Tracker (%s)", mLibName);
     return 1;

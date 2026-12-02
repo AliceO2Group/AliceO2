@@ -44,7 +44,7 @@ namespace gpu
 /// It is an extension of IrregularSpline1D class, see IrregularSpline1D.h for more details.
 ///
 /// Important:
-///   -- The number of knots and their positions may change during initialisation
+///   -- The number of knots and their positions may change during initialization
 ///   -- Don't forget to call correctEdges() for the array of F values (see IrregularSpline1D.h )
 ///
 /// ------------

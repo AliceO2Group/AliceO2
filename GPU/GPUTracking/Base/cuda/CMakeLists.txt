@@ -107,7 +107,7 @@ add_custom_command(
     OUTPUT ${GPU_RTC_BIN}.command.no_fast_math
     COMMAND echo -n "${GPUCA_CUDA_NO_FAST_MATH_FLAGS}" > ${GPU_RTC_BIN}.command.no_fast_math
     COMMAND_EXPAND_LISTS VERBATIM
-    COMMENT "Preparing CUDA RTC NO_FAST_MATH command file ${GPU_RTC_BIN}.command.arch"
+    COMMENT "Preparing CUDA RTC NO_FAST_MATH command file ${GPU_RTC_BIN}.command.no_fast_math"
 )
 create_binary_resource(${GPU_RTC_BIN}.command.no_fast_math ${GPU_RTC_BIN}.command.no_fast_math.o)
 

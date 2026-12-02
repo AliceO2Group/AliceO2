@@ -509,7 +509,7 @@ int32_t Spline2DHelper<DataT>::test(const bool draw, const bool drawDataPoints)
 
       if (nKnots != spline.getGridX1().getNumberOfKnots() ||
           nKnots != spline.getGridX2().getNumberOfKnots()) {
-        LOG(info) << "warning: n knots changed during the initialisation " << nKnots
+        LOG(info) << "warning: n knots changed during the initialization " << nKnots
                   << " -> " << spline.getNumberOfKnots();
         continue;
       }

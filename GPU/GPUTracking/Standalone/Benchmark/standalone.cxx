@@ -880,10 +880,10 @@ int32_t RunBenchmark(GPUReconstruction* recUse, GPUChainTracking* chainTrackingU
       configStandalone.promptOnExit = 0;
     }
     if (tmpRetVal == GPUReconstruction::retValValue::retNonFatalErrorCode && configStandalone.proc.ignoreNonFatalGPUErrors) {
-      printf("GPU Standalone Benchmark: Non-FATAL GPU error occured, ignoring\n");
+      printf("GPU Standalone Benchmark: Non-FATAL GPU error occurred, ignoring\n");
     } else if (tmpRetVal && !configStandalone.continueOnError) {
       if (tmpRetVal != GPUReconstruction::retValValue::retDoExit) {
-        printf("GPU Standalone Benchmark: Error occured\n");
+        printf("GPU Standalone Benchmark: Error occurred\n");
       }
       return 1;
     }
