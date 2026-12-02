@@ -862,10 +862,10 @@ GPUd() void GPUTPCGMPropagator::Rotate180()
   mSinAlpha = -mSinAlpha;
 
   float* c = mT->Cov();
-  c[6] = -c[6];
+  c[1] = -c[1];
+  c[3] = -c[3];
   c[7] = -c[7];
   c[8] = -c[8];
-  c[10] = -c[10];
   c[11] = -c[11];
   c[12] = -c[12];
 }
