@@ -280,7 +280,7 @@ class CalibdEdxContainer : public o2::gpu::FlatObject
   CalDet<float> processThresholdMap(const CalDet<float>& thresholdMap, const float maxThreshold, const int32_t nPadsInRowCl = 2, const int32_t nPadsInPadCl = 2) const;
 #endif
 
-  ClassDefNV(CalibdEdxContainer, 2);
+  ClassDefNV(CalibdEdxContainer, 3);
 };
 
 } // namespace o2::tpc
