@@ -2199,7 +2199,8 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
     tout = std::make_unique<TFile>(mConfig.output.c_str(), "RECREATE");
   }
 
-  if (mConfig.enableLocalOutput || mConfig.shipToQCAsCanvas) {
+  const bool drawPlots = mConfig.enableLocalOutput || mConfig.shipToQCAsCanvas, printPlots = mConfig.enableLocalOutput;
+  if (drawPlots) {
     float legendSpacingString = 0.025;
     for (int32_t i = 0; i < ConfigNumInputs; i++) {
       fname = GetName(i);
@@ -2670,8 +2671,9 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
                 e->SetStats(kFALSE);
                 if (tout) {
                   if (l == 0) {
-                    mRes2[j][i]->SetOption("colz");
-                    mRes2[j][i]->Write();
+                    auto* e2 = p ? mPull2[j][i] : mRes2[j][i];
+                    e2->SetOption("colz");
+                    e2->Write();
                   }
                   e->Write();
                 }
@@ -2979,7 +2981,6 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
       if (tout && !mConfig.inputHistogramsOnly) {
         e->Write();
       }
-      mPPadRow[i]->cd();
       e->SetOption("colz");
       std::string title = "First Track Pad Row (p_{T} > 1GeV, N_{Cl} #geq " + std::to_string(PADROW_CHECK_MINCLS);
       if (i >= 2) {
@@ -2993,7 +2994,14 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
       e->SetTitle(mConfig.plotsNoTitle ? "" : title.c_str());
       e->GetXaxis()->SetTitle(i == 3 ? "Local Occupancy" : (i ? "#Phi_{Cl} (sector)" : "First MC Pad Row"));
       e->GetYaxis()->SetTitle("First Pad Row");
+      if (!drawPlots) {
+        continue;
+      }
+      mPPadRow[i]->cd();
       e->Draw();
+      if (!printPlots) {
+        continue;
+      }
       mCPadRow[i]->cd();
       static const constexpr char* PADROW_NAMES[4] = {"MC", "Phi", "Phi1", "Occ"};
       mCPadRow[i]->Print(Form("%s/padRow%s.pdf", mConfig.plotsDir.c_str(), PADROW_NAMES[i]));
@@ -3043,8 +3051,10 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
         tmpMax = e->GetMaximum();
       }
     }
-    mPTracks[0]->cd();
-    mPTracks[0]->SetLogx();
+    if (drawPlots) {
+      mPTracks[0]->cd();
+      mPTracks[0]->SetLogx();
+    }
     for (int32_t k = 0; k < ConfigNumInputs; k++) {
       TH1F* e = mTrackPt;
       if (GetHist(e, tin, k, nNewInput) == nullptr) {
@@ -3064,22 +3074,28 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
       if (qcout) {
         qcout->Add(e);
       }
+      if (!drawPlots) {
+        continue;
+      }
       e->SetMarkerColor(kBlack);
       e->SetLineColor(colorNums[k % COLORCOUNT]);
       e->Draw(k == 0 ? "" : "same");
       fname = GetName(k, mConfig.inputHistogramsOnly);
       mLTracks[0]->AddEntry(e, Form(mConfig.inputHistogramsOnly ? "%s" : "%sTrack #it{p}_{T}", fname.c_str()), "l");
     }
-    mLTracks[0]->Draw();
-    doPerfFigure(0.63, 0.7, 0.030);
-    mCTracks[0]->cd();
-    mCTracks[0]->Print(Form("%s/tracks%s.pdf", mConfig.plotsDir.c_str(), "pt"));
-    if (mConfig.writeFileExt != "") {
-      mCTracks[0]->Print(Form("%s/tracks%s.%s", mConfig.plotsDir.c_str(), "pt", mConfig.writeFileExt.c_str()));
+    if (drawPlots) {
+      mLTracks[0]->Draw();
+    }
+    if (printPlots) {
+      doPerfFigure(0.63, 0.7, 0.030);
+      mCTracks[0]->cd();
+      mCTracks[0]->Print(Form("%s/tracks%s.pdf", mConfig.plotsDir.c_str(), "pt"));
+      if (mConfig.writeFileExt != "") {
+        mCTracks[0]->Print(Form("%s/tracks%s.%s", mConfig.plotsDir.c_str(), "pt", mConfig.writeFileExt.c_str()));
+      }
     }
 
     for (int32_t i = 0; i < 2; i++) {
-      mPTracks[1 + i]->cd();
       {
         TH2F* e = mTrackdEdx[i];
         if (tout && !mConfig.inputHistogramsOnly) {
@@ -3094,12 +3110,17 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
           qcout->Add(e);
         }
         e->SetOption("colz");
-        e->Draw();
+        if (drawPlots) {
+          mPTracks[1 + i]->cd();
+          e->Draw();
+        }
       }
-      mCTracks[1 + i]->cd();
-      mCTracks[1 + i]->Print(Form("%s/tracks%s.pdf", mConfig.plotsDir.c_str(), i ? "dedx_max" : "dedx_tot"));
-      if (mConfig.writeFileExt != "") {
-        mCTracks[1 + i]->Print(Form("%s/tracks%s.%s", mConfig.plotsDir.c_str(), i ? "dedx_max" : "dedx_tot", mConfig.writeFileExt.c_str()));
+      if (printPlots) {
+        mCTracks[1 + i]->cd();
+        mCTracks[1 + i]->Print(Form("%s/tracks%s.pdf", mConfig.plotsDir.c_str(), i ? "dedx_max" : "dedx_tot"));
+        if (mConfig.writeFileExt != "") {
+          mCTracks[1 + i]->Print(Form("%s/tracks%s.%s", mConfig.plotsDir.c_str(), i ? "dedx_max" : "dedx_tot", mConfig.writeFileExt.c_str()));
+        }
       }
 
       tmpMax = 0.;
@@ -3113,7 +3134,9 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
           tmpMax = e->GetMaximum();
         }
       }
-      mPT0[i]->cd();
+      if (drawPlots) {
+        mPT0[i]->cd();
+      }
       for (int32_t k = 0; k < ConfigNumInputs; k++) {
         TH1F* e = mT0[i];
         if (GetHist(e, tin, k, nNewInput) == nullptr) {
@@ -3132,18 +3155,25 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
         if (qcout) {
           qcout->Add(e);
         }
+        if (!drawPlots) {
+          continue;
+        }
         e->SetMarkerColor(kBlack);
         e->SetLineColor(colorNums[k % COLORCOUNT]);
         e->Draw(k == 0 ? "" : "same");
         fname = GetName(k, mConfig.inputHistogramsOnly);
         mLT0[i]->AddEntry(e, Form(mConfig.inputHistogramsOnly ? "%s (%s)" : "%sTrack t_{0} %s", fname.c_str(), i ? "resolution" : ""), "l");
       }
-      mLT0[i]->Draw();
-      doPerfFigure(0.63, 0.7, 0.030);
-      mCT0[i]->cd();
-      mCT0[i]->Print(Form("%s/t0%s.pdf", mConfig.plotsDir.c_str(), i ? "_res" : ""));
-      if (mConfig.writeFileExt != "") {
-        mCT0[i]->Print(Form("%s/t0%s.%s", mConfig.plotsDir.c_str(), i ? "_res" : "", mConfig.writeFileExt.c_str()));
+      if (drawPlots) {
+        mLT0[i]->Draw();
+      }
+      if (printPlots) {
+        doPerfFigure(0.63, 0.7, 0.030);
+        mCT0[i]->cd();
+        mCT0[i]->Print(Form("%s/t0%s.pdf", mConfig.plotsDir.c_str(), i ? "_res" : ""));
+        if (mConfig.writeFileExt != "") {
+          mCT0[i]->Print(Form("%s/t0%s.%s", mConfig.plotsDir.c_str(), i ? "_res" : "", mConfig.writeFileExt.c_str()));
+        }
       }
 
       tmpMax = 0.;
@@ -3157,7 +3187,9 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
           tmpMax = e->GetMaximum();
         }
       }
-      mPNCl[i]->cd();
+      if (drawPlots) {
+        mPNCl[i]->cd();
+      }
       for (int32_t k = 0; k < ConfigNumInputs; k++) {
         TH1F* e = mNCl[i];
         if (GetHist(e, tin, k, nNewInput) == nullptr) {
@@ -3176,28 +3208,39 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
         if (qcout) {
           qcout->Add(e);
         }
+        if (!drawPlots) {
+          continue;
+        }
         e->SetMarkerColor(kBlack);
         e->SetLineColor(colorNums[k % COLORCOUNT]);
         e->Draw(k == 0 ? "" : "same");
         fname = GetName(k, mConfig.inputHistogramsOnly);
         mLNCl[i]->AddEntry(e, Form(mConfig.inputHistogramsOnly ? "%s" : (i ? "%sN_{Rows with Clusters}" : "%sN_{Clusters}"), fname.c_str()), "l");
       }
-      mLNCl[i]->Draw();
-      doPerfFigure(0.6, 0.7, 0.030);
-      mCNCl[i]->cd();
-      mCNCl[i]->Print(Form("%s/nClusters%s.pdf", mConfig.plotsDir.c_str(), i ? "_corrected" : ""));
-      if (mConfig.writeFileExt != "") {
-        mCNCl[i]->Print(Form("%s/nClusters%s.%s", mConfig.plotsDir.c_str(), i ? "_corrected" : "", mConfig.writeFileExt.c_str()));
+      if (drawPlots) {
+        mLNCl[i]->Draw();
+      }
+      if (printPlots) {
+        doPerfFigure(0.6, 0.7, 0.030);
+        mCNCl[i]->cd();
+        mCNCl[i]->Print(Form("%s/nClusters%s.pdf", mConfig.plotsDir.c_str(), i ? "_corrected" : ""));
+        if (mConfig.writeFileExt != "") {
+          mCNCl[i]->Print(Form("%s/nClusters%s.%s", mConfig.plotsDir.c_str(), i ? "_corrected" : "", mConfig.writeFileExt.c_str()));
+        }
       }
     }
 
-    mPClXY->cd(); // TODO: This should become a separate task category
-    mClXY->SetOption("colz");
-    mClXY->Draw();
-    mCClXY->cd();
-    mCClXY->Print(Form("%s/clustersXY.pdf", mConfig.plotsDir.c_str()));
-    if (mConfig.writeFileExt != "") {
-      mCClXY->Print(Form("%s/clustersXY.%s", mConfig.plotsDir.c_str(), mConfig.writeFileExt.c_str()));
+    mClXY->SetOption("colz"); // TODO: This should become a separate task category
+    if (drawPlots) {
+      mPClXY->cd();
+      mClXY->Draw();
+    }
+    if (printPlots) {
+      mCClXY->cd();
+      mCClXY->Print(Form("%s/clustersXY.pdf", mConfig.plotsDir.c_str()));
+      if (mConfig.writeFileExt != "") {
+        mCClXY->Print(Form("%s/clustersXY.%s", mConfig.plotsDir.c_str(), mConfig.writeFileExt.c_str()));
+      }
     }
   }
 
@@ -3208,10 +3251,16 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
       if (tout && !mConfig.inputHistogramsOnly) {
         mClRej[i]->Write();
       }
-      mPClRej[i]->cd();
       mClRej[i]->SetTitle(mConfig.plotsNoTitle ? "" : REJECTED_NAMES[i]);
       mClRej[i]->SetOption("colz");
+      if (!drawPlots) {
+        continue;
+      }
+      mPClRej[i]->cd();
       mClRej[i]->Draw();
+      if (!printPlots) {
+        continue;
+      }
       mCClRej[i]->cd();
       mCClRej[i]->Print(Form("%s/clustersRej%d%s.pdf", mConfig.plotsDir.c_str(), i, REJECTED_NAMES[i]));
       if (mConfig.writeFileExt != "") {
@@ -3219,7 +3268,9 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
       }
     }
 
-    mPClRejP->cd();
+    if (drawPlots) {
+      mPClRejP->cd();
+    }
     for (int32_t k = 0; k < ConfigNumInputs; k++) {
       auto* tmp = mClRej[0];
       if (GetHist(tmp, tin, k, nNewInput) == nullptr) {
@@ -3249,11 +3300,15 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
       e->SetTitle(mConfig.plotsNoTitle ? "" : "Rejected Clusters");
       e->GetXaxis()->SetTitle("Pad Row");
       e->GetYaxis()->SetTitle("Rejected Clusters (fraction)");
-      e->Draw(k == 0 ? "" : "same");
+      if (drawPlots) {
+        e->Draw(k == 0 ? "" : "same");
+      }
     }
-    mPClRejP->Print(Form("%s/clustersRejProjected.pdf", mConfig.plotsDir.c_str()));
-    if (mConfig.writeFileExt != "") {
-      mPClRejP->Print(Form("%s/clustersRejProjected.%s", mConfig.plotsDir.c_str(), mConfig.writeFileExt.c_str()));
+    if (printPlots) {
+      mPClRejP->Print(Form("%s/clustersRejProjected.pdf", mConfig.plotsDir.c_str()));
+      if (mConfig.writeFileExt != "") {
+        mPClRejP->Print(Form("%s/clustersRejProjected.%s", mConfig.plotsDir.c_str(), mConfig.writeFileExt.c_str()));
+      }
     }
   }
 
