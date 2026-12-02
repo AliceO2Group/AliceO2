@@ -662,7 +662,7 @@ GPUd() int32_t GPUTPCGMMerger::RefitSectorTrack(GPUTPCGMSectorTrack& sectorTrack
     int32_t start = way ? inTrack->NHits() - 1 : 0;
     int32_t end = way ? 0 : (inTrack->NHits() - 1);
     const int32_t incr = way ? -1 : 1;
-    for (int32_t i = start; i != end; i += incr) {
+    for (int32_t i = start; i != end + incr; i += incr) {
       float x, y, z;
       uint8_t row, flags;
       const GPUTPCTracker& tracker = GetConstantMem()->tpcTrackers[sector];
