@@ -967,7 +967,7 @@ int32_t GPUChainTracking::CheckErrorCodes(bool cpuOnly, bool forceShowErrors, st
           uint32_t nErrors = processors()->errorCodes.getNErrors();
           const uint32_t* pErrors = processors()->errorCodes.getErrorPtr();
           for (uint32_t j = 0; j < nErrors; j++) {
-            if (GetProcessingSettings().debugOnFailureErrorMask & (1 << pErrors[4 * j])) {
+            if (GetProcessingSettings().debugOnFailureErrorMask & (1ull << pErrors[4 * j])) {
               hasDebugError = true;
               break;
             }

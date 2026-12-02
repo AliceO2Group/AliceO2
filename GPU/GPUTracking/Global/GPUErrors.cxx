@@ -67,7 +67,7 @@ bool GPUErrors::printErrors(bool silent, uint64_t mask)
     const auto& it = errorNames.find(errorCode);
     const char* errorName = it == errorNames.end() ? "INVALID ERROR CODE" : it->second;
     static_assert(MAX_GPUCA_ERROR_NUMBER <= sizeof(mask) * 8);
-    if (mask & (1 << errorCode)) {
+    if (mask & (1ull << errorCode)) {
       retVal = 1;
     }
     if (silent && i) {
