@@ -332,7 +332,7 @@ GPUdi() constexpr float GPUCommonMath::ATan(float x) { return GPUCA_CHOICE((floa
 GPUhdi() constexpr float GPUCommonMath::ATan2(float y, float x) { return GPUCA_CHOICE((float)atan2((double)y, (double)x), (float)atan2((double)y, (double)x), GPUCA_DETERMINISTIC_DOUBLE((float)atan2((double)y, (double)x), atan2(y, x))); }
 GPUdi() constexpr float GPUCommonMath::Sin(float x) { return GPUCA_CHOICE((float)sin((double)x), (float)sin((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)sin((double)x), sin(x))); }
 GPUdi() constexpr float GPUCommonMath::Cos(float x) { return GPUCA_CHOICE((float)cos((double)x), (float)cos((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)cos((double)x), cos(x))); }
-GPUdi() constexpr float GPUCommonMath::Tan(float x) { return GPUCA_CHOICE((float)tanf((double)x), (float)tanf((double)x), tan(x)); }
+GPUdi() constexpr float GPUCommonMath::Tan(float x) { return GPUCA_CHOICE((float)tan((double)x), (float)tan((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)tan((double)x), tan(x))); }
 GPUdi() constexpr float GPUCommonMath::Pow(float x, float y) { return GPUCA_CHOICE((float)pow((double)x, (double)y), pow((double)x, (double)y), GPUCA_DETERMINISTIC_DOUBLE((float)pow((double)x, (double)y), pow(x, y))); }
 GPUdi() constexpr float GPUCommonMath::ASin(float x) { return GPUCA_CHOICE((float)asin((double)x), (float)asin((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)asin((double)x), asin(x))); }
 GPUdi() constexpr float GPUCommonMath::ACos(float x) { return GPUCA_CHOICE((float)acos((double)x), (float)acos((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)acos((double)x), acos(x))); }
@@ -341,7 +341,7 @@ GPUdi() constexpr float GPUCommonMath::Exp(float x) { return GPUCA_CHOICE((float
 GPUdi() constexpr bool GPUCommonMath::Finite(float x) { return GPUCA_CHOICE(std::isfinite(x), isfinite(x), isfinite(x)); }
 GPUdi() constexpr bool GPUCommonMath::IsNaN(float x) { return GPUCA_CHOICE(std::isnan(x), isnan(x), isnan(x)); }
 , // !GPUCA_DETERMINISTIC_CODE
-GPUdi() constexpr float GPUCommonMath::Round(float x) { return GPUCA_CHOICE(roundf(x), rintf(x), rint(x)); }
+GPUdi() constexpr float GPUCommonMath::Round(float x) { return GPUCA_CHOICE(rintf(x), rintf(x), rint(x)); }
 GPUdi() constexpr int32_t GPUCommonMath::Float2IntRn(float x) { return GPUCA_CHOICE((int32_t)Round(x), __float2int_rn(x), (int32_t)Round(x)); }
 GPUhdi() constexpr float GPUCommonMath::Sqrt(float x) { return GPUCA_CHOICE(sqrtf(x), sqrtf(x), sqrt(x)); }
 GPUdi() constexpr float GPUCommonMath::ATan(float x) { return GPUCA_CHOICE(atanf(x), atanf(x), atan(x)); }
