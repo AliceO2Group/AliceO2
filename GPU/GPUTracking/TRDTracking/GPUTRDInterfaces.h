@@ -194,11 +194,7 @@ class propagatorInterface<GPUTPCGMPropagator> : public GPUTPCGMPropagator
   }
   GPUd() bool propagateToX(float x, float maxSnp, float maxStep)
   {
-    // bool ok = PropagateToXAlpha(x, GetAlpha(), true) == 0 ? true : false;
-    int32_t retVal = PropagateToXAlpha(x, GetAlpha(), true);
-    bool ok = (retVal == 0) ? true : false;
-    ok = mTrack->CheckNumericalQuality();
-    return ok;
+    return PropagateToXAlpha(x, GetAlpha(), true) == 0 && mTrack->CheckNumericalQuality();
   }
   GPUd() int32_t getPropagatedYZ(float x, float& projY, float& projZ) { return GetPropagatedYZ(x, projY, projZ); }
   GPUd() void setFitInProjections(bool flag) { SetFitInProjections(flag); }

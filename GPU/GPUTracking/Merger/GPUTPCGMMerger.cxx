@@ -1141,8 +1141,7 @@ GPUd() void GPUTPCGMMerger::hookEdge(int32_t u, int32_t v)
     int32_t h = CAMath::Max(u, v);
     int32_t l = CAMath::Min(u, v);
 
-    int32_t old = CAMath::AtomicCAS(&mTrackCCRoots[h], h, l);
-    if (old == h) {
+    if (CAMath::AtomicCAS(&mTrackCCRoots[h], h, l)) {
       break;
     }
 
@@ -1962,7 +1961,7 @@ GPUd() void GPUTPCGMMerger::PrepareForFit1(int32_t nBlocks, int32_t nThreads, in
           helper.firstRowIndex = CAMath::AtomicAdd(&mMemory->nRebuildTrackRow, (uint32_t)(helper.lastRow - helper.firstRow + 1));
         }
       }
-      if (!trk.CCE() && !trk.MergedLooper()) {
+      if (!trk.CCE() && !trk.MergedLooper()) { // Only the last segment of a chain gets here, all its previous segments are MergedLooper, so no other thread writes the TOffset of the chain
         GPUTPCGMMergedTrack* updTrk = trk.GetFirstSegment(mMergedTracks, Param().rec.enableCyclicGraphWorkarounds);
         const auto &cl0 = mClusters[trk.FirstClusterRef()], &cln = mClusters[updTrk->FirstClusterRef() + updTrk->NClusters() - 1];
         const auto& GPUrestrict() cls = GetConstantMem()->ioPtrs.clustersNative->clustersLinear;

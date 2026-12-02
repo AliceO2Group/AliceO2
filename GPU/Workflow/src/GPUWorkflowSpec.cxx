@@ -628,7 +628,7 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
   if (mSpecConfig.decompressTPC) {
     ptrs.tpcCompressedClusters = pCompClustersFlat;
   } else if (mSpecConfig.zsOnTheFly) {
-    const uint64_t* buffer = reinterpret_cast<const uint64_t*>(&inputZS[0]);
+    const uint64_t* buffer = reinterpret_cast<const uint64_t*>(inputZS.data());
     o2::gpu::GPUReconstructionConvert::RunZSEncoderCreateMeta(buffer, tpcZSonTheFlySizes.data(), *&ptrEp, &tpcZS);
     ptrs.tpcZS = &tpcZS;
     doInputDigits = doInputDigitsMC = mSpecConfig.processMC;
