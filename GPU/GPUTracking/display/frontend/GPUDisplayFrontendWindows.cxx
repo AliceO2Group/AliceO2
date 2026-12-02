@@ -263,13 +263,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
     case WM_KEYDOWN:                                                   // Is A Key Being Held Down?
       wParam = ((lParam >> 16) & 0xFF) == 0x29 ? '^' : GetKey(wParam); // Scan code of the key left of 1: console key, independent of the layout
-      mKeys[wParam] = wParam == KEY_SHIFT || !consoleShown();          // Held keys only without console, SHIFT also with it (scrolling)
+      keyPressed(wParam, wParam);
       HandleKey(wParam);
       return 0;
 
     case WM_KEYUP:
       wParam = ((lParam >> 16) & 0xFF) == 0x29 ? '^' : GetKey(wParam);
-      mKeys[wParam] = false;
+      keyReleased(wParam, wParam);
       GPUInfo("Key: %d", wParam);
       return 0;
 
