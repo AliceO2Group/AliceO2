@@ -116,7 +116,11 @@ int32_t GPUReconstructionConvert::GetMaxTimeBin(const GPUTrackingInOutZS& zspage
         const char* page = (const char*)zspages.sector[i].zsPtr[j][k];
         for (uint32_t l = 0; l < zspages.sector[i].nZSPtr[j][k]; l++) {
           o2::header::RAWDataHeader* rdh = (o2::header::RAWDataHeader*)(page + l * TPCZSHDR::TPC_ZS_PAGE_SIZE);
-          TPCZSHDR* hdr = (TPCZSHDR*)(page + l * TPCZSHDR::TPC_ZS_PAGE_SIZE + sizeof(o2::header::RAWDataHeader));
+          const bool denseLink = rdh_utils::getLink(o2::raw::RDHUtils::getFEEID(*rdh)) == rdh_utils::DLBZSLinkID; // Meta header at the end of the page
+          if (denseLink && o2::raw::RDHUtils::getMemorySize(*rdh) < sizeof(o2::header::RAWDataHeader) + sizeof(TPCZSHDRV2)) {
+            continue; // Empty page
+          }
+          TPCZSHDR* hdr = (TPCZSHDR*)((const char*)rdh + (denseLink ? o2::raw::RDHUtils::getMemorySize(*rdh) - sizeof(TPCZSHDRV2) : sizeof(o2::header::RAWDataHeader)));
           int32_t nTimeBinSpan = hdr->nTimeBinSpan;
           if (hdr->version >= o2::tpc::ZSVersion::ZSVersionDenseLinkBased) {
             TPCZSHDRV2* hdr2 = (TPCZSHDRV2*)hdr;
