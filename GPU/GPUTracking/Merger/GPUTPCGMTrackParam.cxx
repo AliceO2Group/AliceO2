@@ -604,7 +604,7 @@ GPUd() int32_t GPUTPCGMTrackParam::InterpolateReject(const GPUTPCGMMerger& GPUre
     float Idet = CAMath::Max(1e-10f, Iw0 * Iw2 - mC[1] * mC[1]);
     Idet = 1.f / Idet;
     Iw0 *= Idet;
-    const float Iw1 = mC[1] * Idet;
+    const float Iw1 = -mC[1] * Idet;
     Iw2 *= Idet;
     const float Ik00 = mC[0] * Iw0 + mC[1] * Iw1;
     const float Ik01 = mC[0] * Iw1 + mC[1] * Iw2;
@@ -612,9 +612,9 @@ GPUd() int32_t GPUTPCGMTrackParam::InterpolateReject(const GPUTPCGMMerger& GPUre
     const float Ik11 = mC[1] * Iw1 + mC[2] * Iw2;
     ImP0 = mP[0] + Ik00 * Iz0 + Ik01 * Iz1;
     ImP1 = mP[1] + Ik10 * Iz0 + Ik11 * Iz1;
-    ImC0 = mC[0] - Ik00 * mC[0] + Ik01 * mC[1];
-    const float ImC1 = mC[1] - Ik10 * mC[0] + Ik11 * mC[1];
-    ImC2 = mC[2] - Ik10 * mC[1] + Ik11 * mC[2];
+    ImC0 = mC[0] - (Ik00 * mC[0] + Ik01 * mC[1]);
+    const float ImC1 = mC[1] - (Ik10 * mC[0] + Ik11 * mC[1]);
+    ImC2 = mC[2] - (Ik10 * mC[1] + Ik11 * mC[2]);
     const float Jz0 = posY - ImP0;
     const float Jz1 = posZ - ImP1;
     float Jw0 = ImC2 + err2Z;
@@ -622,7 +622,7 @@ GPUd() int32_t GPUTPCGMTrackParam::InterpolateReject(const GPUTPCGMMerger& GPUre
     float Jdet = CAMath::Max(1e-10f, Jw0 * Jw2 - ImC1 * ImC1);
     Jdet = 1.f / Jdet;
     Jw0 *= Jdet;
-    const float Jw1 = ImC1 * Jdet;
+    const float Jw1 = -ImC1 * Jdet;
     Jw2 *= Jdet;
     chi2Y = CAMath::Abs((Jw0 * Jz0 + Jw1 * Jz1) * Jz0);
     chi2Z = CAMath::Abs((Jw1 * Jz0 + Jw2 * Jz1) * Jz1);
