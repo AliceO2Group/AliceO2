@@ -78,7 +78,7 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step0at
       float y = track.LinearPad2Y(hit.sector, orgCl.getPad(), geo.PadWidth(hit.row), geo.NPads(hit.row));
       float z = geo.LinearTime2Z(hit.sector, orgCl.getTime());
       if (nClustersStored) {
-        if ((hit.sector < GPUTPCGeometry::NSECTORS) ^ (lastSector < GPUTPCGeometry::NSECTORS)) {
+        if ((hit.sector < GPUTPCGeometry::NSECTORS / 2) ^ (lastSector < GPUTPCGeometry::NSECTORS / 2)) { // Do not continue the track model across the central electrode
           break;
         }
         if (track.Propagate(geo.Row2X(hit.row), GPUTPCGeometry::SectorAlpha(hit.sector))) {
