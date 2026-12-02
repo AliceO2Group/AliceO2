@@ -53,9 +53,6 @@ class GPUReconstructionDeviceBase : public GPUReconstructionCPU
   size_t GPUMemCpyAlways(bool onGpu, void* dst, const void* src, size_t size, int32_t stream, int32_t toGPU, deviceEvent* ev = nullptr, deviceEvent* evList = nullptr, int32_t nEvents = 1) override;
   size_t WriteToConstantMemory(size_t offset, const void* src, size_t size, int32_t stream = -1, deviceEvent* ev = nullptr) override = 0;
 
-  int32_t GetGlobalLock(void*& pLock);
-  void ReleaseGlobalLock(void* sem);
-
   int32_t mDeviceId = -1; // Device ID used by backend
 
   struct DebugEvents {
