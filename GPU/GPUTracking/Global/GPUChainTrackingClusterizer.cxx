@@ -918,18 +918,22 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
     });
     const int16_t maxFragmentLen = GetProcessingSettings().overrideClusterizerFragmentLen;
     const uint32_t maxAllowedTimebin = param().par.continuousTracking ? std::max<int32_t>(param().continuousMaxTimeBin, maxFragmentLen) : constants::TPC_MAX_TIME_BIN_TRIGGERED;
+    std::vector<uint32_t> nnMaxClusters(numLanes, 0); // The buffers are shared by all sectors of a lane
+    for (int32_t sector = 0; sector < NSECTORS; sector++) {
+      nnMaxClusters[sector % numLanes] = std::max(nnMaxClusters[sector % numLanes], processors()->tpcClusterer[sector].mNMaxClusters);
+    }
     for (int32_t sector = 0; sector < NSECTORS; sector++) {
       GPUTPCNNClusterizer& clustererNN = processors()->tpcNNClusterer[sector];
       GPUTPCNNClusterizer& clustererNNShadow = doGPU ? processorsShadow()->tpcNNClusterer[sector] : clustererNN;
       int32_t lane = sector % numLanes;
       clustererNN.mDeviceId = deviceId;
       clustererNN.mISector = sector;
-      clustererNN.mNnClusterizerTotalClusters = processors()->tpcClusterer[lane].mNMaxClusters;
+      clustererNN.mNnClusterizerTotalClusters = nnMaxClusters[lane];
       nnApplications[lane].initClusterizer(nn_settings, clustererNN, maxFragmentLen, maxAllowedTimebin);
       if (doGPU) {
         clustererNNShadow.mDeviceId = deviceId;
         clustererNNShadow.mISector = sector;
-        clustererNNShadow.mNnClusterizerTotalClusters = processors()->tpcClusterer[lane].mNMaxClusters;
+        clustererNNShadow.mNnClusterizerTotalClusters = nnMaxClusters[lane];
         nnApplications[lane].initClusterizer(nn_settings, clustererNNShadow, maxFragmentLen, maxAllowedTimebin);
       }
       if (nn_settings.nnClusterizerVerbosity > 2) {
