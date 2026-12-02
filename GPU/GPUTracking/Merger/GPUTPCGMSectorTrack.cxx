@@ -143,7 +143,7 @@ GPUd() bool GPUTPCGMSectorTrack::FilterErrors(const GPUTPCGMMerger* merger, int3
       if (CAMath::Abs(ey1) > maxSinPhi) {
         if (ey1 > maxSinPhi && ey1 < maxSinPhi + sinPhiMargin) {
           ey1 = maxSinPhi - 0.01f;
-        } else if (ey1 > -maxSinPhi - sinPhiMargin) {
+        } else if (ey1 < -maxSinPhi && ey1 > -maxSinPhi - sinPhiMargin) {
           ey1 = -maxSinPhi + 0.01f;
         } else {
           return 0;
