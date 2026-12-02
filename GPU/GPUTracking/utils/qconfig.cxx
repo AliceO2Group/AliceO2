@@ -441,7 +441,14 @@ void qConfigPrint()
 }
 namespace internal
 {
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("no-var-tracking-assignments") // qConfigGenRTTI exceeds GCC's variable-tracking size limit with -g
+#endif
 #include "qconfig_genrtti.inc"
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif
 } // namespace internal
 
 std::tuple<std::vector<qConfigRTTIentry>, std::vector<std::string>> qConfigGenRTTI(const std::vector<std::string>* configStructs) { return internal::qConfigGenRTTI(configStructs); }
