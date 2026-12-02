@@ -26,21 +26,21 @@ class GPUDisplayBackendNone : public GPUDisplayBackend
   ~GPUDisplayBackendNone() override = default;
 
  protected:
-  uint32_t DepthBits() override { return 32; };
   uint32_t drawVertices(const vboList& v, const drawType t) override { return 0; }
   void ActivateColor(std::array<float, 4>& color) override {}
   void setDepthBuffer() override {}
   int32_t InitBackendA() override;
   void ExitBackendA() override {}
   void loadDataToGPU(size_t totalVertizes) override {}
-  void prepareDraw(const hmm_mat4& proj, const hmm_mat4& view, bool requestScreenshot, bool toMixBuffer, float includeMixImage) override {}
+  bool prepareDraw(const hmm_mat4& proj, const hmm_mat4& view, bool requestScreenshot, bool toMixBuffer, float includeMixImage) override { return true; }
   void finishDraw(bool doScreenshot, bool toMixBuffer, float includeMixImage) override {}
   void finishFrame(bool doScreenshot, bool toMixBuffer, float includeMixImage) override {}
   void prepareText() override {}
   void finishText() override {}
   void pointSizeFactor(float factor) override {}
   void lineWidthFactor(float factor) override {}
-  void OpenGLPrint(const char* s, float x, float y, float* color, float scale) override {}
+  void GLPrintText(const char* s, float x, float y, float* color, float scale, uint32_t nCharacters) override {}
+  void GLDrawQuad(const float (&corners)[4][2], const float* color) override {}
   void addFontSymbol(int32_t symbol, int32_t sizex, int32_t sizey, int32_t offsetx, int32_t offsety, int32_t advance, void* data) override {}
   void initializeTextDrawing() override {}
 };

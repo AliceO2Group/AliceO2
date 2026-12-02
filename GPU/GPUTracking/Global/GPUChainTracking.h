@@ -19,6 +19,7 @@
 #include "GPUDataTypesIO.h"
 #include "GPUDataTypesConfig.h"
 #include "GPUCommonAlignedAlloc.h"
+#include "utils/HashStreamBuf.h"
 #include <atomic>
 #include <mutex>
 #include <functional>
@@ -58,6 +59,7 @@ namespace o2::gpu
 class GPUTPCGPUTracker;
 class GPUTPCNNClusterizerHost;
 class GPUDisplayInterface;
+struct GPUSettingsDisplay;
 class GPUQA;
 class GPUTPCClusterStatistics;
 class GPUTRDGeometry;
@@ -93,7 +95,7 @@ class GPUChainTracking : public GPUChain
   void ClearErrorCodes(bool cpuOnly = false);
   int32_t DoQueuedUpdates(int32_t stream, bool updateSlave = true); // Forces doing queue calib updates, don't call when you are not sure you are allowed to do so!
   bool QARanForTF() const { return mFractionalQAEnabled; }
-  static void ApplySyncSettings(GPUSettingsProcessing& proc, GPUSettingsRec& rec, gpudatatypes::RecoStepField& steps, bool syncMode, int32_t dEdxMode = -2);
+  static void ApplySyncSettings(GPUSettingsProcessing& proc, GPUSettingsRec& rec, gpudatatypes::RecoStepField& steps, bool syncMode, bool asyncMode, int32_t dEdxMode = -2);
 
   // Structures for input and output data
   GPUTrackingInOutPointers& mIOPtrs;
@@ -105,8 +107,8 @@ class GPUChainTracking : public GPUChain
     InOutMemory& operator=(InOutMemory&&);
 
     std::unique_ptr<uint64_t[]> tpcZSpages;
-    std::unique_ptr<char[]> tpcZSpagesChar;        // Same as above, but as char (needed for reading dumps, but deprecated, since alignment can be wrong) // TODO: Fix alignment
-    std::unique_ptr<char[]> tpcCompressedClusters; // TODO: Fix alignment
+    std::unique_ptr<char[], alignedDeleter<char, alignof(uint64_t)>> tpcZSpagesChar; // Same as above, but as char (needed for reading dumps)
+    std::unique_ptr<char[], alignedDeleter<char, alignof(size_t)>> tpcCompressedClusters;
     std::unique_ptr<GPUTrackingInOutZS> tpcZSmeta;
     std::unique_ptr<GPUTrackingInOutZS::GPUTrackingInOutZSMeta> tpcZSmeta2;
     std::unique_ptr<o2::tpc::Digit[]> tpcDigits[NSECTORS];
@@ -158,6 +160,7 @@ class GPUChainTracking : public GPUChain
   const GPUQA* GetQA() const { return mQAFromForeignChain ? mQAFromForeignChain->mQA.get() : mQA.get(); }
   GPUQA* GetQA() { return mQAFromForeignChain ? mQAFromForeignChain->mQA.get() : mQA.get(); }
   int32_t ForceInitQA();
+  void GenerateCompressionMCLabels(const GPUChainTracking& chainSync);
   void SetQAFromForeignChain(GPUChainTracking* chain) { mQAFromForeignChain = chain; }
   const GPUSettingsDisplay* GetEventDisplayConfig() const { return mConfigDisplay; }
   const GPUSettingsQA* GetQAConfig() const { return mConfigQA; }
@@ -241,7 +244,9 @@ class GPUChainTracking : public GPUChain
   void PrepareKernelDebugOutput();
   void PrintKernelDebugOutput();
   void PrintOutputStat();
+  void DumpFinalOutput();
   static void DumpClusters(std::ostream& out, const o2::tpc::ClusterNativeAccess* clusters);
+  void DumpOccupancyMap(std::ostream& out);
   static void DebugSortCompressedClusters(o2::tpc::CompressedClustersFlat* cls);
   void DoDebugRawDump();
 
@@ -287,7 +292,9 @@ class GPUChainTracking : public GPUChain
   uint32_t mMaxTRDTracklets = 0;
 
   // Debug
-  std::unique_ptr<std::ofstream> mDebugFile;
+  std::filebuf mDebugFileBuffer;
+  HashStreamBuf mDebugFileStream;
+  std::unique_ptr<std::ostream> mDebugFile;
 
   // Synchronization and Locks
   eventStruct* mEvents = nullptr;
@@ -305,11 +312,11 @@ class GPUChainTracking : public GPUChain
 #endif
   int32_t RunTPCClusterizer_prepare(bool restorePointers, const GPUTPCExtraADC& extraADCs);
 #ifndef GPUCA_RUN2
-  std::pair<uint32_t, uint32_t> RunTPCClusterizer_transferZS(int32_t iSector, const CfFragment& fragment, int32_t lane, const GPUTPCExtraADC& extraADCs);
+  std::pair<uint32_t, uint32_t> RunTPCClusterizer_transferZS(int32_t iSector, const CfFragment& frag, int32_t lane, const GPUTPCExtraADC& extraADCs);
   void RunTPCClusterizer_compactPeaks(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int32_t stage, bool doGPU, int32_t lane);
-  std::pair<uint32_t, uint32_t> TPCClusterizerDecodeZSCount(uint32_t iSector, const CfFragment& fragment);
-  std::pair<uint32_t, uint32_t> TPCClusterizerDecodeZSCountUpdate(uint32_t iSector, const CfFragment& fragment);
-  void TPCClusterizerEnsureZSOffsets(uint32_t iSector, const CfFragment& fragment);
+  std::pair<uint32_t, uint32_t> TPCClusterizerDecodeZSCount(uint32_t iSector, const CfFragment& frag);
+  std::pair<uint32_t, uint32_t> TPCClusterizerDecodeZSCountUpdate(uint32_t iSector, const CfFragment& frag);
+  void TPCClusterizerEnsureZSOffsets(uint32_t iSector, const CfFragment& frag);
   void TPCClusterizerTransferExtraADC(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs);
   void TPCClusterizerCheckExtraADCZeros(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs);
 #endif
@@ -322,6 +329,9 @@ class GPUChainTracking : public GPUChain
   template <int32_t I>
   int32_t RunTRDTrackingInternal();
   uint32_t StreamForSector(uint32_t sector) const;
+
+  // Debug
+  void DoDebugMergerNClDump(const GPUTPCGMMerger& merger);
 
   std::mutex mMutexUpdateCalib;
   std::unique_ptr<GPUChainTrackingFinalContext> mPipelineFinalizationCtx;

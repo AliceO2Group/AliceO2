@@ -30,7 +30,6 @@ using namespace o2::gpu;
 #include "DataFormatsParameters/GRPObject.h"
 #include "DataFormatsParameters/GRPMagField.h"
 #include "DetectorsBase/GeometryManager.h"
-#include <FairRunAna.h> // eventually will get rid of it
 #include <TGeoGlobalMagField.h>
 
 template <typename value_T>
@@ -49,10 +48,9 @@ void PropagatorImpl<value_T>::updateField()
 {
   if (!mField) {
     mField = static_cast<o2::field::MagneticField*>(TGeoGlobalMagField::Instance()->GetField());
-    if (!mField) {
-      LOG(warning) << "No Magnetic Field in TGeoGlobalMagField, checking legacy FairRunAna";
-      mField = dynamic_cast<o2::field::MagneticField*>(FairRunAna::Instance()->GetField());
-    }
+    // The legacy FairRunAna fallback was removed with the FairRoot analysis-run
+    // class: O2 never instantiates one, so FairRunAna::Instance() was null here
+    // and the call was undefined behaviour; the fatal below is the real outcome.
     if (!mField) {
       LOG(fatal) << "Magnetic field is not initialized!";
     }
@@ -587,7 +585,7 @@ GPUd() bool PropagatorImpl<value_T>::propagateToR(track_T& track, value_type r, 
     bool clockwise = curv < 0; // q+ in B+ or q- in B- goes clockwise
     auto phiLoc = math_utils::detail::asin<double>(track.getSnp());
     auto phi0 = phiLoc + track.getAlpha();
-    o2::math_utils::detail::bringTo02Pi(phi0);
+    o2::math_utils::bringTo02Pid(phi0); // not detail::bringTo02Pi(): Clang OpenCL C++ mangles the deduced private-reference instantiation like the explicit <double> one, giving invalid IR
     for (int i = 0; i < cross.nDCA; i++) {
       // track pT direction angle at crossing points:
       // == angle of the tangential to track circle at the crossing point X,Y
@@ -599,7 +597,7 @@ GPUd() bool PropagatorImpl<value_T>::propagateToR(track_T& track, value_type r, 
         normY = -normY;
       }
       phiCross[i] = math_utils::detail::atan2<double>(normY, normX);
-      o2::math_utils::detail::bringTo02Pi(phiCross[i]);
+      o2::math_utils::bringTo02Pid(phiCross[i]);
       dphi[i] = phiCross[i] - phi0;
       if (dphi[i] > o2::constants::math::PI) {
         dphi[i] -= o2::constants::math::TwoPI;

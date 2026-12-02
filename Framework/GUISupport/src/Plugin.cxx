@@ -29,14 +29,14 @@
 using namespace o2::framework;
 
 struct ImGUIDebugGUI : o2::framework::DebugGUI {
-  std::function<void(void)> getGUIDebugger(std::vector<DeviceInfo> const& infos,
-                                           std::vector<DeviceSpec> const& devices,
-                                           std::vector<DataProcessingStates> const& allStates,
-                                           std::vector<DataProcessorInfo> const& metadata,
-                                           std::vector<DeviceMetricsInfo> const& metricsInfos,
-                                           DriverInfo const& driverInfo,
-                                           std::vector<DeviceControl>& controls,
-                                           DriverControl& driverControl) override
+  std::function<void()> getGUIDebugger(std::vector<DeviceInfo> const& infos,
+                                       std::vector<DeviceSpec> const& devices,
+                                       std::vector<DataProcessingStates> const& allStates,
+                                       std::vector<DataProcessorInfo> const& metadata,
+                                       std::vector<DeviceMetricsInfo> const& metricsInfos,
+                                       DriverInfo const& driverInfo,
+                                       std::vector<DeviceControl>& controls,
+                                       DriverControl& driverControl) override
   {
     return o2::framework::gui::getGUIDebugger(infos, devices, allStates, metadata, metricsInfos, driverInfo, controls, driverControl);
   }
@@ -83,7 +83,7 @@ struct ImGUIDebugGUI : o2::framework::DebugGUI {
   {
     return o2::framework::pollGUIPreRender(context, delta);
   }
-  void* pollGUIRender(std::function<void(void)> guiCallback) override
+  void* pollGUIRender(std::function<void()> guiCallback) override
   {
     auto* result = o2::framework::pollGUIRender(guiCallback);
     registry->postRenderGUICallbacks();

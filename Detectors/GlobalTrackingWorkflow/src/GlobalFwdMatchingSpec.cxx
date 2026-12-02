@@ -66,6 +66,7 @@ class GlobalFwdMatchingDPL : public Task
   const o2::itsmft::TopologyDictionary* mMFTDict = nullptr; // cluster patterns dictionary
 
   bool mUseMC = true;
+  bool mInitOnceDone = false;
   TStopwatch mTimer;
 };
 
@@ -136,7 +137,7 @@ void GlobalFwdMatchingDPL::finaliseCCDB(ConcreteDataMatcher& matcher, void* obj)
 void GlobalFwdMatchingDPL::updateTimeDependentParams(ProcessingContext& pc)
 {
   o2::base::GRPGeomHelper::instance().checkUpdates(pc);
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (!initOnceDone) { // this params need to be queried only once
     initOnceDone = true;
 

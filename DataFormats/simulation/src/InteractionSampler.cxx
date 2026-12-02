@@ -11,6 +11,9 @@
 
 #include "SimulationDataFormat/InteractionSampler.h"
 #include <fairlogger/Logger.h>
+#include <algorithm>
+#include <cmath>
+#include <functional>
 
 using namespace o2::steer;
 
@@ -38,6 +41,9 @@ void InteractionSampler::init()
     mMuBC = mIntRate / (nBCSet * o2::constants::lhc::LHCRevFreq);
     LOG(info) << "Deducing mu=" << mMuBC << " per BC from IR=" << mIntRate << " with " << nBCSet << " BCs";
   }
+  if (!(mMuBC > 0.)) {
+    LOG(fatal) << "Interaction rate must be positive, got mu=" << mMuBC << " per BC";
+  }
 
   mInteractingBCs.clear();
   mInteractingBCs.reserve(nBCSet);
@@ -47,30 +53,6 @@ void InteractionSampler::init()
     }
   }
 
-  auto mu = mMuBC;
-  // prob. of not having interaction in N consecutive BCs is P(N) = mu*exp(-(N-1)*mu), hence its cumulative distribution
-  // is T(N) = integral_1^N {P(N)} = 1. - exp(-(N-1)*mu)
-  // We generate random N using its inverse, N = 1 - log(1 - Rndm)/mu
-  mBCJumpGenerator.initialize([mu]() { return (1. - std::log(1. - gRandom->Rndm()) / mu); });
-
-  // Poisson distribution of number of collisions in the bunch excluding 0
-  mNCollBCGenerator.initialize([mu]() {
-    int n = 0;
-    while ((n = gRandom->Poisson(mu)) == 0) {
-      ;
-    }
-    return n;
-  });
-
-  auto trms = mBCTimeRMS;
-  mCollTimeGenerator.initialize([trms]() {
-    float t; // make sure it does not go outside half bunch
-    while (std::abs(t = gRandom->Gaus(0, trms)) > o2::constants::lhc::LHCBunchSpacingNS / 2.1) {
-      ;
-    }
-    return t;
-  });
-
   mIntBCCache = 0;
   mCurrBCIdx = 0;
   mIR = mFirstIR;
@@ -79,6 +61,57 @@ void InteractionSampler::init()
   }
   // set the "current BC" right in front of the 1st BC to generate. There will be a jump by at least 1 during generation
   mCurrBCIdx--;
+}
+
+//_________________________________________________
+int InteractionSampler::drawBCJump() const
+{
+  // the jump N to the next interacting BC is geometric, P(N) = exp(-(N-1)*mu) * (1 - exp(-mu)), N >= 1;
+  // N = int(1 - log(1 - Rndm)/mu) has exactly this distribution
+  return int(1. - std::log(1. - gRandom->Rndm()) / mMuBC);
+}
+
+//_________________________________________________
+int InteractionSampler::drawZeroTruncatedPoisson(double mu)
+{
+  // above mu = 30, P(0) < 1e-13 and the plain Poisson draw is cheaper than the O(mu) inversion below
+  if (mu > 30.) {
+    int n = 0;
+    while ((n = gRandom->Poisson(mu)) == 0) {
+      ;
+    }
+    return n;
+  }
+  // inverse of the cumulative distribution of P(k) = mu^k exp(-mu) / k! / (1 - exp(-mu)), k >= 1
+  const double u = gRandom->Rndm() * -std::expm1(-mu);
+  double p = mu * std::exp(-mu);
+  double cumulative = p;
+  int k = 1;
+  while (u > cumulative && p > 1e-16 * cumulative) { // second condition stops on rounding at the tail
+    ++k;
+    p *= mu / k;
+    cumulative += p;
+  }
+  return k;
+}
+
+//_________________________________________________
+float InteractionSampler::drawCollTimeInBC() const
+{
+  float t; // make sure it does not go outside half bunch
+  while (std::abs(t = gRandom->Gaus(0, mBCTimeRMS)) > o2::constants::lhc::LHCBunchSpacingNS / 2.1) {
+    ;
+  }
+  return t;
+}
+
+//_________________________________________________
+void InteractionSampler::fillTimesInBC(int ncoll)
+{
+  for (int i = ncoll; i--;) {
+    mTimeInBC.push_back(drawCollTimeInBC());
+  }
+  std::sort(mTimeInBC.begin(), mTimeInBC.end(), std::greater<>{}); // decreasing, the vector is read from the end
 }
 
 //_________________________________________________
@@ -97,7 +130,7 @@ void InteractionSampler::print() const
 const o2::InteractionTimeRecord& InteractionSampler::generateCollisionTime()
 {
   // generate single interaction record
-  if (mIntRate < 0) {
+  if (mIntRate < 0 || mMuBC < 0) {
     init();
   }
 
@@ -115,18 +148,12 @@ const o2::InteractionTimeRecord& InteractionSampler::generateCollisionTime()
 int InteractionSampler::simulateInteractingBC()
 {
   // Returns number of collisions assigned to selected BC
-  nextCollidingBC(mBCJumpGenerator.getNextValue());
+  nextCollidingBC(drawBCJump());
 
   // once BC is decided, enforce at least one interaction
-  int ncoll = mNCollBCGenerator.getNextValue();
+  int ncoll = drawZeroTruncatedPoisson(mMuBC);
 
-  // assign random time withing a bunch
-  for (int i = ncoll; i--;) {
-    mTimeInBC.push_back(mCollTimeGenerator.getNextValue());
-  }
-  if (ncoll > 1) { // sort in DECREASING time order (we are reading vector from the end)
-    std::sort(mTimeInBC.begin(), mTimeInBC.end(), [](const float a, const float b) { return a > b; });
-  }
+  fillTimesInBC(ncoll);
   return ncoll;
 }
 
@@ -138,13 +165,7 @@ int FixedSkipBC_InteractionSampler::simulateInteractingBC()
   nextCollidingBC(mEveryN);  // we jump regular intervals
   int ncoll = mMultiplicity; // well defined pileup
 
-  // assign random time withing a bunch
-  for (int i = ncoll; i--;) {
-    mTimeInBC.push_back(mCollTimeGenerator.getNextValue());
-  }
-  if (ncoll > 1) { // sort in DECREASING time order (we are reading vector from the end)
-    std::sort(mTimeInBC.begin(), mTimeInBC.end(), [](const float a, const float b) { return a > b; });
-  }
+  fillTimesInBC(ncoll);
   return ncoll;
 }
 
@@ -168,12 +189,11 @@ bool NonUniformMuInteractionSampler::setBCIntensityScales(const std::vector<floa
 {
   // Sets the intensity scales per bunch crossing index
   // The length of this vector needs to be compatible with the bunch filling chosen
-  mBCIntensityScales = scales_from_vector;
-
   if (scales_from_vector.size() != mInteractingBCs.size()) {
     LOG(error) << "Scaling factors and bunch filling scheme are not compatible. Not doing anything";
     return false;
   }
+  mBCIntensityScales = scales_from_vector;
 
   float sum = 0.;
   for (auto v : mBCIntensityScales) {
@@ -190,7 +210,7 @@ bool NonUniformMuInteractionSampler::setBCIntensityScales(const std::vector<floa
       v = std::abs(v) * norm;
     }
   }
-  return false;
+  return true;
 }
 
 // ________________________________________________
@@ -222,7 +242,7 @@ int NonUniformMuInteractionSampler::getBCJump() const
   double U = gRandom->Rndm();    // uniform (0,1)
   double T = -std::log(1.0 - U); // threshold
   double sumMu = 0.0;
-  int offset = 0;
+  int offset = 1;
   auto bcStart = mCurrBCIdx; // the current bc
 
   while (sumMu < T) {
@@ -246,17 +266,8 @@ int NonUniformMuInteractionSampler::simulateInteractingBC()
 
   // now sample number of collisions in chosenBC, conditioned >=1:
   double mu_chosen = muFunc(mCurrBCIdx); // or does it need to be mCurrBCIdx
-  int ncoll = 0;
-  do {
-    ncoll = gRandom->Poisson(mu_chosen);
-  } while (ncoll == 0);
+  int ncoll = drawZeroTruncatedPoisson(mu_chosen);
 
-  // assign random time withing a bunch
-  for (int i = ncoll; i--;) {
-    mTimeInBC.push_back(mCollTimeGenerator.getNextValue());
-  }
-  if (ncoll > 1) { // sort in DECREASING time order (we are reading vector from the end)
-    std::sort(mTimeInBC.begin(), mTimeInBC.end(), [](const float a, const float b) { return a > b; });
-  }
+  fillTimesInBC(ncoll);
   return ncoll;
 }

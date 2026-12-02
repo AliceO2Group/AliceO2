@@ -30,7 +30,7 @@ inline void GPUReconstructionCPU::runKernelInterface(krnlSetup&& setup, Args con
   if (myStep == gpudatatypes::RecoStep::NoRecoStep) {
     throw std::runtime_error("Failure running general kernel without defining RecoStep");
   }
-  int32_t cpuFallback = IsGPU() ? (setup.x.device == krnlDeviceType::CPU ? 2 : (mRecoSteps.stepsGPUMask & myStep) != myStep) : 0;
+  int32_t cpuFallback = IsGPU() ? ((setup.x.device == krnlDeviceType::CPU || setup.x.device == krnlDeviceType::HostOnDeviceMemory) ? 2 : (mRecoSteps.stepsGPUMask & myStep) != myStep) : 0;
   uint32_t& nThreads = setup.x.nThreads;
   uint32_t& nBlocks = setup.x.nBlocks;
   const uint32_t stream = setup.x.stream;
@@ -52,7 +52,7 @@ inline void GPUReconstructionCPU::runKernelInterface(krnlSetup&& setup, Args con
   if (nThreads > constants::GPU_MAX_THREADS) {
     throw std::runtime_error("GPU_MAX_THREADS exceeded");
   }
-  if (GetProcessingSettings().debugLevel >= 3) {
+  if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent) {
     GPUInfo("Running kernel %s (Stream %d, Index %d, Grid %d/%d) on %s", GetKernelName<S, I>(), stream, setup.y.index, nBlocks, nThreads, cpuFallback == 2 ? "CPU (forced)" : (cpuFallback ? "CPU (fallback)" : mDeviceName.c_str()));
   }
   if (nThreads == 0 || nBlocks == 0) {
@@ -75,6 +75,9 @@ inline void GPUReconstructionCPU::runKernelInterface(krnlSetup&& setup, Args con
 
   if (GPUDebug(GetKernelName<S, I>(), stream, GetProcessingSettings().serializeGPU & 1)) {
     throw std::runtime_error("kernel failure");
+  }
+  if (GetProcessingSettings().queryHostMemoryUSS) {
+    QueryHostMemoryUSS(GetKernelName<S, I>());
   }
   if (GetProcessingSettings().debugLevel >= 1) {
     if (t) {

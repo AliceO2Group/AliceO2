@@ -75,6 +75,7 @@ enum struct ProcessingStatsId : short {
   CCDB_CACHE_FETCHED_BYTES,
   CCDB_CACHE_REQUESTED_BYTES,
   AOD_INVALID_READ_SKIPPED_TIMEFRAMES,
+  AOD_FILE_OPEN_SKIPPED_FILES,
   AVAILABLE_MANAGED_SHM_BASE = 512,
 };
 
@@ -187,13 +188,16 @@ struct DataProcessingStats {
   char const* findMetricNameById(ProcessingStatsId id) const;
   /// This will process the queue of commands required to update the stats.
   /// It is meant to be called periodically by a single thread.
-  void processCommandQueue();
+  /// With @a onlyIfFull, it does nothing if the queue is not full once it has the lock.
+  void processCommandQueue(bool onlyIfFull = false);
 
   void flushChangedMetrics(std::function<void(MetricSpec const&, int64_t, int64_t)> const& callback);
 
   std::atomic<size_t> statesSize = 0;
 
   std::array<Command, MAX_CMDS> cmds = {};
+  /// Held by processCommandQueue, so that the queue is flushed by one thread at a time.
+  std::mutex flushMutex;
   std::array<int64_t, MAX_METRICS> metrics = {};
   std::array<bool, MAX_METRICS> updated = {};
   std::array<std::string, MAX_METRICS> metricsNames = {};

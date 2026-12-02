@@ -25,8 +25,6 @@
 #include <string>
 #include <memory>
 
-typedef int16_t half; // TODO: Fixme once we have C++23 and proper host side half support
-
 #include "GPULogging.h"
 
 #include "GPUReconstructionOCL.h"
@@ -48,6 +46,7 @@ struct GPUReconstructionOCLInternals {
   cl_context context;
   cl_command_queue command_queue[constants::GPU_MAX_STREAMS];
   cl_mem mem_gpu;
+  void* mem_gpu_ptr;
   cl_mem mem_constant;
   cl_mem mem_host;
   cl_program program;

@@ -17,6 +17,7 @@
 // #define GPUCA_CADEBUG_ENABLED
 
 #include "GPUCommonDef.h"
+#include "GPUDef.h"
 
 #if !defined(GPUCA_GPUCODE) && (defined(GPUCA_MERGER_BY_MC_LABEL) || defined(GPUCA_CADEBUG_ENABLED) || GPUCA_MERGE_LOOPER_MC)
 #include "AliHLTTPCClusterMCData.h"
@@ -33,6 +34,7 @@
 #include "GPUTPCTracker.h"
 #include "GPUTPCTrackParam.h"
 #include "GPUTPCGMMerger.h"
+#include "GPUTPCGMMergerRebuildInternal.h"
 #include "GPUO2DataTypes.h"
 #include "TPCFastTransformPOD.h"
 #include "GPUTPCConvertImpl.h"
@@ -61,6 +63,8 @@
 
 using namespace o2::gpu;
 using namespace o2::tpc;
+
+static_assert(sizeof(GPUTPCGMMerger::trackRebuildHelperCandidate) == 6);
 using namespace gputpcgmmergertypes;
 
 namespace o2::gpu::internal
@@ -148,6 +152,7 @@ using namespace o2::gpu::internal;
 
 #include "GPUQA.h"
 #include "GPUMemorySizeScalers.h"
+#include "GPUQAHelper.h"
 
 GPUTPCGMMerger::GPUTPCGMMerger()
 {
@@ -164,7 +169,7 @@ GPUTPCGMMerger::GPUTPCGMMerger()
 }
 
 // DEBUG CODE
-#if !defined(GPUCA_GPUCODE) && (defined(GPUCA_MERGER_BY_MC_LABEL) || defined(GPUCA_CADEBUG_ENABLED) || GPUCA_MERGE_LOOPER_MC)
+#if defined(GPUCA_MERGER_BY_MC_LABEL) || defined(GPUCA_CADEBUG_ENABLED) || GPUCA_MERGE_LOOPER_MC
 #include "GPUQAHelper.h"
 
 template <class T>
@@ -185,7 +190,7 @@ int64_t GPUTPCGMMerger::GetTrackLabelA(const S& trk) const
   int32_t nClusters = 0;
   if constexpr (std::is_same_v<S, GPUTPCGMBorderTrack&>) {
     sectorTrack = &mSectorTrackInfos[trk.TrackID()];
-    nClusters = sectorTrack->OrigTrack()->NHits();
+    nClusters = sectorTrack->OrigTrack(this)->NHits();
   } else {
     nClusters = trk.NClusters();
   }
@@ -194,7 +199,7 @@ int64_t GPUTPCGMMerger::GetTrackLabelA(const S& trk) const
     int32_t id;
     if constexpr (std::is_same_v<S, GPUTPCGMBorderTrack&>) {
       const GPUTPCTracker& tracker = GetConstantMem()->tpcTrackers[sectorTrack->Sector()];
-      const GPUTPCHitId& ic = tracker.TrackHits()[sectorTrack->OrigTrack()->FirstHitID() + i];
+      const GPUTPCHitId& ic = tracker.TrackHits()[sectorTrack->OrigTrack(this)->FirstHitID() + i];
       id = tracker.Data().ClusterDataIndex(tracker.Data().Row(ic.RowIndex()), ic.HitIndex()) + GetConstantMem()->ioPtrs.clustersNative->clusterOffset[sectorTrack->Sector()][0];
     } else {
       id = mClusters[trk.FirstClusterRef() + i].num;
@@ -261,12 +266,12 @@ void GPUTPCGMMerger::CheckCollectedTracks()
 void GPUTPCGMMerger::CheckMergeGraph()
 {
   uint32_t nErr = 0;
-  std::vector<bool> trkUsed(SectorTrackInfoLocalTotal());
-  for (int32_t i = 0; i < SectorTrackInfoLocalTotal(); i++) {
+  std::vector<bool> trkUsed(mMemory->nUnpackedTracks);
+  for (uint32_t i = 0; i < mMemory->nUnpackedTracks; i++) {
     trkUsed[i] = false;
   }
 
-  for (int32_t itr = 0; itr < SectorTrackInfoLocalTotal(); itr++) {
+  for (int32_t itr = 0; itr < (int32_t)mMemory->nUnpackedTracks; itr++) {
     GPUTPCGMSectorTrack& track = mSectorTrackInfos[itr];
     if (track.PrevSegmentNeighbour() >= 0 && mSectorTrackInfos[track.PrevSegmentNeighbour()].NextSegmentNeighbour() != itr) {
       GPUError("FAILURE: Invalid reciprocal segment link: %d PrevSegmentNeighbour %d NextSegmentNeighbour %d", itr, track.PrevSegmentNeighbour(), mSectorTrackInfos[track.PrevSegmentNeighbour()].NextSegmentNeighbour());
@@ -323,7 +328,7 @@ void GPUTPCGMMerger::CheckMergeGraph()
       break;
     }
   }
-  for (int32_t i = 0; i < SectorTrackInfoLocalTotal(); i++) {
+  for (uint32_t i = 0; i < mMemory->nUnpackedTracks; i++) {
     if (trkUsed[i] == false) {
       GPUError("FAILURE: trk missed");
       nErr++;
@@ -375,7 +380,6 @@ void GPUTPCGMMerger::InitializeProcessor() {}
 void* GPUTPCGMMerger::SetPointersMerger(void* mem)
 {
   computePointerWithAlignment(mem, mSectorTrackInfos, mNTotalSectorTracks);
-  computePointerWithAlignment(mem, mSectorTrackInfoIndex, NSECTORS * 2 + 1);
   if (mRec->GetProcessingSettings().deterministicGPUReconstruction) {
     computePointerWithAlignment(mem, mTmpSortMemory, std::max(mNTotalSectorTracks, mNMaxTracks * 2));
   }
@@ -398,12 +402,18 @@ void* GPUTPCGMMerger::SetPointersMerger(void* mem)
   computePointerWithAlignment(mem, mTrackIDs, GPUTPCGeometry::NSECTORS * mNMaxSingleSectorTracks); // UnpackResetIds - RefitSectorTracks - UnpackSectorGlobal
   memMax = (void*)std::max((size_t)mem, (size_t)memMax);
   mem = memBase;
-  computePointerWithAlignment(mem, mTrackSort, mNMaxTracks); // PrepareForFit0 - SortTracksQPt - PrepareForFit1 - PrepareForFit1 / Finalize0 - Finalize2
-  computePointerWithAlignment(mem, mSharedCount, mNMaxClusters);
+  computePointerWithAlignment(mem, mSharedCount, mNClusters); // PrepareForFit0 - SortTracksQPt - PrepareForFit1 - PrepareForFit1 / Finalize0 - Finalize2
+  computePointerWithAlignment(mem, mTrackSort, mNMaxTracks);
   memMax = (void*)std::max((size_t)mem, (size_t)memMax);
   mem = memBase;
-  computePointerWithAlignment(mem, mLoopData, mNMaxTracks);      // GPUTPCGMMergerTrackFit - GPUTPCGMMergerFollowLoopers
-  computePointerWithAlignment(mem, mRetryRefitIds, mNMaxTracks); // Reducing mNMaxTracks for mLoopData / mRetryRefitIds does not save memory, since the other parts are larger anyway
+  computePointerWithAlignment(mem, mLoopAndExtData, mNMaxLoopExtrData); // GPUTPCGMMergerTrackFit - GPUTPCGMMergerFollowLoopers / GPUTPCGMMergerFollowExtrapolation, Reducing mNMaxLoopExtrData does not save memory, other parts are larger anyway
+  if (mRec->GetParam().rec.tpc.rebuildTrackInFit) {
+    computePointerWithAlignment(mem, mSharedCount2, mNClusters);
+    computePointerWithAlignment(mem, mHitWeights, mNClusters);
+  }
+  if (mRec->GetParam().rec.tpc.retryRefit) {
+    computePointerWithAlignment(mem, mRetryRefitIds, mNMaxTracks);
+  }
   memMax = (void*)std::max((size_t)mem, (size_t)memMax);
   mem = memBase;
   computePointerWithAlignment(mem, mLooperCandidates, mNMaxLooperMatches); // MergeLoopers 1-3
@@ -417,11 +427,35 @@ void* GPUTPCGMMerger::SetPointersMemory(void* mem)
   return mem;
 }
 
+void* GPUTPCGMMerger::SetPointersRebuild(void* mem)
+{
+  const int32_t mode = mRec->getGPUParameters(mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCMerging).par_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY; // 1: sum of the estimated row ranges, 2: scaled, the fit stores the filled row ranges
+  const uint64_t nRows = mode == 1 ? (uint64_t)HostProcessor(this).mMemory->nRebuildTrackRow : (uint64_t)HostProcessor(this).NMergedTracks() * (mode == 2 ? mRec->MemoryScalers()->NTPCRebuildRows() : GPUTPCGeometry::NROWS);
+  if (nRows * mRec->GetParam().rec.tpc.rebuildTrackInFitClusterCandidates > 0xFFFFFFFFu) {
+    throw std::bad_alloc();
+  }
+  computePointerWithAlignment(mem, mClusterCandidates, nRows * mRec->GetParam().rec.tpc.rebuildTrackInFitClusterCandidates);
+  computePointerWithAlignment(mem, mTrackRebuildHelperRow, nRows);
+  mNRebuildTrackRow = nRows;
+  computePointerWithAlignment(mem, mTrackRebuildHelper, HostProcessor(this).NMergedTracks());
+  if (mode == 2) {
+    computePointerWithAlignment(mem, mTrackRebuildHelperRowInfo, HostProcessor(this).NMergedTracks());
+  }
+  return mem;
+}
+
+void* GPUTPCGMMerger::SetPointersRebuild2(void* mem)
+{
+  if (mRec->getGPUParameters(mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCMerging).par_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 1) {
+    computePointerWithAlignment(mem, mTrackRebuildHelperRowInfo, mNMaxTracks);
+  }
+  return mem;
+}
+
 void* GPUTPCGMMerger::SetPointersRefitScratch(void* mem)
 {
   computePointerWithAlignment(mem, mTrackOrderAttach, mNMaxTracks);
-  const bool mergerSortTracks = mRec->GetProcessingSettings().mergerSortTracks == -1 ? mRec->getGPUParameters(mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCMerging).par_SORT_BEFORE_FIT : mRec->GetProcessingSettings().mergerSortTracks;
-  if (mergerSortTracks) {
+  if (mRec->getGPUParameters(mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCMerging).par_SORT_BEFORE_FIT) {
     computePointerWithAlignment(mem, mTrackOrderProcess, mNMaxTracks);
   }
   return mem;
@@ -430,6 +464,9 @@ void* GPUTPCGMMerger::SetPointersRefitScratch(void* mem)
 void* GPUTPCGMMerger::SetPointersOutput(void* mem)
 {
   computePointerWithAlignment(mem, mMergedTracks, mNMaxTracks);
+  if (mRec->GetProcessingSettings().debug.mergerMCLabels) {
+    computePointerWithAlignment(mem, mMergedTrackMC, mNMaxTracks);
+  }
   if (mRec->GetParam().dodEdxEnabled) {
     computePointerWithAlignment(mem, mMergedTracksdEdx, mNMaxTracks);
     if (mRec->GetParam().rec.tpc.dEdxClusterRejectionFlagMask != mRec->GetParam().rec.tpc.dEdxClusterRejectionFlagMaskAlt) {
@@ -437,14 +474,14 @@ void* GPUTPCGMMerger::SetPointersOutput(void* mem)
     }
   }
   computePointerWithAlignment(mem, mClusters, mNMaxMergedTrackClusters);
-  computePointerWithAlignment(mem, mClusterAttachment, mNMaxClusters);
+  computePointerWithAlignment(mem, mClusterAttachment, mNClusters);
   return mem;
 }
 
 void* GPUTPCGMMerger::SetPointersOutputState(void* mem)
 {
   if ((mRec->GetRecoSteps() & gpudatatypes::RecoStep::Refit) || mRec->GetProcessingSettings().outputSharedClusterMap) {
-    computePointerWithAlignment(mem, mClusterStateExt, mNMaxClusters);
+    computePointerWithAlignment(mem, mClusterStateExt, mNClusters);
   } else {
     mClusterStateExt = nullptr;
   }
@@ -491,39 +528,44 @@ void GPUTPCGMMerger::RegisterMemoryAllocation()
       mMemoryResOutputO2MC = mRec->RegisterMemoryAllocation(this, &GPUTPCGMMerger::SetPointersOutputO2MC, GPUMemoryResource::MEMORY_OUTPUT_FLAG | GPUMemoryResource::MEMORY_HOST | GPUMemoryResource::MEMORY_CUSTOM, "TPCMergerOutputO2MC");
     }
   }
+  mMemoryResRebuild = mRec->RegisterMemoryAllocation(this, &GPUTPCGMMerger::SetPointersRebuild, GPUMemoryResource::MEMORY_SCRATCH | GPUMemoryResource::MEMORY_STACK | GPUMemoryResource::MEMORY_CUSTOM, "TPCMergerRebuild");
+  mMemoryResRebuild2 = mRec->RegisterMemoryAllocation(this, &GPUTPCGMMerger::SetPointersRebuild2, GPUMemoryResource::MEMORY_SCRATCH | GPUMemoryResource::MEMORY_STACK | GPUMemoryResource::MEMORY_CUSTOM, "TPCMergerRebuild2");
   mMemoryResMemory = mRec->RegisterMemoryAllocation(this, &GPUTPCGMMerger::SetPointersMemory, GPUMemoryResource::MEMORY_PERMANENT, "TPCMergerMemory");
 }
 
 void GPUTPCGMMerger::SetMaxData(const GPUTrackingInOutPointers& io)
 {
   mNTotalSectorTracks = 0;
-  mNClusters = 0;
+  mNSectorHits = 0;
   mNMaxSingleSectorTracks = 0;
   for (int32_t iSector = 0; iSector < NSECTORS; iSector++) {
     uint32_t ntrk = *mRec->GetConstantMem().tpcTrackers[iSector].NTracks();
     mNTotalSectorTracks += ntrk;
-    mNClusters += *mRec->GetConstantMem().tpcTrackers[iSector].NTrackHits();
+    mNSectorHits += *mRec->GetConstantMem().tpcTrackers[iSector].NTrackHits();
     if (mNMaxSingleSectorTracks < ntrk) {
       mNMaxSingleSectorTracks = ntrk;
     }
   }
-  mNMaxMergedTrackClusters = mRec->MemoryScalers()->NTPCMergedTrackHits(mNClusters);
+  mNMaxMergedTrackClusters = mRec->MemoryScalers()->NTPCMergedTrackHits(mNSectorHits);
   if (CAMath::Abs(Param().polynomialField.GetNominalBz()) < (gpu_common_constants::kZeroFieldCut * gpu_common_constants::kCLight)) {
     mNMaxTracks = mRec->MemoryScalers()->getValue(mNTotalSectorTracks, mNTotalSectorTracks); // 0 magnetic field
   } else {
     mNMaxTracks = mRec->MemoryScalers()->NTPCMergedTracks(mNTotalSectorTracks);
   }
+  mNMaxLoopExtrData = !(Param().rec.tpc.disableMarkAdjacent & 8) || FollowExtrapolationEnabled(Param())
+                        ? mRec->MemoryScalers()->NTPCLoopExtrData(mNMaxTracks, FollowExtrapolationEnabled(Param()))
+                        : 0;
   if (io.clustersNative) {
-    mNMaxClusters = io.clustersNative->nClustersTotal;
+    mNClusters = io.clustersNative->nClustersTotal;
   } else if (mRec->GetRecoSteps() & gpudatatypes::RecoStep::TPCSectorTracking) {
-    mNMaxClusters = 0;
+    mNClusters = 0;
     for (int32_t i = 0; i < NSECTORS; i++) {
-      mNMaxClusters += mRec->GetConstantMem().tpcTrackers[i].NHitsTotal();
+      mNClusters += mRec->GetConstantMem().tpcTrackers[i].NHitsTotal();
     }
   } else {
-    mNMaxClusters = mNClusters;
+    mNClusters = mNSectorHits;
   }
-  mNMaxLooperMatches = mNMaxClusters / 4; // We have that much scratch memory anyway
+  mNMaxLooperMatches = mNClusters / 4; // We have that much scratch memory anyway
 }
 
 int32_t GPUTPCGMMerger::CheckSectors()
@@ -539,11 +581,49 @@ int32_t GPUTPCGMMerger::CheckSectors()
   return 0;
 }
 
+void GPUTPCGMMerger::CreateMCLabels(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread)
+{
+  const o2::tpc::ClusterNativeAccess* GPUrestrict() clusters = GetConstantMem()->ioPtrs.clustersNative;
+  if (clusters == nullptr || clusters->clustersMCTruth == nullptr) {
+    return;
+  }
+  if (mMergedTrackMC == nullptr) {
+    return;
+  }
+
+  auto labelAssigner = GPUTPCTrkLbl(clusters->clustersMCTruth, 0.1f);
+  for (int32_t i = get_global_id(0); i < NMergedTracks(); i += get_global_size(0)) {
+    const auto& trk = mMergedTracks[i];
+    if (!trk.OK()) {
+      continue;
+    }
+    labelAssigner.reset();
+    for (uint32_t j = 0; j < trk.NClusters(); j++) {
+      const auto& cl = mClusters[trk.FirstClusterRef() + j];
+      if (cl.state & GPUTPCGMMergedTrackHit::flagReject) {
+        continue;
+      }
+      labelAssigner.addLabel(cl.num);
+    }
+    mMergedTrackMC[i] = labelAssigner.computeLabel();
+  }
+}
+
 #endif // GPUCA_GPUCODE
+
+GPUd() bool GPUTPCGMMerger::FollowExtrapolationEnabled(const GPUParam& param)
+{
+  return (!FollowExtrapolationAfterRebuild(param) || (param.rec.tpc.mergerInterpolateErrors && param.rec.tpc.followExtrapolationChi2Factor > 0 && !(param.rec.tpc.disableMarkAdjacent & 32))) && !(param.rec.tpc.disableMarkAdjacent & 4); // Without the extrapolation of the rebuild, or in the 5-way fit where it marks no adjacent clusters
+}
+
+GPUd() bool GPUTPCGMMerger::FollowExtrapolationAfterRebuild(const GPUParam& param)
+{
+  return param.rec.tpc.rebuildTrackInFit && param.rec.tpc.rebuildTrackMaxNonIntCov > 0;
+}
 
 GPUd() void GPUTPCGMMerger::ClearTrackLinks(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, bool output)
 {
-  const int32_t n = output ? mMemory->nMergedTracks : SectorTrackInfoLocalTotal();
+  const int32_t n = output ? mMemory->nMergedTracks : mMemory->nUnpackedTracks;
   for (int32_t i = iBlock * nThreads + iThread; i < n; i += nThreads * nBlocks) {
     mTrackLinks[i] = -1;
   }
@@ -554,7 +634,7 @@ GPUd() int32_t GPUTPCGMMerger::RefitSectorTrack(GPUTPCGMSectorTrack& sectorTrack
   GPUTPCGMPropagator prop;
   prop.SetMaterialTPC();
   prop.SetMaxSinPhi(constants::MAX_SIN_PHI);
-  prop.SetSeedingErrors(true); // Larger errors for seeds, better since we don't start with good hypothesis
+  prop.SetSeedingErrors(true);    // Larger errors for seeds, better since we don't start with good hypothesis
   prop.SetFitInProjections(true); // TODO: Was false, consider reenabling after fitInProjection is fixed
   prop.SetPolynomialField(&Param().polynomialField);
   GPUTPCGMTrackParam trk;
@@ -566,9 +646,9 @@ GPUd() int32_t GPUTPCGMMerger::RefitSectorTrack(GPUTPCGMSectorTrack& sectorTrack
   trk.QPt() = inTrack->Param().GetQPt();
   trk.TOffset() = Param().par.continuousTracking ? GetConstantMem()->calibObjects.fastTransform->convZOffsetToVertexTime(sector, inTrack->Param().GetZOffset(), Param().continuousMaxTimeBin) : 0;
   const auto tmp = sectorTrack.ClusterTN() > sectorTrack.ClusterT0() ? std::array<float, 2>{sectorTrack.ClusterTN(), sectorTrack.ClusterT0()} : std::array<float, 2>{sectorTrack.ClusterT0(), sectorTrack.ClusterTN()};
-  trk.ShiftZ(this, sector, tmp[0], tmp[1], inTrack->Param().GetX()); // We do not store the inner / outer cluster X, so we just use the track X instead
+  trk.ShiftZ(*this, sector, tmp[0], tmp[1], inTrack->Param().GetX()); // We do not store the inner / outer cluster X, so we just use the track X instead
   sectorTrack.SetX2(0.f);
-  for (int32_t way = 0; way < 2; way++) {
+  for (int8_t way = 0; way < 2; way++) {
     if (way) {
       prop.SetFitInProjections(true);
       prop.SetPropagateBzOnly(true);
@@ -577,10 +657,10 @@ GPUd() int32_t GPUTPCGMMerger::RefitSectorTrack(GPUTPCGMSectorTrack& sectorTrack
     prop.SetTrack(&trk, alpha);
     int32_t start = way ? inTrack->NHits() - 1 : 0;
     int32_t end = way ? 0 : (inTrack->NHits() - 1);
-    int32_t incr = way ? -1 : 1;
+    const int32_t incr = way ? -1 : 1;
     for (int32_t i = start; i != end; i += incr) {
       float x, y, z;
-      int32_t row, flags;
+      uint8_t row, flags;
       const GPUTPCTracker& tracker = GetConstantMem()->tpcTrackers[sector];
       const GPUTPCHitId& ic = tracker.TrackHits()[inTrack->FirstHitID() + i];
       int32_t clusterIndex = tracker.Data().ClusterDataIndex(tracker.Data().Row(ic.RowIndex()), ic.HitIndex());
@@ -600,7 +680,7 @@ GPUd() int32_t GPUTPCGMMerger::RefitSectorTrack(GPUTPCGMSectorTrack& sectorTrack
     if (way) {
       sectorTrack.SetParam2(trk);
     } else {
-      sectorTrack.Set(trk, inTrack, alpha, sector);
+      sectorTrack.Set(this, trk, inTrack, alpha, sector);
     }
   }
   return 0;
@@ -617,11 +697,6 @@ GPUd() void GPUTPCGMMerger::SetTrackClusterT(GPUTPCGMSectorTrack& track, int32_t
   track.SetClusterT(cl[clusterIndex1].getTime(), cl[clusterIndex2].getTime());
 }
 
-GPUd() void GPUTPCGMMerger::UnpackSaveNumber(int32_t id)
-{
-  mSectorTrackInfoIndex[id] = mMemory->nUnpackedTracks;
-}
-
 GPUd() void GPUTPCGMMerger::UnpackSectorGlobal(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int32_t iSector)
 {
   const GPUTPCTracker& trk = GetConstantMem()->tpcTrackers[iSector];
@@ -635,11 +710,12 @@ GPUd() void GPUTPCGMMerger::UnpackSectorGlobal(int32_t nBlocks, int32_t nThreads
     if (localId == -1) {
       continue;
     }
-    uint32_t myTrack = CAMath::AtomicAdd(&mMemory->nUnpackedTracks, 1u);
+    uint32_t myTrack = mMemory->nUnpackedTracks + CAMath::AtomicAdd(&mMemory->nUnpackedTracksGlobal, 1u);
     GPUTPCGMSectorTrack& track = mSectorTrackInfos[myTrack];
     SetTrackClusterT(track, iSector, sectorTr);
     track.Set(this, sectorTr, alpha, iSector);
     track.SetGlobalSectorTrackCov();
+    track.SetX2(0.f);
     track.SetPrevNeighbour(-1);
     track.SetNextNeighbour(-1);
     track.SetNextSegmentNeighbour(-1);
@@ -691,10 +767,10 @@ GPUd() void GPUTPCGMMerger::RefitSectorTracks(int32_t nBlocks, int32_t nThreads,
 
 GPUd() void GPUTPCGMMerger::LinkExtrapolatedTracks(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread)
 {
-  for (int32_t itr = SectorTrackInfoGlobalFirst(0) + iBlock * nThreads + iThread; itr < SectorTrackInfoGlobalLast(NSECTORS - 1); itr += nThreads * nBlocks) {
+  for (uint32_t itr = mMemory->nUnpackedTracks + iBlock * nThreads + iThread; itr < mMemory->nUnpackedTracks + mMemory->nUnpackedTracksGlobal; itr += nThreads * nBlocks) {
     GPUTPCGMSectorTrack& extrapolatedTrack = mSectorTrackInfos[itr];
     GPUTPCGMSectorTrack& localTrack = mSectorTrackInfos[extrapolatedTrack.LocalTrackId() & 0xFFFFFF];
-    int up = (extrapolatedTrack.LocalTrackId() & 0x40000000) ? 1 : 0;
+    const bool up = (extrapolatedTrack.LocalTrackId() & 0x40000000) ? 1 : 0;
     localTrack.SetExtrapolatedTrackId(up, itr);
   }
 }
@@ -725,9 +801,9 @@ GPUd() void GPUTPCGMMerger::MergeSectorsPrepareStep2(int32_t nBlocks, int32_t nT
   float sinAlpha = CAMath::Sin(dAlpha);
 
   GPUTPCGMSectorTrack trackTmp;
-  for (int32_t itr = iBlock * nThreads + iThread; itr < SectorTrackInfoLocalTotal(); itr += nThreads * nBlocks) {
+  for (uint32_t itr = iBlock * nThreads + iThread; itr < mMemory->nUnpackedTracks; itr += nThreads * nBlocks) {
     const GPUTPCGMSectorTrack* track = &mSectorTrackInfos[itr];
-    int32_t iSector = track->Sector();
+    const int8_t iSector = track->Sector();
 
     if (track->PrevSegmentNeighbour() >= 0 && track->Sector() == mSectorTrackInfos[track->PrevSegmentNeighbour()].Sector()) {
       continue;
@@ -739,7 +815,7 @@ GPUd() void GPUTPCGMMerger::MergeSectorsPrepareStep2(int32_t nBlocks, int32_t nT
       const GPUTPCGMSectorTrack* trackMin = track;
       while (track->NextSegmentNeighbour() >= 0 && track->Sector() == mSectorTrackInfos[track->NextSegmentNeighbour()].Sector()) {
         track = &mSectorTrackInfos[track->NextSegmentNeighbour()];
-        if (track->OrigTrack()->Param().X() < trackMin->OrigTrack()->Param().X()) {
+        if (track->OrigTrack(this)->Param().X() < trackMin->OrigTrack(this)->Param().X()) {
           trackMin = track;
         }
       }
@@ -748,7 +824,7 @@ GPUd() void GPUTPCGMMerger::MergeSectorsPrepareStep2(int32_t nBlocks, int32_t nT
       if (trackTmp.X2() != 0.f) {
         trackTmp.UseParam2();
       } else {
-        trackTmp.Set(this, trackMin->OrigTrack(), trackMin->Alpha(), trackMin->Sector());
+        trackTmp.Set(this, trackMin->OrigTrack(this), trackMin->Alpha(), trackMin->Sector());
       }
     } else {
       if (CAMath::Abs(track->QPt()) * Param().qptB5Scaler < Param().rec.tpc.mergerLooperSecondHorizontalQPtB5Limit) {
@@ -765,7 +841,7 @@ GPUd() void GPUTPCGMMerger::MergeSectorsPrepareStep2(int32_t nBlocks, int32_t nT
     if (track->TransportToXAlpha(this, x0, sinAlpha, cosAlpha, fieldBz, b, maxSin)) {
       b.SetTrackID(itr);
       b.SetNClusters(track->NClusters());
-      for (int32_t i = 0; i < 4; i++) {
+      for (int8_t i = 0; i < 4; i++) {
         if (CAMath::Abs(b.Cov()[i]) >= 5.0f) {
           b.SetCov(i, 5.0f);
         }
@@ -861,8 +937,8 @@ GPUd() void GPUTPCGMMerger::MergeBorderTracks<2>(int32_t nBlocks, int32_t nThrea
   factor2ys = factor2General * factor2ys;
   factor2zt = factor2General * factor2zt;
 
-  int32_t minNPartHits = Param().rec.tpc.trackMergerMinPartHits;
-  int32_t minNTotalHits = Param().rec.tpc.trackMergerMinTotalHits;
+  const int16_t minNPartHits = Param().rec.tpc.trackMergerMinPartHits;
+  const int16_t minNTotalHits = Param().rec.tpc.trackMergerMinTotalHits;
 
   bool sameSector = (iSector1 == iSector2);
 
@@ -893,7 +969,14 @@ GPUd() void GPUTPCGMMerger::MergeBorderTracks<2>(int32_t nBlocks, int32_t nThrea
       }
       // do check
 
-      const GPUTPCGMBorderTrack& b2 = B2[r2.fId];
+      const GPUTPCGMBorderTrack& b2orig = B2[r2.fId];
+      GPUTPCGMBorderTrack b2flip;
+      const bool flip = (mergeMode & mergeModes::mergeAcrossCE) && CAMath::Abs(b1.Par()[4]) * Param().qptB5Scaler > 1.f && b1.Par()[4] * b2orig.Par()[4] < 0 && b1.Par()[2] * b2orig.Par()[2] < 0 && b1.Par()[3] * b2orig.Par()[3] < 0;
+      if (flip) {
+        b2flip = b2orig;
+        b2flip.SetFlipped();
+      }
+      const GPUTPCGMBorderTrack& b2 = flip ? b2flip : b2orig;
 #if defined(GPUCA_MERGER_BY_MC_LABEL) && !defined(GPUCA_GPUCODE)
       int64_t label1 = GetTrackLabel(b1);
       int64_t label2 = GetTrackLabel(b2);
@@ -907,7 +990,7 @@ GPUd() void GPUTPCGMMerger::MergeBorderTracks<2>(int32_t nBlocks, int32_t nThrea
         }
         if (mergeMode & mergeModes::mergeAcrossCE) {
           // Merging CE tracks
-          int32_t maxRowDiff = (mergeMode & mergeModes::mergeAtCluster) ? 1 : 3; // TODO: check cut
+          const int8_t maxRowDiff = (mergeMode & mergeModes::mergeAtCluster) ? 1 : 3; // TODO: check cut
           if (CAMath::Abs(b1.Row() - b2.Row()) > maxRowDiff) {
             CADEBUG2(continue, printf("!ROW\n"));
           }
@@ -1007,9 +1090,9 @@ GPUd() void GPUTPCGMMerger::MergeWithinSectorsPrepare(int32_t nBlocks, int32_t n
   float x0 = GPUTPCGeometry::Row2X(63);
   const float maxSin = CAMath::Sin(60.f / 180.f * CAMath::Pi());
 
-  for (int32_t itr = iBlock * nThreads + iThread; itr < SectorTrackInfoLocalTotal(); itr += nThreads * nBlocks) {
+  for (uint32_t itr = iBlock * nThreads + iThread; itr < mMemory->nUnpackedTracks; itr += nThreads * nBlocks) {
     const GPUTPCGMSectorTrack& track = mSectorTrackInfos[itr];
-    int32_t iSector = track.Sector();
+    const int8_t iSector = track.Sector();
     GPUTPCGMBorderTrack b;
     if (track.TransportToX(this, x0, Param().bzCLight, b, maxSin)) {
       b.SetTrackID(itr);
@@ -1024,7 +1107,7 @@ GPUd() void GPUTPCGMMerger::MergeWithinSectorsPrepare(int32_t nBlocks, int32_t n
 GPUd() void GPUTPCGMMerger::MergeSectorsPrepare(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int32_t border0, int32_t border1, int8_t useOrigTrackParam)
 {
   bool part2 = iBlock & 1;
-  int32_t border = part2 ? border1 : border0;
+  const int8_t border = part2 ? border1 : border0;
   GPUAtomic(uint32_t)* n = mMemory->tmpCounter;
   GPUTPCGMBorderTrack** b = mBorder;
   if (part2) {
@@ -1068,7 +1151,7 @@ GPUd() void GPUTPCGMMerger::hookEdge(int32_t u, int32_t v)
 GPUd() void GPUTPCGMMerger::ResolveFindConnectedComponentsSetup(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread)
 {
   int32_t start, end;
-  setBlockRange(SectorTrackInfoLocalTotal(), nBlocks, iBlock, start, end);
+  setBlockRange(mMemory->nUnpackedTracks, nBlocks, iBlock, start, end);
   for (int32_t i = start + iThread; i < end; i += nThreads) {
     mTrackCCRoots[i] = i;
   }
@@ -1079,7 +1162,7 @@ GPUd() void GPUTPCGMMerger::ResolveFindConnectedComponentsHookLinks(int32_t nBlo
   // Compute connected components in parallel, step 1.
   // Source: Adaptive Work-Efficient Connected Components on the GPU, Sutton et al, 2016 (https://arxiv.org/pdf/1612.01178.pdf)
   int32_t start, end;
-  setBlockRange(SectorTrackInfoLocalTotal(), nBlocks, iBlock, start, end);
+  setBlockRange(mMemory->nUnpackedTracks, nBlocks, iBlock, start, end);
   for (int32_t itr = start + iThread; itr < end; itr += nThreads) {
     hookEdge(itr, mTrackLinks[itr]);
   }
@@ -1094,9 +1177,9 @@ GPUd() void GPUTPCGMMerger::ResolveFindConnectedComponentsHookNeighbors(int32_t 
   }
 
   int32_t start, end;
-  setBlockRange(SectorTrackInfoLocalTotal(), nBlocks / 4, iBlock / 4, start, end);
+  setBlockRange(mMemory->nUnpackedTracks, nBlocks / 4, iBlock / 4, start, end);
 
-  int32_t myNeighbor = iBlock % 4;
+  const int8_t myNeighbor = iBlock % 4;
 
   for (int32_t itr = start + iThread; itr < end; itr += nThreads) {
     int32_t v = mSectorTrackInfos[itr].AnyNeighbour(myNeighbor);
@@ -1108,7 +1191,7 @@ GPUd() void GPUTPCGMMerger::ResolveFindConnectedComponentsMultiJump(int32_t nBlo
 {
   // Compute connected components in parallel, step 2.
   int32_t start, end;
-  setBlockRange(SectorTrackInfoLocalTotal(), nBlocks, iBlock, start, end);
+  setBlockRange(mMemory->nUnpackedTracks, nBlocks, iBlock, start, end);
   for (int32_t itr = start + iThread; itr < end; itr += nThreads) {
     int32_t root = itr;
     int32_t next = mTrackCCRoots[root];
@@ -1156,11 +1239,35 @@ GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, in
   }
 
   int32_t start, end;
-  setBlockRange(SectorTrackInfoLocalTotal(), nBlocks, iBlock, start, end);
+  setBlockRange(mMemory->nUnpackedTracks, nBlocks, iBlock, start, end);
 
-  for (int32_t baseIdx = 0; baseIdx < SectorTrackInfoLocalTotal(); baseIdx += nThreads) {
-    int32_t itr = baseIdx + iThread;
-    bool inRange = itr < SectorTrackInfoLocalTotal();
+  // Walk a segment chain to its end, dir 0 towards the head and 1 towards the tail, reporting whether target was met on the way.
+  auto walkSegmentChain = [tracks = mSectorTrackInfos](GPUTPCGMSectorTrack*& track, const GPUTPCGMSectorTrack* target, int32_t dir) {
+    while (track->SegmentNeighbour(dir) >= 0) {
+      track = &tracks[track->SegmentNeighbour(dir)];
+      if (track == target) {
+        return true;
+      }
+    }
+    return false;
+  };
+  // Report whether target sits on either neighbour chain starting at from.
+  auto neighbourChainReaches = [tracks = mSectorTrackInfos](const GPUTPCGMSectorTrack* from, const GPUTPCGMSectorTrack* target) {
+    for (int8_t k = 0; k < 2; k++) {
+      const GPUTPCGMSectorTrack* tmp = from;
+      while (tmp->Neighbour(k) >= 0) {
+        tmp = &tracks[tmp->Neighbour(k)];
+        if (tmp == target) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  for (uint32_t baseIdx = 0; baseIdx < mMemory->nUnpackedTracks; baseIdx += nThreads) {
+    uint32_t itr = baseIdx + iThread;
+    bool inRange = itr < mMemory->nUnpackedTracks;
 
     int32_t itr2 = -1;
     if (inRange) {
@@ -1185,9 +1292,9 @@ GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, in
       continue;
     }
 
-    const int32_t nSectors = smemIdx;
+    const uint32_t nSectors = smemIdx;
 
-    for (int32_t i = 0; i < nSectors; i++) {
+    for (uint32_t i = 0; i < nSectors; i++) {
       itr = smem.iTrack1[i];
       itr2 = smem.iTrack2[i];
 
@@ -1201,52 +1308,29 @@ GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, in
       // PrintMergeGraph(track1, std::cout);
       // PrintMergeGraph(track2, std::cout);
 
-      while (track2->PrevSegmentNeighbour() >= 0) {
-        track2 = &mSectorTrackInfos[track2->PrevSegmentNeighbour()];
-      }
+      walkSegmentChain(track2, nullptr, 0);
       if (sameSegment) {
         if (track1 == track2) {
           continue;
         }
-        while (track1->PrevSegmentNeighbour() >= 0) {
-          track1 = &mSectorTrackInfos[track1->PrevSegmentNeighbour()];
-          if (track1 == track2) {
-            goto NextTrack;
-          }
+        if (walkSegmentChain(track1, track2, 0)) {
+          continue;
         }
         GPUCommonAlgorithm::swap(track1, track1Base);
-        for (int32_t k = 0; k < 2; k++) {
-          GPUTPCGMSectorTrack* tmp = track1Base;
-          while (tmp->Neighbour(k) >= 0) {
-            tmp = &mSectorTrackInfos[tmp->Neighbour(k)];
-            if (tmp == track2) {
-              goto NextTrack;
-            }
-          }
+        if (neighbourChainReaches(track1Base, track2)) {
+          continue;
         }
-
-        while (track1->NextSegmentNeighbour() >= 0) {
-          track1 = &mSectorTrackInfos[track1->NextSegmentNeighbour()];
-          if (track1 == track2) {
-            goto NextTrack;
-          }
+        if (walkSegmentChain(track1, track2, 1)) {
+          continue;
         }
       } else {
-        while (track1->PrevSegmentNeighbour() >= 0) {
-          track1 = &mSectorTrackInfos[track1->PrevSegmentNeighbour()];
-        }
+        walkSegmentChain(track1, nullptr, 0);
 
         if (track1 == track2) {
           continue;
         }
-        for (int32_t k = 0; k < 2; k++) {
-          GPUTPCGMSectorTrack* tmp = track1;
-          while (tmp->Neighbour(k) >= 0) {
-            tmp = &mSectorTrackInfos[tmp->Neighbour(k)];
-            if (tmp == track2) {
-              goto NextTrack;
-            }
-          }
+        if (neighbourChainReaches(track1, track2)) {
+          continue;
         }
 
         float z1min, z1max, z2min, z2max;
@@ -1283,15 +1367,13 @@ GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, in
 
       track2Base = track2;
       if (!sameSegment) {
-        while (track1->NextSegmentNeighbour() >= 0) {
-          track1 = &mSectorTrackInfos[track1->NextSegmentNeighbour()];
-        }
+        walkSegmentChain(track1, nullptr, 1);
       }
       track1->SetNextSegmentNeighbour(track2 - mSectorTrackInfos);
       track2->SetPrevSegmentNeighbour(track1 - mSectorTrackInfos);
       // k = 0: Merge right side
       // k = 1: Merge left side
-      for (int32_t k = 0; k < 2; k++) {
+      for (int8_t k = 0; k < 2; k++) {
         track1 = track1Base;
         track2 = track2Base;
         while (track2->Neighbour(k) >= 0) {
@@ -1301,9 +1383,7 @@ GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, in
             track2->SetNeighbor(-1, k);
             track2new->SetNeighbor(-1, k ^ 1);
             track1 = track1new;
-            while (track1->NextSegmentNeighbour() >= 0) {
-              track1 = &mSectorTrackInfos[track1->NextSegmentNeighbour()];
-            }
+            walkSegmentChain(track1, nullptr, 1);
             track1->SetNextSegmentNeighbour(track2new - mSectorTrackInfos);
             track2new->SetPrevSegmentNeighbour(track1 - mSectorTrackInfos);
             track1 = track1new;
@@ -1318,7 +1398,6 @@ GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, in
       }
       // GPUInfo("Result");
       // PrintMergeGraph(track1, std::cout);
-    NextTrack:;
     }
   }
 }
@@ -1339,8 +1418,8 @@ GPUd() void GPUTPCGMMerger::MergeCEFill(const GPUTPCGMSectorTrack* track, const 
   if (!Param().par.continuousTracking && CAMath::Abs(z) > 10) {
     return;
   }
-  int32_t sector = track->Sector();
-  for (int32_t attempt = 0; attempt < 2; attempt++) {
+  const int8_t sector = track->Sector();
+  for (int8_t attempt = 0; attempt < 2; attempt++) {
     GPUTPCGMBorderTrack b;
     const float x0 = GPUTPCGeometry::Row2X(attempt == 0 ? 63 : cls.row); // TODO: Fix 63
     if (track->TransportToX(this, x0, Param().bzCLight, b, constants::MAX_SIN_PHI_LOW)) {
@@ -1375,21 +1454,24 @@ GPUd() void GPUTPCGMMerger::MergeCE(int32_t nBlocks, int32_t nThreads, int32_t i
       if (!trk[1]->OK() || trk[1]->CCE()) {
         continue;
       }
-      bool celooper = (trk[0]->GetParam().GetQPt() * Param().qptB5Scaler > 1 && trk[0]->GetParam().GetQPt() * trk[1]->GetParam().GetQPt() < 0);
+      bool celooper = (CAMath::Abs(trk[0]->GetParam().GetQPt() * Param().qptB5Scaler) > 1 && trk[0]->GetParam().GetQPt() * trk[1]->GetParam().GetQPt() < 0);
       celooper |= trk[0]->PrevSegment() != -1 && trk[1]->PrevSegment() != -1;
       if (!celooper && trk[0]->GetParam().GetPar(3) * trk[1]->GetParam().GetPar(3) < 0) {
         continue;
       }
 
       bool needswap = false;
-      if (trk[0]->PrevSegment() == -1 && trk[1]->PrevSegment() >= 0) {
+      if (celooper) {
+        // TODO: Could inverse the order of the clusters of the secondary track and merge them in the future, and set trk[0]->SetMergedLooper(true);, for now both stay in output
+        /* auto lastSegmentMinT = [&](const GPUTPCGMMergedTrack* t) {
+          t = t->GetFirstSegment(mMergedTracks, Param().rec.enableCyclicGraphWorkarounds);
+          return CAMath::Min(cls[mClusters[t->FirstClusterRef()].num].getTime(), cls[mClusters[t->FirstClusterRef() + t->NClusters() - 1].num].getTime());
+        };
+        needswap = lastSegmentMinT(trk[1]) > lastSegmentMinT(trk[0]); */
+      } else if (trk[0]->PrevSegment() >= 0 && trk[1]->PrevSegment() == -1) {
         needswap = true;
-      } else if (celooper) {
-        const float z0max = -CAMath::Min(cls[mClusters[trk[0]->FirstClusterRef()].num].getTime(), cls[mClusters[trk[0]->FirstClusterRef() + trk[0]->NClusters() - 1].num].getTime());
-        const float z1max = -CAMath::Min(cls[mClusters[trk[1]->FirstClusterRef()].num].getTime(), cls[mClusters[trk[1]->FirstClusterRef() + trk[1]->NClusters() - 1].num].getTime());
-        if (z1max < z0max) {
-          needswap = true;
-        }
+      } else if (trk[0]->PrevSegment() == -1 && trk[1]->PrevSegment() >= 0) {
+        needswap = false;
       } else {
         if (mClusters[trk[0]->FirstClusterRef()].row > mClusters[trk[1]->FirstClusterRef()].row) {
           needswap = true;
@@ -1397,6 +1479,13 @@ GPUd() void GPUTPCGMMerger::MergeCE(int32_t nBlocks, int32_t nThreads, int32_t i
       }
       if (needswap) {
         GPUCommonAlgorithm::swap(trk[0], trk[1]);
+      }
+      bool revertSingle = false;
+      if (!celooper && trk[1]->PrevSegment() >= 0) {
+        revertSingle = mClusters[trk[1]->FirstClusterRef()].row < mClusters[trk[1]->FirstClusterRef() + trk[1]->NClusters() - 1].row; // Ensure correct order, single segments are always sorted descending
+        if (CAMath::Abs((int32_t)mClusters[trk[1]->FirstClusterRef() + trk[1]->NClusters() - 1].row - (int32_t)mClusters[trk[0]->FirstClusterRef() + (revertSingle ? trk[0]->NClusters() - 1 : 0)].row) > 5) {
+          celooper = true; // Rows do not continue at the junction, i.e. the assumed direction of the looping track is wrong
+        }
       }
 
       if (Param().par.continuousTracking) {
@@ -1406,19 +1495,28 @@ GPUd() void GPUTPCGMMerger::MergeCE(int32_t nBlocks, int32_t nThreads, int32_t i
                                               &mClusters[trk[0]->FirstClusterRef()], &mClusters[trk[0]->FirstClusterRef() + trk[0]->NClusters() - 1],
                                               &mClusters[trk[1]->FirstClusterRef()], &mClusters[trk[1]->FirstClusterRef() + trk[1]->NClusters() - 1], clsmax);
         const float offset = CAMath::Max(tmax - mConstantMem->calibObjects.fastTransform->getMaxDriftTime(clsmax->sector, clsmax->row, cls[clsmax->num].getPad()), 0.f);
-        trk[1]->Param().Z() += mConstantMem->calibObjects.fastTransform->convDeltaTimeToDeltaZinTimeFrame(trk[1]->CSide() * NSECTORS / 2, trk[1]->Param().TOffset() - offset);
-        trk[1]->Param().TOffset() = offset;
+        auto shiftZ = [&](GPUTPCGMMergedTrack* t) { // Shift the track and its following segments, PrepareForFit1 does not propagate the time offset of CE tracks
+          for (GPUTPCGMMergedTrack* seg = t;;) {
+            seg->Param().Z() += mConstantMem->calibObjects.fastTransform->convDeltaTimeToDeltaZinTimeFrame(seg->CSide() * NSECTORS / 2, seg->Param().TOffset() - offset);
+            seg->Param().TOffset() = offset;
+            if (seg->PrevSegment() < 0) {
+              break;
+            }
+            seg = &mMergedTracks[seg->PrevSegment()];
+            if (Param().rec.enableCyclicGraphWorkarounds && seg == t) {
+              break;
+            }
+          }
+        };
+        shiftZ(trk[1]);
         if (celooper) {
-          trk[0]->Param().Z() += mConstantMem->calibObjects.fastTransform->convDeltaTimeToDeltaZinTimeFrame(trk[0]->CSide() * NSECTORS / 2, trk[0]->Param().TOffset() - offset);
-          trk[0]->Param().TOffset() = offset;
+          shiftZ(trk[0]);
         }
       }
 
-      if (celooper) { // TODO: Need propper handling, avoid falsely flagging the primary leg as looper
-        trk[0]->SetMergedLooperConnected(true);
+      if (celooper) {
         trk[0]->SetCCE(true);
         trk[0]->SetLooper(true);
-        trk[1]->SetMergedLooperConnected(true);
         trk[1]->SetCCE(true);
         trk[1]->SetLooper(true);
         continue;
@@ -1437,9 +1535,9 @@ GPUd() void GPUTPCGMMerger::MergeCE(int32_t nBlocks, int32_t nThreads, int32_t i
 
       int32_t pos = newRef;
 #pragma unroll
-      for (int32_t k = 1; k >= 0; k--) {
+      for (int8_t k = 1; k >= 0; k--) {
         for (uint32_t j = 0; j != trk[k]->NClusters(); j++) {
-          mClusters[pos++] = mClusters[trk[k]->FirstClusterRef() + j];
+          mClusters[pos++] = mClusters[trk[k]->FirstClusterRef() + (k == 0 && revertSingle ? trk[k]->NClusters() - 1 - j : j)];
         }
       }
       trk[1]->SetFirstClusterRef(newRef);
@@ -1462,17 +1560,14 @@ namespace o2::gpu::internal
 namespace // anonymous
 {
 struct GPUTPCGMMerger_CompareClusterIds {
-  const GPUTPCGMMerger::trackCluster* const mCmp;
   const bool revert;
-  GPUd() GPUTPCGMMerger_CompareClusterIds(const GPUTPCGMMerger::trackCluster* cmp, bool r) : mCmp(cmp), revert(r) {}
-  GPUd() bool operator()(const int16_t aa, const int16_t bb)
+  GPUd() GPUTPCGMMerger_CompareClusterIds(bool r) : revert(r) {}
+  GPUd() bool operator()(const GPUTPCGMMerger::trackCluster& a, const GPUTPCGMMerger::trackCluster& b) const
   {
-    const GPUTPCGMMerger::trackCluster& a = mCmp[aa];
-    const GPUTPCGMMerger::trackCluster& b = mCmp[bb];
     if (a.row != b.row) {
       return (a.row > b.row) ^ revert;
     }
-    return GPUCA_DETERMINISTIC_CODE((a.id != b.id) ? (a.id > b.id) : (aa > bb), a.id > b.id);
+    return GPUCA_DETERMINISTIC_CODE((a.id != b.id) ? (a.id > b.id) : (a.idx > b.idx), a.id > b.id);
   }
 };
 } // anonymous namespace
@@ -1487,7 +1582,7 @@ GPUd() void GPUTPCGMMerger::CollectMergedTracks(int32_t nBlocks, int32_t nThread
 
   int32_t itr = iBlock * nThreads + iThread;
   GPUTPCGMSectorTrack* trbase = nullptr;
-  int32_t leg = 0;
+  int16_t leg = 0;
   int32_t lastMergedSegment = -1;
   bool revertSegments = false;
   bool revertInSegment = false;
@@ -1510,7 +1605,7 @@ GPUd() void GPUTPCGMMerger::CollectMergedTracks(int32_t nBlocks, int32_t nThread
     }
 
     if (trbase == nullptr) {
-      while (itr < SectorTrackInfoLocalTotal()) {
+      while (itr < (int32_t)mMemory->nUnpackedTracks) {
         trbase = &mSectorTrackInfos[itr];
         if (trbase->PrevSegmentNeighbour() >= 0 || trbase->PrevNeighbour() >= 0) {
           itr += nThreads * nBlocks;
@@ -1518,7 +1613,7 @@ GPUd() void GPUTPCGMMerger::CollectMergedTracks(int32_t nBlocks, int32_t nThread
         }
         break;
       }
-      if (itr >= SectorTrackInfoLocalTotal()) {
+      if (itr >= (int32_t)mMemory->nUnpackedTracks) {
         break;
       }
       revertSegments = false;
@@ -1541,7 +1636,7 @@ GPUd() void GPUTPCGMMerger::CollectMergedTracks(int32_t nBlocks, int32_t nThread
 
         float mainT = 1e9;
         revertSegments = true;
-        for (uint32_t k = 0; k < 2; k++) { // --------------- check if first or last segment is primary ---------------
+        for (uint8_t k = 0; k < 2; k++) { // --------------- check if first or last segment is primary ---------------
           int32_t ichk = k ? lasttr : itr;
           const GPUTPCGMSectorTrack* trchk = &mSectorTrackInfos[ichk];
           while (true) {
@@ -1565,14 +1660,14 @@ GPUd() void GPUTPCGMMerger::CollectMergedTracks(int32_t nBlocks, int32_t nThread
         }
 
         { // --------------- find longest sector track of main segment ---------------
-          int32_t length = 0;
+          int16_t length = 0;
           int32_t ichk = revertSegments ? itr : lasttr;
           const GPUTPCGMSectorTrack* trchk = &mSectorTrackInfos[ichk];
           const GPUTPCGMSectorTrack* longest = trchk;
           while (true) {
-            if (trchk->OrigTrack()->NHits() > length) {
+            if (trchk->OrigTrack(this)->NHits() > length) {
               longest = trchk;
-              length = trchk->OrigTrack()->NHits();
+              length = trchk->OrigTrack(this)->NHits();
             }
             int32_t next = trchk->NextSegmentNeighbour();
             if (next < 0 || (Param().rec.enableCyclicGraphWorkarounds && next == ichk)) {
@@ -1588,8 +1683,8 @@ GPUd() void GPUTPCGMMerger::CollectMergedTracks(int32_t nBlocks, int32_t nThread
     }
 
     do {
-      int32_t nParts = 0;
-      uint32_t nHits = 0;
+      int8_t nParts = 0;
+      uint16_t nHits = 0;
 
       GPUTPCGMSectorTrack* tr = trbase;
       while (true) {
@@ -1602,7 +1697,7 @@ GPUd() void GPUTPCGMMerger::CollectMergedTracks(int32_t nBlocks, int32_t nThread
         nHits += tr->NClusters();
 
         trackParts[nParts++] = tr;
-        for (int32_t i = 0; i < 2; i++) {
+        for (int8_t i = 0; i < 2; i++) {
           if (tr->ExtrapolatedTrackId(i) != -1) {
             if (nParts >= kMaxParts) {
               break;
@@ -1650,20 +1745,20 @@ GPUd() void GPUTPCGMMerger::CollectMergedTracks(int32_t nBlocks, int32_t nThread
 
       trackCluster trackClusters[kMaxClusters];
       nHits = 0;
-      for (int32_t ipart = 0; ipart < nParts; ipart++) {
+      for (int8_t ipart = 0; ipart < nParts; ipart++) {
         const GPUTPCGMSectorTrack* t = trackParts[ipart];
         CADEBUG(printf("Collect Track %d Part %d QPt %f DzDs %f\n", mMemory->nMergedTracks, ipart, t->QPt(), t->DzDs()));
         int32_t nTrackHits = t->NClusters();
         trackCluster* c2 = trackClusters + nHits + nTrackHits - 1;
         for (int32_t i = 0; i < nTrackHits; i++, c2--) {
           const GPUTPCTracker& trk = GetConstantMem()->tpcTrackers[t->Sector()];
-          const GPUTPCHitId& ic = trk.TrackHits()[t->OrigTrack()->FirstHitID() + i];
+          const GPUTPCHitId& ic = trk.TrackHits()[t->OrigTrack(this)->FirstHitID() + i];
           uint32_t id = trk.Data().ClusterDataIndex(trk.Data().Row(ic.RowIndex()), ic.HitIndex()) + GetConstantMem()->ioPtrs.clustersNative->clusterOffset[t->Sector()][0];
-          *c2 = trackCluster{id, (uint8_t)ic.RowIndex(), t->Sector()};
+          *c2 = trackCluster{id, (uint8_t)ic.RowIndex(), t->Sector(), (uint16_t)(c2 - trackClusters)};
         }
         nHits += nTrackHits;
       }
-      if (nHits < Param().tpcMinHitsB5(trbase->QPt() * Param().qptB5Scaler)) {
+      if (nHits < Param().tpcMinHitsB5Abs(CAMath::Abs(trbase->QPt() * Param().qptB5Scaler))) {
         break;
       }
 
@@ -1677,41 +1772,29 @@ GPUd() void GPUTPCGMMerger::CollectMergedTracks(int32_t nBlocks, int32_t nThread
           }
         }
       }
-      int32_t firstTrackIndex = 0;
-      int32_t lastTrackIndex = nParts - 1;
+      int8_t firstTrackIndex = 0;
+      int8_t lastTrackIndex = nParts - 1;
       if (ordered == 0) {
-        int32_t nTmpHits = 0;
-        trackCluster trackClustersUnsorted[kMaxClusters];
-        int16_t clusterIndices[kMaxClusters];
-        for (uint32_t i = 0; i < nHits; i++) {
-          trackClustersUnsorted[i] = trackClusters[i];
-          clusterIndices[i] = i;
-        }
+        GPUCommonAlgorithm::sort(trackClusters, trackClusters + nHits, GPUTPCGMMerger_CompareClusterIds(mustReverse));
 
-        GPUCommonAlgorithm::sort(clusterIndices, clusterIndices + nHits, GPUTPCGMMerger_CompareClusterIds(trackClusters, mustReverse));
-
-        nTmpHits = 0;
+        int16_t nTmpHits = 0;
         firstTrackIndex = lastTrackIndex = -1;
         for (int32_t i = 0; i < nParts; i++) {
           nTmpHits += trackParts[i]->NClusters();
-          if (nTmpHits > clusterIndices[0] && firstTrackIndex == -1) {
+          if (nTmpHits > trackClusters[0].idx && firstTrackIndex == -1) {
             firstTrackIndex = i;
           }
-          if (nTmpHits > clusterIndices[nHits - 1] && lastTrackIndex == -1) {
+          if (nTmpHits > trackClusters[nHits - 1].idx && lastTrackIndex == -1) {
             lastTrackIndex = i;
           }
         }
 
-        int32_t nFilteredHits = 0;
-        int32_t indPrev = -1;
-        for (uint32_t i = 0; i < nHits; i++) {
-          int32_t ind = clusterIndices[i];
-          if (indPrev >= 0 && trackClustersUnsorted[ind].id == trackClustersUnsorted[indPrev].id) {
+        int16_t nFilteredHits = 0;
+        for (uint32_t i = 0; i < nHits; i++) { // Remove duplicates in place, they are adjacent after sorting
+          if (nFilteredHits > 0 && trackClusters[i].id == trackClusters[nFilteredHits - 1].id) {
             continue;
           }
-          indPrev = ind;
-          trackClusters[nFilteredHits] = trackClustersUnsorted[ind];
-          nFilteredHits++;
+          trackClusters[nFilteredHits++] = trackClusters[i];
         }
         nHits = nFilteredHits;
       }
@@ -1813,6 +1896,9 @@ GPUd() void GPUTPCGMMerger::PrepareForFit0(int32_t nBlocks, int32_t nThreads, in
   for (uint32_t i = iBlock * nThreads + iThread; i < mMemory->nMergedTracks; i += nBlocks * nThreads) {
     mTrackSort[i] = i;
   }
+  if (iThread == 0 && iBlock == 0) {
+    mMemory->nRebuildTrackRow = 0;
+  }
 }
 
 GPUd() void GPUTPCGMMerger::SortTracks(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread)
@@ -1839,13 +1925,39 @@ GPUd() void GPUTPCGMMerger::PrepareForFit1(int32_t nBlocks, int32_t nThreads, in
     mTrackOrderAttach[mTrackSort[i]] = i;
     GPUTPCGMMergedTrack& trk = mMergedTracks[i];
     if (trk.OK()) {
+      const bool protect = CAMath::Abs(trk.GetParam().GetQPt() * Param().qptB5Scaler) <= Param().rec.tpc.rejectQPtB5 && !trk.MergedLooper() && trk.Leg() == 0 && !(Param().rec.tpc.disableMarkAdjacent & 16);
+      [[maybe_unused]] uint8_t rowMin = 255, rowMax = 0;
       for (uint32_t j = 0; j < trk.NClusters(); j++) {
-        uint32_t weight = attachAttached | attachGood;
-        if (CAMath::Abs(trk.GetParam().GetQPt() * Param().qptB5Scaler) <= Param().rec.tpc.rejectQPtB5 && !trk.MergedLooper() && trk.Leg() == 0) {
-          weight |= attachProtect;
+        rowMin = CAMath::Min(rowMin, mClusters[trk.FirstClusterRef() + j].row);
+        rowMax = CAMath::Max(rowMax, mClusters[trk.FirstClusterRef() + j].row);
+        if (protect) { // Protect the clusters of the initial tracks. No track id on purpose, any entry of a final track for the cluster shall win
+          CAMath::AtomicMax(&mClusterAttachment[mClusters[trk.FirstClusterRef() + j].num], (uint32_t)(attachAttached | attachProtect | (Param().rec.tpc.rebuildTrackInFit ? attachZero : attachGood)));
         }
-        CAMath::AtomicMax(&mClusterAttachment[mClusters[trk.FirstClusterRef() + j].num], weight);
         CAMath::AtomicAdd(&mSharedCount[mClusters[trk.FirstClusterRef() + j].num], 1u);
+      }
+      if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 1) {
+        if (Param().rec.tpc.rebuildTrackInFit) { // Row range the rebuild can use: cluster rows and the radii the helix can reach, plus margin
+          const auto& GPUrestrict() p = trk.GetParam();
+          const float k = -p.GetQPt() * Param().bzCLight;
+          uint8_t rowFirst = 0, rowLast = GPUTPCGeometry::NROWS - 1;
+          if (CAMath::Abs(k) > 1e-4f && p.GetX() > 50.f && p.GetX() < 300.f && CAMath::Abs(p.GetY()) < p.GetX()) { // Otherwise (almost straight tracks, implausible seed) full range
+            const float cosPhi = CAMath::Sqrt(CAMath::Max(0.f, 1.f - p.GetSinPhi() * p.GetSinPhi()));
+            const float r1 = 1.f / k, r2 = 2.f / k;                                                                                                  // Signed radius for nominal pt, and for twice the pt as upper limit of the circle
+            const float f1 = CAMath::Sqrt(CAMath::Square(p.GetX() - p.GetSinPhi() * r1) + CAMath::Square(p.GetY() + cosPhi * r1)) - CAMath::Abs(r1); // Distance of the circle center from the beam axis minus radius
+            const float c2 = CAMath::Sqrt(CAMath::Square(p.GetX() - p.GetSinPhi() * r2) + CAMath::Square(p.GetY() + cosPhi * r2)), f2 = c2 - CAMath::Abs(r2);
+            const float rInner = (f1 > 0) != (f2 > 0) ? 0.f : (CAMath::Min(CAMath::Abs(f1), CAMath::Abs(f2)) * 0.9848f), rOuter = c2 + CAMath::Abs(r2); // Inner radius can be smaller for lower pt if the beam axis is inside the circle. 0.9848 = cos(10 deg): local x at the sector edge
+            while (rowFirst < (int32_t)GPUTPCGeometry::NROWS - 1 && GPUTPCGeometry::Row2X(rowFirst) < rInner) {
+              rowFirst++;
+            }
+            while (rowLast > 0 && GPUTPCGeometry::Row2X(rowLast) > rOuter) {
+              rowLast--;
+            }
+          }
+          auto& GPUrestrict() helper = mTrackRebuildHelperRowInfo[i];
+          helper.firstRow = CAMath::Max(0, CAMath::Min<int32_t>(rowFirst, rowMin) - 5);
+          helper.lastRow = CAMath::Min<int32_t>(GPUTPCGeometry::NROWS - 1, CAMath::Max<int32_t>(rowLast, rowMax) + 5);
+          helper.firstRowIndex = CAMath::AtomicAdd(&mMemory->nRebuildTrackRow, (uint32_t)(helper.lastRow - helper.firstRow + 1));
+        }
       }
       if (!trk.CCE() && !trk.MergedLooper()) {
         GPUTPCGMMergedTrack* updTrk = trk.GetFirstSegment(mMergedTracks, Param().rec.enableCyclicGraphWorkarounds);
@@ -1853,7 +1965,7 @@ GPUd() void GPUTPCGMMerger::PrepareForFit1(int32_t nBlocks, int32_t nThreads, in
         const auto& GPUrestrict() cls = GetConstantMem()->ioPtrs.clustersNative->clustersLinear;
         float z0 = cls[cl0.num].getTime(), zn = cls[cln.num].getTime();
         const auto tmp = zn > z0 ? std::array<float, 3>{zn, z0, GPUTPCGeometry::Row2X(cln.row)} : std::array<float, 3>{z0, zn, GPUTPCGeometry::Row2X(cl0.row)};
-        trk.Param().ShiftZ(this, cl0.sector, tmp[0], tmp[1], tmp[2]);
+        trk.Param().ShiftZ(*this, cl0.sector, tmp[0], tmp[1], tmp[2]);
         updTrk = &trk;
         while (updTrk->PrevSegment() >= 0) {
           auto next = &mMergedTracks[updTrk->PrevSegment()];
@@ -1875,8 +1987,8 @@ GPUd() void GPUTPCGMMerger::PrepareForFit2(int32_t nBlocks, int32_t nThreads, in
       mClusters[i].state |= GPUTPCGMMergedTrackHit::flagShared;
     }
   }
-  if (mClusterStateExt) {
-    for (uint32_t i = iBlock * nThreads + iThread; i < mNMaxClusters; i += nBlocks * nThreads) {
+  if (!Param().rec.tpc.rebuildTrackInFit && mClusterStateExt) {
+    for (uint32_t i = iBlock * nThreads + iThread; i < mNClusters; i += nBlocks * nThreads) {
       uint8_t state = GetConstantMem()->ioPtrs.clustersNative->clustersLinear[i].getFlags();
       if (mSharedCount[i] > 1) {
         state |= GPUTPCGMMergedTrackHit::flagShared;
@@ -1892,8 +2004,8 @@ GPUd() void GPUTPCGMMerger::Finalize0(int32_t nBlocks, int32_t nThreads, int32_t
     mTrackSort[mTrackOrderAttach[i]] = i;
   }
   for (uint32_t i = iBlock * nThreads + iThread; i < mMemory->nMergedTrackClusters; i += nThreads * nBlocks) {
-    if (!(mClusterAttachment[mClusters[i].num] & attachProtect)) {
-      mClusterAttachment[mClusters[i].num] = 0; // Reset adjacent attachment for attached clusters, set correctly below
+    if (!(mClusterAttachment[mClusters[i].num] & attachProtect)) { // Protected entries are kept on purpose: resetting them could release clusters of the initial tracks that were used for the seeding, and removing such clusters can make the tracking not find the track again
+      mClusterAttachment[mClusters[i].num] = 0;                    // Reset adjacent attachment for attached clusters, set correctly below
     }
   }
 }
@@ -1907,11 +2019,12 @@ GPUd() void GPUTPCGMMerger::Finalize1(int32_t nBlocks, int32_t nThreads, int32_t
     }
     for (uint32_t j = 0; j < trk.NClusters(); j++) {
       int32_t id = mClusters[trk.FirstClusterRef() + j].num;
-      uint32_t weight = mTrackOrderAttach[i] | attachAttached;
+      uint32_t weight = (mTrackOrderAttach[i] << nPureFlags) | attachAttached;
       uint8_t clusterState = mClusters[trk.FirstClusterRef() + j].state;
       if (!(clusterState & GPUTPCGMMergedTrackHit::flagReject)) {
         weight |= attachGood;
-      } else if (clusterState & GPUTPCGMMergedTrackHit::flagHighIncl) {
+      }
+      if (clusterState & GPUTPCGMMergedTrackHit::flagHighIncl) {
         weight |= attachHighIncl;
       }
       if (trk.Leg() == 0) {
@@ -1927,9 +2040,9 @@ GPUd() void GPUTPCGMMerger::Finalize1(int32_t nBlocks, int32_t nThreads, int32_t
 
 GPUd() void GPUTPCGMMerger::Finalize2(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread)
 {
-  for (uint32_t i = iBlock * nThreads + iThread; i < mNMaxClusters; i += nThreads * nBlocks) {
+  for (uint32_t i = iBlock * nThreads + iThread; i < mNClusters; i += nThreads * nBlocks) {
     if (mClusterAttachment[i] != 0) {
-      mClusterAttachment[i] = (mClusterAttachment[i] & attachFlagMask) | mTrackSort[mClusterAttachment[i] & attachTrackMask];
+      mClusterAttachment[i] = (mClusterAttachment[i] & attachFlagMask) | (mTrackSort[getAttachedTrackId(mClusterAttachment[i])] << nPureFlags);
     }
   }
 }
@@ -1942,7 +2055,7 @@ GPUd() void GPUTPCGMMerger::MergeLoopersInit(int32_t nBlocks, int32_t nThreads, 
     const auto& p = trk.GetParam();
     const float qptabs = CAMath::Abs(p.GetQPt());
     if (trk.OK() && trk.NClusters() && trk.Leg() == 0 && qptabs * Param().qptB5Scaler > 5.f && qptabs * Param().qptB5Scaler <= lowPtThresh) {
-      const int32_t sector = mClusters[trk.FirstClusterRef() + trk.NClusters() - 1].sector;
+      const int8_t sector = mClusters[trk.FirstClusterRef() + trk.NClusters() - 1].sector;
       const float refz = p.GetZ() + (Param().par.continuousTracking ? GetConstantMem()->calibObjects.fastTransform->convVertexTimeToZOffset(sector, p.GetTOffset(), Param().continuousMaxTimeBin) : 0) + (trk.CSide() ? -100 : 100);
       float sinA, cosA;
       CAMath::SinCos(trk.GetAlpha(), sinA, cosA);
@@ -1967,7 +2080,7 @@ GPUd() void GPUTPCGMMerger::MergeLoopersInit(int32_t nBlocks, int32_t nThreads, 
       for (uint32_t k = 0;k < trk.NClusters();k++) {
         float xx, yy, zz;
         const ClusterNative& GPUrestrict() cl = GetConstantMem()->ioPtrs.clustersNative->clustersLinear[mClusters[trk.FirstClusterRef() + k].num];
-        GetConstantMem()->calibObjects.fastTransformHelper->Transform(mClusters[trk.FirstClusterRef() + k].sector, mClusters[trk.FirstClusterRef() + k].row, cl.getPad(), cl.getTime(), xx, yy, zz, p.GetTOffset());
+        GetConstantMem()->calibObjects.fastTransform->Transform(mClusters[trk.FirstClusterRef() + k].sector, mClusters[trk.FirstClusterRef() + k].row, cl.getPad(), cl.getTime(), xx, yy, zz, p.GetTOffset());
         float sa2, ca2;
         CAMath::SinCos(Param().Alpha(mClusters[trk.FirstClusterRef() + k].sector), sa2, ca2);
         float cx = ca2 * xx - sa2 * yy;
@@ -2046,10 +2159,10 @@ GPUd() void GPUTPCGMMerger::MergeLoopersMain(int32_t nBlocks, int32_t nThreads, 
       const float dzcorr = dznormalized + phasecorr * phasecorrdirection;
       const bool sameside = !(trk1.CSide() ^ trk2.CSide());
       const float dzcorrlimit[4] = {sameside ? 0.018f : 0.012f, sameside ? 0.12f : 0.025f, 0.14f, 0.15f};
-      const int32_t dzcorrcount = sameside ? 4 : 2;
+      const int8_t dzcorrcount = sameside ? 4 : 2;
       bool dzcorrok = false;
       float dznorm = 0.f;
-      for (int32_t k = 0; k < dzcorrcount; k++) {
+      for (int8_t k = 0; k < dzcorrcount; k++) {
         const float d = CAMath::Abs(dzcorr - 0.5f * k);
         if (d <= dzcorrlimit[k]) {
           dzcorrok = true;
@@ -2121,4 +2234,236 @@ GPUd() void GPUTPCGMMerger::MergeLoopersMain(int32_t nBlocks, int32_t nThreads, 
     printf("%8.3f: %3d\n", i / 10.f + 0.05f, histFail[i]);
   }
 #endif*/
+}
+
+GPUd() uint32_t GPUTPCGMMerger::MinHitsForQPt(float qPt, float err2QPt) const
+{
+  return Param().tpcMinHitsB5Abs((CAMath::Abs(qPt) + CAMath::Min(CAMath::Sqrt(CAMath::Max(0.f, err2QPt)), Param().rec.tpc.trackFitMinHitsMaxQPtIncrease * CAMath::Abs(qPt))) * Param().qptB5Scaler);
+}
+
+GPUd() uint32_t GPUTPCGMMerger::CandidateId(uint32_t clusterId, uint8_t sector, uint8_t row) const
+{
+  return clusterId - GetConstantMem()->ioPtrs.clustersNative->clusterOffset[sector][row];
+}
+
+GPUd() uint32_t GPUTPCGMMerger::CandidateClusterId(trackRebuildHelperCandidate candidate, uint8_t row) const
+{
+  return GetConstantMem()->ioPtrs.clustersNative->clusterOffset[candidate.getSector()][row] + candidate.getId();
+}
+
+GPUd() void GPUTPCGMMerger::PrepareHitWeights(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread)
+{
+  for (uint32_t i = iBlock * nThreads + iThread; i < mNClusters; i += nBlocks * nThreads) {
+    mSharedCount2[i] = 0;
+  }
+  if (iThread == 0 && iBlock == 0) {
+    mMemory->nMergedTrackClusters = 0;
+  }
+  for (int32_t i = get_global_id(0); i < NMergedTracks(); i += get_global_size(0)) {
+    const auto& trk = mMergedTracks[i];
+    if (!trk.OK()) {
+      continue;
+    }
+    mTrackRebuildHelper[i].reverse = mClusters[trk.FirstClusterRef()].row < mClusters[trk.FirstClusterRef() + trk.NClusters() - 1].row;
+    if (!(Param().rec.tpc.disableRebuildAttachment & 8)) {
+      const uint8_t nMaxCandidates = Param().rec.tpc.rebuildTrackInFitClusterCandidates;
+      int16_t lastRow = -1;
+      for (uint32_t j = 0; j < trk.NClusters(); j++) {
+        const auto& cl = mClusters[trk.FirstClusterRef() + j];
+        if (!RebuildRowInRange(i, cl.row)) {
+          continue;
+        }
+        auto* candidates = ClusterCandidates(i, cl.row);
+        if ((!(cl.state & GPUTPCGMMergedTrackHit::flagReject) || trk.GetParam().GetNDF() <= 0) && (candidates[0].isEmpty() || cl.row == lastRow)) { // Row not searched: the original clusters of the row compete as normal candidates with fixed error
+          for (uint8_t k = 0; k < nMaxCandidates; k++) {
+            if (candidates[k].isEmpty()) {
+              candidates[k].set(CandidateId(cl.num, cl.sector, cl.row), cl.sector, (CAMath::half_t)Param().rec.tpc.rebuildTrackFallbackErr);
+              break;
+            }
+          }
+          lastRow = cl.row;
+        }
+      }
+    }
+    if (trk.CCE() && !trk.Looper()) { // Ensure tracks cross the CE only once
+      const uint8_t nMaxCandidates = Param().rec.tpc.rebuildTrackInFitClusterCandidates;
+      const uint32_t jFirst = RebuildFirstRow(i), jLast = RebuildLastRow(i);
+      auto side = [&](uint32_t j) -> int8_t {
+        const auto& c = ClusterCandidates(i, j)[0];
+        return c.hasCluster() ? (c.getSector() >= GPUTPCGeometry::NSECTORS / 2) : -1;
+      };
+      int8_t startSide = -1, lastSide = -1;
+      uint32_t border = jLast + 1;
+      for (uint32_t j = jFirst; j <= jLast; j++) {
+        const int8_t s = side(j);
+        if (startSide < 0) { // Start side: of the first two hits on the same side, hits before are dropped
+          startSide = s >= 0 && s == lastSide ? s : -1;
+          lastSide = s >= 0 ? s : lastSide;
+        } else if (s >= 0 && s != startSide && (j == jLast || side(j + 1) != startSide)) { // Switch sides, unless the next row continues on the current side
+          border = j;
+          break;
+        }
+      }
+      for (uint32_t j = jFirst; startSide >= 0 && j <= jLast; j++) {
+        auto* c = ClusterCandidates(i, j);
+        const int8_t allowedSide = startSide ^ (j >= border);
+        uint8_t n = 0, k = 0;
+        for (; k < nMaxCandidates && c[k].hasCluster(); k++) {
+          if ((int8_t)(c[k].getSector() >= GPUTPCGeometry::NSECTORS / 2) == allowedSide) {
+            c[n++] = c[k];
+          }
+        }
+        for (uint8_t l = n; l < k; l++) {
+          c[l].setValue(0);
+        }
+        if (n == 0 && k) {
+          c[0].setNoCandidate();
+        }
+      }
+    }
+  }
+}
+
+GPUd() void GPUTPCGMMerger::ComputeHitWeights(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int32_t iteration)
+{
+  for (int32_t i = get_global_id(0); i < NMergedTracks(); i += get_global_size(0)) {
+    const auto& trk = mMergedTracks[i];
+    if (!trk.OK()) {
+      continue;
+    }
+    for (uint32_t j = RebuildFirstRow(i), jLast = RebuildLastRow(i); j <= jLast; j++) {
+      auto* c = ClusterCandidates(i, j);
+      auto& helper = TrackRebuildHelperRow(i, j);
+      if (helper.getBest() == 0) {
+        if (c[iteration].hasCluster() && (iteration == 0 || c[iteration].error <= CAMath::Max<CAMath::half_t>((CAMath::half_t)Param().rec.tpc.rebuildTrackAltCandidateGoodErr, c[0].error * (CAMath::half_t)Param().rec.tpc.rebuildTrackAltCandidateMaxErrFactor))) { // Don't fall back to a much worse candidate, the best one is then rather a shared cluster
+          float weightf = (trk.GetParam().GetNDF() > 0 ? (trk.GetParam().GetNDF() + 5) * trk.GetParam().GetNDF() * 64 / trk.GetParam().GetChi2() : (2 * (int32_t)trk.NClusters() - 5) * 128 / Param().rec.tpc.rebuildTrackFallbackTrackChi2);                         // Nominal number of clusters and fixed chi2 per cluster for NDF <= 0
+          weightf /= (1.f + Param().rec.tpc.rebuildErrorWeightFactor * (float)c[iteration].error);
+          const int32_t weight = helper.setWeight(weightf);
+          CAMath::AtomicMax(&mHitWeights[CandidateClusterId(c[iteration], j)], weight);
+          CADEBUG(printf("REBUILD: iTrk %d Iteration %d Row %d Cluster %d Weight %d\n", i, iteration, j, CandidateClusterId(c[iteration], j), weight));
+        } else {
+          helper.setBest(trackRebuildHelperRow::bestNoCandidate);
+        }
+      }
+    }
+  }
+}
+
+GPUd() void GPUTPCGMMerger::ResolveHitWeights1(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int32_t iteration)
+{
+  for (int32_t i = get_global_id(0); i < NMergedTracks(); i += get_global_size(0)) {
+    auto& trk = mMergedTracks[i];
+    if (!trk.OK()) {
+      continue;
+    }
+    for (uint32_t j = RebuildFirstRow(i), jLast = RebuildLastRow(i); j <= jLast; j++) {
+      auto* candidates = ClusterCandidates(i, j);
+      auto& helper = TrackRebuildHelperRow(i, j);
+      if (helper.getBest() == 0 && helper.getWeight() == mHitWeights[CandidateClusterId(candidates[iteration], j)]) {
+        helper.setBest(iteration + 1);
+      }
+    }
+  }
+}
+
+GPUd() void GPUTPCGMMerger::ResolveHitWeights2(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread)
+{
+  const int8_t nIter = Param().rec.tpc.rebuildTrackInFitClusterCandidates;
+  for (int32_t i = get_global_id(0); i < NMergedTracks(); i += get_global_size(0)) {
+    auto& trk = mMergedTracks[i];
+    if (!trk.OK()) {
+      trk.SetNClusters(0);
+      continue;
+    }
+    uint32_t nHits = 0;
+    uint8_t sharedRowCandidates[GPUTPCGeometry::NROWS];
+    uint8_t nSharedRowCandidates = 0;
+    for (uint32_t j = RebuildFirstRow(i), jLast = RebuildLastRow(i); j <= jLast; j++) {
+      auto* candidates = ClusterCandidates(i, j);
+      auto& helper = TrackRebuildHelperRow(i, j); // the helper weight is from the last computed iteration: the one that set best, or the last one if best is still 0
+      if (helper.getBest() == 0 && helper.getWeight() == mHitWeights[CandidateClusterId(candidates[nIter - 1], j)]) {
+        helper.setBest(nIter);
+      }
+      if (helper.getBest() > 0 && helper.getBest() < trackRebuildHelperRow::bestRowRemoved) {
+        nHits++;
+        const uint32_t id = CandidateClusterId(candidates[helper.getBest() - 1], j);
+        if (helper.getWeight() != mHitWeights[id]) {
+          mSharedCount2[id] = 1; // shared between tracks of different iterations
+        }
+      } else if (helper.getBest() != trackRebuildHelperRow::bestRowRemoved && candidates[0].hasCluster()) {
+        sharedRowCandidates[nSharedRowCandidates++] = j;
+      }
+    }
+
+    if (nSharedRowCandidates) {
+      const uint32_t nShared = CAMath::Min<uint32_t>(nSharedRowCandidates, CAMath::Float2UIntRn(nHits * Param().rec.tpc.rebuildTrackMaxSharedFraction));
+      if (nShared) {
+        GPUCommonAlgorithm::sort(sharedRowCandidates, sharedRowCandidates + nSharedRowCandidates, [i, this](const uint8_t& a, const uint8_t& b) {
+          const auto& ca = ClusterCandidates(i, a)[0];
+          const auto& cb = ClusterCandidates(i, b)[0];
+          return GPUCA_DETERMINISTIC_CODE(ca.error == cb.error ? CandidateClusterId(ca, a) < CandidateClusterId(cb, b) : ca.error < cb.error, ca.error < cb.error);
+        });
+        for (uint32_t j = 0; j < nShared; j++) {
+          auto* cj = ClusterCandidates(i, sharedRowCandidates[j]);
+          CADEBUG(printf("REBUILD: iTrk %d Recovering shared %d / %d: row %d %d, error %f\n", i, j, nShared, (int)sharedRowCandidates[j], CandidateClusterId(cj[0], sharedRowCandidates[j]), cj[0].error));
+          TrackRebuildHelperRow(i, sharedRowCandidates[j]).setBest(1);
+          mSharedCount2[CandidateClusterId(cj[0], sharedRowCandidates[j])] = 1; // TODO: Should we also recover iter0 clusters?
+        }
+        nHits += nShared;
+      }
+    }
+
+    if (nHits < 10) { // 10 is the minimum number of clusters allowed for any Pt
+      trk.SetNClusters(0);
+      trk.SetOK(false);
+      continue;
+    }
+    const uint32_t iOut = CAMath::AtomicAdd(&mMemory->nMergedTrackClusters, nHits);
+    if (iOut + nHits > mNMaxMergedTrackClusters) {
+      raiseError(GPUErrors::ERROR_MERGER_REBUILD_HIT_OVERFLOW, iOut, mNMaxMergedTrackClusters);
+      CAMath::AtomicExch(&mMemory->nMergedTrackClusters, mNMaxMergedTrackClusters);
+      trk.SetNClusters(0);
+      trk.SetOK(false);
+      continue;
+    }
+
+    trk.SetNClusters(nHits);
+    trk.SetFirstClusterRef(iOut);
+    uint32_t written = 0;
+    const bool reverse = mTrackRebuildHelper[i].reverse;
+    for (uint32_t j = RebuildFirstRow(i), jLast = RebuildLastRow(i); j <= jLast; j++) {
+      const auto& candidates = ClusterCandidates(i, j);
+      if (TrackRebuildHelperRow(i, j).getBest() > 0 && TrackRebuildHelperRow(i, j).getBest() < trackRebuildHelperRow::bestRowRemoved) {
+        auto& outCl = mClusters[iOut + (reverse ? (written) : (nHits - 1 - written))];
+        const auto& best = candidates[TrackRebuildHelperRow(i, j).getBest() - 1];
+        const uint32_t id = CandidateClusterId(best, j);
+        const ClusterNative& GPUrestrict() cl = GetConstantMem()->ioPtrs.clustersNative->clustersLinear[id];
+        uint8_t flags = (uint8_t)(cl.getFlags() & GPUTPCGMMergedTrackHit::clustererAndSharedFlags);
+        if ((mTrackRebuildHelper[i].highInclRowLow != 255 && j <= mTrackRebuildHelper[i].highInclRowLow) || (mTrackRebuildHelper[i].highInclRowHigh != 255 && j >= mTrackRebuildHelper[i].highInclRowHigh)) {
+          flags |= GPUTPCGMMergedTrackHit::flagHighIncl;
+        }
+        outCl = {.num = id, .sector = best.getSector(), .row = (uint8_t)j, .state = flags};
+        written++;
+        CADEBUG(printf("REBUILD: iTrk %d Assigned Cluster Row %d Hit %d\n", i, j, id));
+      }
+    }
+  }
+}
+
+GPUd() void GPUTPCGMMerger::ResolveHitWeightsShared(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread)
+{
+  for (uint32_t i = iBlock * nThreads + iThread; i < mMemory->nMergedTrackClusters; i += nBlocks * nThreads) {
+    if (mSharedCount2[mClusters[i].num]) {
+      mClusters[i].state |= GPUTPCGMMergedTrackHit::flagShared; // TODO: What is the best criterion to set the shared flag? Perhaps already when iter0 best hit would be shared?
+    }
+  }
+  if (mClusterStateExt) {
+    for (uint32_t i = iBlock * nThreads + iThread; i < mNClusters; i += nBlocks * nThreads) {
+      uint8_t state = GetConstantMem()->ioPtrs.clustersNative->clustersLinear[i].getFlags();
+      if (mSharedCount2[i]) {
+        state |= GPUTPCGMMergedTrackHit::flagShared;
+      }
+      mClusterStateExt[i] = state;
+    }
+  }
 }

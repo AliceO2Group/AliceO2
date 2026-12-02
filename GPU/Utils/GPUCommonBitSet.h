@@ -38,15 +38,15 @@ class bitset
  public:
   GPUdDefault() constexpr bitset() = default;
 #ifndef __METAL__
-  // MSL will not use a user-declared copy constructor to build an object in the
-  // constant address space, where GPUconstexpr() arrays of bitset live. Leaving
-  // it implicit is what makes those arrays constructible.
-  GPUdDefault() constexpr bitset(const bitset&) = default;
+  GPUdDefault() constexpr bitset(const bitset&) = default; // Use implicit constructor for metal to create objects in constant address space
 #endif
 #ifdef __OPENCL__
   GPUdDefault() constexpr bitset(const __constant bitset&) = default;
 #endif // __OPENCL__
   GPUd() constexpr bitset(uint32_t vv) : v(vv) {};
+#ifdef __METAL__
+  GPUd() constexpr bitset(uint32_t vv) constant : v(vv) {};
+#endif
   static GPUglobalconstexpr() uint32_t full_set = ((1ul << N) - 1ul);
 
   GPUd() constexpr bool all() const { return (v & full_set) == full_set; }

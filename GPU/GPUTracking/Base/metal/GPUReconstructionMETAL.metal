@@ -70,7 +70,26 @@ using namespace metal;
   device char* pConstantRaw   [[buffer(1)]],
 #define GPUCA_CONSMEM (*(device GPUConstantMem*)pConstantRaw)
 
+// Every kernel parameter needs an attribute, so the sector index arrives as a
+// buffer rather than by value, and the grid dimensions come in at the end, where
+// GPUCommonDefAPI.h's get_group_id() and friends pick them up.
+#define GPUCA_KRNL_SECTOR_ARG constant int32_t& _iSector_internal [[buffer(2)]]
+#define GPUCA_KRNL_GRID_ARGS \
+  , uint iBlock   [[threadgroup_position_in_grid]] \
+  , uint iThread  [[thread_position_in_threadgroup]] \
+  , uint nThreads [[threads_per_threadgroup]] \
+  , uint nBlocks  [[threadgroups_per_grid]]
+
 #include "GPUReconstructionKernelList.h"
+
+// Reads a word of the memory pool through its address, as the kernels do, and
+// counts a read that does not return it; the host fails the run on a count.
+kernel void krnl_metalCanary(device atomic_uint* bad [[buffer(0)]], constant uint64_t& word [[buffer(1)]])
+{
+  if (*(device uint32_t*)word != 0xA11CE0A5u) {
+    atomic_fetch_add_explicit(bad, 1u, memory_order_relaxed);
+  }
+}
 
 // clang-format on
 #pragma clang diagnostic pop

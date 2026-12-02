@@ -150,7 +150,7 @@ int32_t GPUChainTracking::DoTRDGPUTracking(T* externalInstance)
 
   int32_t useStream = 0;
 
-  const auto& threadContext = GetThreadContext();
+  const auto& holdContext = GetThreadContext();
   SetupGPUProcessor(Tracker, false);
   if (doGPU) {
     TrackerShadow->OverrideGPUGeometry(reinterpret_cast<GPUTRDGeometry*>(mFlatObjectsDevice.mCalibObjects.trdGeometry));
@@ -189,7 +189,7 @@ int32_t GPUChainTracking::DoTRDGPUTracking(T* externalInstance)
   TransferMemoryResourcesToHost(RecoStep::TRDTracking, Tracker, useStream);
   SynchronizeStream(useStream);
 
-  if (GetProcessingSettings().debugLevel >= 2) {
+  if (GetProcessingSettings().debugLevel >= 2 && !GetProcessingSettings().debugSilent) {
     GPUInfo("GPU TRD tracker Finished");
   }
   return (0);

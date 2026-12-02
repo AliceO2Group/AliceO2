@@ -19,6 +19,8 @@
 #include "IOTOFSimulation/Digitizer.h"
 #include "IOTOFSimulation/DPLDigitizerParam.h"
 #include "DetectorsRaw/HBFUtils.h"
+#include "CCDB/BasicCCDBManager.h"
+#include "CommonConstants/MathConstants.h"
 
 #include <TCollection.h>
 #include <TFile.h>
@@ -26,6 +28,7 @@
 #include <TRandom.h>
 
 #include <set>
+#include <string_view>
 #include <vector>
 #include <iostream>
 #include <numeric>
@@ -41,6 +44,10 @@ void Digitizer::init()
 {
   const int numberOfChips = mGeometry->getSize();
   mChips.resize(numberOfChips);
+
+  const auto& specsConfig = ChipSpecificsParam::Instance();
+  const auto& digitizerParams = o2::iotof::DPLDigitizerParam::Instance();
+  const int nReadOutCols = specsConfig.NCols / digitizerParams.nColsPerGroup + 1;
   for (int i = numberOfChips; i--;) {
     mChips[i].setChipIndex(i);
     /// Noise map to be implemented
@@ -53,18 +60,26 @@ void Digitizer::init()
     ///   mChips[i].disable(mDeadChanMap->isFullChipMasked(i));
     ///   mChips[i].setDeadChanMap(mDeadChanMap);
     /// }
-  }
 
-  const auto& digitizerParams = o2::iotof::DPLDigitizerParam::Instance();
-  if (!digitizerParams.efficiencyFilePath.empty()) {
-    loadEfficiencyMap(digitizerParams.efficiencyFilePath);
+    // initialize the vector of TDC states
+    mChips[i].resizeTDCStates(nReadOutCols);
+    for (auto& tdcStates : mChips[i].getTDCStates()) {
+      for (int iT = 0; iT < 4; ++iT) {
+        tdcStates[iT] = -o2::constants::math::VeryBig;
+      }
+    }
+    // initialize the vector of mask states
+    mChips[i].resizeMaskStates(nReadOutCols);
+    for (auto& maskStates : mChips[i].getMaskStates()) {
+      maskStates = -o2::constants::math::VeryBig;
+    }
   }
 
   LOG(info) << "Initializing IOTOF digitizer";
   LOG(info) << "  Time resolution: " << digitizerParams.timeResolution * 1e3 << " ps";
   LOG(info) << "  Charge threshold: " << digitizerParams.chargeThreshold << " electrons";
-  LOG(info) << "  Detection efficiency: " << digitizerParams.efficiency * 100 << " %";
   LOG(info) << "  Continuous mode: " << (mContinuous ? "ON" : "OFF");
+
   sSegmentation = o2::iotof::Segmentation::Instance();
 }
 
@@ -163,11 +178,10 @@ void Digitizer::processHit(const o2::itsmft::Hit& hit, int evID, int srcID)
         LOG(debug) << "Hit rejected by efficiency cut at pixel (row,col) = (" << rowIS << ", " << colIS << ")";
         continue;
       }
+      double smearedTime = smearTime(hitTimeWrtBC, avgHitLocalX[irow][icol] - xPixelCenter, avgHitLocalZ[irow][icol] - zPixelCenter);
 
       const int nElectronsSampled = gRandom->Poisson(electronsPerStep * nEleResp);
       // Noise can be added here if needed
-
-      double smearedTime = smearTime(hitTimeWrtBC);
 
       registerDigits(chip, roFrameAbs, smearedTime, nROF,
                      static_cast<uint16_t>(rowIS), static_cast<uint16_t>(colIS), nElectronsSampled, label);
@@ -316,12 +330,26 @@ void Digitizer::stepping(const o2::itsmft::Hit& hit, float**& respMatrix, float*
 }
 
 //_______________________________________________________________________
-double Digitizer::smearTime(double time) const
+double Digitizer::smearTime(double time, const float x, const float y) const
 {
   // Apply Gaussian smearing to simulate detector time resolution
   const auto& digitizerParams = o2::iotof::DPLDigitizerParam::Instance();
+
+  float resolution = digitizerParams.timeResolution;
+  if (mScaledResolutionMap) {
+    int bin = mScaledResolutionMap->FindBin(x * o2::iotof::Digitizer::cm2um, y * o2::iotof::Digitizer::cm2um);
+    resolution = mScaledResolutionMap->GetBinContent(bin);
+    LOG(debug) << "Time resolution map check: x=" << x * o2::iotof::Digitizer::cm2um << ", y=" << y * o2::iotof::Digitizer::cm2um << ", bin=" << bin << ", resolution=" << resolution;
+  }
+  float timeOfArrivalOffset = 0.;
+  if (mTimeOfArrivalMap) {
+    int bin = mTimeOfArrivalMap->FindBin(x * o2::iotof::Digitizer::cm2um, y * o2::iotof::Digitizer::cm2um);
+    timeOfArrivalOffset = mTimeOfArrivalMap->GetBinContent(bin) * o2::iotof::Digitizer::ps2ns; // convert to ns
+    LOG(debug) << "Time of arrival map check: x=" << x * o2::iotof::Digitizer::cm2um << ", y=" << y * o2::iotof::Digitizer::cm2um << ", bin=" << bin << ", time offset=" << timeOfArrivalOffset;
+  }
+
   if (digitizerParams.timeResolution > 0) {
-    return time + gRandom->Gaus(0, digitizerParams.timeResolution);
+    return time + gRandom->Gaus(timeOfArrivalOffset, resolution);
   }
   return time;
 }
@@ -337,31 +365,31 @@ int Digitizer::energyToCharge(float energyLoss) const
 }
 
 //_______________________________________________________________________
-void Digitizer::loadEfficiencyMap(const std::string& filePath)
+void Digitizer::prepareScaledResolutionMap()
 {
-  // Load the efficiency map from a file
-  TFile* file = TFile::Open(filePath.c_str());
-  if (!file || !file->IsOpen()) {
-    LOG(error) << "Failed to open efficiency map file: " << filePath;
+  if (!mResolutionMap) {
+    LOG(warn) << "No resolution map available to prepare scaled resolution map.";
     return;
   }
 
-  auto* rawMap = dynamic_cast<TH2D*>(file->Get("hEfficiencyMap"));
-  if (!rawMap) {
-    LOG(error) << "Failed to retrieve efficiency map from file: " << filePath;
-    LOG(error) << "Available keys in the file:";
-    TIter next(file->GetListOfKeys());
-    TKey* key;
-    while ((key = dynamic_cast<TKey*>(next()))) {
-      LOG(error) << "  " << key->GetName() << " (" << key->GetClassName() << ")";
+  const auto& digitizerParams = o2::iotof::DPLDigitizerParam::Instance();
+  const float nominalTimeResolution = digitizerParams.timeResolution;
+  const float minimumResolution = mResolutionMap->GetMinimum();
+  if (minimumResolution <= 0) {
+    LOG(warn) << "Minimum resolution in the map is non-positive, cannot prepare scaled resolution map.";
+    return;
+  }
+
+  mScaledResolutionMap = dynamic_cast<TH2D*>(mResolutionMap->Clone("hScaledResolutionMap"));
+  mScaledResolutionMap->SetDirectory(nullptr); // Detach from file to avoid deletion when file is closed
+
+  for (int binX = 1; binX <= mScaledResolutionMap->GetNbinsX(); ++binX) {
+    for (int binY = 1; binY <= mScaledResolutionMap->GetNbinsY(); ++binY) {
+      float originalValue = mScaledResolutionMap->GetBinContent(binX, binY);
+      float scalingValue = originalValue / minimumResolution;
+      mScaledResolutionMap->SetBinContent(binX, binY, scalingValue * nominalTimeResolution);
     }
-    file->Close();
-    return;
   }
-  mEfficiencyMap = dynamic_cast<TH2D*>(rawMap->Clone("mEfficiencyMap"));
-  mEfficiencyMap->SetDirectory(nullptr); // Detach from file to avoid deletion when file is closed
-
-  file->Close();
 }
 
 //_______________________________________________________________________
@@ -404,11 +432,36 @@ void Digitizer::fillOutputContainer()
     }
 
     auto& chipDigits = chip.getDigits();
+    auto& tdcStates = chip.getTDCStates();
+    auto& maskStates = chip.getMaskStates();
+
     for (const auto& [key, digit] : chipDigits) {
 
       if (digit.getCharge() < digitizerParams.chargeThreshold) {
         continue; // skip digits below threshold
       }
+
+      const int colInGroup = digit.getColumn() / digitizerParams.nColsPerGroup;
+      const double digitTime = digit.getTime();
+
+      if (digitTime - maskStates[colInGroup] < digitizerParams.maskWindow) {
+        continue; // the RO column is still masked
+      }
+
+      int available = -1;
+      for (int iT = 0; iT < 4; ++iT) {
+        if (digitTime - tdcStates[colInGroup][iT] > digitizerParams.tdcBusyTime) {
+          available = iT;
+          break;
+        }
+      }
+
+      if (available == -1) {
+        continue; // all tdc pairs are busy
+      }
+
+      tdcStates[colInGroup][available] = digitTime;
+      maskStates[colInGroup] = digitTime;
 
       int digitID = mDigits->size();
       mDigits->emplace_back(digit.getChipIndex(), digit.getRow(), digit.getColumn(), digit.getCharge(), digit.getTime(), digit.getBc(), digit.getTdc());
@@ -438,7 +491,7 @@ void Digitizer::fillOutputContainer()
 void Digitizer::registerDigits(Chip& chip, uint32_t roFrame, double time, int nROF,
                                uint16_t row, uint16_t col, int nElectrons, o2::MCCompLabel& label)
 {
-  (void)nROF;
+  // (void)nROF;
 
   const auto& digitizerParams = o2::iotof::DPLDigitizerParam::Instance();
 
@@ -448,8 +501,9 @@ void Digitizer::registerDigits(Chip& chip, uint32_t roFrame, double time, int nR
 
   double absoluteTime = tdc * digitizerParams.tdcBin + nbc * o2::constants::lhc::LHCBunchSpacingNS;
 
-  auto key = o2::iotof::Digit::getOrderingKey(nbc, row, col);
+  auto key = o2::iotof::Digit::getOrderingKey(nbc, tdc, row, col);
   o2::iotof::LabeledDigit* existingDigit = chip.findDigit(key);
+
   if (!existingDigit) {
     // No existing digit, create a new one
     chip.addDigit(row, col, nElectrons, absoluteTime, nbc, tdc, label);

@@ -18,6 +18,8 @@
 #include "DataFormatsParameters/GRPLHCIFData.h"
 #include "CommonConstants/LHCConstants.h"
 #include "Framework/Logger.h"
+#include <charconv>
+#include <cmath>
 #include <map>
 
 using namespace o2::parameters;
@@ -109,6 +111,7 @@ std::map<std::string, std::string> AggregatedRunInfo::getMCProdInfo(o2::ccdb::CC
   metaDataFilter["LPMProductionTag"] = lpm_prod_tag;
 
   // fetch the meta information for MC productions
+  // no not-after limit here: MCProdInfo corrections published after a train's snapshot must stay visible (O2-7335)
   auto header_data = ccdb.getCCDBAccessor().retrieveHeaders(getFullPath_MC(username, lpm_prod_tag), metaDataFilter, run_number);
   return header_data;
 }
@@ -132,15 +135,29 @@ void AggregatedRunInfo::adjust_from_MC(o2::ccdb::CCDBManagerInstance& ccdb,
     LOG(warn) << "No OrbitsPerTF information found for MC production " << lpm_prod_tag << " and run number " << run_number;
   }
 
-  // adjust SOR for some MC productions, where the ITS "ramp-up shift" of SOR was not a multiple of NOrbitsPerTF.
-  // (some MC productions are affected, before the problem was fixed on Oct 2, 2026)
-  if (lpm_prod_tag == "LHC26h3") {
-    // apply the SOR adjustment for this specific MC production
-    const int nOrbitsCorrection = 2; // a shift (number of orbits) for correction
-    orbitSOR += nOrbitsCorrection;
-    sor += nOrbitsCorrection * o2::constants::lhc::LHCOrbitMUS * 1000;
-    LOG(warn) << "AggregatedRunInfo.adjust_from_MC(): Applying SOR adjustment by " << nOrbitsCorrection << " orbits for MC production " << lpm_prod_tag << " and run number " << run_number;
+  // align the TF borders with the MC, whose TFs start at FirstOrbitMC + k * orbitsPerTF (O2-7335)
+  iter = header_data.find("FirstOrbitMC");
+  int64_t firstOrbitMC = 0;
+  if (iter != header_data.end() && std::from_chars(iter->second.data(), iter->second.data() + iter->second.size(), firstOrbitMC).ec == std::errc{}) {
+    if (orbitsPerTF <= 0) {
+      LOG(error) << "AggregatedRunInfo.adjust_from_MC(): invalid orbitsPerTF " << orbitsPerTF << " for MC production " << lpm_prod_tag << " (run " << run_number << "), no TF alignment applied";
+      return;
+    }
+    const int64_t shift = tfAlignmentShift(firstOrbitMC, orbitSOR, orbitsPerTF);
+    if (shift != 0) {
+      LOG(warn) << "AggregatedRunInfo.adjust_from_MC(): Shifting orbitSOR by " << shift << " orbits to align with the TFs of MC production " << lpm_prod_tag << " (run " << run_number << ", FirstOrbitMC " << firstOrbitMC << ")";
+      orbitSOR += shift;
+      sor += std::llround(shift * o2::constants::lhc::LHCOrbitMUS / 1000.);
+    }
   }
+}
+
+int64_t AggregatedRunInfo::tfAlignmentShift(int64_t firstOrbitMC, int64_t orbitSOR, int64_t orbitsPerTF)
+{
+  if (orbitsPerTF <= 0) {
+    return 0;
+  }
+  return ((firstOrbitMC - orbitSOR) % orbitsPerTF + orbitsPerTF) % orbitsPerTF;
 }
 
 AggregatedRunInfo AggregatedRunInfo::buildAggregatedRunInfo(o2::ccdb::CCDBManagerInstance& ccdb, int run_number, std::string const& lpm_prod_tag, std::string const& username)

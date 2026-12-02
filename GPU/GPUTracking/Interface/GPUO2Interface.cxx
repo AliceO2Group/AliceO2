@@ -126,9 +126,7 @@ void GPUO2Interface::Deinitialize()
       mCtx[0].mRec->TerminatePipelineWorker();
       mInternals->pipelineThread->join();
     }
-    for (uint32_t i = 0; i < mNContexts; i++) {
-      mCtx[i].mRec->Finalize();
-    }
+    mCtx[0].mRec->Finalize();
     mCtx[0].mRec->Exit();
     for (int32_t i = mNContexts - 1; i >= 0; i--) {
       mCtx[i].mRec.reset();
@@ -278,7 +276,7 @@ void GPUO2Interface::UseGPUPolynomialFieldInPropagator(o2::base::Propagator* pro
   prop->setGPUField(&mCtx[0].mRec->GetParam().polynomialField);
 }
 
-void GPUO2Interface::ApplySyncSettings(GPUSettingsProcessing& proc, GPUSettingsRec& rec, gpudatatypes::RecoStepField& steps, bool syncMode, int32_t dEdxMode)
+void GPUO2Interface::ApplySyncSettings(GPUSettingsProcessing& proc, GPUSettingsRec& rec, gpudatatypes::RecoStepField& steps, bool syncMode, bool asyncMode, int32_t dEdxMode)
 {
-  GPUChainTracking::ApplySyncSettings(proc, rec, steps, syncMode, dEdxMode);
+  GPUChainTracking::ApplySyncSettings(proc, rec, steps, syncMode, asyncMode, dEdxMode);
 }

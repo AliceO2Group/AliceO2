@@ -38,7 +38,7 @@
 #include "DataFormatsTRD/TriggerRecord.h"
 #include "CommonDataFormat/IRFrame.h"
 #include "DetectorsBase/GRPGeomHelper.h"
-#include "ITSMFTTracking/BoundedAllocator.h"
+#include "GenericTracking/BoundedAllocator.h"
 #include "Framework/InputRecordWalker.h"
 #include "Framework/DataRefUtils.h"
 #include "Framework/DeviceSpec.h"
@@ -386,7 +386,7 @@ void ITSTrackingInterface::run(framework::ProcessingContext& pc)
 void ITSTrackingInterface::updateTimeDependentParams(framework::ProcessingContext& pc)
 {
   o2::base::GRPGeomHelper::instance().checkUpdates(pc);
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (mOverrideBeamEstimation) {
     pc.inputs().get<o2::dataformats::MeanVertexObject*>("meanvtx");
   }
