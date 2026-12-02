@@ -193,7 +193,7 @@ void GPUTRDTracker_t<TRDTRK, PROP>::PrepareTracking(GPUChainTracking* chainTrack
       }
       ++trkltCounter;
     }
-    for (int32_t iDet = currDet; iDet <= kNChambers; ++iDet) {
+    for (int32_t iDet = currDet; iDet < kNChambers; ++iDet) {
       trkltIndexArray[iDet] = trkltCounter;
     }
     if (mGenerateSpacePoints) {
@@ -759,7 +759,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       if (mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId == -1) {
         // no matching tracklet found
         if (trkWork->getIsFindable(iLayer)) {
-          if (trkWork->getNmissingConsecLayers(iLayer) > Param().rec.trd.stopTrkAfterNMissLy) {
+          if (trkWork->getNmissingConsecLayers(iLayer) >= Param().rec.trd.stopTrkAfterNMissLy) {
             trkWork->setIsStopped();
           }
           trkWork->setChi2(trkWork->getChi2() + Param().rec.trd.penaltyChi2);
@@ -915,8 +915,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       // properly handling Tracklets that hit a different Pad but still get
       // attached to the Track. It is estimated that the probability for
       // this is low.
-      const auto padrowEntry = pad->GetPadRowNumber(projZEntry);
-      const auto padrowExit = pad->GetPadRowNumber(trkWork->getZ());
+      const auto padrowEntry = pad->GetPadRowNumber(projZEntry + zShiftTrk + zShiftTrkPileUp);
+      const auto padrowExit = pad->GetPadRowNumber(trkWork->getZ() + zShiftTrk + zShiftTrkPileUp);
       if (padrowEntry != padrowExit) {
         trkWork->setIsCrossingNeighbor(iLayer);
         trkWork->setHasPadrowCrossing();
