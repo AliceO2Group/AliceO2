@@ -16,6 +16,7 @@
 #include "SimulationDataFormat/MCTruthContainer.h"
 #include <fstream>
 #include <chrono>
+#include <mutex>
 #include <format>
 
 #include "GPUChainTracking.h"
@@ -930,19 +931,25 @@ int32_t GPUChainTracking::CheckErrorCodes(bool cpuOnly, bool forceShowErrors, st
       }
     }
     if (processors()->errorCodes.hasError()) {
-      static int32_t errorsShown = 0;
-      static bool quiet = false;
-      static std::chrono::time_point<std::chrono::steady_clock> silenceFrom;
-      if (!quiet && errorsShown++ >= 10 && GetProcessingSettings().throttleAlarms && !forceShowErrors) {
-        silenceFrom = std::chrono::steady_clock::now();
-        quiet = true;
-      } else if (quiet) {
-        auto currentTime = std::chrono::steady_clock::now();
-        std::chrono::duration<double> elapsed_seconds = currentTime - silenceFrom;
-        if (elapsed_seconds.count() > 60 * 10) {
-          quiet = false;
-          errorsShown = 1;
+      bool quiet = false;
+      if (GetProcessingSettings().throttleAlarms && !forceShowErrors) {
+        static std::mutex throttleMutex;
+        static int32_t errorsShown = 0;
+        static bool throttled = false;
+        static std::chrono::time_point<std::chrono::steady_clock> silenceFrom;
+        std::lock_guard<std::mutex> lock(throttleMutex);
+        if (!throttled && errorsShown++ >= 10) {
+          silenceFrom = std::chrono::steady_clock::now();
+          throttled = true;
+        } else if (throttled) {
+          auto currentTime = std::chrono::steady_clock::now();
+          std::chrono::duration<double> elapsed_seconds = currentTime - silenceFrom;
+          if (elapsed_seconds.count() > 60 * 10) {
+            throttled = false;
+            errorsShown = 1;
+          }
         }
+        quiet = throttled;
       }
       retVal = 1;
       if (GetProcessingSettings().throttleAlarms && !forceShowErrors) {
