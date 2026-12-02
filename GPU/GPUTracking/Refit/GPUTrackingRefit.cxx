@@ -262,7 +262,7 @@ GPUd() int32_t GPUTrackingRefit::RefitTrack(T& trkX, bool outward, bool resetCov
           charge = cl->getQtot();
           clusterState = nextState;
           time = cl->getTime();
-          invSqrtCharge = CAMath::InvSqrt(cl->qMax);
+          invSqrtCharge = CAMath::FastInvSqrt(cl->qMax);
           invCharge = (1.f / cl->qMax);
         } else {
           float xx, yy, zz;

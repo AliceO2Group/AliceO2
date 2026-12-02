@@ -92,7 +92,7 @@ class GPUCommonMath
   }
   GPUhdni() constexpr static float Sqrt(float x);
   GPUd() constexpr static double Sqrtd(double x);
-  GPUd() static float InvSqrt(float x);
+  GPUd() static float FastInvSqrt(float x);
   template <class T>
   GPUdi() constexpr static T Square(T x)
   {
@@ -537,26 +537,17 @@ GPUdi() T GPUCommonMath::MaxWithRef(T x, T y, T z, T w, S refX, S refY, S refZ, 
   return retVal;
 }
 
-GPUdi() float GPUCommonMath::InvSqrt(float _x)
+GPUdi() float GPUCommonMath::FastInvSqrt(float _x)
 {
   GPUCA_DETERMINISTIC_CODE( // clang-format off
     return 1.f / Sqrt(_x);
   , // !GPUCA_DETERMINISTIC_CODE
 #if defined(__CUDACC__) || defined(__HIPCC__)
     return __frsqrt_rn(_x);
-#elif (defined(__OPENCL__) || defined(__METAL__)) && defined(__clang__)
+#elif defined(__OPENCL__) || defined(__METAL__)
     return 1.f / sqrt(_x);
-#elif !defined(__OPENCL__) && (defined(__FAST_MATH__) || defined(__clang__))
-    return 1.f / sqrtf(_x);
 #else
-    union {
-      float f;
-      int32_t i;
-    } x = {_x};
-    const float xhalf = 0.5f * x.f;
-    x.i = 0x5f3759df - (x.i >> 1);
-    x.f = x.f * (1.5f - xhalf * x.f * x.f);
-    return x.f;
+    return 1.f / sqrtf(_x); // Todo: if GCC / Clang start to provide builtins for fastInvSqrt, use them
 #endif
   ) // clang-format on
 }
