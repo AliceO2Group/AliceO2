@@ -297,8 +297,8 @@ void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTim
     mCfgL.lineWidth = 1.4f;
     mCfgL.drawSector = -1;
     mCfgL.showCollision = -1;
-    mCfgH.xzAdd = 0;
     mCfgR.camLookOrigin = mCfgR.camYUp = false;
+    mCfgR.cameraMode = 0;
     mAngleRollOrigin = -1e9f;
     mCfgR.fov = 45.f;
     mUpdateDrawCommands = true;
@@ -483,13 +483,17 @@ void GPUDisplay::DrawGLScene_drawCommands()
       SetColorTOF();
       mBackend->pointSizeFactor(2);
       // LOOP_SECTOR LOOP_COLLISION_COL(drawVertices(mGlDLPoints[iSector][tTOFCLUSTER][iCol], GPUDisplayBackend::POINTS));
-      drawVertices(mGlDLPoints[0][tTOFCLUSTER][0], GPUDisplayBackend::POINTS);
+      if (mNCollissions) {
+        drawVertices(mGlDLPoints[0][tTOFCLUSTER][0], GPUDisplayBackend::POINTS);
+      }
       mBackend->pointSizeFactor(1);
     }
     if (mCfgL.drawITS) {
       SetColorITS();
       // LOOP_SECTOR LOOP_COLLISION_COL(drawVertices(mGlDLPoints[iSector][tITSCLUSTER][iCol], GPUDisplayBackend::POINTS));
-      drawVertices(mGlDLPoints[0][tITSCLUSTER][0], GPUDisplayBackend::POINTS);
+      if (mNCollissions) {
+        drawVertices(mGlDLPoints[0][tITSCLUSTER][0], GPUDisplayBackend::POINTS);
+      }
     }
     if (mCfgL.drawTPC) {
       SetColorClusters();
@@ -654,6 +658,9 @@ void GPUDisplay::DrawGLScene_internal(bool suspended, float animateTime, bool re
   const bool screenshotFrame = mCfgC.requestScreenshot || animateScreenshot;
   const bool doScreenshot = screenshotFrame && animateTime < 0;
 
+  if (mCfgC.resetScene.load()) {
+    mCfgH.xzAdd = 0;
+  }
   updateOptions();
   if (animateTime < 0 && (mUpdateEventData || mCfgC.resetScene.load() || mUpdateVertexLists) && mIOPtrs) {
     disableUnsupportedOptions();

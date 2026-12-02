@@ -611,6 +611,7 @@ void GPUDisplayBackendVulkan::clearDevice()
   if (mEnableValidationLayers) {
     mInstance.destroyDebugUtilsMessengerEXT(mDebugMessenger, nullptr);
   }
+  mInstance.destroy(nullptr);
 }
 
 // ---------------------------- VULKAN COMMAND BUFFERS ----------------------------
@@ -978,6 +979,7 @@ void GPUDisplayBackendVulkan::clearOffscreenBuffers()
   clearVector(mFontVertexBuffer, [&](auto& x) { if (x.size) { clearBuffer(x); } });
   if (mMixingSupported) {
     clearBuffer(mMixingTextureVertexArray);
+    mMixingSupported = false;
   }
 }
 
@@ -1390,10 +1392,7 @@ int32_t GPUDisplayBackendVulkan::InitBackendA()
 void GPUDisplayBackendVulkan::ExitBackendA()
 {
   mDevice.waitIdle();
-  if (mFontImage.sizex && mFontImage.sizey) {
-    clearImage(mFontImage);
-    mFontImage.sizex = mFontImage.sizey = 0;
-  }
+  clearFontSymbols();
   clearVertexBuffers();
   clearPipeline();
   clearOffscreenBuffers();
