@@ -303,7 +303,7 @@ void GPURecoWorkflowSpec::receiveFMQStateCallback(fair::mq::State newState)
       mPipeline->endOfStreamAsyncWaiting = true;
       mPipeline->endOfStreamDplReceived = false;
     }
-    mPipeline->fmqPreviousState = mPipeline->fmqState;
+    mPipeline->fmqPreviousState = mPipeline->fmqState.load();
     mPipeline->fmqState = newState;
   }
   mPipeline->stateNotify.notify_all();
