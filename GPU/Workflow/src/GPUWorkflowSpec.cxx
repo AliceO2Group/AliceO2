@@ -1108,6 +1108,7 @@ void GPURecoWorkflowSpec::doCalibUpdates(o2::framework::ProcessingContext& pc, c
       }
       if (!mTRDRecoParamCreated) {
         mTRDRecoParam = std::make_unique<GPUTRDRecoParam>();
+        mTRDRecoParam->init(mConfig->configGRP.solenoidBzNominalGPU, &mConfig->configReconstruction);
         newCalibObjects.trdRecoParam = mConfig->configCalib.trdRecoParam = mTRDRecoParam.get();
         mTRDRecoParamCreated = true;
       }
