@@ -129,6 +129,8 @@ class GPUReconstruction
   static GPUReconstruction* CreateInstance(int32_t type, bool forceType, GPUReconstruction* master = nullptr) { return CreateInstance((DeviceType)type, forceType, master); }
   static GPUReconstruction* CreateInstance(const char* type, bool forceType, GPUReconstruction* master = nullptr);
   static bool CheckInstanceAvailable(DeviceType type, bool verbose);
+  static void SeedRandom(uint32_t seed); // Seed the generator of GetRandom(), the standalone benchmark uses its --seed option // TODO: Get rid of static
+  static uint32_t GetRandom();           // Random number from a std::mt19937 shared by all instances, thread-safe
 
   enum class krnlDeviceType : int32_t { CPU = 0,
                                         Device = 1,

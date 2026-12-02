@@ -57,7 +57,7 @@ static std::string paramCode(const GPUSettingsProcessing& proc, const GPUParam& 
 
 static void tmpFilename(std::string& filename, const char* defaultPrefix)
 {
-  filename = std::format("{}{}_{}", filename == "" ? defaultPrefix : filename, getpid(), rand());
+  filename = std::format("{}{}_{}", filename == "" ? defaultPrefix : filename, getpid(), GPUReconstruction::GetRandom());
 }
 
 static std::string joinKernels(const std::vector<std::string>& kernels)

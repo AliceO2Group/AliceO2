@@ -707,7 +707,7 @@ int32_t GPUChainTracking::RunChain()
     }
   }
   if (needQA) {
-    mFractionalQAEnabled = GetProcessingSettings().qcRunFraction == 100.f || (uint32_t)(rand() % 10000) < (uint32_t)(GetProcessingSettings().qcRunFraction * 100);
+    mFractionalQAEnabled = GetProcessingSettings().qcRunFraction == 100.f || GPUReconstruction::GetRandom() % 10000 < (uint32_t)(GetProcessingSettings().qcRunFraction * 100);
   }
   if (GetProcessingSettings().debugLevel >= 6 || GetProcessingSettings().debugDumpFinal) {
     *mDebugFile << "\n\nProcessing event " << mRec->getNEventsProcessed() << std::endl;

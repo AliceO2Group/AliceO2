@@ -973,7 +973,7 @@ int32_t main(int argc, char** argv)
     printf("Using random seed %d\n", configStandalone.seed);
   }
 
-  srand(configStandalone.seed);
+  GPUReconstruction::SeedRandom(configStandalone.seed);
 
   nEventsInDirectory = 0;
   if (!configStandalone.noEvents) {

@@ -25,6 +25,7 @@
 #include <array>
 #include <bit>
 #include <format>
+#include <random>
 #include <functional>
 #include <optional>
 #include <exception>
@@ -212,6 +213,16 @@ int32_t GPUReconstruction::Init()
 
 namespace o2::gpu::internal
 {
+struct randomGenerator {
+  std::mutex mutex;
+  std::mt19937 gen{std::random_device{}()}; // Random seed by default, can be overridden with SeedRandom
+};
+static randomGenerator& getRandomGenerator()
+{
+  static randomGenerator r;
+  return r;
+}
+
 static uint32_t getDefaultNThreads()
 {
   const char* tbbEnv = getenv("TBB_NUM_THREADS");
@@ -227,6 +238,20 @@ static uint32_t getDefaultNThreads()
   return tbb::info::default_concurrency();
 }
 } // namespace o2::gpu::internal
+
+void GPUReconstruction::SeedRandom(uint32_t seed)
+{
+  auto& r = internal::getRandomGenerator();
+  std::lock_guard lock(r.mutex);
+  r.gen.seed(seed);
+}
+
+uint32_t GPUReconstruction::GetRandom()
+{
+  auto& r = internal::getRandomGenerator();
+  std::lock_guard lock(r.mutex);
+  return r.gen();
+}
 
 int32_t GPUReconstruction::InitPhaseBeforeDevice()
 {
