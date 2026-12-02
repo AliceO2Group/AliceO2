@@ -140,8 +140,10 @@ GPUdii() void GPUTPCTrackletSelector::Thread<0>(int32_t nBlocks, int32_t nThread
               tracker.TrackHits()[nLastTrackHit - jh] = trackHits[jh - GPUCA_PAR_TRACKLET_SELECTOR_HITS_REG_SIZE];
             }
           }
-          MemorizeExtrapolationCandidate(tracker, itrout, -1, nFirstTrackHit, tracker.Param().rec.tpc.extrapolationTrackingYRangeLower);
-          MemorizeExtrapolationCandidate(tracker, itrout, 1, nLastTrackHit, tracker.Param().rec.tpc.extrapolationTrackingYRangeUpper);
+          if (tracker.Param().rec.tpc.extrapolationTracking) {
+            MemorizeExtrapolationCandidate(tracker, itrout, -1, nFirstTrackHit, tracker.Param().rec.tpc.extrapolationTrackingYRangeLower);
+            MemorizeExtrapolationCandidate(tracker, itrout, 1, nLastTrackHit, tracker.Param().rec.tpc.extrapolationTrackingYRangeUpper);
+          }
         }
         nHits = 0;
         gap = 0;
