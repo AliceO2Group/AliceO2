@@ -114,13 +114,15 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     }
 
     std::string platform_profile, platform_version, platform_name, platform_vendor;
-    float platform_version_f;
+    float platform_version_f = 0;
     auto queryPlatform = [&](auto platform) {
       platform_profile = internal::clInfo<std::string>(clGetPlatformInfo, platform, CL_PLATFORM_PROFILE);
       platform_version = internal::clInfo<std::string>(clGetPlatformInfo, platform, CL_PLATFORM_VERSION);
       platform_name = internal::clInfo<std::string>(clGetPlatformInfo, platform, CL_PLATFORM_NAME);
       platform_vendor = internal::clInfo<std::string>(clGetPlatformInfo, platform, CL_PLATFORM_VENDOR);
-      sscanf(platform_version.c_str(), "OpenCL %f", &platform_version_f);
+      if (sscanf(platform_version.c_str(), "OpenCL %f", &platform_version_f) != 1) {
+        platform_version_f = 0;
+      }
     };
 
     std::vector<cl_device_id> devices;
@@ -158,6 +160,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
         if (GetProcessingSettings().backend.platformNum >= 0) {
           GPUErrorReturn("No device in requested platform or error obtaining device count");
         }
+        deviceCount = 0;
         platformUsageInfo += " - no devices";
       } else {
         if (platform_version_f >= 2.1f) {
@@ -184,7 +187,10 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
         for (uint32_t i = 0; i < deviceCount; i++) {
           if (GetProcessingSettings().deviceNum >= 0) {
             if (GetProcessingSettings().deviceNum >= (signed)deviceCount) {
-              GPUErrorReturn("Requested device ID %d does not exist", GetProcessingSettings().deviceNum);
+              if (GetProcessingSettings().backend.platformNum >= 0) {
+                GPUErrorReturn("Requested device ID %d does not exist", GetProcessingSettings().deviceNum);
+              }
+              break;
             }
             i = GetProcessingSettings().deviceNum;
           }
@@ -206,9 +212,8 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
           if (!GetProcessingSettings().backend.compileFromSources) {
             size_t pos = 0;
             while ((pos = dev.ilVersion.find("SPIR-V", pos)) != std::string::npos) {
-              float spirvVersion;
-              sscanf(dev.ilVersion.c_str() + pos, "SPIR-V_%f", &spirvVersion);
-              if (spirvVersion >= GPUCA_OCL_SPIRV_VERSION) {
+              float spirvVersion = 0;
+              if (sscanf(dev.ilVersion.c_str() + pos, "SPIR-V_%f", &spirvVersion) == 1 && spirvVersion >= GPUCA_OCL_SPIRV_VERSION) {
                 break;
               }
               pos += strlen("SPIR-V_0.0");
@@ -261,7 +266,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     const size_t deviceMaxWorkGroup = internal::clInfo<size_t>(clGetDeviceInfo, mInternals->device, CL_DEVICE_MAX_WORK_GROUP_SIZE);
     const auto deviceMaxWorkItems = internal::clInfo<std::array<size_t, 3>>(clGetDeviceInfo, mInternals->device, CL_DEVICE_MAX_WORK_ITEM_SIZES);
     const std::string deviceVersion = internal::clInfo<std::string>(clGetDeviceInfo, mInternals->device, CL_DEVICE_VERSION);
-    int versionMajor, versionMinor;
+    int versionMajor = 0, versionMinor = 0;
     sscanf(deviceVersion.c_str(), "OpenCL %d.%d", &versionMajor, &versionMinor);
     if (GetProcessingSettings().debugLevel >= 2) {
       GPUInfo("Using OpenCL platform %d / device %d: %s %s with properties:", bestPlatform, bestDevice, dev.vendor.c_str(), dev.name.c_str());

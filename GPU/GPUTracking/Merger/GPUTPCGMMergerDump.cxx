@@ -262,11 +262,11 @@ void GPUTPCGMMerger::DumpFinal(std::ostream& out) const
   uint32_t j = 0;
   for (uint32_t i = 0; i < mNClusters; i++) {
     if ((mClusterAttachment[i] & attachFlagMask) != 0) {
-      if (++j % 10 == 0) {
+      if (j % 10 == 0) {
         out << "    Cluster attachment ";
       }
       out << i << ": " << getAttachedTrackId(mClusterAttachment[i]) << " / " << (mClusterAttachment[i] & attachFlagMask) << " - ";
-      if (j % 10 == 0) {
+      if (++j % 10 == 0) {
         out << "\n";
       }
     }
@@ -416,8 +416,8 @@ std::vector<uint32_t> GPUTPCGMMerger::StreamerOccupancyBin(int32_t iSector, int3
   static int32_t size = getenv("O2_DEBUG_STREAMER_OCCUPANCY_NBINS") ? atoi(getenv("O2_DEBUG_STREAMER_OCCUPANCY_NBINS")) : Param().rec.tpc.occupancyMapTimeBinsAverage;
   std::vector<uint32_t> retVal(1 + 2 * size);
 #ifdef DEBUG_STREAMER
-  const int32_t bin = CAMath::Max(0.f, time / Param().rec.tpc.occupancyMapTimeBins);
-  for (int32_t i = 0; i < 1 + 2 * size; i++) {
+  const int32_t bin = Param().rec.tpc.occupancyMapTimeBins ? CAMath::Max(0.f, time / Param().rec.tpc.occupancyMapTimeBins) : 0;
+  for (int32_t i = 0; Param().rec.tpc.occupancyMapTimeBins && Param().occupancy.map && i < 1 + 2 * size; i++) {
     const int32_t mybin = bin + i - size;
     retVal[i] = (mybin >= 0 && mybin < (int32_t)GPUTPCClusterOccupancyMapBin::getNBins(Param())) ? Param().occupancy.map[mybin] : 0;
   }

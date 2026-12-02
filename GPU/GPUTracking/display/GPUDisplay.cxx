@@ -255,7 +255,7 @@ int32_t GPUDisplay::DrawGLScene(bool suspended)
 
 void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTime, float& mixSlaveImage, hmm_mat4& nextViewMatrix)
 {
-  HighResTimer timer(mUpdateVertexLists && mChain->GetProcessingSettings().debugLevel >= 2);
+  HighResTimer timer(mUpdateVertexLists && GetProcessingSettings().debugLevel >= 2);
   int32_t mMouseWheelTmp = mFrontend->mMouseWheel;
   if (mCfgC.showConsole && mMouseWheelTmp) { // Scrolls the console instead of zooming, one line per step (100)
     mFrontend->mConsole->scroll(mMouseWheelTmp / 100 ? mMouseWheelTmp / 100 : (mMouseWheelTmp > 0) - (mMouseWheelTmp < 0));
@@ -339,12 +339,12 @@ void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTim
     if (yUp) {
       mAngleRollOrigin = 0;
     } else if (!lookOrigin) {
-      mAngleRollOrigin = -1e6;
+      mAngleRollOrigin = -1e9f;
     }
     if (lookOrigin) {
       if (!yUp) {
         if (mAngleRollOrigin < -1e6) {
-          mAngleRollOrigin = yUp ? 0.f : -mAngle[2];
+          mAngleRollOrigin = -mAngle[2] * 180.f / CAMath::Pi();
         }
         mAngleRollOrigin += rotRoll;
         nextViewMatrix = nextViewMatrix * HMM_Rotate(mAngleRollOrigin, {{0, 0, 1}});
@@ -623,7 +623,7 @@ void GPUDisplay::DrawGLScene_drawCommands()
           drawVertices(mGlDLFinal[iSector][iCol][3], GPUDisplayBackend::LINE_STRIP);
         }
       }
-      if (mCfgH.drawTracksAndFilter ? (mCfgH.drawTPCTracks || mCfgH.drawTRDTracks || mCfgH.drawTOFTracks) : mCfgH.drawITSTracks) {
+      if (mCfgH.drawTracksAndFilter ? !(mCfgH.drawTPCTracks || mCfgH.drawTRDTracks || mCfgH.drawTOFTracks) : mCfgH.drawITSTracks) { // ITS standalone tracks have no other detector
         drawVertices(mGlDLFinalITS, GPUDisplayBackend::LINE_STRIP);
       }
     }

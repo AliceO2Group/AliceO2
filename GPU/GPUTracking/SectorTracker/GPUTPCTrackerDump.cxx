@@ -147,11 +147,7 @@ void GPUTPCTracker::DumpTrackletHits(std::ostream& out)
     out << std::format("Tracklet {:4} (Rows: {} - {}, Weight {}) ", jj, tracklet.FirstRow(), tracklet.LastRow(), tracklet.HitWeight());
     if (tracklet.LastRow() > tracklet.FirstRow() && (tracklet.FirstRow() >= GPUTPCGeometry::NROWS || tracklet.LastRow() >= GPUTPCGeometry::NROWS)) {
       GPUError("Error: Tracklet %d First %d Last %d", j, tracklet.FirstRow(), tracklet.LastRow());
-      out << std::format(" (Error: Tracklet {} First {} Last {}) ", j, tracklet.FirstRow(), tracklet.LastRow());
-      for (uint32_t i = 0; i < GPUTPCGeometry::NROWS; i++) {
-        // if (tracklet.RowHit(i) != CALINK_INVAL)
-        out << i << "-" << mTrackletRowHits[tracklet.FirstHit() + (i - tracklet.FirstRow())] << ", ";
-      }
+      out << std::format(" (Error: Tracklet {} First {} Last {}) ", j, tracklet.FirstRow(), tracklet.LastRow()); // No hits printed, the row range is invalid
     } else if (tracklet.LastRow() >= tracklet.FirstRow()) {
       for (uint32_t i = tracklet.FirstRow(); i <= tracklet.LastRow(); i++) {
         out << i << "-" << mTrackletRowHits[tracklet.FirstHit() + (i - tracklet.FirstRow())] << ", ";

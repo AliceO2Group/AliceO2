@@ -525,17 +525,17 @@ int32_t GPUQA::InitQACreateHistograms()
     createHist(mLowestRowDifferenceVsPad, "lowest_row_difference_vs_pad", "Lowest cluster row difference;Pad of lowest reconstructed cluster;Lowest reconstructed row - lowest MC row", maxPads, -0.5, maxPads - 0.5, 2 * GPUTPCGeometry::NROWS - 1, -GPUTPCGeometry::NROWS + 0.5, GPUTPCGeometry::NROWS - 0.5);
     createHist(mLowestRowTrackMultiplicity, "lowest_row_track_multiplicity", "Track multiplicity for missing inner clusters;Reconstructed tracks with the same MC label;Selected reconstructed tracks", 100, -0.5, 99.5);
 
-    createHist(mPadRow[0], "padrow0", "padrow0", GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS, 0, GPUTPCGeometry::NROWS - 1 - PADROW_CHECK_MINCLS, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS, 0, GPUTPCGeometry::NROWS - 1 - PADROW_CHECK_MINCLS);
-    createHist(mPadRow[1], "padrow1", "padrow1", 100.f, -0.2f, 0.2f, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS, 0, GPUTPCGeometry::NROWS - 1 - PADROW_CHECK_MINCLS);
-    createHist(mPadRow[2], "padrow2", "padrow2", 100.f, -0.2f, 0.2f, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS, 0, GPUTPCGeometry::NROWS - 1 - PADROW_CHECK_MINCLS);
-    createHist(mPadRow[3], "padrow3", "padrow3", 100.f, 0, 300000, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS, 0, GPUTPCGeometry::NROWS - 1 - PADROW_CHECK_MINCLS);
+    createHist(mPadRow[0], "padrow0", "padrow0", GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS + 1, 0, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS + 1, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS + 1, 0, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS + 1);
+    createHist(mPadRow[1], "padrow1", "padrow1", 100.f, -0.2f, 0.2f, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS + 1, 0, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS + 1);
+    createHist(mPadRow[2], "padrow2", "padrow2", 100.f, -0.2f, 0.2f, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS + 1, 0, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS + 1);
+    createHist(mPadRow[3], "padrow3", "padrow3", 100.f, 0, 300000, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS + 1, 0, GPUTPCGeometry::NROWS - PADROW_CHECK_MINCLS + 1);
   }
 
   if (mQATasks & taskTrackStatistics) {
     // Create Tracks Histograms
     for (int32_t i = 0; i < 2; i++) {
       name = i ? "nrows_with_cluster" : "nclusters";
-      createHist(mNCl[i], name.c_str(), name.c_str(), GPUTPCGeometry::NROWS + 1, 0, GPUTPCGeometry::NROWS);
+      createHist(mNCl[i], name.c_str(), name.c_str(), GPUTPCGeometry::NROWS + 1, 0, GPUTPCGeometry::NROWS + 1);
     }
     std::unique_ptr<double[]> binsPt{CreateLogAxis(AXIS_BINS[4], PT_MIN_CLUST, PT_MAX)};
     createHist(mTrackPt, "tracks_pt", "tracks_pt", AXIS_BINS[4], binsPt.get());
@@ -552,9 +552,9 @@ int32_t GPUQA::InitQACreateHistograms()
     const int padCount = GPUTPCGeometry::NPads(GPUTPCGeometry::NROWS - 1);
     for (int32_t i = 0; i < 3; i++) {
       name = std::format("clrej_{}", i);
-      createHist(mClRej[i], name.c_str(), name.c_str(), 2 * padCount, -padCount / 2 + 0.5f, padCount / 2 - 0.5f, GPUTPCGeometry::NROWS, 0, GPUTPCGeometry::NROWS - 1);
+      createHist(mClRej[i], name.c_str(), name.c_str(), 2 * padCount, -padCount / 2, padCount / 2, GPUTPCGeometry::NROWS, 0, GPUTPCGeometry::NROWS);
     }
-    createHist(mClRejP, "clrejp", "clrejp", GPUTPCGeometry::NROWS, 0, GPUTPCGeometry::NROWS - 1);
+    createHist(mClRejP, "clrejp", "clrejp", GPUTPCGeometry::NROWS, 0, GPUTPCGeometry::NROWS);
   }
 
   if ((mQATasks & taskClusterCounts) && mConfig.clusterRejectionHistograms) {
@@ -815,7 +815,7 @@ int32_t GPUQA::InitQA(int32_t tasks)
   }
   mQATasks = tasks;
 
-  if (mTracking->GetProcessingSettings().qcRunFraction != 100.f && mQATasks != taskClusterCounts) {
+  if (mTracking && mTracking->GetProcessingSettings().qcRunFraction != 100.f && mQATasks != taskClusterCounts) {
     throw std::runtime_error("QA with qcRunFraction only supported for taskClusterCounts");
   }
 
@@ -1044,6 +1044,9 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
         }
       }
 
+      if (!label.isValid()) { // Also without taskClusterAttach
+        continue;
+      }
       if (mTrackMCLabels[i].isFake()) {
         (GetMCTrackObj(mFakeTracks, label))++;
       } else if (tracksExternal || !track->MergedLooper()) {
@@ -1813,7 +1816,7 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
         mTrackdEdx[0]->Fill(logp, trackdEdx.dEdxTotTPC);
         mTrackdEdx[1]->Fill(logp, trackdEdx.dEdxMaxTPC);
       }
-      mNCl[0]->Fill(track.NClustersFitted());
+      mNCl[0]->Fill(std::min<uint32_t>(track.NClustersFitted(), GPUTPCGeometry::NROWS));
       uint32_t nClCorrected = 0;
       const auto& trackClusters = mTracking->mIOPtrs.mergedTrackHits;
       uint32_t jNext = 0;
@@ -1855,7 +1858,7 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
         }
       }
       if (nClCorrected) {
-        mNCl[1]->Fill(nClCorrected);
+        mNCl[1]->Fill(std::min<uint32_t>(nClCorrected, GPUTPCGeometry::NROWS));
       }
       mT0[0]->Fill(track.GetParam().GetTOffset());
 #ifndef GPUCA_RUN2
@@ -1908,7 +1911,7 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
           int32_t attach = mTracking->mIOPtrs.mergedTrackHitAttachment[i];
           const auto& r = checkClusterState<true>(attach, &mClusterCounts);
 
-          if (mQATasks & taskClusterRejection) {
+          if (mQATasks & taskClusterCounts) {
             if (mcAvail) {
               float totalWeight = 0, weight400 = 0, weight40 = 0;
               for (int32_t j = 0; j < GetMCLabelNID(i); j++) {
@@ -3133,7 +3136,7 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
         e->SetLineColor(colorNums[k % COLORCOUNT]);
         e->Draw(k == 0 ? "" : "same");
         fname = GetName(k, mConfig.inputHistogramsOnly);
-        mLT0[i]->AddEntry(e, Form(mConfig.inputHistogramsOnly ? "%s (%s)" : "%sTrack t_{0} %s", fname.c_str(), i ? "" : "resolution"), "l");
+        mLT0[i]->AddEntry(e, Form(mConfig.inputHistogramsOnly ? "%s (%s)" : "%sTrack t_{0} %s", fname.c_str(), i ? "resolution" : ""), "l");
       }
       mLT0[i]->Draw();
       doPerfFigure(0.63, 0.7, 0.030);
@@ -3177,7 +3180,7 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
         e->SetLineColor(colorNums[k % COLORCOUNT]);
         e->Draw(k == 0 ? "" : "same");
         fname = GetName(k, mConfig.inputHistogramsOnly);
-        mLNCl[i]->AddEntry(e, Form(mConfig.inputHistogramsOnly ? "%s" : (i ? "%sN_{Clusters}" : "%sN_{Rows with Clusters}"), fname.c_str()), "l");
+        mLNCl[i]->AddEntry(e, Form(mConfig.inputHistogramsOnly ? "%s" : (i ? "%sN_{Rows with Clusters}" : "%sN_{Clusters}"), fname.c_str()), "l");
       }
       mLNCl[i]->Draw();
       doPerfFigure(0.6, 0.7, 0.030);
@@ -3310,7 +3313,8 @@ int32_t GPUQA::DoClusterCounts(uint64_t* attachClusterCounts, int32_t mode)
     mTextDump.reset(fopen((mConfig.plotsDir + "/clusterCounts.txt").c_str(), "w+"));
   }
   int32_t num = 0;
-  if (mcPresent() && (mQATasks & taskClusterAttach) && attachClusterCounts) {
+  const bool mcAvail = mode == 0 ? mcPresent() : !mConfig.noMC;
+  if (mcAvail && (mQATasks & taskClusterAttach) && attachClusterCounts) {
     for (int32_t i = 0; i < N_CLS_HIST; i++) { // TODO: Check that these counts are still printed correctly!
       PrintClusterCount(mode, num, CLUSTER_NAMES[i], attachClusterCounts[i], mClusterCounts.nTotal);
     }
@@ -3338,14 +3342,14 @@ int32_t GPUQA::DoClusterCounts(uint64_t* attachClusterCounts, int32_t mode)
   PrintClusterCount(mode, num, "Low Pt < 50 MeV", mClusterCounts.nLowPt, mClusterCounts.nTotal);
   PrintClusterCount(mode, num, "Low Pt < 200 MeV", mClusterCounts.n200MeV, mClusterCounts.nTotal);
 
-  if (mcPresent() && (mQATasks & taskClusterAttach)) {
+  if (mcAvail && (mQATasks & taskClusterAttach)) {
     PrintClusterCount(mode, num, "Tracks > 400 MeV", mClusterCounts.nAbove400, mClusterCounts.nTotal);
     PrintClusterCount(mode, num, "Fake Removed (> 400 MeV)", mClusterCounts.nFakeRemove400, mClusterCounts.nAbove400);
     PrintClusterCount(mode, num, "Full Fake Removed (> 400 MeV)", mClusterCounts.nFullFakeRemove400, mClusterCounts.nAbove400);
     PrintClusterCount(mode, num, "Tracks < 40 MeV", mClusterCounts.nBelow40, mClusterCounts.nTotal);
     PrintClusterCount(mode, num, "Fake Protect (< 40 MeV)", mClusterCounts.nFakeProtect40, mClusterCounts.nBelow40);
   }
-  if (mcPresent() && (mQATasks & taskTrackStatistics)) {
+  if (mcAvail && (mQATasks & taskTrackStatistics)) {
     PrintClusterCount(mode, num, "Correctly Attached all-trk row-normalized", mClusterCounts.nCorrectlyAttachedNormalized, mClusterCounts.nTotal);
     PrintClusterCount(mode, num, "Correctly Attached non-fake row-normalized", mClusterCounts.nCorrectlyAttachedNormalizedNonFake, mClusterCounts.nTotal);
   }

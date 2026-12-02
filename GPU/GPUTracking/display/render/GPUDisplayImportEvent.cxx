@@ -41,7 +41,7 @@ using namespace o2::gpu;
 void GPUDisplay::DrawGLScene_updateEventData()
 {
   mUpdateGUIOptions = true;
-  HighResTimer timer(mChain->GetProcessingSettings().debugLevel >= 2);
+  HighResTimer timer(GetProcessingSettings().debugLevel >= 2);
   if (mIOPtrs->clustersNative) {
     mCurrentClusters = mIOPtrs->clustersNative->nClustersTotal;
   } else {
@@ -80,18 +80,19 @@ void GPUDisplay::DrawGLScene_updateEventData()
   }
 
   uint32_t nTpcMergedTracks = mConfig.showTPCTracksFromO2Format ? mIOPtrs->nOutputTracksTPCO2 : mIOPtrs->nMergedTracks;
-  if ((size_t)nTpcMergedTracks > mTRDTrackIds.size()) {
-    mTRDTrackIds.resize(nTpcMergedTracks);
+  const uint32_t nTRDTrackIds = mIOPtrs->trdTracksO2 ? mIOPtrs->nOutputTracksTPCO2 : mIOPtrs->nMergedTracks; // Counted like TPC tracks: the tpc track version the TRD tracks refer to.
+  if ((size_t)nTRDTrackIds > mTRDTrackIds.size()) {
+    mTRDTrackIds.resize(nTRDTrackIds);
   }
   if (mIOPtrs->nItsTracks > mITSStandaloneTracks.size()) {
     mITSStandaloneTracks.resize(mIOPtrs->nItsTracks);
   }
-  for (uint32_t i = 0; i < nTpcMergedTracks; i++) {
+  for (uint32_t i = 0; i < nTRDTrackIds; i++) {
     mTRDTrackIds[i] = -1;
   }
   auto tmpDoTRDTracklets = [&](auto* trdTracks) {
     for (uint32_t i = 0; i < mIOPtrs->nTRDTracks; i++) {
-      if (trdTracks[i].getNtracklets()) {
+      if (trdTracks[i].getNtracklets() && (uint32_t)trdTracks[i].getRefGlobalTrackIdRaw() < nTRDTrackIds) {
         mTRDTrackIds[trdTracks[i].getRefGlobalTrackIdRaw()] = i;
       }
     }

@@ -90,6 +90,7 @@ void GPUDisplay::LoadGLPos()
   const bool ok = fread(&matrix, sizeof(matrix), 1, ftmp.get()) == 1;
   if (ok) {
     *mViewMatrix = matrix;
+    calcXYZ(&mViewMatrix->Elements[0][0]);
   }
   SetInfo(ok ? "Camera position loaded from file %s" : "Error reading camera position from file %s", file);
 }

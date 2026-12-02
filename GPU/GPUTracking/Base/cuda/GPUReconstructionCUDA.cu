@@ -287,13 +287,14 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
     GPUChkErr(cudaDeviceGetLimit(&mInternals->stackSizeInit, cudaLimitStackSize));
 
     if (mDeviceMemorySize == 1 || mDeviceMemorySize == 2) {
+      const bool leaveMemoryForDisplay = mDeviceMemorySize == 2;
       mDeviceMemorySize = std::max<int64_t>(0, devMemory[mDeviceId] - REQUIRE_FREE_MEMORY_RESERVED_PER_SM * deviceProp.multiProcessorCount); // Take all GPU memory but some reserve
       if (mDeviceMemorySize >= RESERVE_EXTRA_MEM_THRESHOLD) {
         mDeviceMemorySize -= RESERVE_EXTRA_MEM_OFFSET;
       }
-    }
-    if (mDeviceMemorySize == 2) {
-      mDeviceMemorySize = mDeviceMemorySize * 2 / 3; // Leave 1/3 of GPU memory for event display
+      if (leaveMemoryForDisplay) {
+        mDeviceMemorySize = mDeviceMemorySize * 2 / 3; // Leave 1/3 of GPU memory for event display
+      }
     }
 
     if (GetProcessingSettings().debugLevel >= 3) {
@@ -540,7 +541,7 @@ void GPUReconstructionCUDA::StreamWaitForEvents(int32_t stream, deviceEvent* evL
 bool GPUReconstructionCUDA::IsEventDone(deviceEvent* evList, int32_t nEvents)
 {
   for (auto& ev : std::span(evList, nEvents)) {
-    cudaError_t retVal = cudaEventSynchronize(ev.get<cudaEvent_t>());
+    cudaError_t retVal = cudaEventQuery(ev.get<cudaEvent_t>());
     if (retVal == cudaErrorNotReady) {
       return false;
     }

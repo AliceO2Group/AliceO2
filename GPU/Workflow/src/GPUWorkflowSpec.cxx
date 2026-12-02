@@ -963,7 +963,10 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
   }
 
   if (mSpecConfig.outputCompClustersRoot) {
-    o2::tpc::CompressedClustersROOT compressedClusters = *ptrs.tpcCompressedClusters;
+    o2::tpc::CompressedClustersROOT compressedClusters;
+    if (ptrs.tpcCompressedClusters) {
+      compressedClusters = *ptrs.tpcCompressedClusters;
+    }
     pc.outputs().snapshot(Output{gDataOriginTPC, "COMPCLUSTERS", 0}, ROOTSerialized<o2::tpc::CompressedClustersROOT const>(compressedClusters));
   }
 
