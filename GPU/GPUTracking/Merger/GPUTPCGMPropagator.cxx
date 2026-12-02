@@ -588,7 +588,7 @@ GPUd() float GPUTPCGMPropagator::PredictChi2(float posY, float posZ, float err2Y
   const float z0 = posY - mP[0];
   const float z1 = posZ - mP[1];
 
-  if (!mFitInProjections || mT->NDF() <= 0) {
+  if (mFitInProjections || mT->NDF() <= 0) {
     const float w0 = 1.f / (err2Y + mC[0]);
     const float w2 = 1.f / (err2Z + mC[2]);
     return w0 * z0 * z0 + w2 * z1 * z1;
