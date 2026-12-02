@@ -143,7 +143,7 @@ void GPURecoWorkflowSpec::enqueuePipelinedJob(GPUTrackingInOutPointers* ptrs, GP
     mPipeline->mayInjectCondition.notify_one();
   };
 
-  mNextThreadIndex = (mNextThreadIndex + 1) % 2;
+  mNextThreadIndex = (mNextThreadIndex + 1) % mPipeline->workers.size();
 
   {
     std::lock_guard lk(mPipeline->workers[mNextThreadIndex].inputQueueMutex);
