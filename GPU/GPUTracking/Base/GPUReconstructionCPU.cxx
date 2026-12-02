@@ -76,7 +76,7 @@ inline void GPUReconstructionCPU::runKernelBackend(const krnlSetupTime& _xyz, co
     }
   };
   if (nThreads > 1) {
-    if (GetProcessingSettings().debugLevel >= 5) {
+    if (GetProcessingSettings().debugLevel >= 5 && !GetProcessingSettings().debugSilent) {
       GPUInfo("Running %d Threads", mThreading->activeThreads->max_concurrency());
     }
     tbb::this_task_arena::isolate([&] {

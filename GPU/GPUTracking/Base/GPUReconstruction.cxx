@@ -581,7 +581,7 @@ int16_t GPUReconstruction::RegisterMemoryAllocationHelper(GPUProcessor* proc, vo
 
 size_t GPUReconstruction::AllocateRegisteredMemory(GPUProcessor* proc, bool resetCustom)
 {
-  if (GetProcessingSettings().debugLevel >= 5) {
+  if (GetProcessingSettings().debugLevel >= 5 && !GetProcessingSettings().debugSilent) {
     GPUInfo("Allocating memory %p", (void*)proc);
   }
   size_t total = 0;
@@ -594,7 +594,7 @@ size_t GPUReconstruction::AllocateRegisteredMemory(GPUProcessor* proc, bool rese
       }
     }
   }
-  if (GetProcessingSettings().debugLevel >= 5) {
+  if (GetProcessingSettings().debugLevel >= 5 && !GetProcessingSettings().debugSilent) {
     GPUInfo("Allocating memory done");
   }
   return total;

@@ -85,7 +85,7 @@ uint32_t GPUReconstructionProcessing::SetAndGetNActiveThreadsOuterLoop(bool cond
   } else {
     mNActiveThreadsOuterLoop = 1;
   }
-  if (GetProcessingSettings().debugLevel >= 5) {
+  if (GetProcessingSettings().debugLevel >= 5 && !GetProcessingSettings().debugSilent) {
     printf("Running %d threads in outer loop\n", mNActiveThreadsOuterLoop);
   }
   return mNActiveThreadsOuterLoop;
