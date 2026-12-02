@@ -149,6 +149,9 @@ void GPUO2Interface::DumpEvent(int32_t nEvent, GPUTrackingInOutPointers* data, u
   if (nEvent == 0) {
 #ifdef GPUCA_BUILD_QA
     if (mConfig->configProcessing.runMC) {
+      if (mConfig->configProcessing.doublePipeline) {
+        throw std::runtime_error("Cannot dump MC data when doublePipeline is active");
+      }
       mCtx[iThread].mChain->ForceInitQA();
       mCtx[iThread].mChain->GetQA()->UpdateChain(mCtx[iThread].mChain);
       mCtx[iThread].mChain->GetQA()->DumpO2MCData(std::format("{}mc.{}.dump", dir, nEvent).c_str());
