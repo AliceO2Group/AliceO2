@@ -21,6 +21,7 @@
 #include <condition_variable>
 #include <queue>
 #include <array>
+#include <atomic>
 #include <fairmq/States.h>
 
 namespace o2::gpu
@@ -47,7 +48,7 @@ struct GPURecoWorkflow_QueueObject {
   bool jobSubmitted = false;
   bool jobFinished = false;
   int32_t jobReturnValue = 0;
-  volatile int32_t jobThreadIndex = -1;
+  std::atomic<int32_t> jobThreadIndex = -1;
   std::mutex jobFinishedMutex;
   std::condition_variable jobFinishedNotify;
   bool jobInputFinal = false;
@@ -63,13 +64,13 @@ struct GPURecoWorkflowSpec_PipelineInternals {
 
   fair::mq::Device* fmqDevice = nullptr;
 
-  volatile fair::mq::State fmqState = fair::mq::State::Undefined, fmqPreviousState = fair::mq::State::Undefined;
-  volatile bool endOfStreamAsyncWaiting = true;
-  volatile bool endOfStreamDplReceived = false;
-  volatile bool runStarted = false;
-  volatile bool shouldTerminate = false;
-  volatile bool pipelineAbort = false;
-  std::mutex stateMutex, receiveMutex;
+  std::atomic<fair::mq::State> fmqState = fair::mq::State::Undefined, fmqPreviousState = fair::mq::State::Undefined;
+  std::atomic<bool> endOfStreamAsyncWaiting = true;
+  std::atomic<bool> endOfStreamDplReceived = false;
+  std::atomic<bool> runStarted = false;
+  std::atomic<bool> shouldTerminate = false;
+  std::atomic<bool> pipelineAbort = false;
+  std::mutex stateMutex, receiveMutex, regionInfoMutex;
   std::condition_variable stateNotify;
 
   std::thread receiveThread;
@@ -87,14 +88,14 @@ struct GPURecoWorkflowSpec_PipelineInternals {
   std::condition_variable queueNotify;
 
   std::queue<o2::framework::DataProcessingHeader::StartTime> completionPolicyQueue;
-  volatile bool pipelineSenderTerminating = false;
+  std::atomic<bool> pipelineSenderTerminating = false;
   std::mutex completionPolicyMutex;
   std::condition_variable completionPolicyNotify;
 
   uint64_t mNTFReceived = 0;
 
-  volatile bool mayInject = true;
-  volatile uint64_t mayInjectTFId = 0;
+  std::atomic<bool> mayInject = true;
+  std::atomic<uint64_t> mayInjectTFId = 0;
   std::mutex mayInjectMutex;
   std::condition_variable mayInjectCondition;
 };

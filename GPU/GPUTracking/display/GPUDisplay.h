@@ -319,14 +319,14 @@ class GPUDisplay : public GPUDisplayInterface
   vecpod<bool> mITSStandaloneTracks;
   std::vector<bool> mTrackFilter;
 
-  volatile bool mUpdateTrackFilter = false;
+  bool mUpdateTrackFilter = false;
   std::string mTrackFilterMacroLoaded; // Track filter macro file loaded into ROOT, unloaded before loading another one (same function name)
   bool mUpdateGUIOptions = false;      // The Qt GUI must call the dynamic option lambdas of its elements again (new event, GUI started)
-  volatile bool mUpdateVertexLists = true;
-  volatile bool mUpdateEventData = false;
-  volatile bool mUpdateDrawCommands = true;
-  volatile bool mUpdateRenderPipeline = false;
-  volatile bool mLoadAndShowEvent = false;
+  bool mUpdateVertexLists = true;
+  std::atomic<bool> mUpdateEventData = false;
+  bool mUpdateDrawCommands = true;
+  bool mUpdateRenderPipeline = false;
+  bool mLoadAndShowEvent = false;
   uint32_t mNEventsShown = 0; // Events loaded and drawn, in the frontend thread
   bool mTracksArePropagated = false;
 
