@@ -63,8 +63,8 @@ GPUdi() void GPUTPCNNClusterizerKernels::setClusterFromNN(ClusterAccumulator& pc
              padSigma ? (float)out[iPadSigma] : 0.f,
              fragStart + publishTimePosition,
              timeSigma ? (float)out[iTimeSigma] : 0.f,
-             flags[0],
-             flags[1]);
+             flags[1],  // splitInPad
+             flags[0]); // splitInTime
 }
 
 // Returns false if the cluster is rejected
@@ -142,19 +142,15 @@ GPUdii() void GPUTPCNNClusterizerKernels::Thread<GPUTPCNNClusterizerKernels::fil
   const float central_charge = static_cast<float>(chargeMap[peak].unpack());
   const float inverse_charge = 1.f / central_charge;
 
-  const int32_t row_offset = GPUTPCNNClusterizerKernels::rowOffset(row, clustererNN.mNnClusterizerSizeInputRow);
-  const int32_t iroc_row = 63 + clustererNN.mNnClusterizerSizeInputRow;
-  const int32_t maxrow = o2::tpc::constants::MAXGLOBALPADROW + clustererNN.mNnClusterizerSizeInputRow;
   const int32_t npads_row = GPUTPCGeometry::NPads(row);
   float output_value = clustererNN.mNnClusterizerBoundaryFillValue;
 
   for (int32_t target_row = -clustererNN.mNnClusterizerSizeInputRow + row; target_row <= clustererNN.mNnClusterizerSizeInputRow + row; ++target_row) {
-    uint8_t is_boundary = (target_row < 0) || (target_row >= o2::tpc::constants::MAXGLOBALPADROW);
-    const int32_t p_local = pad + (is_boundary ? 0 : GPUTPCNNClusterizerKernels::padOffset(row, target_row));
-    const int32_t npads_reference = is_boundary ? 0 : GPUTPCGeometry::NPads(target_row - row_offset);
+    const int32_t npads = inputRowPads(row, target_row);
+    const int32_t p_local = pad + (npads - npads_row) / 2;
 
     for (int32_t target_pad = -clustererNN.mNnClusterizerSizeInputPad + p_local; target_pad <= clustererNN.mNnClusterizerSizeInputPad + p_local; ++target_pad) {
-      is_boundary = is_boundary || GPUTPCNNClusterizerKernels::isBoundary(target_row + row_offset, target_pad, maxrow, iroc_row, npads_row, npads_reference);
+      const bool is_boundary = isPadBoundary(target_pad, npads);
 
       for (int32_t target_time = -clustererNN.mNnClusterizerSizeInputTime + time; target_time <= clustererNN.mNnClusterizerSizeInputTime + time; ++target_time) {
         if (is_boundary || target_time < 0 || target_time >= clustererNN.maxAllowedTimebin) {
@@ -226,6 +222,15 @@ GPUdii() void GPUTPCNNClusterizerKernels::Thread<GPUTPCNNClusterizerKernels::fil
   const int32_t pad = static_cast<int>(peak.pad());
   const int32_t time = static_cast<int>(peak.time());
 
+  if (transient_index == 0 && !clustererNN.mNnClusterizerSetDeconvolutionFlags) { // Once per cluster, as in fillInputNNCPU
+    int8_t nPeaks = 0;
+    for (uint16_t i = 0; i < 8; ++i) {
+      Delta2 d = cfconsts::InnerNeighbors[i];
+      nPeaks += CfUtils::isPeak(isPeakMap[peak.delta(d)]);
+    }
+    clustererNN.mClusterFlags[2 * base_idx] = clustererNN.mClusterFlags[2 * base_idx + 1] = nPeaks;
+  }
+
   // Handle index data with fewer branches
   if (clustererNN.mNnClusterizerAddIndexData && transient_index >= clustererNN.mNnClusterizerRowTimeSize) {
     uint32_t write_idx = base_idx * clustererNN.mNnClusterizerElementSize + clustererNN.mNnClusterizerChargeArraySize;
@@ -246,7 +251,8 @@ GPUdii() void GPUTPCNNClusterizerKernels::Thread<GPUTPCNNClusterizerKernels::fil
     const int32_t target_row = row + row_idx - clustererNN.mNnClusterizerSizeInputRow;
     float output_value = clustererNN.mNnClusterizerBoundaryFillValue;
 
-    if ((row < 63 && target_row > 62) || (target_row < 0) || (row > 62 && target_row < 63) || (target_row >= o2::tpc::constants::MAXGLOBALPADROW)) {
+    const int32_t npads = inputRowPads(row, target_row);
+    if (npads == 0) {
       for (uint32_t target_pad = 0; target_pad < clustererNN.mNnClusterizerFullPadSize; ++target_pad) {
         writeInput(clustererNN, dtype, write_idx, output_value);
         write_idx += clustererNN.mNnClusterizerFullTimeSize;
@@ -257,14 +263,13 @@ GPUdii() void GPUTPCNNClusterizerKernels::Thread<GPUTPCNNClusterizerKernels::fil
       const int32_t target_time = time + time_idx - clustererNN.mNnClusterizerSizeInputTime;
       const uint8_t is_time_boundary = (target_time < 0) || (target_time >= clustererNN.maxAllowedTimebin);
       const float inverse_central_charge = 1.f / central_charge; // multiply by inverse is cheaper than divide
-      const int32_t p_local = pad + GPUTPCNNClusterizerKernels::padOffset(row, target_row);
-      const int32_t npads = GPUTPCGeometry::NPads(target_row);
+      const int32_t p_local = pad + (npads - GPUTPCGeometry::NPads(row)) / 2;
 
       const int32_t start_pad = -clustererNN.mNnClusterizerSizeInputPad + p_local;
       const int32_t end_pad = clustererNN.mNnClusterizerSizeInputPad + p_local;
 
       for (int32_t target_pad = start_pad; target_pad <= end_pad; ++target_pad) {
-        if (target_pad >= npads || target_pad < 0 || is_time_boundary) {
+        if (isPadBoundary(target_pad, npads) || is_time_boundary) {
           output_value = clustererNN.mNnClusterizerBoundaryFillValue;
         } else {
           CfChargePos pos(target_row, target_pad, target_time);
@@ -306,16 +311,15 @@ GPUdii() void GPUTPCNNClusterizerKernels::Thread<GPUTPCNNClusterizerKernels::det
   }
   if (clustererNN.mNnClusterizerUseClassification) {
     uint32_t elem_iterator = glo_idx * clustererNN.mNnClusterizerModelClassNumOutputNodes;
-    float current_max_prob = 0.f; // If the neural network doesn't contain the softmax as a last layer, the outputs can range in [-infty, infty]
-    uint32_t class_label = 0;
-    for (uint32_t pIdx = elem_iterator; pIdx < elem_iterator + clustererNN.mNnClusterizerModelClassNumOutputNodes; pIdx++) {
-      if (pIdx == elem_iterator) {
-        current_max_prob = readProbability(clustererNN, dtype, pIdx);
-      } else {
-        current_max_prob = CAMath::Max(current_max_prob, readProbability(clustererNN, dtype, pIdx));
+    float current_max_prob = readProbability(clustererNN, dtype, elem_iterator); // If the neural network doesn't contain the softmax as a last layer, the outputs can range in [-infty, infty]
+    uint32_t class_label = 0;                                                    // Multiple outputs of the class network are the probabilities for each class. The highest one "wins"
+    for (uint32_t iClass = 1; iClass < (uint32_t)clustererNN.mNnClusterizerModelClassNumOutputNodes; iClass++) {
+      const float prob = readProbability(clustererNN, dtype, elem_iterator + iClass);
+      if (prob > current_max_prob) {
+        current_max_prob = prob;
+        class_label = iClass;
       }
     }
-    // uint32_t class_label = std::distance(elem_iterator, std::max_element(elem_iterator, elem_iterator + clustererNN.mNnClusterizerModelClassNumOutputNodes)); // Multiple outputs of the class network are the probabilities for each class. The highest one "wins"
     clustererNN.mOutputDataClass[glo_idx + batchStart] = class_label;
     if (class_label > 1) {
       clustererNN.mClusterFlags[2 * glo_idx] = 1;
@@ -513,9 +517,9 @@ GPUdii() void GPUTPCNNClusterizerKernels::Thread<GPUTPCNNClusterizerKernels::pub
   const uint32_t classIdx = CAMath::Min(full_glo_idx, (uint32_t)clusterer.mPmemory->counters.nClusters - 1);
   // Cluster 1
   if (dtype == 0) {
-    setClusterFromNN(pc, clustererNN.mOutputDataReg2_32 + model_output_index, clustererNN.mClusterFlags + 2 * glo_idx, peak, central_charge, (clusterer.mPmemory->frag).start, full_glo_idx, 0, 1, 8, 4, 6, true, true);
+    setClusterFromNN(pc, clustererNN.mOutputDataReg2_32 + model_output_index, clustererNN.mClusterFlags + 2 * glo_idx, peak, central_charge, (clusterer.mPmemory->frag).start, full_glo_idx, 0, 2, 8, 4, 6, true, true);
   } else {
-    setClusterFromNN(pc, clustererNN.mOutputDataReg2_16 + model_output_index, clustererNN.mClusterFlags + 2 * glo_idx, peak, central_charge, (clusterer.mPmemory->frag).start, full_glo_idx, 0, 1, 8, 4, 6, true, true);
+    setClusterFromNN(pc, clustererNN.mOutputDataReg2_16 + model_output_index, clustererNN.mClusterFlags + 2 * glo_idx, peak, central_charge, (clusterer.mPmemory->frag).start, full_glo_idx, 0, 2, 8, 4, 6, true, true);
   }
   if (!storeCluster(clusterer, clustererNN, pc, peak, central_charge, chargeMap, full_glo_idx, classIdx, labelAcc, true)) {
     return;
@@ -563,34 +567,12 @@ GPUdii() void GPUTPCNNClusterizerKernels::Thread<GPUTPCNNClusterizerKernels::pub
   }
 }
 
-// THe following arithmetic is done because the network is trained with a split between IROC and OROC boundary
-GPUd() int32_t GPUTPCNNClusterizerKernels::padOffset(int32_t row_ref, int32_t row_current)
+GPUd() int32_t GPUTPCNNClusterizerKernels::inputRowPads(int32_t row, int32_t targetRow)
 {
-  if (row_current < 0 || row_current >= o2::tpc::constants::MAXGLOBALPADROW) {
-    return 0; // Short-circuit for out-of-bound rows
-  } else {
-    return (int)((GPUTPCGeometry::NPads(row_current) - GPUTPCGeometry::NPads(row_ref)) / 2);
+  if (targetRow < 0 || targetRow >= o2::tpc::constants::MAXGLOBALPADROW || (row < 63) != (targetRow < 63)) {
+    return 0; // The network input window stops at the IROC/OROC boundary
   }
-}
-
-GPUd() int32_t GPUTPCNNClusterizerKernels::rowOffset(int32_t row, int32_t offset)
-{
-  return (row > 62 ? offset : 0);
-}
-
-GPUd() bool GPUTPCNNClusterizerKernels::isBoundary(int32_t row, int32_t pad, int32_t maxrow, int32_t iroc_row, int32_t npads_row, int32_t npads_reference)
-{
-  if (pad < 0) { // Faster short-circuit
-    return true;
-  } else if (row < 63) {
-    return (pad >= npads_row);
-  } else if (row < iroc_row) { // to account for the gap between IROC and OROC. Charge will be set to the boundary fill value in order to signal boundaries to the neural network
-    return true;
-  } else if (row < maxrow) {
-    return (pad >= npads_reference);
-  } else {
-    return true;
-  }
+  return GPUTPCGeometry::NPads(targetRow);
 }
 
 GPUd() bool GPUTPCNNClusterizerKernels::isBoundaryPublish(int32_t idx, int32_t row, float& pad, float& time)
