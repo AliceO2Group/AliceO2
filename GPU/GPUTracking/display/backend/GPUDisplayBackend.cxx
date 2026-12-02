@@ -90,7 +90,6 @@ void GPUDisplayBackend::loadFont()
 {
   std::string fontName = mDisplay->cfg().font;
 #ifdef GPUCA_BUILD_EVENT_DISPLAY_FONTCONFIG
-  FcInit();
   FcConfig* config = FcInitLoadConfigAndFonts();
   FcPattern* pat = FcNameParse((const FcChar8*)fontName.c_str());
   FcConfigSubstitute(config, pat, FcMatchPattern);
@@ -108,7 +107,6 @@ void GPUDisplayBackend::loadFont()
   FcPatternDestroy(font);
   FcPatternDestroy(pat);
   FcConfigDestroy(config);
-  FcFini();
 #endif // GPUCA_BUILD_EVENT_DISPLAY_FONTCONFIG
 
 #ifdef GPUCA_BUILD_EVENT_DISPLAY_FREETYPE
