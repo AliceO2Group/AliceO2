@@ -39,8 +39,10 @@ qSem::~qSem()
 int32_t qSem::Lock()
 {
   int32_t retVal;
-  if ((retVal = sem_wait(&sem))) {
-    fprintf(STD_OUT, "Error locking semaphore");
+  while ((retVal = sem_wait(&sem)) && errno == EINTR) {
+  }
+  if (retVal) {
+    fprintf(STD_OUT, "Error locking semaphore\n");
   }
   return (retVal);
 }
