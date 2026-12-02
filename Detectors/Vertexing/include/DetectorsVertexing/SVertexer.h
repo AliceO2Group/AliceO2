@@ -26,15 +26,12 @@
 #include "ReconstructionDataFormats/VtxTrackIndex.h"
 #include "ReconstructionDataFormats/VtxTrackRef.h"
 #include "CommonDataFormat/RangeReference.h"
-#include "DataFormatsTPC/ClusterNativeHelper.h"
 #include "DCAFitter/DCAFitterN.h"
 #include "DetectorsVertexing/SVertexerParams.h"
 #include "DetectorsVertexing/SVertexHypothesis.h"
 #include "StrangenessTracking/StrangenessTracker.h"
 #include "DataFormatsTPC/TrackTPC.h"
-#include <numeric>
 #include <unordered_map>
-#include <algorithm>
 #include "GPUO2InterfaceRefit.h"
 #include "DataFormatsTPC/PIDResponse.h"
 
@@ -94,20 +91,6 @@ class SVertexer
     RejShortITSOnly,  // short ITS-only track (see mITSSAminNclu, mRejectITSonlyOBtrack)
     NPoolRejections
   };
-
-  // key of the mPoolRejections map: (vertexID << 32) | GIndex.getRaw()
-  static uint64_t getPoolRejectionKey(GIndex gid, int iv)
-  {
-    return (uint64_t(iv) << 32) | uint64_t(gid.getRaw());
-  }
-
-  // inverse of getPoolRejectionKey: returns the track GIndex and the vertex ID
-  static std::pair<GIndex, int> rejectionKey2GidIv(uint64_t k)
-  {
-    GIndex gid;
-    gid.setRaw(static_cast<GIndex::Base_t>(k & 0xffffffff));
-    return {gid, int(k >> 32)};
-  }
 
   enum HypCascade {
     XiMinus,
@@ -196,7 +179,7 @@ class SVertexer
   void flagPoolRejection(GIndex gid, int iv, PoolRejection reason)
   {
 #ifdef _FILL_SV_POOL_REJECTIONS_
-    mPoolRejections[getPoolRejectionKey(gid, iv)] |= uint16_t(0x1 << reason);
+    mPoolRejections[o2::dataformats::PoolRejRecord::getPoolRejectionKey(gid, iv)] |= uint16_t(0x1 << reason);
 #endif
   }
   bool processTPCTrack(const o2::tpc::TrackTPC& trTPC, GIndex gid, int vtxid);
