@@ -230,6 +230,7 @@ class GPUDisplayBackendVulkan : public GPUDisplayBackend
   uint64_t mLastPresentId = 0;            // Last present ID of the current swapchain, 0 = none
   bool mDownsampleFSAA = false;
   bool mMixingSupported = 0;
+  bool mOffscreenForScreenshot = false; // Downsample images created with transfer source usage for screenshots
 
   VulkanBuffer mMixingTextureVertexArray;
 };
