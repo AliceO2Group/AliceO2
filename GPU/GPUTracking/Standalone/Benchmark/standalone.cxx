@@ -1018,6 +1018,10 @@ int32_t main(int argc, char** argv)
     }
   }
 
+  if (configStandalone.preloadEvents && configStandalone.StartEvent >= nEvents) {
+    printf("Start event %d beyond the %d available events\n", configStandalone.StartEvent, nEvents);
+    return 1;
+  }
   ioPtrEvents.resize(configStandalone.preloadEvents ? (nEvents - configStandalone.StartEvent) : 1);
   ioMemEvents.resize(configStandalone.preloadEvents ? (nEvents - configStandalone.StartEvent) : 1);
   if (configStandalone.preloadEvents) {

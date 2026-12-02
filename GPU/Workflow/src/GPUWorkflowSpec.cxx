@@ -1315,6 +1315,9 @@ Inputs GPURecoWorkflowSpec::inputs()
     };
 
     mSpecConfig.nnEvalMode = o2::utils::Str::tokenize(nnClusterizerSettings.nnEvalMode, ':');
+    if (mSpecConfig.nnEvalMode.size() < 2) {
+      throw std::runtime_error("Too few entries in nnEvalMode");
+    }
     std::vector<o2::framework::CCDBMetadata> ccdb_metadata;
 
     if (mConfParam->printSettings) {

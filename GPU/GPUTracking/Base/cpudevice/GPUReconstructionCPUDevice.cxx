@@ -219,6 +219,9 @@ void GPUReconstructionCPUDeviceInternals::processQueue(int32_t stream)
       } catch (const std::exception& ex) {
         GPUError("CPUDevice: Error in command queue %d: %s", stream, ex.what());
         error = 1;
+      } catch (...) {
+        GPUError("CPUDevice: Unknown exception in command queue %d", stream);
+        error = 1;
       }
     }
     if (task->record) {
