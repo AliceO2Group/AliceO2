@@ -44,6 +44,7 @@ struct MCTrackInfo {
   int pdgParent = 0;
   int parentEntry = -1;
   int16_t nTPCCl = 0;
+  int16_t nTPCClASide = 0;
   int16_t nTPCClShared = 0;
   int8_t parentDecID = -1;
   uint8_t minTPCRow = -1;
@@ -75,7 +76,7 @@ struct MCTrackInfo {
   float getTrackParTPCPar(int i, float b, float x = 90) const;
   float getTrackParTPCPhiSec(float b, float x = 90) const;
 
-  ClassDefNV(MCTrackInfo, 8);
+  ClassDefNV(MCTrackInfo, 9);
 };
 
 struct RecTrack {
