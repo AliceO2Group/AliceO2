@@ -17,11 +17,30 @@
 #include "GPUTPCTracker.h"
 #include "GPUTPCTrackParam.h"
 #include "GPUTPCTracklet.h"
+#include "GPUTPCExtrapolationCandidate.h"
 #include "GPUCommonMath.h"
 
 using namespace o2::gpu;
 
 static_assert(GPUTPCGeometry::NROWS >= GPUCA_PAR_TRACKLET_SELECTOR_HITS_REG_SIZE);
+
+GPUdi() void GPUTPCTrackletSelector::MemorizeExtrapolationCandidate(GPUTPCTracker& GPUrestrict() tracker, int32_t localTrackId, int32_t direction, int32_t firstOrLastHit, float yRange)
+{
+  const int32_t rowIndex = tracker.TrackHits()[firstOrLastHit].RowIndex();
+  const int32_t distance = direction == -1 ? rowIndex : (GPUTPCGeometry::NROWS - 1 - rowIndex);
+  if (distance >= tracker.Param().rec.tpc.extrapolationTrackingMinRows && distance < tracker.Param().rec.tpc.extrapolationTrackingRowRange) {
+    const GPUTPCRow& GPUrestrict() row = tracker.Row(rowIndex);
+    float Y = (float)tracker.Data().HitDataY(row, tracker.TrackHits()[firstOrLastHit].HitIndex()) * row.HstepY() + row.Grid().YMin();
+    if (Y < -row.MaxY() * yRange) {
+      const uint32_t pos = CAMath::AtomicAdd(tracker.NExtrapolationCandidatesLeft(), 1u);
+      tracker.ExtrapolationCandidatesLeft()[pos] = GPUTPCExtrapolationCandidate::Pack(localTrackId, direction);
+    }
+    if (Y > row.MaxY() * yRange) {
+      const uint32_t pos = CAMath::AtomicAdd(tracker.NExtrapolationCandidatesRight(), 1u);
+      tracker.ExtrapolationCandidatesRight()[pos] = GPUTPCExtrapolationCandidate::Pack(localTrackId, direction);
+    }
+  }
+}
 
 template <>
 GPUdii() void GPUTPCTrackletSelector::Thread<0>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& s, processorType& GPUrestrict() tracker)
@@ -106,6 +125,7 @@ GPUdii() void GPUTPCTrackletSelector::Thread<0>(int32_t nBlocks, int32_t nThread
           tracker.Tracks()[itrout].SetParam(tracklet.Param());
           tracker.Tracks()[itrout].SetFirstHitID(nFirstTrackHit);
           tracker.Tracks()[itrout].SetNHits(nHits);
+          uint32_t nLastTrackHit = nFirstTrackHit + nHits - 1;
           for (uint32_t jh = 0; jh < nHits; jh++) {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wtype-limits"
@@ -113,12 +133,16 @@ GPUdii() void GPUTPCTrackletSelector::Thread<0>(int32_t nBlocks, int32_t nThread
 #pragma GCC diagnostic pop
             if constexpr (GPUCA_PAR_TRACKLET_SELECTOR_HITS_REG_SIZE > 0) {
               if (inShared) {
-                tracker.TrackHits()[nFirstTrackHit + nHits - 1 - jh] = s.mHits[jh][iThread];
+                tracker.TrackHits()[nLastTrackHit - jh] = s.mHits[jh][iThread];
               }
             }
             if (!inShared) {
-              tracker.TrackHits()[nFirstTrackHit + nHits - 1 - jh] = trackHits[jh - GPUCA_PAR_TRACKLET_SELECTOR_HITS_REG_SIZE];
+              tracker.TrackHits()[nLastTrackHit - jh] = trackHits[jh - GPUCA_PAR_TRACKLET_SELECTOR_HITS_REG_SIZE];
             }
+          }
+          if (tracker.Param().rec.tpc.extrapolationTracking) {
+            MemorizeExtrapolationCandidate(tracker, itrout, -1, nFirstTrackHit, tracker.Param().rec.tpc.extrapolationTrackingYRangeLower);
+            MemorizeExtrapolationCandidate(tracker, itrout, 1, nLastTrackHit, tracker.Param().rec.tpc.extrapolationTrackingYRangeUpper);
           }
         }
         nHits = 0;

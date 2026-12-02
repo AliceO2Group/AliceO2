@@ -17,6 +17,7 @@
 #include "GPUTPCTrackletConstructor.h"
 #include "GPUTPCTrackLinearisation.h"
 #include "GPUTPCTracker.h"
+#include "GPUTPCExtrapolationCandidate.h"
 #include "GPUCommonMath.h"
 #include "GPUParam.inc"
 
@@ -118,84 +119,29 @@ GPUd() int32_t GPUTPCExtrapolationTracking::PerformExtrapolationTrackingRun(GPUT
   return (nHits >= tracker.Param().rec.tpc.extrapolationTrackingMinHits);
 }
 
-GPUd() void GPUTPCExtrapolationTracking::PerformExtrapolationTracking(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, const GPUTPCTracker& tracker, GPUsharedref() GPUSharedMemory& smem, GPUTPCTracker& GPUrestrict() sectorTarget, bool right)
-{
-  for (int32_t i = iBlock * nThreads + iThread; i < tracker.CommonMemory()->nLocalTracks; i += nThreads * nBlocks) {
-    {
-      const int32_t tmpHit = tracker.Tracks()[i].FirstHitID();
-      if (tracker.TrackHits()[tmpHit].RowIndex() >= tracker.Param().rec.tpc.extrapolationTrackingMinRows && tracker.TrackHits()[tmpHit].RowIndex() < tracker.Param().rec.tpc.extrapolationTrackingRowRange) {
-        int32_t rowIndex = tracker.TrackHits()[tmpHit].RowIndex();
-        const GPUTPCRow& GPUrestrict() row = tracker.Row(rowIndex);
-        float Y = (float)tracker.Data().HitDataY(row, tracker.TrackHits()[tmpHit].HitIndex()) * row.HstepY() + row.Grid().YMin();
-        if (!right && Y < -row.MaxY() * tracker.Param().rec.tpc.extrapolationTrackingYRangeLower) {
-          // GPUInfo("Track %d, lower row %d, left border (%f of %f)", i, mTrackHits[tmpHit].RowIndex(), Y, -row.MaxY());
-          PerformExtrapolationTrackingRun(sectorTarget, smem, tracker, i, rowIndex, -tracker.Param().dAlpha, -1);
-        }
-        if (right && Y > row.MaxY() * tracker.Param().rec.tpc.extrapolationTrackingYRangeLower) {
-          // GPUInfo("Track %d, lower row %d, right border (%f of %f)", i, mTrackHits[tmpHit].RowIndex(), Y, row.MaxY());
-          PerformExtrapolationTrackingRun(sectorTarget, smem, tracker, i, rowIndex, tracker.Param().dAlpha, -1);
-        }
-      }
-    }
-
-    {
-      const int32_t tmpHit = tracker.Tracks()[i].FirstHitID() + tracker.Tracks()[i].NHits() - 1;
-      if (tracker.TrackHits()[tmpHit].RowIndex() < GPUTPCGeometry::NROWS - tracker.Param().rec.tpc.extrapolationTrackingMinRows && tracker.TrackHits()[tmpHit].RowIndex() >= GPUTPCGeometry::NROWS - tracker.Param().rec.tpc.extrapolationTrackingRowRange) {
-        int32_t rowIndex = tracker.TrackHits()[tmpHit].RowIndex();
-        const GPUTPCRow& GPUrestrict() row = tracker.Row(rowIndex);
-        float Y = (float)tracker.Data().HitDataY(row, tracker.TrackHits()[tmpHit].HitIndex()) * row.HstepY() + row.Grid().YMin();
-        if (!right && Y < -row.MaxY() * tracker.Param().rec.tpc.extrapolationTrackingYRangeUpper) {
-          // GPUInfo("Track %d, upper row %d, left border (%f of %f)", i, mTrackHits[tmpHit].RowIndex(), Y, -row.MaxY());
-          PerformExtrapolationTrackingRun(sectorTarget, smem, tracker, i, rowIndex, -tracker.Param().dAlpha, 1);
-        }
-        if (right && Y > row.MaxY() * tracker.Param().rec.tpc.extrapolationTrackingYRangeUpper) {
-          // GPUInfo("Track %d, upper row %d, right border (%f of %f)", i, mTrackHits[tmpHit].RowIndex(), Y, row.MaxY());
-          PerformExtrapolationTrackingRun(sectorTarget, smem, tracker, i, rowIndex, tracker.Param().dAlpha, 1);
-        }
-      }
-    }
-  }
-}
-
 template <>
-GPUdii() void GPUTPCExtrapolationTracking::Thread<0>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() tracker)
+GPUdii() void GPUTPCExtrapolationTracking::Thread<0>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors, int32_t iSectorLeft, int32_t iSectorRight)
 {
-  GPUCA_SHARED_CACHE(&smem.mRows[0], tracker.TrackingDataRows(), GPUTPCGeometry::NROWS * sizeof(GPUTPCRow));
+  const bool isLeftToRight = (iBlock % 2) == 0;
+  const int32_t iBlockLocal = iBlock / 2;
+  const int32_t nBlocksLocal = (nBlocks + (isLeftToRight ? 1 : 0)) / 2;
+
+  GPUTPCTracker& GPUrestrict() source = processors.tpcTrackers[isLeftToRight ? iSectorLeft : iSectorRight];
+  GPUTPCTracker& GPUrestrict() target = processors.tpcTrackers[isLeftToRight ? iSectorRight : iSectorLeft];
+  const uint32_t nCandidates = isLeftToRight ? *source.NExtrapolationCandidatesRight() : *source.NExtrapolationCandidatesLeft();
+  GPUglobalref() const int32_t* GPUrestrict() candidates = isLeftToRight ? source.ExtrapolationCandidatesRight() : source.ExtrapolationCandidatesLeft();
+  const float angle = (isLeftToRight ? 1.f : -1.f) * source.Param().dAlpha;
+
+  GPUCA_SHARED_CACHE(&smem.mRows[0], target.TrackingDataRows(), GPUTPCGeometry::NROWS * sizeof(GPUTPCRow));
   GPUbarrier();
 
-  if (tracker.NHitsTotal() == 0) {
-    return;
-  }
-  const uint32_t iSector = tracker.ISector();
-  uint32_t sectorLeft = (iSector + (GPUTPCGeometry::NSECTORS / 2 - 1)) % (GPUTPCGeometry::NSECTORS / 2);
-  uint32_t sectorRight = (iSector + 1) % (GPUTPCGeometry::NSECTORS / 2);
-  if (iSector >= (int32_t)GPUTPCGeometry::NSECTORS / 2) {
-    sectorLeft += GPUTPCGeometry::NSECTORS / 2;
-    sectorRight += GPUTPCGeometry::NSECTORS / 2;
-  }
-  PerformExtrapolationTracking(nBlocks, nThreads, iBlock, iThread, tracker.GetConstantMem()->tpcTrackers[sectorLeft], smem, tracker, true);
-  PerformExtrapolationTracking(nBlocks, nThreads, iBlock, iThread, tracker.GetConstantMem()->tpcTrackers[sectorRight], smem, tracker, false);
-}
-
-GPUd() int32_t GPUTPCExtrapolationTracking::ExtrapolationTrackingSectorOrder(int32_t iSector)
-{
-  iSector++;
-  if (iSector == GPUTPCGeometry::NSECTORS / 2) {
-    iSector = 0;
-  }
-  if (iSector == GPUTPCGeometry::NSECTORS) {
-    iSector = GPUTPCGeometry::NSECTORS / 2;
-  }
-  return iSector;
-}
-
-GPUd() void GPUTPCExtrapolationTracking::ExtrapolationTrackingSectorLeftRight(uint32_t iSector, uint32_t& left, uint32_t& right)
-{
-  left = (iSector + (GPUTPCGeometry::NSECTORS / 2 - 1)) % (GPUTPCGeometry::NSECTORS / 2);
-  right = (iSector + 1) % (GPUTPCGeometry::NSECTORS / 2);
-  if (iSector >= (int32_t)GPUTPCGeometry::NSECTORS / 2) {
-    left += GPUTPCGeometry::NSECTORS / 2;
-    right += GPUTPCGeometry::NSECTORS / 2;
+  if (target.NHitsTotal() != 0) {
+    for (uint32_t i = iBlockLocal * nThreads + iThread; i < nCandidates; i += nThreads * nBlocksLocal) {
+      const int32_t localTrackId = GPUTPCExtrapolationCandidate::GetLocalTrackId(candidates[i]);
+      const int32_t direction = GPUTPCExtrapolationCandidate::GetDirection(candidates[i]);
+      int32_t rowIndex = source.TrackHits()[source.Tracks()[localTrackId].FirstHitID() + (direction == 1 ? source.Tracks()[localTrackId].NHits() - 1 : 0)].RowIndex();
+      PerformExtrapolationTrackingRun(target, smem, source, localTrackId, rowIndex, angle, direction);
+    }
   }
 }
 

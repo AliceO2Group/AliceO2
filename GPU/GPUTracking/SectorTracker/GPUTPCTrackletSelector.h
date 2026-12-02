@@ -47,6 +47,9 @@ class GPUTPCTrackletSelector : public GPUKernelTemplate
   }
   template <int32_t iKernel = defaultKernel>
   GPUd() static void Thread(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& tracker);
+
+ private:
+  GPUd() static void MemorizeExtrapolationCandidate(GPUTPCTracker& tracker, int32_t localTrackId, int32_t direction, int32_t firstOrLastHit, float yRange);
 };
 } // namespace o2::gpu
 
