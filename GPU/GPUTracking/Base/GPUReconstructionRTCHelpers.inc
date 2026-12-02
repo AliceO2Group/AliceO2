@@ -131,7 +131,7 @@ static void writeSource(const std::string& file, bool deterministic, const std::
 static void runCommand(const GPUSettingsProcessing& proc, std::string command, const std::string& sourceFile, const char* errorMessage)
 {
   if (proc.debugLevel < 0) {
-    command += " &> /dev/null";
+    command += " > /dev/null 2>&1"; // No "&>", system() runs a POSIX shell
   } else if (proc.debugLevel < 2) {
     command += " > /dev/null";
   }
