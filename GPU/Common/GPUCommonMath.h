@@ -222,11 +222,11 @@ class GPUCommonMath
 
  private:
   template <class S, class T>
-  GPUd() static uint32_t AtomicExchInternal(S* addr, T val);
+  GPUd() static T AtomicExchInternal(S* addr, T val);
   template <class S, class T>
   GPUd() static bool AtomicCASInternal(S* addr, T cmp, T val);
   template <class S, class T>
-  GPUd() static uint32_t AtomicAddInternal(S* addr, T val);
+  GPUd() static T AtomicAddInternal(S* addr, T val);
   template <class S, class T>
   GPUd() static void AtomicMaxInternal(S* addr, T val);
   template <class S, class T>
@@ -603,7 +603,7 @@ GPUdi() device metal::atomic<T>* GPUCommonMathMetalAtomic(T* p)
 #endif
 
 template <class S, class T>
-GPUdi() uint32_t GPUCommonMath::AtomicExchInternal(S* addr, T val)
+GPUdi() T GPUCommonMath::AtomicExchInternal(S* addr, T val)
 {
 #if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_xchg(addr, val);
@@ -612,7 +612,7 @@ GPUdi() uint32_t GPUCommonMath::AtomicExchInternal(S* addr, T val)
 #elif defined(GPUCA_GPUCODE) && defined(__METAL__)
   return atomic_exchange_explicit(GPUCommonMathMetalAtomic(addr), val, memory_order_relaxed);
 #elif defined(WITH_OPENMP)
-  uint32_t old;
+  T old;
   __atomic_exchange(addr, &val, &old, __ATOMIC_SEQ_CST);
   return old;
 #else
@@ -637,7 +637,7 @@ GPUdi() bool GPUCommonMath::AtomicCASInternal(S* addr, T cmp, T val)
 }
 
 template <class S, class T>
-GPUdi() uint32_t GPUCommonMath::AtomicAddInternal(S* addr, T val)
+GPUdi() T GPUCommonMath::AtomicAddInternal(S* addr, T val)
 {
 #if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_add(addr, val);
