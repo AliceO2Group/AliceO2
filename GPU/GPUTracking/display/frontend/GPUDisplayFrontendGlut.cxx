@@ -171,10 +171,10 @@ void GPUDisplayFrontendGlut::ResizeSceneWrapper(int32_t width, int32_t height)
 
 void GPUDisplayFrontendGlut::mouseFunc(int32_t button, int32_t state, int32_t x, int32_t y)
 {
-  if (button == 3) {
-    mMouseWheel += 100;
-  } else if (button == 4) {
-    mMouseWheel -= 100;
+  if (button == 3 || button == 4) { // Wheel, reported as press + release
+    if (state == GLUT_DOWN) {
+      mMouseWheel += button == 3 ? 100 : -100;
+    }
   } else if (state == GLUT_DOWN) {
     if (button == GLUT_LEFT_BUTTON) {
       mMouseDn = true;
