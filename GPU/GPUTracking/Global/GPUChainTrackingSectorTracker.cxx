@@ -139,9 +139,6 @@ int32_t GPUChainTracking::RunTPCTrackingSectors_internal()
     }
   }
 
-  int32_t streamMap[NSECTORS];
-
-  bool error = false;
   mRec->runParallelOuterLoop(doGPU, NSECTORS, [&](uint32_t iSector) {
     GPUTPCTracker& trk = processors()->tpcTrackers[iSector];
     GPUTPCTracker& trkShadow = doGPU ? processorsShadow()->tpcTrackers[iSector] : trk;
@@ -214,7 +211,6 @@ int32_t GPUChainTracking::RunTPCTrackingSectors_internal()
       runKernel<GPUTPCSectorDebugSortKernels, GPUTPCSectorDebugSortKernels::sectorTracks>({GetGrid(1, 1, useStream), {iSector}});
     }
     TransferMemoryResourceLinkToHost(RecoStep::TPCSectorTracking, trk.MemoryResCommon(), useStream, &mEvents->sector[iSector]);
-    streamMap[iSector] = useStream;
     if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent) {
       GPUInfo("Sector %u, Number of tracks: %d", iSector, *trk.NTracks());
     }
@@ -224,9 +220,6 @@ int32_t GPUChainTracking::RunTPCTrackingSectors_internal()
     }
   });
   mRec->SetNActiveThreadsOuterLoop(1);
-  if (error) {
-    return (3);
-  }
 
   if (doGPU || GetProcessingSettings().debugLevel >= 1) {
     if (param().rec.tpc.extrapolationTracking) {

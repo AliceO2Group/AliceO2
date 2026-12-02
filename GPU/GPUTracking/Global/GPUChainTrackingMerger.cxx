@@ -258,8 +258,6 @@ int32_t GPUChainTracking::RunTPCTrackingMerger(bool synchronizeOutput)
     if (waitForTransfer) {
       ReleaseEvent(mEvents->single);
     }
-  } else if (doGPU) {
-    TransferMemoryResourcesToGPU(RecoStep::TPCMerging, &Merger, 0);
   }
 
   if (GetProcessingSettings().delayedOutput) {

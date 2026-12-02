@@ -110,14 +110,7 @@
     #define GPUbarrierWarpAlive()
     #define GPUAtomic(type) volatile type
   #endif
-  #if !defined(__OPENCL__) // Other special defines for OpenCL 1
-    #define GPUCA_USE_TEMPLATE_ADDRESS_SPACES // TODO: check if we can make this (partially, where it is already implemented) compatible with OpenCL CPP
-    #define GPUsharedref() GPUshared()
-    #define GPUglobalref() GPUglobal()
-    #undef GPUgeneric
-    #define GPUgeneric()
-  #endif
-  #if (!defined(__OPENCL__) || !defined(GPUCA_NO_CONSTANT_MEMORY))
+  #ifndef GPUCA_NO_CONSTANT_MEMORY
     #define GPUconstantref() GPUconstant()
   #endif
 #elif defined(__METAL__) //Defines for Metal Shading Language: ADDRESS SPACES. This backend targets MSL 4.1 (macOS 27) and later only

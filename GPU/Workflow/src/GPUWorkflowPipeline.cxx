@@ -188,12 +188,8 @@ int32_t GPURecoWorkflowSpec::handlePipeline(ProcessingContext& pc, GPUTrackingIn
     auto prepareDummyMessage = pc.outputs().make<DataAllocator::UninitializedVector<char>>(Output{gDataOriginGPU, "PIPELINEPREPARE", 0}, 0u);
 
     size_t ptrsTotal = 0;
-    const void* firstPtr = nullptr;
     for (uint32_t i = 0; i < GPUTrackingInOutZS::NSECTORS; i++) {
       for (uint32_t j = 0; j < GPUTrackingInOutZS::NENDPOINTS; j++) {
-        if (firstPtr == nullptr && ptrs.tpcZS->sector[i].count[j]) {
-          firstPtr = ptrs.tpcZS->sector[i].zsPtr[j][0];
-        }
         ptrsTotal += ptrs.tpcZS->sector[i].count[j];
       }
     }
