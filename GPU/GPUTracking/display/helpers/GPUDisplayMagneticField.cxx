@@ -18,6 +18,7 @@
 #include <fstream>
 #include <random>
 #include <cassert>
+#include <stdexcept>
 
 #ifndef GPUCA_NO_ROOT
 #include <TGeoGlobalMagField.h>
@@ -58,6 +59,16 @@ void GPUDisplayMagneticField::generateSeedPoints(std::size_t count)
   }
 }
 
+static std::size_t readCount(std::ifstream& file, std::size_t max) // Reads a 32 bit element count and checks it against the array size
+{
+  std::int32_t count = 0;
+  file.read(reinterpret_cast<char*>(&count), sizeof(count));
+  if (!file || count < 0 || (std::size_t)count > max) {
+    throw std::runtime_error("Invalid magnetic field file");
+  }
+  return count;
+}
+
 template <std::size_t MAX_DIM1_SEGMENTS, std::size_t MAX_DIM2_SEGMENTS, std::size_t MAX_DIM3_SEGMENTS>
 std::tuple<std::size_t, std::size_t, std::size_t> loadSegments(std::ifstream& file, GPUDisplayMagneticField::SegmentsUniform<MAX_DIM1_SEGMENTS, MAX_DIM2_SEGMENTS, MAX_DIM3_SEGMENTS>& segments)
 {
@@ -67,8 +78,7 @@ std::tuple<std::size_t, std::size_t, std::size_t> loadSegments(std::ifstream& fi
 
   std::size_t NSegDim1, NSegDim2, NSegDim3;
 
-  file.read(reinterpret_cast<char*>(&NSegDim1), sizeof(std::int32_t));
-  assert(NSegDim1 <= MAX_DIM1_SEGMENTS);
+  NSegDim1 = readCount(file, MAX_DIM1_SEGMENTS);
 
   segments.ZSegments = NSegDim1;
 
@@ -77,16 +87,14 @@ std::tuple<std::size_t, std::size_t, std::size_t> loadSegments(std::ifstream& fi
   file.read(reinterpret_cast<char*>(segments.BegSegDim2), NSegDim1 * sizeof(segments.BegSegDim2[0]));
   file.read(reinterpret_cast<char*>(segments.NSegDim2), NSegDim1 * sizeof(segments.NSegDim2[0]));
 
-  file.read(reinterpret_cast<char*>(&NSegDim2), sizeof(std::int32_t));
-  assert(NSegDim2 <= MAX_DIM2_SEGMENTS);
+  NSegDim2 = readCount(file, MAX_DIM2_SEGMENTS);
 
   file.read(reinterpret_cast<char*>(segments.SegDim2), NSegDim2 * sizeof(segments.SegDim2[0]));
 
   file.read(reinterpret_cast<char*>(segments.BegSegDim3), NSegDim2 * sizeof(segments.BegSegDim3[0]));
   file.read(reinterpret_cast<char*>(segments.NSegDim3), NSegDim2 * sizeof(segments.NSegDim3[0]));
 
-  file.read(reinterpret_cast<char*>(&NSegDim3), sizeof(std::int32_t));
-  assert(NSegDim3 <= MAX_DIM3_SEGMENTS);
+  NSegDim3 = readCount(file, MAX_DIM3_SEGMENTS);
 
   file.read(reinterpret_cast<char*>(segments.SegDim3), NSegDim3 * sizeof(segments.SegDim3[0]));
   file.read(reinterpret_cast<char*>(segments.SegID), NSegDim3 * sizeof(segments.SegID[0]));
@@ -98,8 +106,7 @@ template <std::size_t DIMENSIONS, std::size_t MAX_PARAMETERIZATIONS, std::size_t
 std::tuple<std::size_t, std::size_t, std::size_t, std::size_t> loadParams(std::ifstream& file, GPUDisplayMagneticField::ParametrizationUniform<MAX_PARAMETERIZATIONS, MAX_ROWS, MAX_COLUMNS, MAX_COEFFICIENTS>& parametrizations)
 {
   std::size_t NParams, NRows, NColumns, NCoefficients;
-  file.read(reinterpret_cast<char*>(&NParams), sizeof(std::int32_t));
-  assert(NParams <= (MAX_PARAMETERIZATIONS / DIMENSIONS));
+  NParams = readCount(file, MAX_PARAMETERIZATIONS / DIMENSIONS);
 
   file.read(reinterpret_cast<char*>(parametrizations.BOffsets), DIMENSIONS * NParams * sizeof(parametrizations.BOffsets[0]));
   file.read(reinterpret_cast<char*>(parametrizations.BScales), DIMENSIONS * NParams * sizeof(parametrizations.BScales[0]));
@@ -110,20 +117,17 @@ std::tuple<std::size_t, std::size_t, std::size_t, std::size_t> loadParams(std::i
   file.read(reinterpret_cast<char*>(parametrizations.ColsAtRowOffset), DIMENSIONS * NParams * sizeof(parametrizations.ColsAtRowOffset[0]));
   file.read(reinterpret_cast<char*>(parametrizations.CofsAtRowOffset), DIMENSIONS * NParams * sizeof(parametrizations.CofsAtRowOffset[0]));
 
-  file.read(reinterpret_cast<char*>(&NRows), sizeof(std::int32_t));
-  assert(NRows <= MAX_ROWS);
+  NRows = readCount(file, MAX_ROWS);
 
   file.read(reinterpret_cast<char*>(parametrizations.NColsAtRow), NRows * sizeof(parametrizations.NColsAtRow[0]));
   file.read(reinterpret_cast<char*>(parametrizations.CofsAtColOffset), NRows * sizeof(parametrizations.CofsAtColOffset[0]));
 
-  file.read(reinterpret_cast<char*>(&NColumns), sizeof(std::int32_t));
-  assert(NColumns <= MAX_COLUMNS);
+  NColumns = readCount(file, MAX_COLUMNS);
 
   file.read(reinterpret_cast<char*>(parametrizations.NCofsAtCol), NColumns * sizeof(parametrizations.NCofsAtCol[0]));
   file.read(reinterpret_cast<char*>(parametrizations.AtColCoefOffset), NColumns * sizeof(parametrizations.AtColCoefOffset[0]));
 
-  file.read(reinterpret_cast<char*>(&NCoefficients), sizeof(std::int32_t));
-  assert(NCoefficients <= MAX_COEFFICIENTS);
+  NCoefficients = readCount(file, MAX_COEFFICIENTS);
 
   file.read(reinterpret_cast<char*>(parametrizations.Coeffs), NCoefficients * sizeof(parametrizations.Coeffs[0]));
 
@@ -147,32 +151,37 @@ int32_t GPUDisplayMagneticField::initializeUniforms()
     return 1;
   }
 
-  const auto [SolSegDim1, SolSegDim2, SolSegDim3] = loadSegments(file, *mSolenoidSegments);
-  const auto [DipSegDim1, DipSegDim2, DipSegDim3] = loadSegments(file, *mDipoleSegments);
-  const auto [SParams, SRows, SCols, SCoeffs] = loadParams<DIMENSIONS>(file, *mSolenoidParameterization);
-  const auto [DParams, DRows, DCols, DCoeffs] = loadParams<DIMENSIONS>(file, *mDipoleParameterization);
+  try {
+    const auto [SolSegDim1, SolSegDim2, SolSegDim3] = loadSegments(file, *mSolenoidSegments);
+    const auto [DipSegDim1, DipSegDim2, DipSegDim3] = loadSegments(file, *mDipoleSegments);
+    const auto [SParams, SRows, SCols, SCoeffs] = loadParams<DIMENSIONS>(file, *mSolenoidParameterization);
+    const auto [DParams, DRows, DCols, DCoeffs] = loadParams<DIMENSIONS>(file, *mDipoleParameterization);
 
-  mSolSegDim1 = SolSegDim1;
-  mSolSegDim2 = SolSegDim2;
-  mSolSegDim3 = SolSegDim3;
+    mSolSegDim1 = SolSegDim1;
+    mSolSegDim2 = SolSegDim2;
+    mSolSegDim3 = SolSegDim3;
 
-  mSolParametrizations = SParams;
-  mSolRows = SRows;
-  mSolColumns = SCols;
-  mSolCoefficients = SCoeffs;
+    mSolParametrizations = SParams;
+    mSolRows = SRows;
+    mSolColumns = SCols;
+    mSolCoefficients = SCoeffs;
 
-  mDipSegDim1 = DipSegDim1;
-  mDipSegDim2 = DipSegDim2;
-  mDipSegDim3 = DipSegDim3;
+    mDipSegDim1 = DipSegDim1;
+    mDipSegDim2 = DipSegDim2;
+    mDipSegDim3 = DipSegDim3;
 
-  mDipParametrizations = DParams;
-  mDipRows = DRows;
-  mDipColumns = DCols;
-  mDipCoefficients = DCoeffs;
+    mDipParametrizations = DParams;
+    mDipRows = DRows;
+    mDipColumns = DCols;
+    mDipCoefficients = DCoeffs;
 
-  mRenderConstantsUniform = std::make_unique<RenderConstantsUniform>();
+    mRenderConstantsUniform = std::make_unique<RenderConstantsUniform>();
 
-  return 0;
+    return 0;
+  } catch (const std::runtime_error& ex) {
+    GPUError("Error loading field file \"field.uniform\": %s", ex.what());
+    return 1;
+  }
 }
 #else
 int32_t GPUDisplayMagneticField::initializeUniforms()
