@@ -62,81 +62,62 @@ int32_t GPUChainTracking::RunTRDTrackingInternal()
   mRec->PushNonPersistentMemory(qStr2Tag("TRDTRACK"));
   SetupGPUProcessor(&Tracker, true);
 
-  if constexpr (I == GPUTRDTrackerKernels::gpuVersion) {
-    for (uint32_t i = 0; i < mIOPtrs.nMergedTracks; i++) {
-      const GPUTPCGMMergedTrack& trk = mIOPtrs.mergedTracks[i];
-      if (!Tracker.PreCheckTrackTRDCandidate(trk)) {
-        continue;
-      }
-      const GPUTRDTrackGPU& trktrd = (GPUTRDTrackGPU)trk.OuterParam();
-      if (!Tracker.CheckTrackTRDCandidate(trktrd)) {
-        continue;
-      }
-      GPUTRDTrackerGPU::HelperTrackAttributes trkAttribs, *trkAttribsPtr{nullptr};
-      if (!isTriggeredEvent) {
-        const float tpcTBinMUS = 0.199606f;
-        trkAttribs.mTime = trk.GetParam().GetTOffset() * tpcTBinMUS;
-        trkAttribs.mTimeAddMax = 50.f; // half of a TPC drift time in us
-        trkAttribs.mTimeSubMax = 50.f; // half of a TPC drift time in us
-        if (!trk.CCE()) {
-          if (trk.CSide()) {
-            // track has only C-side clusters
-            trkAttribs.mSide = 1;
-          } else {
-            // track has only A-side clusters
-            trkAttribs.mSide = -1;
-          }
-        }
-        trkAttribsPtr = &trkAttribs;
-      }
-      if (Tracker.LoadTrack(trktrd, i, false, trkAttribsPtr)) {
-        return 1;
-      }
+  constexpr bool gpuVersion = I == GPUTRDTrackerKernels::gpuVersion;
+  static_assert(gpuVersion || I == GPUTRDTrackerKernels::o2Version, "Invalid TRD tracker version");
+  const auto getTrack = [this](uint32_t i) -> const auto& {
+    if constexpr (gpuVersion) {
+      return mIOPtrs.mergedTracks[i];
+    } else {
+      return mIOPtrs.outputTracksTPCO2[i];
     }
-  } else if constexpr (I == GPUTRDTrackerKernels::o2Version) {
-    for (uint32_t i = 0; i < mIOPtrs.nOutputTracksTPCO2; i++) {
-      const auto& trk = mIOPtrs.outputTracksTPCO2[i];
-
-      if (!Tracker.PreCheckTrackTRDCandidate(trk)) {
-        continue;
-      }
-      const GPUTRDTrack& trktrd = (GPUTRDTrack)trk;
-      if (!Tracker.CheckTrackTRDCandidate(trktrd)) {
-        continue;
-      }
-
-      GPUTRDTracker::HelperTrackAttributes trkAttribs, *trkAttribsPtr{nullptr};
-      if (!isTriggeredEvent) {
-        const float tpcTBinMUS = 0.199606f;
+  };
+  const auto toTRDTrack = [](const auto& trk) {
+    if constexpr (gpuVersion) {
+      return GPUTRDTrackGPU(trk.OuterParam());
+    } else {
+      return GPUTRDTrack(trk);
+    }
+  };
+  const uint32_t nTracks = gpuVersion ? mIOPtrs.nMergedTracks : mIOPtrs.nOutputTracksTPCO2;
+  for (uint32_t i = 0; i < nTracks; i++) {
+    const auto& trk = getTrack(i);
+    if (!Tracker.PreCheckTrackTRDCandidate(trk)) {
+      continue;
+    }
+    const auto trktrd = toTRDTrack(trk);
+    if (!Tracker.CheckTrackTRDCandidate(trktrd)) {
+      continue;
+    }
+    typename std::remove_reference_t<decltype(Tracker)>::HelperTrackAttributes trkAttribs, *trkAttribsPtr{nullptr};
+    if (!isTriggeredEvent) {
+      const float tpcTBinMUS = 0.199606f;
+      if constexpr (gpuVersion) {
+        trkAttribs.mTime = trk.GetParam().GetTOffset() * tpcTBinMUS;
+        trkAttribs.mTimeAddMax = 50.f;                             // half of a TPC drift time in us
+        trkAttribs.mTimeSubMax = 50.f;                             // half of a TPC drift time in us
+        trkAttribs.mSide = trk.CCE() ? 0 : (trk.CSide() ? 1 : -1); // 1 / -1: only C-side / A-side clusters
+      } else {
         trkAttribs.mTime = trk.getTime0() * tpcTBinMUS;
         trkAttribs.mTimeAddMax = trk.getDeltaTFwd() * tpcTBinMUS;
         trkAttribs.mTimeSubMax = trk.getDeltaTBwd() * tpcTBinMUS;
-        if (trk.hasASideClustersOnly()) {
-          trkAttribs.mSide = -1;
-        } else if (trk.hasCSideClustersOnly()) {
-          trkAttribs.mSide = 1;
-        }
-        trkAttribsPtr = &trkAttribs;
+        trkAttribs.mSide = trk.hasASideClustersOnly() ? -1 : (trk.hasCSideClustersOnly() ? 1 : 0);
       }
-      if (Tracker.LoadTrack(trktrd, i, false, trkAttribsPtr)) {
-        return 1;
-      }
+      trkAttribsPtr = &trkAttribs;
     }
-  } else {
-    static_assert(I == GPUTRDTrackerKernels::gpuVersion || I == GPUTRDTrackerKernels::o2Version, "Invalid TRD tracker version");
+    if (Tracker.LoadTrack(trktrd, i, false, trkAttribsPtr)) {
+      return 1;
+    }
   }
 
   DoTRDGPUTracking<I>();
 
   mIOPtrs.nTRDTracks = Tracker.NTracks();
-  if constexpr (I == GPUTRDTrackerKernels::gpuVersion) {
+  mIOPtrs.trdTracks = nullptr;
+  mIOPtrs.trdTracksO2 = nullptr;
+  if constexpr (gpuVersion) {
     mIOPtrs.trdTracks = Tracker.Tracks();
-    mIOPtrs.trdTracksO2 = nullptr;
-  } else if constexpr (I == GPUTRDTrackerKernels::o2Version) {
-    mIOPtrs.trdTracks = nullptr;
-    mIOPtrs.trdTracksO2 = Tracker.Tracks();
   } else {
-    static_assert(I == GPUTRDTrackerKernels::gpuVersion || I == GPUTRDTrackerKernels::o2Version, "Invalid TRD tracker version");
+    mIOPtrs.trdTracksO2 = Tracker.Tracks();
   }
   mRec->PopNonPersistentMemory(RecoStep::TRDTracking, qStr2Tag("TRDTRACK"));
 
