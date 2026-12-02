@@ -956,6 +956,9 @@ void TrackMCStudy::fillMCClusterInfo(const o2::globaltracking::RecoContainer& re
           }
           auto& mctr = entry->second.mcTrackInfo;
           mctr.nTPCCl++;
+          if (sector < 18) {
+            mctr.nTPCClASide++;
+          }
           if (row > mctr.maxTPCRow) {
             mctr.maxTPCRow = row;
             mctr.maxTPCRowSect = sector;
