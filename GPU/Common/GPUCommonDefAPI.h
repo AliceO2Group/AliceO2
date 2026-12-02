@@ -98,18 +98,10 @@
   #define GPUprivate() __private
   #define GPUgeneric() __generic
   #define GPUconstexprref() GPUconstexpr()
-  #if defined(__OPENCL__) && !defined(__clang__)
-    #define GPUbarrier() work_group_barrier(mem_fence::global | mem_fence::local)
-    #define GPUbarrierWarp() sub_group_barrier(mem_fence::global | mem_fence::local)
-    #define GPUbarrierWarpAlive()
-    #define GPUAtomic(type) atomic<type>
-    static_assert(sizeof(atomic<uint32_t>) == sizeof(uint32_t), "Invalid size of atomic type");
-  #else
-    #define GPUbarrier() barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
-    #define GPUbarrierWarp() sub_group_barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
-    #define GPUbarrierWarpAlive()
-    #define GPUAtomic(type) volatile type
-  #endif
+  #define GPUbarrier() barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
+  #define GPUbarrierWarp() sub_group_barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
+  #define GPUbarrierWarpAlive()
+  #define GPUAtomic(type) volatile type
   #ifndef GPUCA_NO_CONSTANT_MEMORY
     #define GPUconstantref() GPUconstant()
   #endif
