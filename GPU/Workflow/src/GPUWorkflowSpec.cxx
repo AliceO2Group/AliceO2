@@ -53,6 +53,7 @@
 #include "TPCBase/RDHUtils.h"
 #include "GPUO2InterfaceConfiguration.h"
 #include "utils/unique_file.h"
+#include "utils/stdfilelock.h"
 #include "GPUO2InterfaceQA.h"
 #include "GPUO2Interface.h"
 #include "GPUO2InterfaceUtils.h"
@@ -331,17 +332,9 @@ void GPURecoWorkflowSpec::init(InitContext& ic)
     if (mConfParam->registerSelectedSegmentIds != -1 && info.managed && info.id != (uint32_t)mConfParam->registerSelectedSegmentIds) {
       return;
     }
-    int32_t fd = 0;
+    std::optional<stdfilelock> memRegLock;
     if (mConfParam->mutexMemReg) {
-      mode_t mask = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
-      fd = open("/tmp/o2_gpu_memlock_mutex.lock", O_RDWR | O_CREAT | O_CLOEXEC, mask);
-      if (fd == -1) {
-        throw std::runtime_error("Error opening memlock mutex lock file");
-      }
-      fchmod(fd, mask);
-      if (lockf(fd, F_LOCK, 0)) {
-        throw std::runtime_error("Error locking memlock mutex file");
-      }
+      memRegLock.emplace("/tmp/o2_gpu_memlock_mutex.lock");
     }
     std::chrono::time_point<std::chrono::high_resolution_clock> start, end;
     if (mConfParam->benchmarkMemoryRegistration) {
@@ -355,12 +348,7 @@ void GPURecoWorkflowSpec::init(InitContext& ic)
       std::chrono::duration<double> elapsed_seconds = end - start;
       LOG(info) << "Memory registration time (0x" << info.ptr << ", " << info.size << " bytes): " << elapsed_seconds.count() << " s";
     }
-    if (mConfParam->mutexMemReg) {
-      if (lockf(fd, F_ULOCK, 0)) {
-        throw std::runtime_error("Error unlocking memlock mutex file");
-      }
-      close(fd);
-    }
+    memRegLock.reset();
   });
 
   mTimer->Stop();

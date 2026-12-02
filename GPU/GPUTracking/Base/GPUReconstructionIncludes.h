@@ -17,7 +17,6 @@
 
 #ifndef WIN32
 #include <sys/syscall.h>
-#include <semaphore.h>
 #include <fcntl.h>
 #include <sched.h>
 #endif
