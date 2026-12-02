@@ -196,7 +196,8 @@ struct DataProcessingStats {
   std::atomic<size_t> statesSize = 0;
 
   std::array<Command, MAX_CMDS> cmds = {};
-  /// Held by processCommandQueue, so that the queue is flushed by one thread at a time.
+  /// Held by processCommandQueue, so that the queue is flushed by one thread at a time,
+  /// and by flushChangedMetrics, which reads and resets what the flush updates.
   std::mutex flushMutex;
   std::array<int64_t, MAX_METRICS> metrics = {};
   std::array<bool, MAX_METRICS> updated = {};
