@@ -422,7 +422,7 @@ GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpyBuffered(V* buf, T*
   for (uint32_t i = 0; i < nEntries; i++) {
     uint32_t srcPos = 0;
     uint32_t srcOffset = (srcOffsets[i] * scaleBase1024 / 1024) + diff;
-    uint32_t srcSize = nums[i] - diff;
+    uint32_t srcSize = (uint32_t)nums[i] > (uint32_t)diff ? nums[i] - diff : 0;
 
     if (dstAligned == nullptr) {
       if (not isAlignedTo<V>(dst)) {
@@ -578,10 +578,11 @@ GPUdii() void GPUTPCCompressionGatherKernels::Thread<GPUTPCCompressionGatherKern
         compressorMemcpy(compressor.mOutput->sigmaTimeA + tracksOffset, compressor.mPtrs.sigmaTimeA + srcOffset, nTrackClusters, nLanes, iLane);
 
         // First index stored with track
-        compressorMemcpy(compressor.mOutput->rowDiffA + tracksOffset - idx, compressor.mPtrs.rowDiffA + srcOffset + 1, (nTrackClusters - 1), nLanes, iLane);
-        compressorMemcpy(compressor.mOutput->sliceLegDiffA + tracksOffset - idx, compressor.mPtrs.sliceLegDiffA + srcOffset + 1, (nTrackClusters - 1), nLanes, iLane);
-        compressorMemcpy(compressor.mOutput->padResA + tracksOffset - idx, compressor.mPtrs.padResA + srcOffset + 1, (nTrackClusters - 1), nLanes, iLane);
-        compressorMemcpy(compressor.mOutput->timeResA + tracksOffset - idx, compressor.mPtrs.timeResA + srcOffset + 1, (nTrackClusters - 1), nLanes, iLane);
+        const uint32_t nTrackClustersReduced = nTrackClusters ? nTrackClusters - 1 : 0;
+        compressorMemcpy(compressor.mOutput->rowDiffA + tracksOffset - idx, compressor.mPtrs.rowDiffA + srcOffset + 1, nTrackClustersReduced, nLanes, iLane);
+        compressorMemcpy(compressor.mOutput->sliceLegDiffA + tracksOffset - idx, compressor.mPtrs.sliceLegDiffA + srcOffset + 1, nTrackClustersReduced, nLanes, iLane);
+        compressorMemcpy(compressor.mOutput->padResA + tracksOffset - idx, compressor.mPtrs.padResA + srcOffset + 1, nTrackClustersReduced, nLanes, iLane);
+        compressorMemcpy(compressor.mOutput->timeResA + tracksOffset - idx, compressor.mPtrs.timeResA + srcOffset + 1, nTrackClustersReduced, nLanes, iLane);
 
         tracksOffset += nTrackClusters;
       }

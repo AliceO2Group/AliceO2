@@ -45,7 +45,7 @@ GPUTPCClusterFilter::GPUTPCClusterFilter(const o2::tpc::ClusterNativeAccess& clu
 
           if (clQmax < 12) {
             if (clTime >= static_cast<int>(mClusterStats[globalStack].size())) {
-              mClusterStats[globalStack].resize(mClusterStats[globalStack].size() + 445);
+              mClusterStats[globalStack].resize(clTime + 445);
             }
             ++mClusterStats[globalStack][clTime];
           }

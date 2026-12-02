@@ -84,6 +84,7 @@ class GPUTPCCFDecodeZSLinkBase : public GPUKernelTemplate
     uint32_t pageDigitOffset;
     int32_t firstHBF;
     int32_t tpcTimeBinCut;
+    bool hasNextPage;
   };
 
   template <class Decoder>

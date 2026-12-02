@@ -1001,7 +1001,7 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
     for (uint32_t i = 0; i < nReconstructedTracks; i++) {
       const GPUTPCGMMergedTrack* track = mTracking ? &mTracking->mIOPtrs.mergedTracks[i] : nullptr;
       mcLabelI_t label = mTrackMCLabels[i];
-      if (mQATasks & taskClusterAttach) {
+      if ((mQATasks & taskClusterAttach) && track) {
         // fill cluster attachment status
         if (!track->OK()) {
           continue;
@@ -1252,7 +1252,7 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
           mc2.theta = info.pZ == 0 ? (CAMath::Pi() / 2) : (std::acos(info.pZ / std::sqrt(p)));
           mc2.eta = -std::log(std::tan(0.5 * mc2.theta));
         }
-        if (mConfig.writeMCLabels) {
+        if (mConfig.writeMCLabels && iCol == 0) { // The buffer holds the tracks of the first collision only
           std::vector<int32_t>& effBuffer = mcEffBuffer[mNEvents - 1];
           effBuffer[i] = mRecTracks[iCol][i] * 1000 + mFakeTracks[iCol][i];
         }
