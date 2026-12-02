@@ -91,7 +91,12 @@ void GPURecoWorkflowSpec::RunWorkerThread(int32_t id)
       workerContext.inputQueue.pop();
     }
     context->jobThreadIndex = id;
-    context->jobReturnValue = runMain(nullptr, context->jobPtrs, context->jobOutputRegions, id, context->jobInputUpdateCallback.get());
+    try {
+      context->jobReturnValue = runMain(nullptr, context->jobPtrs, context->jobOutputRegions, id, context->jobInputUpdateCallback.get());
+    } catch (...) {
+      context->jobException = std::current_exception();
+      context->jobReturnValue = 1;
+    }
     {
       std::lock_guard lk(context->jobFinishedMutex);
       context->jobFinished = true;

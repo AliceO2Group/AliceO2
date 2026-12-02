@@ -25,6 +25,9 @@
 #include <array>
 #include <bit>
 #include <format>
+#include <functional>
+#include <optional>
+#include <exception>
 
 #include "GPUReconstruction.h"
 #include "GPUReconstructionIncludes.h"
@@ -64,6 +67,7 @@ struct GPUReconstructionPipelineQueue {
   std::condition_variable c{};
   bool done = false;
   int32_t retVal = 0;
+  std::exception_ptr exceptionForward{};
 };
 } // namespace
 
@@ -1165,7 +1169,11 @@ void GPUReconstruction::RunPipelineWorker()
     if (q->op == 1) {
       terminate = 1;
     } else {
-      q->retVal = q->chain->RunChain();
+      try {
+        q->retVal = q->chain->RunChain();
+      } catch (...) {
+        q->exceptionForward = std::current_exception();
+      }
     }
     {
       std::lock_guard<std::mutex> lk(q->m);
@@ -1210,7 +1218,10 @@ int32_t GPUReconstruction::EnqueuePipeline(bool terminate)
     rec->mPipelineContext->cond.notify_one();
   }
   q.c.wait(lkdone, [&q]() { return q.done; });
-  if (terminate || (q.retVal && (q.retVal != 3 || !GetProcessingSettings().ignoreNonFatalGPUErrors))) {
+  if (q.exceptionForward) {
+    std::rethrow_exception(q.exceptionForward);
+  }
+  if (terminate || (q.retVal && (q.retVal != retNonFatalErrorCode || !GetProcessingSettings().ignoreNonFatalGPUErrors))) {
     return q.retVal;
   }
   int32_t retVal2 = mChains[0]->FinalizePipelinedProcessing();
