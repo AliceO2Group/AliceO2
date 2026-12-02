@@ -365,6 +365,9 @@ void GPURecoWorkflowSpec::RunReceiveThread()
           msg = device->NewMessageFor("gpu-prepare-channel", 0, 0);
           received = device->Receive(msg, "gpu-prepare-channel", 0, recvTimeot) > 0;
         } while (!received && !mPipeline->shouldTerminate);
+      } catch (const std::exception& e) {
+        LOG(debug) << "Exception while receiving out of band message: " << e.what();
+        usleep(1000000);
       } catch (...) {
         usleep(1000000);
       }
@@ -389,6 +392,10 @@ void GPURecoWorkflowSpec::RunReceiveThread()
       }
       mPipeline->stateNotify.notify_all();
       continue;
+    }
+
+    if (msg->GetSize() < sizeof(pipelinePrepareMessage) + m->pointersTotal * 4 * sizeof(size_t)) {
+      LOG(fatal) << "Received prepare message of invalid size " << msg->GetSize() << " < " << sizeof(pipelinePrepareMessage) + m->pointersTotal * 4 * sizeof(size_t);
     }
 
     {
@@ -418,6 +425,9 @@ void GPURecoWorkflowSpec::RunReceiveThread()
     for (uint32_t i = 0; i < GPUTrackingInOutZS::NSECTORS; i++) {
       for (uint32_t j = 0; j < GPUTrackingInOutZS::NENDPOINTS; j++) {
         context->tpcZS.sector[i].count[j] = m->pointerCounts[i][j];
+        if (ptrsCopied + m->pointerCounts[i][j] > m->pointersTotal) {
+          LOG(fatal) << "Prepare message corrupted, pointer counts exceed the total number of pointers";
+        }
         for (uint32_t k = 0; k < context->tpcZS.sector[i].count[j]; k++) {
           bool regionManaged = ptrBuffer[2 * m->pointersTotal + ptrsCopied + k];
           size_t regionId = ptrBuffer[3 * m->pointersTotal + ptrsCopied + k];
