@@ -340,6 +340,7 @@ int32_t GPUChainTracking::RunTPCDecompression()
 
     TransferMemoryResourceLinkToHost(RecoStep::TPCDecompression, Decompressor.mResourceTmpIndexes, inputStream, nullptr, mEvents->stream, nStreams);
     SynchronizeStream(inputStream);
+    ReleaseEvent(mEvents->init, doGPU);
     uint32_t offset = 0;
     uint32_t decodedAttachedClusters = 0;
     for (uint32_t i = 0; i < NSECTORS; i++) {
