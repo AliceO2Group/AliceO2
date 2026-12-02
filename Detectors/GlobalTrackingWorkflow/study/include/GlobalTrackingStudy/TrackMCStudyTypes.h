@@ -237,7 +237,7 @@ struct ClResTPCCont {
       adxA = xyz[0] - above[0];
     }
     if (below[0] > 1.) {
-      adxB = xyz[1] - below[0];
+      adxB = xyz[0] - below[0];
     }
     return std::abs(adxA) < std::abs(adxB) ? adxA : adxB;
   }

@@ -15,4 +15,15 @@ namespace o2::dataformats
 {
 template class DecayNBodyIndex<2>;
 template class DecayNBodyIndex<3>;
+
+std::unordered_map<uint64_t, uint16_t> PoolRejRecord::vector2map(const std::vector<o2::dataformats::PoolRejRecord>& v)
+{
+  std::unordered_map<uint64_t, uint16_t> mp;
+  mp.reserve(v.size());
+  for (const auto& r : v) {
+    mp[getPoolRejectionKey(r.gid, r.vtID)] |= r.rej;
+  }
+  return mp;
+}
+
 } // namespace o2::dataformats
