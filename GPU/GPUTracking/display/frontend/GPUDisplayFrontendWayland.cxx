@@ -260,7 +260,9 @@ int32_t GPUDisplayFrontendWayland::FrontendMain()
   };
   auto keyboard_modifiers = [](void* data, wl_keyboard* wl_keyboard, uint32_t serial, uint32_t mods_depressed, uint32_t mods_latched, uint32_t mods_locked, uint32_t group) {
     GPUDisplayFrontendWayland* me = (GPUDisplayFrontendWayland*)data;
-    xkb_state_update_mask(me->mXKBstate, mods_depressed, mods_latched, mods_locked, 0, 0, group);
+    if (me->mXKBkeymap) {
+      xkb_state_update_mask(me->mXKBstate, mods_depressed, mods_latched, mods_locked, 0, 0, group);
+    }
   };
   auto keyboard_repeat = [](void* data, wl_keyboard* wl_keyboard, int32_t rate, int32_t delay) {
     GPUDisplayFrontendWayland* me = (GPUDisplayFrontendWayland*)data;
