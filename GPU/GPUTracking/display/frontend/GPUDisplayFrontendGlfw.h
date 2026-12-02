@@ -66,8 +66,7 @@ class GPUDisplayFrontendGlfw : public GPUDisplayFrontend
   int32_t mWindowY = 0;
   int32_t mWindowWidth = INIT_WIDTH;
   int32_t mWindowHeight = INIT_HEIGHT;
-  uint8_t mGLFWKeyDownMap[256] = {0};
-  uint8_t mLastKeyDown = 0;
+  int32_t mLastKeyDown = 0;        // GLFW key of the last key press, its character follows in char_callback
   bool mConsoleKeyPressed = false; // Console key pressed in this glfwPollEvents, skip its character in char_callback
 };
 } // namespace o2::gpu

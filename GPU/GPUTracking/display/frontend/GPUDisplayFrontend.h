@@ -114,13 +114,33 @@ class GPUDisplayFrontend : public GPUDisplayFrontendInterface, public GPUDisplay
   std::array<uint8_t, KEY_MAP_MAX> mKeyDownMap = {};
 
   // Keyboard / Mouse actions
-  bool mMouseDn = false;      // Mouse button down
-  bool mMouseDnR = false;     // Right mouse button down
-  bool mMouseDnM = false;     // Middle mouse button down, as left + right
-  float mMouseDnX, mMouseDnY; // X/Y position where mouse button was pressed
-  float mMouseMvX, mMouseMvY; // Current mouse pointer position
-  int32_t mMouseWheel = 0;    // Incremental value of mouse wheel, ca +/- 100 per wheel tick
-  bool mKeys[256] = {false};  // Array of mKeys currently pressed (not while the console is shown)
+  bool mMouseDn = false;             // Mouse button down
+  bool mMouseDnR = false;            // Right mouse button down
+  bool mMouseDnM = false;            // Middle mouse button down, as left + right
+  float mMouseDnX, mMouseDnY;        // X/Y position where mouse button was pressed
+  float mMouseMvX, mMouseMvY;        // Current mouse pointer position
+  int32_t mMouseWheel = 0;           // Incremental value of mouse wheel, ca +/- 100 per wheel tick
+  bool mKeys[256] = {false};         // Array of mKeys currently pressed (not while the console is shown)
+  std::vector<uint8_t> mKeyCodeDown; // Entry of mKeys each physical key set when pressed, the release translates differently if SHIFT changed in between
+
+  void keyPressed(int32_t keyCode, int32_t key) // keyCode: physical key (frontend specific, key itself if the frontend has none, negative: unknown), key: index in mKeys
+  {
+    mKeys[key] = key == KEY_SHIFT || !consoleShown();
+    if (keyCode >= 0) {
+      if ((size_t)keyCode >= mKeyCodeDown.size()) {
+        mKeyCodeDown.resize(keyCode + 1);
+      }
+      mKeyCodeDown[keyCode] = key;
+    }
+  }
+  void keyReleased(int32_t keyCode, int32_t key)
+  {
+    mKeys[key] = false;
+    if (keyCode >= 0 && (size_t)keyCode < mKeyCodeDown.size()) {
+      mKeys[mKeyCodeDown[keyCode]] = false;
+      mKeyCodeDown[keyCode] = 0;
+    }
+  }
   int32_t mDisplayHeight = INIT_HEIGHT;
   int32_t mDisplayWidth = INIT_WIDTH;
 

@@ -170,22 +170,21 @@ void GPUDisplayFrontendGlfw::key_callback(GLFWwindow* window, int32_t key, int32
   int32_t handleKey = 0, keyPress = 0;
   GetKey(key, scancode, mods, handleKey, keyPress);
   if (handleKey < 32) {
-    if (action == GLFW_PRESS || action == GLFW_REPEAT) {                  // Repeat as the other frontends (e.g. backspace in the console), characters are repeated by char_callback
-      me->mKeys[keyPress] = keyPress == KEY_SHIFT || !me->consoleShown(); // Held keys only without console, SHIFT also with it (scrolling)
+    if (action == GLFW_PRESS || action == GLFW_REPEAT) { // Repeat as the other frontends (e.g. backspace in the console), characters are repeated by char_callback
+      me->keyPressed(key, keyPress);
       me->HandleKey(handleKey);
     } else if (action == GLFW_RELEASE) {
-      me->mKeys[keyPress] = false;
+      me->keyReleased(key, keyPress);
     }
   } else if (handleKey < 256) {
     if (action == GLFW_PRESS) {
-      me->mLastKeyDown = handleKey;
+      me->mLastKeyDown = key;
       if (key == GLFW_KEY_GRAVE_ACCENT) { // Console key, its character (if not a dead key) follows in the same glfwPollEvents
         me->mConsoleKeyPressed = true;
         me->HandleKey('^');
       }
     } else if (action == GLFW_RELEASE) {
-      keyPress = (uint8_t)me->mGLFWKeyDownMap[handleKey];
-      me->mKeys[keyPress] = false;
+      me->keyReleased(key, keyPress);
     }
   }
 }
@@ -202,8 +201,7 @@ void GPUDisplayFrontendGlfw::char_callback(GLFWwindow* window, uint32_t codepoin
     if (keyPress >= 'a' && keyPress <= 'z') {
       keyPress += 'A' - 'a';
     }
-    me->mGLFWKeyDownMap[me->mLastKeyDown] = keyPress;
-    me->mKeys[keyPress] = keyPress == KEY_SHIFT || !me->consoleShown(); // Held keys only without console, SHIFT also with it (scrolling)
+    me->keyPressed(me->mLastKeyDown, keyPress);
     me->HandleKey(codepoint);
   }
 }

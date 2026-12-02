@@ -136,9 +136,11 @@ void GPUDisplayFrontendGlut::keyboardFunc(int32_t key, bool special, bool down)
 {
   int32_t handleKey = 0, keyPress = 0;
   GetKey(key, handleKey, keyPress, special);
-  mKeys[keyPress] = down && (keyPress == KEY_SHIFT || !consoleShown()); // Held keys only without console, SHIFT also with it (scrolling)
   if (down) {
+    keyPressed(keyPress, keyPress); // GLUT reports no physical key
     HandleKey(handleKey);
+  } else {
+    keyReleased(keyPress, keyPress);
   }
 }
 
@@ -202,7 +204,7 @@ void GPUDisplayFrontendGlut::mouseMoveFunc(int32_t x, int32_t y)
   mMouseMvY = y;
 }
 
-void GPUDisplayFrontendGlut::mMouseWheelFunc(int32_t button, int32_t dir, int32_t x, int32_t y) { mMouseWheel += dir; }
+void GPUDisplayFrontendGlut::mMouseWheelFunc(int32_t button, int32_t dir, int32_t x, int32_t y) { mMouseWheel += dir * 100; }
 
 int32_t GPUDisplayFrontendGlut::FrontendMain()
 {
