@@ -36,9 +36,13 @@ void CalibdEdxContainer::cloneFromObject(const CalibdEdxContainer& obj, char* ne
   mCalibsLoad = obj.mCalibsLoad;
   if (obj.mCalibTrackTopologyPol) {
     subobjectCloneFromObject(mCalibTrackTopologyPol, obj.mCalibTrackTopologyPol);
+  } else {
+    mCalibTrackTopologyPol = nullptr;
   }
   if (obj.mCalibTrackTopologySpline) {
     subobjectCloneFromObject(mCalibTrackTopologySpline, obj.mCalibTrackTopologySpline);
+  } else {
+    mCalibTrackTopologySpline = nullptr;
   }
 }
 
