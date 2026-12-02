@@ -20,6 +20,7 @@
 #include "MultivariatePolynomial.h"
 #include "NDPiecewisePolynomials.inc"
 #include <vector>
+#include <random>
 
 namespace o2::gpu
 {
@@ -39,13 +40,13 @@ float genRand()
 {
   const float minVal = -5;
   const float maxVal = 5;
-  const float val = minVal + static_cast<float>(rand()) / (static_cast<float>(RAND_MAX / (maxVal - minVal)));
-  return val;
+  static std::mt19937 gen{std::random_device{}()};
+  static std::uniform_real_distribution<float> dist(minVal, maxVal);
+  return dist(gen);
 }
 
 BOOST_AUTO_TEST_CASE(Polynomials5D)
 {
-  std::srand(std::time(nullptr));
   const int32_t nPar5D4Deg = 126;     // number of parameters
   const int32_t nDim = 5;             // dimensions
   const int32_t nDegree = 4;          // degree
@@ -91,7 +92,6 @@ BOOST_AUTO_TEST_CASE(Polynomials5D)
 
 BOOST_AUTO_TEST_CASE(Polynomials5D_InteractionOnly)
 {
-  std::srand(std::time(nullptr));
   const int32_t nPar5D5DegInteraction = 32; // number of parameters
   const int32_t nDim = 5;                   // dimensions
   const int32_t nDegree = 5;                // degree
@@ -138,7 +138,6 @@ BOOST_AUTO_TEST_CASE(Polynomials5D_InteractionOnly)
 
 BOOST_AUTO_TEST_CASE(Piecewise_polynomials)
 {
-  std::srand(std::time(nullptr));
   const int32_t nPar5D5DegInteraction = 32; // number of parameters
   const int32_t nDim = 5;                   // dimensions
   const int32_t nDegree = 5;                // degree
