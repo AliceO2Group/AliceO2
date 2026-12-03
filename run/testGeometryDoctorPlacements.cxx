@@ -254,7 +254,7 @@ int main(int argc, char** argv)
   }
 
   std::cout << "baseline\n";
-  std::system("cp ideal-reachability.json baseline-ideal.json");
+  check(std::system("cp ideal-reachability.json baseline-ideal.json") == 0, "copy ideal baseline");
   auto against = runDoctor(exe, "extruded", "--reachability-jobs 2 --reachability-baseline baseline-ideal.json");
   int fresh = 0;
   for (const auto& finding : against.result["findings"]) {
@@ -263,7 +263,7 @@ int main(int argc, char** argv)
   check(against.exitCode == 3 && fresh == 2, "extruded against ideal: two new dead, exit code 3");
   auto itself = runDoctor(exe, "ideal", "--reachability-jobs 2 --reachability-baseline baseline-ideal.json");
   check(itself.exitCode == 0 && itself.result["findings"].empty(), "ideal against itself: nothing new, exit code 0");
-  std::system("cp extruded-reachability.json baseline-extruded.json");
+  check(std::system("cp extruded-reachability.json baseline-extruded.json") == 0, "copy extruded baseline");
   auto same = runDoctor(exe, "extruded", "--reachability-jobs 2 --reachability-baseline baseline-extruded.json");
   fresh = 0;
   for (const auto& finding : same.result["findings"]) {
