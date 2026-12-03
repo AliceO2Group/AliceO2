@@ -236,16 +236,16 @@ class GPUChain
   inline GPUChain* GetNextChainInQueue() { return mRec->GetNextChainInQueue(); }
 
   template <class T, class S, typename... Args>
-  bool DoDebugAndDump(RecoStep step, uint32_t mask, T& processor, S T::* func, Args&&... args)
+  bool DoDebugAndDump(RecoStep step, uint64_t mask, T& processor, S T::* func, Args&&... args)
   {
     return DoDebugAndDump(step, mask, true, processor, func, args...);
   }
   template <class T, class S, typename... Args>
-  bool DoDebugAndDump(RecoStep step, uint32_t mask, bool transfer, T& processor, S T::* func, Args&&... args);
+  bool DoDebugAndDump(RecoStep step, uint64_t mask, bool transfer, T& processor, S T::* func, Args&&... args);
   template <typename... Args>
-  bool DoDebugDump(uint32_t mask, const std::function<void(Args&...)>& func, Args&... args);
+  bool DoDebugDump(uint64_t mask, const std::function<void(Args&...)>& func, Args&... args);
   template <class S, typename... Args>
-  bool DoDebugDump(uint32_t mask, S* func, Args&&... args)
+  bool DoDebugDump(uint64_t mask, S* func, Args&&... args)
   {
     return DoDebugDump(mask, std::function<void(Args && ...)>([&func](Args&&... args_tmp) { (*func)(args_tmp...); }), args...);
   }

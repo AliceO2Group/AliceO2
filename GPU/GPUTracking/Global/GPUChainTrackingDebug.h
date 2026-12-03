@@ -21,38 +21,40 @@
 
 namespace o2::gpu
 {
-// NOTE: Values below 262144 are activated by default with --debug 6 in GPUSettingsList.template::debugMask
-enum GPUChainTrackingDebugFlags : uint32_t {
-  TPCSectorTrackingData = 1 << 0,
-  TPCPreLinks = 1 << 1,
-  TPCLinks = 1 << 2,
-  TPCStartHits = 1 << 3,
-  TPCTracklets = 1 << 4,
-  TPCHitWeights = 1 << 5,
-  TPCSectorTracks = 1 << 6,
-  TPCMergingRanges = 1 << 7,
-  TPCMergingSectorTracks = 1 << 8,
-  TPCMergingMatching = 1 << 9,
-  TPCMergingCollectedTracks = 1 << 10,
-  TPCMergingCE = 1 << 11,
-  TPCMergingPrepareFit = 1 << 12,
-  TPCMergingRefit = 1 << 13,
-  TPCMergingLoopers = 1 << 14,
-  TPCCompressedClusters = 1 << 15,
-  TPCDecompressedClusters = 1 << 16,
-  TPCClustererClusters = 1 << 17,
-  TPCClustererDigits = 1 << 18,
-  TPCClustererPeaks = 1 << 19,
-  TPCClustererSuppressedPeaks = 1 << 20,
-  TPCClustererChargeMap = 1 << 21,
-  TPCClustererChargeMapSplit = 1 << 22,
-  TPCClustererZeroedCharges = 1 << 23,
-  TPCOccupancyMap = 1 << 24,
-  TrackingRefit = 1 << 25
+// NOTE: The flags of the sectionDefault range are activated by default with --debug 6 (GPUSettingsList.template::debugMask), optional flags start at bit 48
+enum GPUChainTrackingDebugFlags : uint64_t {
+  TPCSectorTrackingData = 1ull << 0,
+  TPCPreLinks = 1ull << 1,
+  TPCLinks = 1ull << 2,
+  TPCStartHits = 1ull << 3,
+  TPCTracklets = 1ull << 4,
+  TPCHitWeights = 1ull << 5,
+  TPCSectorTracks = 1ull << 6,
+  TPCMergingRanges = 1ull << 7,
+  TPCMergingSectorTracks = 1ull << 8,
+  TPCMergingMatching = 1ull << 9,
+  TPCMergingCollectedTracks = 1ull << 10,
+  TPCMergingCE = 1ull << 11,
+  TPCMergingPrepareFit = 1ull << 12,
+  TPCMergingRefit = 1ull << 13,
+  TPCMergingLoopers = 1ull << 14,
+  TPCCompressedClusters = 1ull << 15,
+  TPCDecompressedClusters = 1ull << 16,
+  TPCClustererClusters = 1ull << 17,
+  TPCOccupancyMap = 1ull << 18,
+  TrackingRefit = 1ull << 19,
+  sectionDefault = (1ull << 20) - 1, // All flags above, default of debugMask
+  TPCClustererDigits = 1ull << 48,   // Optional flags from here, not in the default
+  TPCClustererPeaks = 1ull << 49,
+  TPCClustererSuppressedPeaks = 1ull << 50,
+  TPCClustererChargeMap = 1ull << 51,
+  TPCClustererChargeMapSplit = 1ull << 52,
+  TPCClustererZeroedCharges = 1ull << 53,
+  sectionSectorTracking = TPCSectorTrackingData | TPCPreLinks | TPCLinks | TPCStartHits | TPCTracklets | TPCHitWeights | TPCSectorTracks
 };
 
 template <class T, class S, typename... Args>
-inline bool GPUChain::DoDebugAndDump(GPUChain::RecoStep step, uint32_t mask, bool transfer, T& processor, S T::* func, Args&&... args)
+inline bool GPUChain::DoDebugAndDump(GPUChain::RecoStep step, uint64_t mask, bool transfer, T& processor, S T::* func, Args&&... args)
 {
   if (GetProcessingSettings().keepAllMemory) {
     if (transfer) {
@@ -69,7 +71,7 @@ inline bool GPUChain::DoDebugAndDump(GPUChain::RecoStep step, uint32_t mask, boo
 }
 
 template <typename... Args>
-inline bool GPUChain::DoDebugDump(uint32_t mask, const std::function<void(Args&...)>& func, Args&... args)
+inline bool GPUChain::DoDebugDump(uint64_t mask, const std::function<void(Args&...)>& func, Args&... args)
 {
   if (GetProcessingSettings().debugLevel >= 6 && (mask == 0 || (GetProcessingSettings().debugMask & mask))) {
     func(args...);
