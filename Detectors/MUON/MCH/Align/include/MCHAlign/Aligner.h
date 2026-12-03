@@ -478,6 +478,7 @@ class Aligner : public TObject
   bool mWithConstraintsRecReader = false;                 ///< boolean to be set to true if one wants to also read constaints records
   o2::fwdalign::MilleRecordReader* mConstraintsRecReader; ///< utility that handles the reading of the constraints records
 
+  ClassDefOverride(Aligner, 0);
 }; // class Alignment
 
 } // namespace mch
