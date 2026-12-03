@@ -1101,10 +1101,24 @@ struct TableIterator : IP, C... {
     }
   }
 
-  TableIterator& operator=(TableIterator other)
+  /// The columns are assigned directly from other and bound once. A move
+  /// would do the same: the iterator owns nothing, and the columns have to be
+  /// bound to the new object in any case.
+  TableIterator& operator=(self_t const& other)
   {
     IP::operator=(static_cast<IP const&>(other));
-    (void(static_cast<C&>(*this) = static_cast<C>(other)), ...);
+    (void(static_cast<C&>(*this) = static_cast<C const&>(other)), ...);
+    if (this->size() != 0) {
+      bind();
+    }
+    return *this;
+  }
+
+  TableIterator& operator=(TableIterator<D, O, FilteredIndexPolicy, C...> const& other)
+    requires std::same_as<IP, DefaultIndexPolicy>
+  {
+    IP::operator=(IP{static_cast<FilteredIndexPolicy const&>(other)});
+    (void(static_cast<C&>(*this) = static_cast<C const&>(other)), ...);
     if (this->size() != 0) {
       bind();
     }
@@ -1889,60 +1903,62 @@ class Table
     {
     }
 
+    // The converting assignments and constructors work directly on the base
+    // iterator of other, without temporary copies of it
     template <typename P, typename... Os>
-    TableIteratorBase& operator=(TableIteratorBase<IP, P, Os...> other)
+    TableIteratorBase& operator=(TableIteratorBase<IP, P, Os...> const& other)
       requires(P::ref.desc_hash == Parent::ref.desc_hash)
     {
-      static_cast<base_iterator<IP>&>(*this) = static_cast<base_iterator<IP>>(other);
+      static_cast<base_iterator<IP>&>(*this) = static_cast<base_iterator<IP> const&>(other);
       return *this;
     }
 
     template <typename P>
-    TableIteratorBase& operator=(TableIteratorBase<IP, P, T...> other)
+    TableIteratorBase& operator=(TableIteratorBase<IP, P, T...> const& other)
     {
-      static_cast<base_iterator<IP>&>(*this) = static_cast<base_iterator<IP>>(other);
+      static_cast<base_iterator<IP>&>(*this) = static_cast<base_iterator<IP> const&>(other);
       return *this;
     }
 
     template <typename P>
-    TableIteratorBase& operator=(TableIteratorBase<FilteredIndexPolicy, P, T...> other)
+    TableIteratorBase& operator=(TableIteratorBase<FilteredIndexPolicy, P, T...> const& other)
       requires std::same_as<IP, DefaultIndexPolicy>
     {
-      static_cast<base_iterator<IP>&>(*this) = static_cast<base_iterator<FilteredIndexPolicy>>(other);
+      static_cast<base_iterator<IP>&>(*this) = static_cast<base_iterator<FilteredIndexPolicy> const&>(other);
       return *this;
     }
 
     template <typename P, typename O1, typename... Os>
     TableIteratorBase(TableIteratorBase<IP, P, O1, Os...> const& other)
       requires(P::ref.desc_hash == Parent::ref.desc_hash)
+      : base_iterator<IP>(static_cast<base_iterator<IP> const&>(other))
     {
-      *this = other;
     }
 
     template <typename P, typename O1, typename... Os>
     TableIteratorBase(TableIteratorBase<IP, P, O1, Os...>&& other) noexcept
       requires(P::ref.desc_hash == Parent::ref.desc_hash)
+      : base_iterator<IP>(static_cast<base_iterator<IP> const&>(other))
     {
-      *this = other;
     }
 
     template <typename P>
     TableIteratorBase(TableIteratorBase<IP, P, T...> const& other)
+      : base_iterator<IP>(static_cast<base_iterator<IP> const&>(other))
     {
-      *this = other;
     }
 
     template <typename P>
     TableIteratorBase(TableIteratorBase<IP, P, T...>&& other) noexcept
+      : base_iterator<IP>(static_cast<base_iterator<IP> const&>(other))
     {
-      *this = other;
     }
 
     template <typename P>
-    TableIteratorBase(TableIteratorBase<FilteredIndexPolicy, P, T...> other)
+    TableIteratorBase(TableIteratorBase<FilteredIndexPolicy, P, T...> const& other)
       requires std::same_as<IP, DefaultIndexPolicy>
+      : base_iterator<IP>(static_cast<base_iterator<FilteredIndexPolicy> const&>(other))
     {
-      *this = other;
     }
 
     TableIteratorBase& operator=(RowViewSentinel const& other)
