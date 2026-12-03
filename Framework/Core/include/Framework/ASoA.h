@@ -1696,14 +1696,45 @@ auto doFilteredSliceBy(T const* table, o2::framework::PresliceBase<C, framework:
 
 std::function<framework::ConcreteDataMatcher(framework::ConcreteDataMatcher&&)> originReplacement(header::DataOrigin newOrigin);
 
+/// Key under which the slicing cache remembers the entry position for table T
+/// and the index column node: the type id of T and the column's hash
+template <soa::is_table T>
+constexpr uint64_t sliceCacheKey(framework::expressions::BindingNode const& node)
+{
+  return (static_cast<uint64_t>(o2::framework::TypeIdHelpers::uniqueId<T>()) << 32) | node.hash;
+}
+
 /// The sorted slicing cache entry of table T for the index column node. The
 /// entry stays valid until the cache is updated, so that it can be looked up
 /// once and reused for many slices.
 template <soa::is_table T>
 framework::SliceInfoPtr getSliceInfoFor(framework::expressions::BindingNode const& node, o2::framework::SliceCache& cache)
 {
-  return cache.ptr->getCacheFor({"", originReplacement(cache.ptr->newOrigin)(o2::soa::getMatcherFromTypeForKey<T>(node.name)),
-                                 node.name});
+  // the cache entry for a table type and index column does not change during the
+  // run, so its position is looked up by label once and remembered
+  auto const key = sliceCacheKey<T>(node);
+  auto pos = node.hash == 0 ? -1 : cache.ptr->knownPosition(key);
+  if (pos < 0) {
+    pos = cache.ptr->locateSorted({"", originReplacement(cache.ptr->newOrigin)(o2::soa::getMatcherFromTypeForKey<T>(node.name)), node.name});
+    if (node.hash != 0) {
+      cache.ptr->rememberPosition(key, pos);
+    }
+  }
+  return cache.ptr->getCacheForPos(pos);
+}
+
+template <soa::is_table T>
+framework::SliceInfoUnsortedPtr getSliceInfoUnsortedFor(framework::expressions::BindingNode const& node, o2::framework::SliceCache& cache)
+{
+  auto const key = sliceCacheKey<T>(node);
+  auto pos = node.hash == 0 ? -1 : cache.ptr->knownPositionUnsorted(key);
+  if (pos < 0) {
+    pos = cache.ptr->locateUnsorted({"", originReplacement(cache.ptr->newOrigin)(o2::soa::getMatcherFromTypeForKey<T>(node.name)), node.name});
+    if (node.hash != 0) {
+      cache.ptr->rememberPositionUnsorted(key, pos);
+    }
+  }
+  return cache.ptr->getCacheUnsortedForPos(pos);
 }
 
 /// Slice of table for the group value, using an already looked up cache entry
@@ -1741,8 +1772,7 @@ auto doFilteredSliceByCached(T const* table, framework::expressions::BindingNode
 template <soa::is_table T>
 std::conditional_t<soa::is_filtered_table<T>, typename T::self_t, Filtered<T>> doSliceByCachedUnsorted(T const* table, framework::expressions::BindingNode const& node, int value, o2::framework::SliceCache& cache)
 {
-  auto localCache = cache.ptr->getCacheUnsortedFor({"", originReplacement(cache.ptr->newOrigin)(o2::soa::getMatcherFromTypeForKey<T>(node.name)),
-                                                    node.name});
+  auto localCache = getSliceInfoUnsortedFor<T>(node, cache);
   if constexpr (soa::is_filtered_table<T>) {
     auto t = makeTableOn<typename T::self_t>(table->asArrowTableRef(), *table, localCache.getSliceFor(value));
     if (t.tableSize() != 0) {
