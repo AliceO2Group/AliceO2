@@ -317,9 +317,6 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
     } else {
       GPUInfo("GPU Deterministic Reconstruction is enabled");
     }
-    if (mProcessingSettings->debugLevel >= 6 && ((mProcessingSettings->debugMask + 1) & mProcessingSettings->debugMask)) {
-      GPUError("WARNING: debugMask %d - debug output might not be deterministic with intermediate steps missing", mProcessingSettings->debugMask);
-    }
     mProcessingSettings->overrideClusterizerFragmentLen = tpccf::TPC_MAX_FRAGMENT_LEN_GPU;
     if (GetProcessingSettings().createO2Output > 1) {
       mProcessingSettings->createO2Output = 1;
