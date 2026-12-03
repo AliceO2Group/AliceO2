@@ -2887,6 +2887,14 @@ o2::framework::ConfigContext createConfigContext(std::unique_ptr<ConfigParamRegi
                                                  std::vector<o2::framework::ConfigParamSpec>& workflowOptions,
                                                  std::vector<o2::framework::ConfigParamSpec>& extraOptions, int argc, char** argv)
 {
+  for (int i = 1; i < argc; i++) { // apply --severity already to messages printed by defineDataProcessing, doMain validates it later
+    std::string_view arg = argv[i];
+    if (arg == "--severity" && i + 1 < argc) {
+      fair::Logger::SetConsoleSeverity(std::string(argv[i + 1]));
+    } else if (arg.starts_with("--severity=")) {
+      fair::Logger::SetConsoleSeverity(std::string(arg.substr(11)));
+    }
+  }
   std::vector<std::unique_ptr<o2::framework::ParamRetriever>> retrievers;
   std::unique_ptr<o2::framework::ParamRetriever> retriever{new o2::framework::BoostOptionsRetriever(true, argc, argv)};
   retrievers.emplace_back(std::move(retriever));
