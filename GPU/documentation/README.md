@@ -9,6 +9,9 @@
 [benchmark.md](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/documentation/benchmark.md) :
 - How to benchmark the GPU reconstruction with the benchmark mode of the standalone benchmark (`--benchmark`), how to read the results, and what is measured.
 
+[benchmarkScripts.md](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/documentation/benchmarkScripts.md) :
+- How to benchmark a range of commits with the standalone benchmark (performance and QA per commit), analyse the results (table, plots), and clean up result folders.
+
 [deterministic-mode.md](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/documentation/deterministic-mode.md) :
 - Instructions how to use the deterministic mode for both the standalone benchmark and O2.
 

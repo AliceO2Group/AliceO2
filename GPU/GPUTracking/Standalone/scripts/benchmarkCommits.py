@@ -90,7 +90,9 @@ def build(d, logFile):
 
 try:
     for iCommit, commit in enumerate(todo):
-        commitDir = os.path.join(resultDir, commit)
+        commitDir = os.path.join(resultDir, commit) + ".tmp"  # Renamed to <hash> when the commit is complete, so that an interrupted commit is redone
+        if os.path.lexists(commitDir):
+            shutil.rmtree(commitDir)
         os.mkdir(commitDir)
         shutil.copyfile(os.path.join(caDir, "config.cmake"), os.path.join(commitDir, "config.cmake"))  # follows symlinks
         if qaDir != caDir:
@@ -98,6 +100,7 @@ try:
         git(src, "checkout", "-q", "--detach", commit)
         print("Building commit %d/%d (%s)" % (iCommit + 1, len(todo), commit), flush=True)
         if not build(caDir, os.path.join(commitDir, "compilation.failed")):
+            os.rename(commitDir, commitDir[:-4])
             continue
         with open(os.path.join(commitDir, "command.txt"), "w") as fCmd:
             for iRun, (name, args) in enumerate(RUNS):
@@ -118,6 +121,7 @@ try:
                     print("Run failed with return value %d" % ret, flush=True)
                 if name == "qa" and os.path.lexists(os.path.join(runDir, QA_PLOTS_DIR)):
                     shutil.move(os.path.join(runDir, QA_PLOTS_DIR), os.path.join(commitDir, "plots"))
+        os.rename(commitDir, commitDir[:-4])
 finally:
     git(src, "checkout", "-q", origHead)
     print("Restored source to " + origHead + " (the builds in " + " and ".join(sorted({caDir, qaDir})) + " are from the last benchmarked commit)", flush=True)

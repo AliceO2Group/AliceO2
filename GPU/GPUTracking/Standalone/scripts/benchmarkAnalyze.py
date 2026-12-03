@@ -15,8 +15,8 @@
 #   allkernels: keep kernels whose maximum is below SMALL_FRACTION_KERNELS of the pipeline time
 #   minKernelTime=n: keep kernels whose maximum is at least n us instead (overrides the fraction)
 #   kernelFilter=xxx: keep only kernels whose name contains xxx
-# Also writes RESULT_DIR/benchmarkPlots.html (interactive) and, if matplotlib is available, RESULT_DIR/benchmarkPlot_{pipeline,steps,kernels}.pdf.
 #   allcommits: keep commits whose compilation failed
+# Also writes RESULT_DIR/benchmarkPlots.html (interactive) and, if matplotlib is available, RESULT_DIR/benchmarkPlot_<plot>.pdf.
 # Processes RESULT_DIR/benchmarkResults/<hash>/ created by benchmarkCommits.py, orders the commits by time using GIT_REPO,
 # and writes RESULT_DIR/benchmarkResults.csv (one line per commit, all values) and RESULT_DIR/benchmarkResults.html (table, hover for column names).
 
@@ -287,6 +287,8 @@ def svgPlot(results, p):
         if not v:
             continue
         ymin, ymax = min(0, min(v)), max(v) / (TOP_PIPELINE if right or not p["series2"] else TOP_OTHER)
+        if ymax <= ymin:  # All values 0
+            ymax = ymin + 1
         axes[right] = (lambda ymin, ymax: lambda x: T + (H - T - B) * (1 - (x - ymin) / (ymax - ymin)))(ymin, ymax)
         for k in range(6):
             y = ymin + (ymax - ymin) * k / 5
@@ -352,7 +354,7 @@ def pdfPlot(file, results, p):
     ax.set_xlim(0, max(len(results) - 1, 1))  # All commits, as in the HTML plots
     ax.set_ylabel(p["ylabel"])
     ymax = max((v for _, vs in p["series"] for v in vs if v is not None), default=0) / sc
-    ax.set_ylim(0, ymax / (TOP_OTHER if p["series2"] else TOP_PIPELINE) if ymax > 0 else None)
+    ax.set_ylim(0, ymax / (TOP_OTHER if p["series2"] else TOP_PIPELINE) if ymax > 0 else 1)
     ax.grid(alpha=0.3)
     handles, labels = ax.get_legend_handles_labels()
     series2 = [(name, vs) for name, vs in p["series2"] if any(v is not None for v in vs)]
@@ -363,7 +365,7 @@ def pdfPlot(file, results, p):
             ax2.plot(xs, [vs[i] / sc for i in xs], linestyle="--", linewidth=1, color="black" if len(series2) == 1 else PLOT_COLORS[s % len(PLOT_COLORS)], label=name + " (right axis)")
             s += 1
         ax2.set_ylabel(p["y2label"])
-        ax2.set_ylim(0, max(v for _, vs in series2 for v in vs if v is not None) / sc / TOP_PIPELINE)
+        ax2.set_ylim(0, max(max(v for _, vs in series2 for v in vs if v is not None) / sc / TOP_PIPELINE, 1e-9))
         h2, l2 = ax2.get_legend_handles_labels()
         handles, labels = handles + h2, labels + l2
     ax.legend(handles, labels, fontsize=7, loc="upper left", bbox_to_anchor=(1.07, 1))
@@ -398,7 +400,7 @@ def main():
     repo = sys.argv[2]
     if not os.path.isdir(resultDir):
         sys.exit("Folder " + resultDir + " does not exist")
-    hashes = sorted(h for h in os.listdir(resultDir) if os.path.isdir(os.path.join(resultDir, h)))
+    hashes = sorted(h for h in os.listdir(resultDir) if os.path.isdir(os.path.join(resultDir, h)) and not h.endswith(".tmp"))  # .tmp: commit still being benchmarked
     dates = gitDates(repo, hashes)
     unknown = [h for h in hashes if h not in dates]
     if unknown:
