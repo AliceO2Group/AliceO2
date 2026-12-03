@@ -1074,6 +1074,23 @@ struct TableIterator : IP, C... {
     this->limitRange(this->rangeStart(), this->rangeEnd());
   }
 
+  /// Construct with a new index policy, copying the column iterators of
+  /// another, already constructed, iterator on the same arrow table instead
+  /// of creating them from the ChunkedArrays. Columns the other iterator does
+  /// not have (e.g. dynamic columns added by Attach) are made from columnData.
+  template <typename Other>
+  TableIterator(arrow::ChunkedArray* columnData[sizeof...(C)], IP&& policy, Other const& other)
+    : IP{policy},
+      C(columnFrom<C>(columnData, other))...
+  {
+    if (this->size() != 0) {
+      bind();
+    }
+    if constexpr (has_index<C...>) {
+      this->limitRange(this->rangeStart(), this->rangeEnd());
+    }
+  }
+
   TableIterator() = default;
   TableIterator(self_t const& other)
     : IP{static_cast<IP const&>(other)},
@@ -1222,6 +1239,16 @@ struct TableIterator : IP, C... {
   }
 
  private:
+  template <typename CC, typename Other>
+  static CC columnFrom(arrow::ChunkedArray* columnData[sizeof...(C)], Other const& other)
+  {
+    if constexpr (std::is_base_of_v<CC, Other>) {
+      return static_cast<CC const&>(other);
+    } else {
+      return CC(columnData[framework::has_type_at_v<CC>(all_columns{})]);
+    }
+  }
+
   /// Helper to move at the end of columns which actually have an iterator.
   template <typename... PC>
   void doMoveToEnd(framework::pack<PC...>)
@@ -1833,6 +1860,12 @@ class Table
     {
     }
 
+    template <typename Other>
+    TableIteratorBase(arrow::ChunkedArray* columnData[framework::pack_size(columns_t{})], IP&& policy, Other const& other)
+      : base_iterator<IP>(columnData, std::forward<decltype(policy)>(policy), other)
+    {
+    }
+
     template <typename P, typename... Os>
     TableIteratorBase& operator=(TableIteratorBase<IP, P, Os...> other)
       requires(P::ref.desc_hash == Parent::ref.desc_hash)
@@ -2006,8 +2039,13 @@ class Table
       for (size_t ci = 0; ci < framework::pack_size(columns_t{}); ++ci) {
         mColumnChunks[ci] = lookups[ci];
       }
-      mBegin = unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}};
-      mBegin.bindInternalIndices(this);
+      if (mEnd.index == 0) {
+        // empty range: nothing to iterate, begin is already at the end
+        mBegin = mEnd;
+      } else {
+        mBegin = unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}};
+        mBegin.bindInternalIndices(this);
+      }
     }
   }
 
@@ -2026,8 +2064,13 @@ class Table
     }
     auto inheritedEnd = std::ranges::copy(parent.getColumnChunks(), std::begin(mColumnChunks)).out;
     std::fill(inheritedEnd, std::end(mColumnChunks), nullptr);
-    if (mArrowTableRef.tablePtr->num_rows() == 0) {
+    if (mEnd.index == 0) {
+      // empty range: nothing to iterate, begin is already at the end
       mBegin = mEnd;
+    } else if (parent.hasCachedBegin()) {
+      // copy the parent's column iterators and only position the copy on the range
+      mBegin = unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}, parent.cachedUnfilteredBegin()};
+      mBegin.bindInternalIndices(this);
     } else {
       mBegin = unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}};
       mBegin.bindInternalIndices(this);
@@ -2109,7 +2152,24 @@ class Table
     // is held by the table, so we are safe passing the bare pointer. If it does it
     // means that the iterator on a table is outliving the table itself, which is
     // a bad idea.
+    if (hasCachedBegin()) {
+      return filtered_iterator(mColumnChunks, {selection, mArrowTableRef.tablePtr->num_rows(), mArrowTableRef.range.offset}, mBegin);
+    }
     return filtered_iterator(mColumnChunks, {selection, mArrowTableRef.tablePtr->num_rows(), mArrowTableRef.range.offset});
+  }
+
+  /// Whether the cached begin iterator holds constructed column iterators,
+  /// which is the case for every table with a non-empty range
+  [[nodiscard]] bool hasCachedBegin() const
+  {
+    return mEnd.index != 0;
+  }
+
+  /// The cached begin iterator over all rows of the range, also for filtered
+  /// tables, which override cached_begin()
+  [[nodiscard]] auto const& cachedUnfilteredBegin() const
+  {
+    return mBegin;
   }
 
   iterator iteratorAt(uint64_t i) const
