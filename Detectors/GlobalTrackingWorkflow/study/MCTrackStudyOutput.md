@@ -153,17 +153,78 @@ used for V0 pairing, the reason(s) why.
   | 7 | `RejMinDCAToPV` | `|DCA|` to the mean vertex below `minDCAToPV` (and not a heavy ionizing particle) |
   | 8 | `RejShortITSOnly` | short ITS-only track (`mITSSAminNclu`, `mRejectITSonlyOBtrack`) |
 
-  Only these cuts are recorded. A track that is **absent** from the records but did not enter a V0 was rejected
-  later, in the pairing (`checkV0`: DCA-fitter failure, chi2, cos(PA), mass window, radius, `minDCAToPV`
-  of the pair, ...), which is not recorded.
+  Only these cuts are recorded here. A track that is **absent** from the pool records but did not enter a V0
+  was rejected later, in the pairing (`checkV0`: DCA-fitter failure, cos(PA), mass window, radius, ...).
+  Those pair-level rejections are recorded separately, see "SVertexer V0 pair-rejection records" below.
 * **Vector to map**: the vector is a flat list (one record per (track, vertex) written from the SVertexer's
   `unordered_map`). The just-added `PoolRejRecord::vector2map(const std::vector<PoolRejRecord>&)` converts it
   back into the `unordered_map<uint64_t, uint16_t>` keyed by
   `PoolRejRecord::getPoolRejectionKey(gid, vtID) = (uint64_t(vtID) << 32) | gid.getRaw()` with the reason mask
   as value (records with the same key are OR-ed). `PoolRejRecord::rejectionKey2GidIv(key)` is the inverse
   (returns `{GlobalTrackID, vertexID}`). These helpers were moved from `SVertexer` into `PoolRejRecord` so that
-  analysis code does not need the Vertexing library. (Status: these edits are in the working tree, not yet
-  committed.)
+  analysis code does not need the Vertexing library.
+
+#### SVertexer V0 pair-rejection records
+
+Commit "SVertexer: optionally record track pool and V0 pair rejections" extends the same mechanism to the
+pairing stage: `SVertexer::checkV0` records why a (positive, negative) pool-track pair did not give a V0.
+
+* **Same compile-time switch** `_FILL_SV_POOL_REJECTIONS_`; without it nothing is recorded and the output
+  vectors are empty.
+* **MC only, and only for likely sibling pairs**: a pair is evaluated only if `mUseMC` and the MC labels of the
+  two prongs have the same event ID and source ID and track IDs differing by exactly 1 (daughters of one MC
+  particle get consecutive track IDs). Unrelated tracks with adjacent IDs also qualify, and the label fake
+  flag is ignored. Pairs which do not satisfy this are never recorded.
+* **Where it is written**: `SecondaryVertexingSpec` publishes `GLO/SVREJV0`; the writer stores it as branch
+  `V0Rejections` (`std::vector<o2::dataformats::V0RejRecord>`) of tree `o2sim` in `o2_secondary_vertex.root`.
+  The reader republishes it, empty if the branch is absent.
+* **Record** `o2::dataformats::V0RejRecord` (`DecayNBodyIndex.h`):
+
+  | Member | Meaning |
+  |---|---|
+  | `gidP` | `GlobalTrackID` of the positive prong, raw value including the flags |
+  | `gidN` | `GlobalTrackID` of the negative prong, raw value including the flags |
+  | `rej` | `uint32_t` bit mask, bit `i` = `SVertexer::V0Rejection` `i` (several bits possible) |
+
+* **Reasons** (`SVertexer::V0Rejection`, bit = `V0RejBit(reason) = 0x1 << reason`). Bit 0 is not a rejection:
+
+  | Bit | Name | Reason |
+  |---|---|---|
+  | 0 | `V0Checked` | the pair was evaluated in `checkV0` (set for every checked sibling pair, rejected or not) |
+  | 1 | `V0RejTgl` | photon tune: `|tgl(P) - tgl(N)|` too large |
+  | 2 | `V0RejD2R` | photon tune: circles distance vs sum of radii |
+  | 3 | `V0RejDR` | photon tune: conversion point too far |
+  | 4 | `V0RejDCAFitter` | DCAFitter found no candidate |
+  | 5 | `V0RejMinR2ToMeanVertex` | V0 too close to the beam line |
+  | 6 | `V0RejCausality` | causality cuts wrt the innermost points of the prongs |
+  | 7 | `V0RejPropagation` | propagation of the prongs to the V0 failed |
+  | 8 | `V0RejPt2` | V0 pT cut |
+  | 9 | `V0RejTgLambda` | V0 tgLambda cut |
+  | 10 | `V0RejHypothesis` | no V0 mass hypothesis satisfied (and the pair is not needed for a cascade / 3-body) |
+  | 11 | `V0RejCascDCAXY` | looser DCAXY / cosPAXY wrt mean vertex for cascade-V0 candidates failed |
+  | 12 | `V0RejDCAXY` | DCAXY / cosPAXY wrt mean vertex |
+  | 13 | `V0RejCosPA` | **[PV]** cosPA wrt PV: no compatible vertex passed, or the cascade-only V0 cut failed |
+  | 14 | `V0RejCosPACascV0` | **[PV]** cosPA wrt PV below `minCosPACascV0` for a candidate usable only as 3-body / cascade |
+  | 15 | `V0RejNotUsedAsCascV0` | V0 accepted only as a cascade-V0 candidate but no cascade used it |
+
+  Reasons marked **[PV]** are recorded only if the MC event label of at least one vertex compatible with the
+  pair coincides with the event label of the prongs; otherwise a wrong-vertex association would be reported as a
+  physics rejection. The mean-vertex cuts (bits 5, 11, 12) are not gated this way.
+* **Deferred reasons**: rejections which depend on later checks (the cascade and 3-body candidate paths, bits
+  11, 14, 15) are recorded only if the pair is finally rejected. A pair that was accepted as a V0 has only
+  `V0Checked` (plus possibly bit 15 if it served only as a cascade V0 and no cascade used it).
+* **Interpretation of `rej`**: `rej == 0` for a sibling pair of `found < 0` means that `checkV0` never evaluated
+  it (a prong missing in the pools, see pool records, or the pair was never formed, e.g. time compatibility or
+  `maxPVContributors` cut in `process`, which is not recorded). `rej == 1` (only `V0Checked`) means the pair
+  was evaluated and passed without a recorded rejection reason, i.e. it should have produced a V0.
+* **Vector to map**: `V0RejRecord::vector2map(const std::vector<V0RejRecord>&)` builds an
+  `unordered_map<uint64_t, uint32_t>` keyed by
+  `V0RejRecord::getV0RejectionKey(gidP, gidN) = (uint64_t(gidN.getRaw()) << 32) | gidP.getRaw()`; records with
+  the same key are OR-ed. `V0RejRecord::rejectionKey2GidPN(key)` is the inverse (returns `{gidP, gidN}`).
+  The SVertexer may evaluate the same GID pair several times (e.g. clones of a TPC track for different
+  vertices); the bits of all evaluations are OR-ed.
+* **Caveat**: bits were renumbered when `V0Checked` was inserted as bit 0; files written with an older build of
+  this branch decode wrongly.
 
 #### How to use it with the `dec<PDG>` trees
 
@@ -180,6 +241,10 @@ two quantities that form the key: for each prong family `prod[i]`, take a `RecTr
    short-lived or low-DCA prongs, bit 8 for short ITS-only tracks).
 3. A prong has no global track in `recTracks` (`nEntITSTPC == 0`, ...): the loss is in tracking/matching, not
    in the SVertexer.
+4. Both prongs entered the pools (case 1): look up
+   `key = V0RejRecord::getV0RejectionKey(gidP, gidN)` (positive / negative prong `RecTrack.gid`) in the map
+   built from `V0Rejections`. Missing key: the pair was not evaluated by `checkV0`. Bit 0 set: evaluated, and
+   the other bits give the cut(s) which removed it.
 
 Caveats: (a) the key uses the raw GID *with flags*, so use the `RecTrack.gid` of the global track as stored in
 `recTracks`, not a standalone contributor; (b) a track attached to several vertices is stored once in the
@@ -239,7 +304,7 @@ TF, reconstructed or not), written at the end of the TF processing.
 | `nTrackSelRCBL1P` | same, primaries only |
 | `nTrackRecRCBL0` | RCBL0 tracks for which a standalone ITS track with the right label exists (`entITSFound >= 0`) |
 | `nTrackRecRCBL1` | RCBL1 tracks that have an ITS-TPC track (`entITSTPC >= 0`) |
-| `recVtx` | `vector<RecPV>`: reconstructed primary vertices whose MC label is this event, sorted by decreasing number of contributors. `RecPV` = `PrimaryVertex pv` + `MCEventLabel mcEvLbl` (label with purity/weight). Several entries mean split vertices, none means unreconstructed |
+| `recVtx` | `vector<RecPV>`: reconstructed primary vertices whose MC label is this event, sorted by decreasing number of contributors. `RecPV` = `PrimaryVertex pv` + `MCEventLabel mcEvLbl` (label with purity/weight) + `int id` (index of the vertex in the TF primary-vertex array, i.e. the vertex ID used by the SVertexer rejection key; -1 in files produced before `RecPV` version 2; the vector is sorted by contributors, so `id` is not the position in it). Several entries mean split vertices, none means unreconstructed |
 | `occTPCV` | TPC cluster-occupancy profile in `nOccBinsDrift` consecutive windows (each `nTBPerOccBin` TPC time bins) starting at the collision time |
 
 Used for vertexing efficiency / purity vs. multiplicity (`nTrackSel*`), and for normalizing track efficiencies:

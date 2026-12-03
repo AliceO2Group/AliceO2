@@ -130,6 +130,32 @@ struct PoolRejRecord {
   ClassDefNV(PoolRejRecord, 1);
 };
 
+// record of the reasons (bit pattern, see SVertexer::V0Rejection) for the rejection of a pos/neg track pair in SVertexer::checkV0,
+// filled only in MC and only for the pairs whose prongs have MC labels of consecutive track IDs (same event and source), i.e. likely daughters of the same particle
+struct V0RejRecord {
+  o2::dataformats::GlobalTrackID gidP{}; // positive prong GID (raw, with flags)
+  o2::dataformats::GlobalTrackID gidN{}; // negative prong GID (raw, with flags)
+  uint32_t rej = 0;                      // rejection bits
+
+  // key of the rejection map: (gidN.getRaw() << 32) | gidP.getRaw()
+  static uint64_t getV0RejectionKey(o2::dataformats::GlobalTrackID gidP, o2::dataformats::GlobalTrackID gidN)
+  {
+    return (uint64_t(gidN.getRaw()) << 32) | uint64_t(gidP.getRaw());
+  }
+
+  // inverse of getV0RejectionKey: returns the GIDs of the positive and negative prongs
+  static std::pair<o2::dataformats::GlobalTrackID, o2::dataformats::GlobalTrackID> rejectionKey2GidPN(uint64_t k)
+  {
+    o2::dataformats::GlobalTrackID gidP, gidN;
+    gidP.setRaw(static_cast<o2::dataformats::GlobalTrackID::Base_t>(k & 0xffffffff));
+    gidN.setRaw(static_cast<o2::dataformats::GlobalTrackID::Base_t>(k >> 32));
+    return {gidP, gidN};
+  }
+
+  static std::unordered_map<uint64_t, uint32_t> vector2map(const std::vector<o2::dataformats::V0RejRecord>& v);
+  ClassDefNV(V0RejRecord, 1);
+};
+
 } // namespace o2::dataformats
 
 #endif

@@ -124,6 +124,18 @@ void SecondaryVertexingSpec::run(ProcessingContext& pc)
     rec.rej = rej;
   }
 
+  // V0 pairs rejection info (empty unless SVertexer was compiled with _FILL_SV_POOL_REJECTIONS_ and MC is used)
+  const auto& v0RejMap = mVertexer.getV0Rejections();
+  auto& v0Rej = pc.outputs().make<std::vector<o2d::V0RejRecord>>(Output{"GLO", "SVREJV0", 0}, v0RejMap.size());
+  irec = 0;
+  for (const auto& [key, rej] : v0RejMap) {
+    auto [gidP, gidN] = o2d::V0RejRecord::rejectionKey2GidPN(key);
+    auto& rec = v0Rej[irec++];
+    rec.gidP = gidP;
+    rec.gidN = gidN;
+    rec.rej = rej;
+  }
+
   mTimer.Stop();
   auto calls = mVertexer.getNFitterCalls();
   LOGP(info, "Found {} V0s ({} fits), {} cascades ({} fits), {} 3-body decays ({} fits), {} strange tracks. Timing: CPU: {:.2f} Real: {:.2f} s",
@@ -321,6 +333,7 @@ DataProcessorSpec getSecondaryVertexingSpec(GTrackID::mask_t src, bool enableCas
     }
   }
   outputs.emplace_back("GLO", "SVREJPOOL", 0, Lifetime::Timeframe); // track pool rejection records (filled only if SVertexer is built with _FILL_SV_POOL_REJECTIONS_)
+  outputs.emplace_back("GLO", "SVREJV0", 0, Lifetime::Timeframe);   // V0 pairs rejection records (MC, filled only if SVertexer is built with _FILL_SV_POOL_REJECTIONS_)
   outputs.emplace_back("META", "SVERTEXER", 0, Lifetime::Sporadic);
 
   return DataProcessorSpec{
