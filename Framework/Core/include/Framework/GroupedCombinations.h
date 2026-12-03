@@ -56,6 +56,10 @@ struct GroupedCombinationsGenerator {
 
   using GroupedIteratorType = pack_to_tuple_t<interleaved_pack_t<repeated_type_pack_t<typename G::iterator, sizeof...(As)>, pack<As...>>>;
 
+  /// End-of-iteration marker: the iterator itself knows when it is exhausted
+  struct GroupedSentinel {
+  };
+
   struct GroupedIterator : public GroupingPolicy {
    public:
     using reference = GroupedIteratorType&;
@@ -149,6 +153,10 @@ struct GroupedCombinationsGenerator {
     {
       return !(*this == rh);
     }
+    bool operator==(GroupedSentinel) const
+    {
+      return this->mIsEnd;
+    }
 
    private:
     std::tuple<As...> getAssociatedTables()
@@ -191,27 +199,27 @@ struct GroupedCombinationsGenerator {
 
   using iterator = GroupedIterator;
   using const_iterator = GroupedIterator;
+  using sentinel = GroupedSentinel;
 
   inline iterator begin()
   {
     return iterator(mBegin);
   }
-  inline iterator end()
+  inline sentinel end()
   {
-    return iterator(mEnd);
+    return {};
   }
   inline const_iterator begin() const
   {
     return iterator(mBegin);
   }
-  inline const_iterator end() const
+  inline sentinel end() const
   {
-    return iterator(mEnd);
+    return {};
   }
 
   GroupedCombinationsGenerator(const BP& binningPolicy, int catNeighbours, const T1& outsider, SliceCache* cache)
-    : mBegin(GroupingPolicy(binningPolicy, catNeighbours, outsider), cache),
-      mEnd(GroupingPolicy(binningPolicy, catNeighbours, outsider), cache) {}
+    : mBegin(GroupingPolicy(binningPolicy, catNeighbours, outsider), cache) {}
   template <typename... T2s>
   GroupedCombinationsGenerator(const BP& binningPolicy, int catNeighbours, const T1& outsider, const G& grouping, const std::tuple<T2s...>& associated, SliceCache* cache)
     : GroupedCombinationsGenerator(binningPolicy, catNeighbours, outsider, cache)
@@ -226,13 +234,10 @@ struct GroupedCombinationsGenerator {
   void setTables(const G& grouping, const std::tuple<T2s...>& associated)
   {
     mBegin.setTables(grouping, associated);
-    mEnd.setTables(grouping, associated);
-    mEnd.moveToEnd();
   }
 
  private:
   iterator mBegin;
-  iterator mEnd;
 };
 
 template <typename T>
@@ -240,7 +245,8 @@ concept is_combinations_generator = requires(T t, typename T::g_t const& g, pack
   typename T::GroupedIterator;
   t.setTables(g, a);
   { t.begin() } -> std::same_as<typename T::iterator>;
-  { t.end() } -> std::same_as<typename T::iterator>;
+  { t.end() } -> std::same_as<typename T::sentinel>;
+  { t.begin() != t.end() } -> std::convertible_to<bool>;
 };
 
 // Aliases for 2-particle correlations
