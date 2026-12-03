@@ -148,12 +148,14 @@ TimesliceIndex::OldestInputInfo TimesliceIndex::setOldestPossibleInput(Timeslice
                                  timestamp.value, channel.value, mChannels[channel.value].oldestForChannel.value);
   }
   mChannels[channel.value].oldestForChannel = timestamp;
-  OldestInputInfo result{timestamp, channel};
+  // A completed channel with nothing left to relay will not send anything anymore.
+  auto done = [](InputChannelInfo const& info) { return info.state == InputChannelState::Completed && info.parts.Size() == 0; };
+  OldestInputInfo result{done(mChannels[channel.value]) ? TimesliceId{TimesliceId::INVALID} : timestamp, channel};
   bool changed = false;
   for (int ci = 0; ci < mChannels.size(); ci++) {
-    // Check if this is a real channel. Skip otherwise.
+    // Check if this is a real channel which can still send data. Skip otherwise.
     auto& channelRef = mChannels[ci];
-    if (channelRef.channelType != ChannelAccountingType::DPL) {
+    if (channelRef.channelType != ChannelAccountingType::DPL || done(channelRef)) {
       continue;
     }
     auto& a = channelRef.oldestForChannel;
@@ -161,6 +163,10 @@ TimesliceIndex::OldestInputInfo TimesliceIndex::setOldestPossibleInput(Timeslice
       changed = true;
       result = {a, ChannelIndex{ci}};
     }
+  }
+  if (TimesliceId::isValid(result.timeslice) == false) {
+    // Every channel completed: nothing can arrive anymore.
+    result = mOldestPossibleInput;
   }
   if (changed && mOldestPossibleInput.timeslice.value != result.timeslice.value) {
     O2_SIGNPOST_EVENT_EMIT(timeslice_index, tid, "setOldestPossibleInput", "Success (channel %d): Oldest possible input is %zu due to channel %d",

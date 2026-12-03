@@ -394,6 +394,7 @@ foreach(w
         Forwarding
         ParallelPipeline
         ParallelProducer
+        PipelinedSourceEndOfStream
         SlowConsumer
         SlowProducerWithWildCard
         SimpleDataProcessingDevice01
