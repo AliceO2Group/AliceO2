@@ -1589,9 +1589,12 @@ R makeTableOn(ArrowTableRef ref, P const& parent, Args&&... args)
   }
 }
 
+// The slicing helpers below that return a named table have explicit return
+// types: clang does not apply the named return value optimization in function
+// templates with a deduced return type, and would copy the table on return.
 template <typename T, typename C, typename Policy, bool OPT>
   requires std::same_as<Policy, framework::PreslicePolicySorted> && (o2::soa::is_binding_compatible_v<C, T>())
-auto doSliceBy(T const* table, o2::framework::PresliceBase<C, Policy, OPT> const& container, int value)
+typename T::self_t doSliceBy(T const* table, o2::framework::PresliceBase<C, Policy, OPT> const& container, int value)
 {
   if constexpr (OPT) {
     if (container.isMissing()) {
@@ -1608,7 +1611,7 @@ auto doSliceBy(T const* table, o2::framework::PresliceBase<C, Policy, OPT> const
 }
 
 template <soa::is_filtered_table T>
-auto doSliceByHelper(T const* table, std::span<const int64_t> const& selection)
+soa::Filtered<typename T::base_t> doSliceByHelper(T const* table, std::span<const int64_t> const& selection)
 {
   auto t = makeTableOn<soa::Filtered<typename T::base_t>>(table->asArrowTableRef(), *table, selection);
   if (t.tableSize() != 0) {
@@ -1621,7 +1624,7 @@ auto doSliceByHelper(T const* table, std::span<const int64_t> const& selection)
 
 template <soa::is_table T>
   requires(!soa::is_filtered_table<T>)
-auto doSliceByHelper(T const* table, std::span<const int64_t> const& selection)
+soa::Filtered<T> doSliceByHelper(T const* table, std::span<const int64_t> const& selection)
 {
   auto t = makeTableOn<soa::Filtered<T>>(table->asArrowTableRef(), *table, selection);
   if (t.tableSize() != 0) {
@@ -1647,7 +1650,7 @@ auto doSliceBy(T const* table, o2::framework::PresliceBase<C, Policy, OPT> const
 SelectionVector sliceSelection(std::span<int64_t const> const& mSelectedRows, int64_t nrows, uint64_t offset);
 
 template <soa::is_filtered_table T>
-auto prepareFilteredSlice(T const* table, o2::soa::ArrowTableRef slice)
+Filtered<typename T::base_t> prepareFilteredSlice(T const* table, o2::soa::ArrowTableRef slice)
 {
   if (slice.range.offset >= static_cast<uint64_t>(table->tableSize())) {
     auto fresult = makeTableOn<Filtered<typename T::base_t>>(slice, *table, SelectionVector{});
@@ -1692,7 +1695,7 @@ framework::SliceInfoPtr getSliceInfoFor(framework::expressions::BindingNode cons
 /// Slice of table for the group value, using an already looked up cache entry
 template <soa::is_table T>
   requires(!soa::is_filtered_table<T>)
-auto doSliceByCached(T const* table, framework::SliceInfoPtr const& sliceInfo, int value)
+typename T::self_t doSliceByCached(T const* table, framework::SliceInfoPtr const& sliceInfo, int value)
 {
   auto [offset, count] = sliceInfo.getSliceFor(value);
   auto t = makeTableOn<typename T::self_t>(table->asArrowTableRef().slice({static_cast<uint64_t>(offset), count}), *table);
@@ -1722,7 +1725,7 @@ auto doFilteredSliceByCached(T const* table, framework::expressions::BindingNode
 }
 
 template <soa::is_table T>
-auto doSliceByCachedUnsorted(T const* table, framework::expressions::BindingNode const& node, int value, o2::framework::SliceCache& cache)
+std::conditional_t<soa::is_filtered_table<T>, typename T::self_t, Filtered<T>> doSliceByCachedUnsorted(T const* table, framework::expressions::BindingNode const& node, int value, o2::framework::SliceCache& cache)
 {
   auto localCache = cache.ptr->getCacheUnsortedFor({"", originReplacement(cache.ptr->newOrigin)(o2::soa::getMatcherFromTypeForKey<T>(node.name)),
                                                     node.name});
