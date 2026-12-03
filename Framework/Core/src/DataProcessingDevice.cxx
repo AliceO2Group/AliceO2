@@ -1550,7 +1550,9 @@ void DataProcessingDevice::doPrepare(ServiceRegistryRef ref)
     O2_SIGNPOST_END(device, dpid, "do_prepare", "Nothing to poll. Waiting for next iteration.");
     return;
   }
-  auto currentOldest = state.inputChannelInfos[pollOrder.front()].oldestForChannel;
+  // A completed channel will not send anything anymore, so it must not hold back the others.
+  auto oldestRunning = std::ranges::find_if(pollOrder, [&infos = state.inputChannelInfos](int a) { return infos[a].state != InputChannelState::Completed; });
+  auto currentOldest = state.inputChannelInfos[oldestRunning != pollOrder.end() ? *oldestRunning : pollOrder.front()].oldestForChannel;
   auto currentNewest = state.inputChannelInfos[pollOrder.back()].oldestForChannel;
   auto delta = currentNewest.value - currentOldest.value;
   O2_SIGNPOST_EVENT_EMIT(device, dpid, "do_prepare", "Oldest possible timeframe range %" PRIu64 " => %" PRIu64 " delta %" PRIu64,
@@ -1729,8 +1731,21 @@ void DataProcessingDevice::doRun(ServiceRegistryRef ref)
 
     bool shouldProcess = DataProcessingHelpers::hasOnlyGenerated(spec) == false;
 
-    while (DataProcessingDevice::tryDispatchComputation(ref, streamContext.completed) && shouldProcess) {
-      relayer.processDanglingInputs(context.expirationHandlers, *context.registry, false);
+    auto& decongestion = ref.get<DecongestionService>();
+    while (true) {
+      while (DataProcessingDevice::tryDispatchComputation(ref, streamContext.completed) && shouldProcess) {
+        relayer.processDanglingInputs(context.expirationHandlers, *context.registry, false);
+      }
+      // No input can arrive anymore, so an ordered consumer must not wait for the timeslices it misses.
+      if (!shouldProcess || !decongestion.orderedCompletionPolicyActive) {
+        break;
+      }
+      auto oldest = (int64_t)ref.get<TimesliceIndex>().updateOldestPossibleOutput(false).timeslice.value;
+      if (oldest <= decongestion.nextTimeslice) {
+        break;
+      }
+      decongestion.nextTimeslice = oldest;
+      ref.get<TimesliceIndex>().rescan();
     }
 
     auto& timingInfo = ref.get<TimingInfo>();

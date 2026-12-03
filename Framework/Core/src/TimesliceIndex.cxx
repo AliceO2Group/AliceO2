@@ -151,9 +151,9 @@ TimesliceIndex::OldestInputInfo TimesliceIndex::setOldestPossibleInput(Timeslice
   OldestInputInfo result{timestamp, channel};
   bool changed = false;
   for (int ci = 0; ci < mChannels.size(); ci++) {
-    // Check if this is a real channel. Skip otherwise.
+    // Check if this is a real channel which can still send data. Skip otherwise.
     auto& channelRef = mChannels[ci];
-    if (channelRef.channelType != ChannelAccountingType::DPL) {
+    if (channelRef.channelType != ChannelAccountingType::DPL || channelRef.state == InputChannelState::Completed) {
       continue;
     }
     auto& a = channelRef.oldestForChannel;
