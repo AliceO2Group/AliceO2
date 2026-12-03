@@ -135,6 +135,8 @@ class GeneratorHybrid : public Generator
   // parallel means that we have clones of the same generator collaborating on event generation
   // sequential means that events will be produced in the order given by fractions; async processing is still happening
   GenMode mGenerationMode = GenMode::kSeq; //!
+
+  ClassDefOverride(GeneratorHybrid, 0);
 };
 
 } // namespace eventgen
