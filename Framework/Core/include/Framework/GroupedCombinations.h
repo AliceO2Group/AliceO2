@@ -21,19 +21,6 @@
 namespace o2::framework
 {
 
-// Create an instance of a tuple interleaved from given tuples
-template <typename... T1s, typename... T2s, std::size_t... Is>
-auto interleaveTuplesImpl(std::tuple<T1s...>& t1, std::tuple<T2s...>& t2, std::index_sequence<Is...>)
-{
-  return std::tuple_cat(std::make_tuple(std::get<Is>(t1), std::get<Is>(t2))...);
-}
-
-template <typename... T1s, typename... T2s>
-auto interleaveTuples(std::tuple<T1s...>& t1, std::tuple<T2s...>& t2)
-{
-  return interleaveTuplesImpl(t1, t2, std::index_sequence_for<T1s...>());
-}
-
 template <typename T, typename G>
 using is_index_to_g_t = typename std::conditional<o2::soa::is_binding_compatible_v<G, typename T::binding_t>(), std::true_type, std::false_type>::type;
 
@@ -173,17 +160,6 @@ struct GroupedCombinationsGenerator {
        ...);
     }
 
-    std::tuple<As...> getAssociatedTables()
-    {
-      return doGetAssociatedTables(std::make_index_sequence<sizeof...(As)>());
-    }
-
-    template <std::size_t... Is>
-    std::tuple<As...> doGetAssociatedTables(std::index_sequence<Is...>)
-    {
-      return std::make_tuple(getAssociatedTable<Is>()...);
-    }
-
     template <std::size_t I>
     auto getAssociatedTable()
     {
@@ -197,17 +173,25 @@ struct GroupedCombinationsGenerator {
     void setCurrentGroupedCombination()
     {
       if (!this->mIsEnd) {
-        auto& currentGrouping = GroupingPolicy::mCurrent;
-        mSlices.emplace(getAssociatedTables());
-        mCurrentGrouped.emplace(interleaveTuples(currentGrouping, *mSlices));
+        emplaceCurrentGrouped(std::make_index_sequence<sizeof...(As)>());
       }
+    }
+
+    /// Make the current combination: the grouping elements interleaved with the
+    /// slices of the associated tables. The slices are made as temporaries
+    /// referenced by a tuple of references, so that each of them is moved once,
+    /// directly into the combination.
+    template <std::size_t... Is>
+    void emplaceCurrentGrouped(std::index_sequence<Is...>)
+    {
+      std::apply([this](auto&&... elements) { mCurrentGrouped.emplace(std::forward<decltype(elements)>(elements)...); },
+                 std::tuple_cat(std::forward_as_tuple(std::get<Is>(GroupingPolicy::mCurrent), getAssociatedTable<Is>())...));
     }
 
     std::array<expressions::BindingNode, sizeof...(As)> mIndexColumns;
     std::array<SliceInfoPtr, sizeof...(As)> mSliceInfos;
     std::shared_ptr<G> mGrouping;
     std::shared_ptr<std::tuple<As...>> mAssociated;
-    std::optional<std::tuple<As...>> mSlices;
     std::optional<GroupedIteratorType> mCurrentGrouped;
     SliceCache* cache = nullptr;
   };
