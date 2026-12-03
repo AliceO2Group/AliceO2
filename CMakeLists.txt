@@ -12,6 +12,9 @@
 # Preamble
 
 cmake_minimum_required(VERSION 3.27.1 FATAL_ERROR)
+if(POLICY CMP0167)
+  cmake_policy(SET CMP0167 NEW) # find_package(Boost) uses BoostConfig.cmake instead of the removed FindBoost module
+endif()
 
 # it's important to specify accurately the list of languages. for instance C and
 # C++ as we _do_ have some C files to compile explicitely as C (e.g. gl3w.c)
