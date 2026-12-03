@@ -326,8 +326,8 @@ class GPUChainTracking : public GPUChain
   void DoDebugMergerNClDump(const GPUTPCGMMerger& merger);
 
   std::mutex mMutexUpdateCalib;
-  std::unique_ptr<GPUChainTrackingFinalContext> mPipelineFinalizationCtx;
-  GPUChainTrackingFinalContext* mPipelineNotifyCtx = nullptr;
+  std::shared_ptr<GPUChainTrackingFinalContext> mPipelineFinalizationCtx;
+  std::shared_ptr<GPUChainTrackingFinalContext> mPipelineNotifyCtx;
   std::function<int32_t()> mWaitForFinalInputs;
 
   int32_t OutputStream() const { return mRec->NStreams() - 2; }
