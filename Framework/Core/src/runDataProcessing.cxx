@@ -1585,8 +1585,9 @@ int runStateMachine(DataProcessorSpecs const& workflow,
       driverInfo.states.push_back(DriverState::QUIT_REQUESTED);
     }
     // If one of the children dies and sigint was not requested
-    // we should decide what to do.
-    if (sigchld_requested == true && driverInfo.sigchldRequested == false) {
+    // we should decide what to do. A SIGCHLD before any device is spawned
+    // (e.g. from the shell wordexp uses on macOS) is kept for later.
+    if (sigchld_requested == true && driverInfo.sigchldRequested == false && !infos.empty()) {
       driverInfo.sigchldRequested = true;
       driverInfo.states.push_back(DriverState::HANDLE_CHILDREN);
     }
