@@ -136,7 +136,7 @@ BENCHMARK_DEFINE_F(BenchClustering, clustering)
   state.counters["num"] = benchmark::Counter(num, benchmark::Counter::kIsRate);
 }
 
-static void CustomArguments(benchmark::internal::Benchmark* bench)
+static void CustomArguments(benchmark::Benchmark* bench)
 {
   std::vector<int> deIdList = {63, 66, 67, 68, 69};
   for (auto& deId : deIdList) {
