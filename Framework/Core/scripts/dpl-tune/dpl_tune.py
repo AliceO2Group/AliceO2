@@ -55,6 +55,9 @@ INPUT_OPTIONS = ["--aod-file", "--ctf-input"]  # option carrying the input file 
 # we set them in every metadata entry and on the driver command line.
 GLOBAL_KNOBS = ["--readers", "--aod-memory-rate-limit", "--shm-segment-size", "--timeframes-rate-limit"]
 NOT_PIPELINABLE = re.compile(r"^internal-dpl-|writer|sink|reader|proxy|^ctf-reader$")
+SOURCE = re.compile(r"^(?!internal-dpl-).*(reader|proxy)")  # devices that inject the TFs of a reconstruction
+# Counters dumped since "DPL: dump the rate limiting and drop metrics": anything above 0 is flagged
+FLOW_METRICS = ["dropped_computations", "dropped_incoming_messages", "resources-missing", "resources-insufficient"]
 # Readers guard: in the O2 versions this tool was tested with, --readers > 1 combined with
 # --aod-memory-rate-limit deadlocked (every reader waits for an AOD memory offer that never comes, after
 # a few TFs).  With the guard on, a failed verification of a tuning containing both backs off the extra
@@ -607,6 +610,24 @@ def analyse(pm, mem_tsv=None, wall=None):
         res["inflight_mean"] = acc / max(1, pts[-1][0] - pts[0][0])
     else:
         res["inflight_mean"] = None
+    # Reconstruction: TFs in flight = computations of the TF source (performed_computations, one per TF
+    # injected) - TFs consumed by the sink; drops and starvation from the device counters.  These metrics
+    # are in performanceMetrics.json only since "DPL: dump the rate limiting and drop metrics".
+    src = [series(m, "performed_computations") for n, m in devs.items() if SOURCE.search(n)]
+    started = max(src, key=lambda s: s[-1][1] if s else 0, default=[])
+    # a counter that stays at 0 is never sent, so these are known only when performed_computations is there
+    dumped = any("performed_computations" in m for m in devs.values())
+    res["flow"] = {k: {n: s[-1][1] for n, m in devs.items() if (s := series(m, k)) and s[-1][1] > 0}
+                   for k in FLOW_METRICS} if dumped else {}
+    res["resources_counted"] = any("resources-satisfactory" in m for m in devs.values())  # debug builds only
+    if not win_infl and started and cons:
+        pts = sorted({t for t, _ in started + cons if w0 <= t <= w1} | {w0, w1})
+        k = [max(0.0, interp(started, t) - interp(cons, t)) for t in pts]
+        res["inflight_max"] = max(k)
+        res["inflight_mean"] = sum(v * (t1 - t0) for v, t0, t1 in zip(k, pts, pts[1:])) / max(1, pts[-1] - pts[0])
+        res["inflight_source"] = "performed_computations of the TF source - total-timeframes-consumed"
+    tx = [series(m, "total_bytes_out") for n, m in devs.items() if not n.startswith("internal-dpl-")]  # not CCDB objects
+    res["bytes_out_per_tf"] = sum(s[-1][1] for s in tx if s) * MB / ntf if ntf and any(tx) else None
     res["peak_private_sum_bytes"] = peak_sum_mem or None
     res["shm_resident_peak_bytes"] = peak_shm or None
     return res
@@ -637,6 +658,14 @@ def tune(an, topo, dargs, kind, budget, cores):
     s_tf = an["table_bytes_per_tf"] if kind == "analysis" else 0
     # shm: resident pages of the FairMQ segment (macOS, measured); otherwise the arrow bytes in flight
     shm_now = max(0, an.get("shm_resident_peak_bytes") or (an["arrow_peak_bytes"] if kind == "analysis" else 0))
+    # Reconstruction with the TFs in flight measured: shm per TF from the segment's resident size, else the
+    # bytes the devices send per TF (total_bytes_out; an upper bound, a message sent to N consumers counts N
+    # times).  The TF rate limit binds when the TFs in flight reach it.
+    tfl = int(get_opt(dargs, "--timeframes-rate-limit") or 0)
+    reco_k = kind != "analysis" and "inflight_source" in an
+    if reco_k:
+        s_tf = shm_now / max(1.0, an["inflight_max"]) if shm_now else an.get("bytes_out_per_tf") or 0
+    binding = reco_k and tfl > 0 and an["inflight_max"] >= tfl - 0.5
     pred = {"tau_obs_s": tau, "cpu_util_obs": cpu_util, "bottleneck": top, "bottleneck_busy_frac": topd["u"],
             "measured_peak_private_bytes": measured_peak, "measured_shm_peak_bytes": shm_now,
             "measured_peak_total_bytes": measured_peak}
@@ -678,7 +707,7 @@ def tune(an, topo, dargs, kind, budget, cores):
     pred["latency_s"] = lat
     tau_cpu = cpu_per_tf / (0.9 * cores)
     k_cur = max(1, int(an["inflight_max"] or 1))
-    can_k = kind == "analysis" and s_tf > 0  # only the AOD rate limit has a measured per-TF size
+    can_k = (kind == "analysis" or binding) and s_tf > 0  # a TF limit that does not bind changes nothing
 
     def per_lane(lanes):
         return {k: devs[k]["b"] * lanes0[k] / lanes[k] for k in devs}
@@ -706,6 +735,10 @@ def tune(an, topo, dargs, kind, budget, cores):
         notes.append(f"all TFs complete in one burst and the busiest device is busy {topd['u']:.0%} of the processing "
                      "period: the run is bound by start-up and the first TF's latency (initialisation, CCDB), not by "
                      "a device's throughput or the TFs in flight; no runtime knob in scope changes that: nothing changed")
+        lanes_ok = False
+    elif regime == "concurrency" and not can_k and reco_k:
+        notes.append(f"{kind}: devices are mostly idle ({topd['u']:.0%} at most) and the TF rate limit "
+                     f"({tfl or 'none'}) does not bind: the source, not the limit, sets the TFs in flight; nothing changed")
         lanes_ok = False
     elif regime == "concurrency" and not can_k:
         notes.append(f"{kind}: devices are mostly idle ({topd['u']:.0%} at most) but the TFs in flight cannot be "
@@ -765,7 +798,21 @@ def tune(an, topo, dargs, kind, budget, cores):
                         f"pipelinable device; {lanes[d]} lanes bring it to {eff[d]*1000:.0f} ms/TF per lane, at "
                         f"+{fmt_bytes((lanes[d]-lanes0[d])*(devs[d]['mem_bytes'] or 0))} (private peak "
                         f"{fmt_bytes(devs[d]['mem_bytes'])} per lane)"))
-    if can_k and k_new > k_cur and mem_known:
+    if can_k and k_new > k_cur and mem_known and reco_k:
+        knobs["global"]["--timeframes-rate-limit"] = k_new
+        why.append(("--timeframes-rate-limit", k_new,
+                    f"the limit of {tfl} TFs in flight binds (max {an['inflight_max']:.0f}, mean "
+                    f"{an['inflight_mean'] or 0:.1f}: {an['inflight_source']}) while the devices are mostly idle: the TF "
+                    f"latency is {lat:.2f} s and the slowest lane needs {tau_t*1000:.0f} ms/TF, so {k_need} TFs in "
+                    f"flight are needed; {k_new} fit in the budget at {fmt_bytes(s_tf)} of shm per TF"))
+    elif reco_k and tfl > 0 and s_tf > 0 and measured_peak > usable and \
+            an["inflight_max"] - math.ceil((measured_peak - usable) / s_tf) >= 1:  # fewer TFs in flight fit the budget
+        k_fit = int(an["inflight_max"] - math.ceil((measured_peak - usable) / s_tf))
+        knobs["global"]["--timeframes-rate-limit"] = k_new = k_fit
+        why.append(("--timeframes-rate-limit", k_fit,
+                    f"the probe needs {fmt_bytes(measured_peak)}, above the budget, with up to "
+                    f"{an['inflight_max']:.0f} TFs in flight ({an['inflight_source']}) at {fmt_bytes(s_tf)} of shm per TF"))
+    elif can_k and k_new > k_cur and mem_known:
         old = get_opt(dargs, "--aod-memory-rate-limit")
         limit = int(math.ceil(k_new * s_tf * 1.1 / MB) * MB)
         if old is None or limit > int(old):
@@ -783,7 +830,7 @@ def tune(an, topo, dargs, kind, budget, cores):
                 why.append(("--timeframes-rate-limit", k_new, f"the explicit TF limit {tfl} would cap the {k_new} TFs in flight"))
     elif can_k and k_need > k_cur and not mem_known:
         notes.append(f"{k_need} TFs in flight would be needed but the memory is unknown: rate limit unchanged")
-    k_final = max(k_cur, k_new) if can_k else k_cur
+    k_final = max(k_cur, k_new) if can_k else (k_new if "--timeframes-rate-limit" in knobs["global"] else k_cur)
 
     # shm segment: must hold the in-flight data (twice, for fragmentation); never shrink it
     shm = get_opt(dargs, "--shm-segment-size")
@@ -792,8 +839,8 @@ def tune(an, topo, dargs, kind, budget, cores):
     if shm_cur is not None and need > shm_cur:
         new = int(math.ceil(need / GiB) * GiB)
         knobs["global"]["--shm-segment-size"] = new
-        why.append(("--shm-segment-size", new, f"in-flight data up to {fmt_bytes(need/2)} (TFs in flight x table "
-                    f"bytes per TF) needs 2x headroom over {fmt_bytes(shm_cur)}"))
+        why.append(("--shm-segment-size", new, f"in-flight data up to {fmt_bytes(need/2)} ({k_final} TFs in flight x "
+                    f"{fmt_bytes(s_tf)} per TF) needs 2x headroom over {fmt_bytes(shm_cur)}"))
     elif shm_cur is not None:
         notes.append(f"--shm-segment-size {fmt_bytes(shm_cur)} kept: in-flight shm {fmt_bytes(shm_for(k_final))} "
                      "at most; a smaller segment saves no resident memory (untouched pages are not counted)")
@@ -805,6 +852,29 @@ def tune(an, topo, dargs, kind, budget, cores):
     if not why:
         notes.append("no knob is justified by the metrics: configuration unchanged")
     return knobs, why, notes, pred
+
+
+def backpressure(an, dargs):
+    """Drops, starvation and a binding TF rate limit, from the metrics dumped since "DPL: dump the rate limiting
+    and drop metrics"; empty for older O2 versions."""
+    out = []
+    why = {"dropped_computations": "timeslices evicted from the relayer before they were complete, or invalid: "
+           "their computation is lost",
+           "dropped_incoming_messages": "messages that arrived for a timeslice already processed, or that match no input",
+           "resources-missing": "the device found no resource offer (rate limiting; debug builds only)",
+           "resources-insufficient": "the resource offers were not enough (rate limiting; debug builds only)"}
+    for k, devs in an.get("flow", {}).items():
+        if devs:
+            out.append(f"`{k}`: " + ", ".join(f"{d} {v:.0f}" for d, v in sorted(devs.items(), key=lambda kv: -kv[1]))
+                       + f" ({why[k]})")
+    if an.get("flow") and not out:
+        out.append("no dropped computation or message" + (", no missing resource offer" if an.get("resources_counted") else ""))
+    tfl = int(get_opt(dargs, "--timeframes-rate-limit") or 0)
+    if "inflight_source" in an:
+        state = "binds" if tfl and an["inflight_max"] >= tfl - 0.5 else "does not bind"
+        out.append(f"TF rate limit {tfl or 'none'} {state}: TFs in flight max {an['inflight_max']:.0f}, mean "
+                   f"{an['inflight_mean'] or 0:.1f} ({an['inflight_source']})")
+    return out
 
 
 # ----------------------------------------------------------------------------------------------
@@ -825,7 +895,7 @@ def write_outputs(out, topo, driver, dargs, knobs, why, notes, pred, an, args, i
     if knobs["pipeline"]:
         flat += ["--pipeline", ",".join(f"{k}:{v}" for k, v in knobs["pipeline"].items())]
     js = {"knobs": knobs, "changes": [{"option": k, "value": v, "reason": r} for k, v, r in why],
-          "notes": notes, "prediction": pred, "extra_args": flat, "analysis": an,
+          "notes": notes, "prediction": pred, "extra_args": flat, "analysis": an, "backpressure": backpressure(an, dargs),
           "inputs": {"budget_bytes": pred.get("budget_bytes"), "cores": args.cores, "input_option": input_opt}}
     with open(os.path.join(out, "tuning.json"), "w") as f:
         json.dump(js, f, indent=1, default=str)
@@ -837,6 +907,8 @@ def write_outputs(out, topo, driver, dargs, knobs, why, notes, pred, an, args, i
     else:
         lines.append("- none")
     lines += ["", "## Observations"] + [f"- {n}" for n in notes]
+    if js["backpressure"]:
+        lines += ["", "## Back-pressure and drops"] + [f"- {b}" for b in js["backpressure"]]
     lines += ["", "## Prediction"]
     if "tau_pred_s" in pred:
         lines.append(f"- s/TF: {pred['tau_obs_s']:.3f} observed -> {pred['tau_pred_s']:.3f} predicted (lower bound)")

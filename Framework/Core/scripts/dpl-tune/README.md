@@ -13,8 +13,8 @@ Python 3 standard library only.
 | `--aod-memory-rate-limit` | the devices are mostly idle and few TFs are in flight | `total-timeframes-in-flight`, `table-bytes-*-created`, `total_wall_time_ms` |
 | `--pipeline dev:N` | one device is the slowest by at least 1.3x and can be pipelined | `total_wall_time_ms`, `cpuUsedAbsolute` |
 | `--readers` | the AOD reader becomes the slowest device | `total_wall_time_ms`, `aod-file-read-info` |
-| `--timeframes-rate-limit` | an explicit limit would cap the TFs in flight | `total-timeframes-in-flight` |
-| `--shm-segment-size` | only raised, to twice the in-flight data | sampled shared memory, `arrow-bytes-delta` |
+| `--timeframes-rate-limit` | analysis: an explicit limit would cap the TFs in flight; reconstruction: the limit binds while the devices are idle, or the probe exceeds the budget | `total-timeframes-in-flight`; reconstruction: `performed_computations` of the reader, `total-timeframes-consumed` |
+| `--shm-segment-size` | only raised, to twice the in-flight data | sampled shared memory, `arrow-bytes-delta`, `total_bytes_out` |
 
 The steady state is taken from the first to the last completed TF
 (`total-timeframes-consumed`). The throughput is modelled as limited by the
@@ -91,11 +91,13 @@ Install with `pip install ./Framework/Core/scripts/dpl-tune/` to get a
   plus the resident size of the shared-memory segment). The sum is an upper
   bound: shared pages are counted once per process touching them. On Linux PSS
   is read from `/proc/<pid>/smaps_rollup`, which counts them once.
-- **Reconstruction**: only `--pipeline` is tuned, and only when a device is
-  busy most of the time. The TFs in flight, the shared memory free and the
-  dropped messages are not in `performanceMetrics.json`, so
-  `--timeframes-rate-limit` and `--shm-segment-size` cannot be tuned for
-  reconstruction without more metrics.
+- **Reconstruction**: `--timeframes-rate-limit` and `--shm-segment-size` need
+  the TFs in flight, which O2 writes to `performanceMetrics.json` only since
+  "DPL: dump the rate limiting and drop metrics". With an older O2 only
+  `--pipeline` is tuned, and only when a device is busy most of the time.
+  `performed_computations` is published at most every 5 s, so the TFs in
+  flight are sampled coarsely. `tuning.md` lists dropped computations and
+  messages, missing resource offers and whether the TF limit binds.
 - **Readers guard**: in the O2 versions tested, `--readers` > 1 combined with
   `--aod-memory-rate-limit` deadlocked (the readers wait for AOD memory offers
   that never come). When a verification with both fails, the extra readers are
