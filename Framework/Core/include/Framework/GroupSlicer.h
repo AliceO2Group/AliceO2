@@ -194,7 +194,7 @@ struct GroupSlicer {
           }
         }
       }
-      std::decay_t<A1> typedTable{{originalTable.asArrowTableRef()}, std::move(s)};
+      auto typedTable = soa::makeTableOn<std::decay_t<A1>>(originalTable.asArrowTableRef(), originalTable, std::move(s));
       typedTable.bindInternalIndicesTo(&originalTable);
       return typedTable;
     }
@@ -230,7 +230,7 @@ struct GroupSlicer {
                        return idx - static_cast<int64_t>(offset);
                      });
 
-      std::decay_t<A1> typedTable{{groupedElementsTable}, std::move(slicedSelection)};
+      auto typedTable = soa::makeTableOn<std::decay_t<A1>>(groupedElementsTable, originalTable, std::move(slicedSelection));
       typedTable.bindInternalIndicesTo(&originalTable);
       return typedTable;
     }

@@ -63,6 +63,8 @@ void accessingInvalidIndexFor(const char* getter);
 void dereferenceWithWrongType(const char* getter, const char* target);
 void missingFilterDeclaration(int hash, int ai);
 void notBoundTable(const char* tableName);
+void parentTableMismatch(const char* tableName);
+void incompatibleFilteredRanges(const char* tableName);
 void* extractCCDBPayload(char* payload, size_t size, TClass const* cl, const char* what);
 
 // ASCII-only lowercase. Column labels are plain identifiers, so we deliberately
@@ -71,6 +73,16 @@ void* extractCCDBPayload(char* payload, size_t size, TClass const* cl, const cha
 constexpr inline char asciiToLower(char c)
 {
   return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
+}
+
+// Whether a column label names an arrow field: exactly (the common case: a
+// length check and a memcmp) or ignoring the case.
+inline bool labelMatches(std::string_view label, std::string_view name)
+{
+  return label == name ||
+         std::ranges::equal(label, name, [](char c1, char c2) {
+           return asciiToLower(c1) == asciiToLower(c2);
+         });
 }
 
 template <typename... C>
@@ -1522,6 +1534,34 @@ static consteval auto extractBindings(framework::pack<Is...>)
 
 SelectionVector selectionToVector(gandiva::Selection const& sel);
 
+/// Whether the columns of Prefix are the first columns of Full, in the same order
+template <typename Prefix, typename Full>
+consteval bool isColumnPrefix()
+{
+  if constexpr (framework::pack_size(Prefix{}) > framework::pack_size(Full{})) {
+    return false;
+  } else {
+    return []<size_t... Is>(std::index_sequence<Is...>) {
+      return (std::same_as<framework::pack_element_t<Is, Prefix>, framework::pack_element_t<Is, Full>> && ...);
+    }(std::make_index_sequence<framework::pack_size(Prefix{})>{});
+  }
+}
+
+/// Make a table of type R on (a range of) the arrow table of parent. When the
+/// columns of R start with the columns of parent, R reuses the column pointers
+/// parent has already resolved; otherwise R resolves them from the arrow schema.
+template <typename R, typename P, typename... Args>
+R makeTableOn(ArrowTableRef ref, P const& parent, Args&&... args)
+{
+  if constexpr (std::constructible_from<R, ArrowTableRef, P const&, Args&&...>) {
+    return R(ref, parent, std::forward<Args>(args)...);
+  } else if constexpr (std::constructible_from<R, ArrowTableRef, Args&&...>) {
+    return R(ref, std::forward<Args>(args)...);
+  } else {
+    return R(std::vector<ArrowTableRef>{ref}, std::forward<Args>(args)...);
+  }
+}
+
 template <typename T, typename C, typename Policy, bool OPT>
   requires std::same_as<Policy, framework::PreslicePolicySorted> && (o2::soa::is_binding_compatible_v<C, T>())
 auto doSliceBy(T const* table, o2::framework::PresliceBase<C, Policy, OPT> const& container, int value)
@@ -1532,7 +1572,7 @@ auto doSliceBy(T const* table, o2::framework::PresliceBase<C, Policy, OPT> const
     }
   }
   auto out = container.getSliceFor(value, table->asArrowTableRef());
-  auto t = typename T::self_t({out});
+  auto t = makeTableOn<typename T::self_t>(out, *table);
   if (t.tableSize() != 0) {
     table->copyIndexBindings(t);
     t.bindInternalIndicesTo(table);
@@ -1543,7 +1583,7 @@ auto doSliceBy(T const* table, o2::framework::PresliceBase<C, Policy, OPT> const
 template <soa::is_filtered_table T>
 auto doSliceByHelper(T const* table, std::span<const int64_t> const& selection)
 {
-  auto t = soa::Filtered<typename T::base_t>({table->asArrowTableRef()}, selection);
+  auto t = makeTableOn<soa::Filtered<typename T::base_t>>(table->asArrowTableRef(), *table, selection);
   if (t.tableSize() != 0) {
     table->copyIndexBindings(t);
     t.bindInternalIndicesTo(table);
@@ -1556,7 +1596,7 @@ template <soa::is_table T>
   requires(!soa::is_filtered_table<T>)
 auto doSliceByHelper(T const* table, std::span<const int64_t> const& selection)
 {
-  auto t = soa::Filtered<T>({table->asArrowTableRef()}, selection);
+  auto t = makeTableOn<soa::Filtered<T>>(table->asArrowTableRef(), *table, selection);
   if (t.tableSize() != 0) {
     table->copyIndexBindings(t);
     t.bindInternalIndicesTo(table);
@@ -1583,14 +1623,14 @@ template <soa::is_filtered_table T>
 auto prepareFilteredSlice(T const* table, o2::soa::ArrowTableRef slice)
 {
   if (slice.range.offset >= static_cast<uint64_t>(table->tableSize())) {
-    Filtered<typename T::base_t> fresult{{slice}, SelectionVector{}};
+    auto fresult = makeTableOn<Filtered<typename T::base_t>>(slice, *table, SelectionVector{});
     if (fresult.tableSize() != 0) {
       table->copyIndexBindings(fresult);
     }
     return fresult;
   }
   auto slicedSelection = sliceSelection(table->getSelectedRows(), slice.range.size, slice.range.offset);
-  Filtered<typename T::base_t> fresult{{slice}, std::move(slicedSelection)};
+  auto fresult = makeTableOn<Filtered<typename T::base_t>>(slice, *table, std::move(slicedSelection));
   if (fresult.tableSize() != 0) {
     table->copyIndexBindings(fresult);
   }
@@ -1618,7 +1658,7 @@ auto doSliceByCached(T const* table, framework::expressions::BindingNode const& 
   auto localCache = cache.ptr->getCacheFor({"", originReplacement(cache.ptr->newOrigin)(o2::soa::getMatcherFromTypeForKey<T>(node.name)),
                                             node.name});
   auto [offset, count] = localCache.getSliceFor(value);
-  auto t = typename T::self_t({table->asArrowTableRef().slice({static_cast<uint64_t>(offset), count})});
+  auto t = makeTableOn<typename T::self_t>(table->asArrowTableRef().slice({static_cast<uint64_t>(offset), count}), *table);
   if (t.tableSize() != 0) {
     table->copyIndexBindings(t);
   }
@@ -1640,14 +1680,14 @@ auto doSliceByCachedUnsorted(T const* table, framework::expressions::BindingNode
   auto localCache = cache.ptr->getCacheUnsortedFor({"", originReplacement(cache.ptr->newOrigin)(o2::soa::getMatcherFromTypeForKey<T>(node.name)),
                                                     node.name});
   if constexpr (soa::is_filtered_table<T>) {
-    auto t = typename T::self_t({table->asArrowTableRef()}, localCache.getSliceFor(value));
+    auto t = makeTableOn<typename T::self_t>(table->asArrowTableRef(), *table, localCache.getSliceFor(value));
     if (t.tableSize() != 0) {
       t.intersectWithSelection(table->getSelectedRows());
       table->copyIndexBindings(t);
     }
     return t;
   } else {
-    auto t = Filtered<T>({table->asArrowTableRef()}, localCache.getSliceFor(value));
+    auto t = makeTableOn<Filtered<T>>(table->asArrowTableRef(), *table, localCache.getSliceFor(value));
     if (t.tableSize() != 0) {
       table->copyIndexBindings(t);
     }
@@ -1658,10 +1698,11 @@ auto doSliceByCachedUnsorted(T const* table, framework::expressions::BindingNode
 template <with_originals T>
 auto select(T const& t, framework::expressions::Filter const& f)
 {
-  return Filtered<T>({t.asArrowTableRef()}, selectionToVector(framework::expressions::createSelection(t.asArrowTable(), f)));
+  return makeTableOn<Filtered<T>>(t.asArrowTableRef(), t, selectionToVector(framework::expressions::createSelection(t.asArrowTable(), f)));
 }
 
 arrow::ChunkedArray* getIndexFromLabel(arrow::Table* table, std::string_view label);
+int getPositionFromLabel(arrow::Table* table, std::string_view label);
 
 template <typename D, typename O, typename IP, typename... C>
 consteval auto base_iter(framework::pack<C...>&&) -> TableIterator<D, O, IP, C...>
@@ -1758,6 +1799,9 @@ class Table
   }
 
   using columns_t = decltype(getColumns<ref, Ts...>());
+  /// Columns in the order of the resolved column pointers (getColumnChunks()),
+  /// kept here because derived tables may redefine columns_t
+  using chunk_columns_t = columns_t;
 
   static constexpr auto column_hashes = []<typename... C>(framework::pack<C...>) consteval {
     auto hashes = std::array{C::hash...};
@@ -1967,6 +2011,29 @@ class Table
     }
   }
 
+  /// Construct on (a range of) the arrow table of a parent table whose columns
+  /// are the first columns of this one, reusing the column pointers the parent
+  /// has already resolved instead of looking them up by label. Columns past the
+  /// parent's (e.g. dynamic columns added by Attach) have no backing array.
+  template <typename P>
+    requires(isColumnPrefix<typename P::chunk_columns_t, columns_t>())
+  Table(o2::soa::ArrowTableRef tableRef, P const& parent)
+    : mArrowTableRef(tableRef),
+      mEnd{tableRef.range.size}
+  {
+    if (O2_BUILTIN_UNLIKELY(tableRef.tablePtr != parent.asArrowTableRef().tablePtr)) {
+      parentTableMismatch(o2::aod::label<ref>());
+    }
+    auto inheritedEnd = std::ranges::copy(parent.getColumnChunks(), std::begin(mColumnChunks)).out;
+    std::fill(inheritedEnd, std::end(mColumnChunks), nullptr);
+    if (mArrowTableRef.tablePtr->num_rows() == 0) {
+      mBegin = mEnd;
+    } else {
+      mBegin = unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}};
+      mBegin.bindInternalIndices(this);
+    }
+  }
+
   Table(std::shared_ptr<arrow::Table> table)
     : Table(o2::soa::ArrowTableRef{table})
   {
@@ -2082,6 +2149,12 @@ class Table
   {
     return mArrowTableRef;
   }
+
+  /// Column pointers resolved for the arrow table, in the order of chunk_columns_t
+  [[nodiscard]] std::span<arrow::ChunkedArray* const> getColumnChunks() const
+  {
+    return std::span{mColumnChunks};
+  }
   /// Return offset
   auto offset() const
   {
@@ -2176,12 +2249,12 @@ class Table
 
   auto rawSlice(uint64_t start, uint64_t end) const
   {
-    return self_t{mArrowTableRef.slice({start, static_cast<int64_t>(end - start + 1)})};
+    return makeTableOn<self_t>(mArrowTableRef.slice({start, static_cast<int64_t>(end - start + 1)}), *this);
   }
 
   auto emptySlice() const
   {
-    return self_t{mArrowTableRef.makeEmpty()};
+    return makeTableOn<self_t>(mArrowTableRef.makeEmpty(), *this);
   }
 
   void setPointerReconstructor(framework::PointerReconstructor const& pointerReconstructor)
@@ -2199,7 +2272,15 @@ class Table
   template <soa::is_persistent_column T>
   arrow::ChunkedArray* lookupColumn()
   {
-    return getIndexFromLabel(mArrowTableRef.tablePtr.get(), T::columnLabel());
+    // Schemas do not change during a run: try the position the column had in
+    // the last arrow table this type was made from, and look it up by label
+    // only when the field there has a different name.
+    static thread_local int position = -1;
+    auto* table = mArrowTableRef.tablePtr.get();
+    if (position < 0 || position >= table->num_columns() || !labelMatches(T::columnLabel(), table->schema()->field(position)->name())) {
+      position = getPositionFromLabel(table, T::columnLabel());
+    }
+    return table->column(position).get();
   }
 
   ArrowTableRef mArrowTableRef;
@@ -3416,6 +3497,16 @@ struct Join : Table<o2::aod::Hash<"JOIN"_h>, o2::aod::Hash<"JOIN/0"_h>, o2::aod:
     }
   }
 
+  template <typename P>
+    requires(std::constructible_from<base, ArrowTableRef, P const&>)
+  Join(ArrowTableRef table, P const& parent)
+    : base{table, parent}
+  {
+    if (this->tableSize() != 0) {
+      bindInternalIndicesTo(this);
+    }
+  }
+
   using base::bindExternalIndices;
   using base::bindInternalIndicesTo;
   static constexpr const uint32_t binding_origin = base::binding_origin;
@@ -3485,12 +3576,12 @@ struct Join : Table<o2::aod::Hash<"JOIN"_h>, o2::aod::Hash<"JOIN/0"_h>, o2::aod:
 
   auto rawSlice(uint64_t start, uint64_t end) const
   {
-    return self_t{{this->asArrowTableRef().slice({start, static_cast<int64_t>(end - start + 1)})}};
+    return makeTableOn<self_t>(this->asArrowTableRef().slice({start, static_cast<int64_t>(end - start + 1)}), *this);
   }
 
   auto emptySlice() const
   {
-    return self_t{{this->asArrowTableRef().slice({0, 0})}};
+    return makeTableOn<self_t>(this->asArrowTableRef().slice({0, 0}), *this);
   }
 
   template <typename T>
@@ -3603,6 +3694,19 @@ class FilteredBase : public T
     mFilteredBegin.bindInternalIndices(this);
   }
 
+  template <typename P>
+    requires(std::constructible_from<T, ArrowTableRef, P const&>)
+  FilteredBase(ArrowTableRef table, P const& parent, is_a_selection auto selection)
+    : T{table, parent}
+  {
+    adoptSelection(selection);
+    if (this->tableSize() != 0) {
+      mFilteredBegin = table_t::filtered_begin(mSelectedRows);
+    }
+    resetRanges();
+    mFilteredBegin.bindInternalIndices(this);
+  }
+
   iterator begin()
   {
     return iterator(mFilteredBegin);
@@ -3660,12 +3764,12 @@ class FilteredBase : public T
     SelectionVector newSelection;
     newSelection.resize(static_cast<int64_t>(end - start + 1));
     std::iota(newSelection.begin(), newSelection.end(), start);
-    return self_t{{this->asArrowTableRef()}, std::move(newSelection)};
+    return makeTableOn<self_t>(this->asArrowTableRef(), *this, std::move(newSelection));
   }
 
   auto emptySlice() const
   {
-    return self_t{{this->asArrowTableRef()}, SelectionVector{}};
+    return makeTableOn<self_t>(this->asArrowTableRef(), *this, SelectionVector{});
   }
 
   static inline auto getSpan(gandiva::Selection const& sel)
@@ -3855,6 +3959,11 @@ class Filtered : public FilteredBase<T>
   Filtered(std::vector<ArrowTableRef>&& tables, is_a_selection auto selection)
     : FilteredBase<T>{std::move(tables), std::forward<decltype(selection)>(selection)} {}
 
+  template <typename P>
+    requires(std::constructible_from<T, ArrowTableRef, P const&>)
+  Filtered(ArrowTableRef table, P const& parent, is_a_selection auto selection)
+    : FilteredBase<T>{table, parent, std::forward<decltype(selection)>(selection)} {}
+
   Filtered<T> operator+(is_a_selection auto selection)
   {
     Filtered<T> copy(*this);
@@ -3915,12 +4024,12 @@ class Filtered : public FilteredBase<T>
     SelectionVector newSelection;
     newSelection.resize(static_cast<int64_t>(end - start + 1));
     std::iota(newSelection.begin(), newSelection.end(), start);
-    return self_t{{this->asArrowTableRef()}, std::move(newSelection)};
+    return makeTableOn<self_t>(this->asArrowTableRef(), *this, std::move(newSelection));
   }
 
   auto emptySlice() const
   {
-    return self_t{{this->asArrowTableRef()}, SelectionVector{}};
+    return makeTableOn<self_t>(this->asArrowTableRef(), *this, SelectionVector{});
   }
 
   template <typename T1>
@@ -3982,13 +4091,20 @@ class Filtered<Filtered<T>> : public FilteredBase<typename T::table_t>
     return const_iterator(this->cached_begin());
   }
 
+  /// The result is the rows of the first table that pass the selections of
+  /// all the tables, so it reuses the columns the first table has resolved.
   Filtered(std::vector<Filtered<T>>&& tables, is_a_selection auto selection)
-    : FilteredBase<typename T::table_t>(std::move(extractTablesFromFiltered(tables)), std::forward<decltype(selection)>(selection))
+    : FilteredBase<typename T::table_t>(commonTable(tables), tables.front(), std::forward<decltype(selection)>(selection))
   {
     for (auto& table : tables) {
       *this *= table;
     }
   }
+
+  template <typename P>
+    requires(std::constructible_from<typename T::table_t, ArrowTableRef, P const&>)
+  Filtered(ArrowTableRef table, P const& parent, is_a_selection auto selection)
+    : FilteredBase<typename T::table_t>{table, parent, std::forward<decltype(selection)>(selection)} {}
 
   Filtered<Filtered<T>> operator+(is_a_selection auto selection)
   {
@@ -4048,12 +4164,12 @@ class Filtered<Filtered<T>> : public FilteredBase<typename T::table_t>
     SelectionVector newSelection;
     newSelection.resize(static_cast<int64_t>(end - start + 1));
     std::iota(newSelection.begin(), newSelection.end(), start);
-    return self_t{{this->asArrowTableRef()}, std::move(newSelection)};
+    return makeTableOn<self_t>(this->asArrowTableRef(), *this, std::move(newSelection));
   }
 
   auto emptySlice() const
   {
-    return self_t{{this->asArrowTableRef()}, SelectionVector{}};
+    return makeTableOn<self_t>(this->asArrowTableRef(), *this, SelectionVector{});
   }
 
   auto sliceByCached(framework::expressions::BindingNode const& node, int value, o2::framework::SliceCache& cache) const
@@ -4079,13 +4195,17 @@ class Filtered<Filtered<T>> : public FilteredBase<typename T::table_t>
   }
 
  private:
-  std::vector<ArrowTableRef> extractTablesFromFiltered(std::vector<Filtered<T>>& tables)
+  /// The arrow table of the first table, which all the tables have to share
+  /// the range of for their selections to be combined
+  static ArrowTableRef commonTable(std::vector<Filtered<T>> const& tables)
   {
-    std::vector<ArrowTableRef> outTables;
-    for (auto& table : tables) {
-      outTables.push_back(table.asArrowTableRef());
+    auto ref = tables.front().asArrowTableRef();
+    for (auto const& table : tables) {
+      if (table.asArrowTableRef().range != ref.range) {
+        incompatibleFilteredRanges(o2::aod::label<T::table_t::ref>());
+      }
     }
-    return outTables;
+    return ref;
   }
 };
 
@@ -4145,6 +4265,11 @@ struct SmallGroupsBase : public Filtered<T> {
 
   SmallGroupsBase(std::vector<ArrowTableRef>&& tables, is_a_selection auto selection)
     : Filtered<T>(std::move(tables), selection) {}
+
+  template <typename P>
+    requires(std::constructible_from<T, ArrowTableRef, P const&>)
+  SmallGroupsBase(ArrowTableRef table, P const& parent, is_a_selection auto selection)
+    : Filtered<T>(table, parent, selection) {}
 };
 
 template <typename T>

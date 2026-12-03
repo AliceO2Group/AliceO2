@@ -216,22 +216,30 @@ o2::soa::ArrowTableRef ArrowHelpers::concatTables(std::vector<o2::soa::ArrowTabl
   return {arrow::Table::Make(std::make_shared<arrow::Schema>(resultFields), columns)};
 }
 
-arrow::ChunkedArray* getIndexFromLabel(arrow::Table* table, std::string_view label)
+int getPositionFromLabel(arrow::Table* table, std::string_view label)
 {
-  // Take the exact-match common case first (string_view comparison checks length
-  // then memcmp), and fall back to a case-insensitive scan only when the labels
-  // differ in case.
   auto field = std::ranges::find_if(table->schema()->fields(), [label](std::shared_ptr<arrow::Field> const& f) {
-    std::string_view name = f->name();
-    return label == name ||
-           std::ranges::equal(label, name, [](char c1, char c2) {
-             return asciiToLower(c1) == asciiToLower(c2);
-           });
+    return labelMatches(label, f->name());
   });
   if (field == table->schema()->fields().end()) {
     o2::framework::throw_error(o2::framework::runtime_error_f("Unable to find column with label %s.", label));
   }
-  return table->column(std::distance(table->schema()->fields().begin(), field)).get();
+  return static_cast<int>(std::distance(table->schema()->fields().begin(), field));
+}
+
+arrow::ChunkedArray* getIndexFromLabel(arrow::Table* table, std::string_view label)
+{
+  return table->column(getPositionFromLabel(table, label)).get();
+}
+
+void parentTableMismatch(const char* tableName)
+{
+  throw o2::framework::runtime_error_f("Table %s can only reuse the columns of a parent table that refers to the same arrow table.", tableName);
+}
+
+void incompatibleFilteredRanges(const char* tableName)
+{
+  throw o2::framework::runtime_error_f("Filtered %s tables cover different row ranges and their selections cannot be combined.", tableName);
 }
 
 void notBoundTable(const char* tableName)
