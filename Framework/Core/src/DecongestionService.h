@@ -12,6 +12,7 @@
 #ifndef O2_FRAMEWORK_DECONGESTIONSERVICE_H_
 #define O2_FRAMEWORK_DECONGESTIONSERVICE_H_
 #include "Framework/AsyncQueue.h"
+#include <vector>
 
 namespace o2::framework
 {
@@ -31,6 +32,9 @@ struct DecongestionService {
   /// The next timeslice we should consume, when running in order,
   /// using an ordered completion policy.
   int64_t nextTimeslice = 0;
+  /// The oldest timeslice skipped by an ordered consumer and not reported yet, per source lane, -1 if none
+  /// (see DataProcessingHelpers::skipTimeslices).
+  std::vector<int64_t> pendingGaps;
   /// Ordered completion policy is active.
   bool orderedCompletionPolicyActive = false;
   /// consumeWhenPastOldestPossibleTimeframe completion policy is active.

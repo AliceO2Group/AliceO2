@@ -432,6 +432,15 @@ if (BUILD_TESTING)
 # TODO: DanglingInput test not working for the moment [ERROR] Unable to relay
 # part. [WARN] Incoming data is already obsolete, not relaying.
 set_property(TEST test_Framework_test_DanglingInputs PROPERTY DISABLED TRUE)
+# The ended lane never produces its timeslices, so the ordered consumers must not report them as dropped,
+# but they must report a timeframe really missing on the live lane, or dropped by a device upstream.
+set_property(TEST test_Framework_test_PipelinedSourceEndOfStream PROPERTY FAIL_REGULAR_EXPRESSION "CRITICAL\\] Some Lifetime::Timeframe data got dropped")
+foreach(missing direct relayed)
+  add_test(NAME test_Framework_test_PipelinedSourceEndOfStream_${missing}
+           COMMAND O2test-framework-PipelinedSourceEndOfStream ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --missing ${missing})
+  set_tests_properties(test_Framework_test_PipelinedSourceEndOfStream_${missing} PROPERTIES LABELS "framework;workflow" TIMEOUT 30
+                       PASS_REGULAR_EXPRESSION "ordered-${missing}\\]: [^ ]*CRITICAL\\] Some Lifetime::Timeframe data got dropped starting at 20[^0-9]")
+endforeach()
 
 endif()
 

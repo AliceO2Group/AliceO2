@@ -1750,7 +1750,7 @@ void DataProcessingDevice::doRun(ServiceRegistryRef ref)
       if (oldest == std::numeric_limits<int64_t>::max() || oldest <= decongestion.nextTimeslice) {
         break;
       }
-      decongestion.nextTimeslice = oldest;
+      DataProcessingHelpers::skipTimeslices(ref, std::exchange(decongestion.nextTimeslice, oldest), oldest);
       index.rescan();
     }
 
