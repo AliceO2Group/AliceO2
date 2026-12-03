@@ -3770,9 +3770,7 @@ class FilteredBase : public T
     : T{std::move(tables)}
   {
     adoptSelection(selection);
-    if (this->tableSize() != 0) {
-      mFilteredBegin = table_t::filtered_begin(mSelectedRows);
-    }
+    T::bindInternalIndicesTo(this);
     resetRanges();
     mFilteredBegin.bindInternalIndices(this);
   }
@@ -3783,9 +3781,7 @@ class FilteredBase : public T
     : T{table, parent}
   {
     adoptSelection(selection);
-    if (this->tableSize() != 0) {
-      mFilteredBegin = table_t::filtered_begin(mSelectedRows);
-    }
+    T::bindInternalIndicesTo(this);
     resetRanges();
     mFilteredBegin.bindInternalIndices(this);
   }
@@ -3800,9 +3796,11 @@ class FilteredBase : public T
     return const_iterator(mFilteredBegin);
   }
 
+  /// Access by row number in the range. The unfiltered iterator holds the
+  /// bindings, so this works also when no row is selected.
   unfiltered_iterator rawIteratorAt(uint64_t i) const
   {
-    auto it = unfiltered_iterator{mFilteredBegin};
+    auto it = unfiltered_iterator{this->cachedUnfilteredBegin()};
     it.setCursor(i);
     return it;
   }
@@ -3868,21 +3866,25 @@ class FilteredBase : public T
 
   /// Bind the columns which refer to other tables
   /// to the associated tables.
+  /// The bindings are held by the unfiltered iterator, from which the filtered
+  /// one is made, and are also set on the filtered one in case it is built
   void bindExternalIndicesRaw(std::vector<o2::soa::Binding>&& ptrs)
   {
-    mFilteredBegin.bindExternalIndicesRaw(std::forward<std::vector<o2::soa::Binding>>(ptrs));
+    mFilteredBegin.bindExternalIndicesRaw(std::vector<o2::soa::Binding>{ptrs});
+    T::bindExternalIndicesRaw(std::forward<std::vector<o2::soa::Binding>>(ptrs));
   }
 
   template <typename I>
   void bindInternalIndicesTo(I const* ptr)
   {
+    T::bindInternalIndicesTo(ptr);
     mFilteredBegin.bindInternalIndices(ptr);
   }
 
   template <typename T1, typename... Cs>
   void doCopyIndexBindings(framework::pack<Cs...>, T1& dest) const
   {
-    dest.bindExternalIndicesRaw(mFilteredBegin.getIndexBindings());
+    dest.bindExternalIndicesRaw(this->cachedUnfilteredBegin().getIndexBindings());
   }
 
   template <typename T1>
@@ -3962,6 +3964,7 @@ class FilteredBase : public T
 
   void setPointerReconstructor(framework::PointerReconstructor const& pointerReconstructor)
   {
+    T::setPointerReconstructor(pointerReconstructor);
     mFilteredBegin.setPointerReconstructor(pointerReconstructor);
   }
 
@@ -3974,9 +3977,14 @@ class FilteredBase : public T
     mFilteredEnd.reset(new RowViewSentinel{static_cast<int64_t>(mSelectedRows.size())});
     if (tableSize() == 0) {
       mFilteredBegin = *mFilteredEnd;
-    } else {
+    } else if (mFilteredBeginBuilt) {
       mFilteredBegin.resetSelection(mSelectedRows);
+    } else if (!mSelectedRows.empty()) {
+      // made from the unfiltered iterator, with its bindings, once rows are selected
+      mFilteredBegin = table_t::filtered_begin(mSelectedRows);
+      mFilteredBeginBuilt = true;
     }
+    // with no rows selected and no built iterator, begin is already at the end
   }
 
   template <typename S>
@@ -4012,6 +4020,8 @@ class FilteredBase : public T
   std::span<int64_t const> mSelectedRows;
   SelectionVector mSelectedRowsCache;
   bool mCached = false;
+  /// whether mFilteredBegin has been made; it is not while no row is selected
+  bool mFilteredBeginBuilt = false;
   iterator mFilteredBegin;
   std::shared_ptr<RowViewSentinel> mFilteredEnd;
 };
@@ -4095,7 +4105,7 @@ class Filtered : public FilteredBase<T>
 
   unfiltered_iterator rawIteratorAt(uint64_t i) const
   {
-    auto it = unfiltered_iterator{this->cached_begin()};
+    auto it = unfiltered_iterator{this->cachedUnfilteredBegin()};
     it.setCursor(i);
     return it;
   }
@@ -4237,7 +4247,7 @@ class Filtered<Filtered<T>> : public FilteredBase<typename T::table_t>
 
   unfiltered_iterator rawIteratorAt(uint64_t i) const
   {
-    auto it = unfiltered_iterator{this->cached_begin()};
+    auto it = unfiltered_iterator{this->cachedUnfilteredBegin()};
     it.setCursor(i);
     return it;
   }
