@@ -1679,12 +1679,22 @@ auto doFilteredSliceBy(T const* table, o2::framework::PresliceBase<C, framework:
 
 std::function<framework::ConcreteDataMatcher(framework::ConcreteDataMatcher&&)> originReplacement(header::DataOrigin newOrigin);
 
+/// The sorted slicing cache entry of table T for the index column node. The
+/// entry stays valid until the cache is updated, so that it can be looked up
+/// once and reused for many slices.
 template <soa::is_table T>
-auto doSliceByCached(T const* table, framework::expressions::BindingNode const& node, int value, o2::framework::SliceCache& cache)
+framework::SliceInfoPtr getSliceInfoFor(framework::expressions::BindingNode const& node, o2::framework::SliceCache& cache)
 {
-  auto localCache = cache.ptr->getCacheFor({"", originReplacement(cache.ptr->newOrigin)(o2::soa::getMatcherFromTypeForKey<T>(node.name)),
-                                            node.name});
-  auto [offset, count] = localCache.getSliceFor(value);
+  return cache.ptr->getCacheFor({"", originReplacement(cache.ptr->newOrigin)(o2::soa::getMatcherFromTypeForKey<T>(node.name)),
+                                 node.name});
+}
+
+/// Slice of table for the group value, using an already looked up cache entry
+template <soa::is_table T>
+  requires(!soa::is_filtered_table<T>)
+auto doSliceByCached(T const* table, framework::SliceInfoPtr const& sliceInfo, int value)
+{
+  auto [offset, count] = sliceInfo.getSliceFor(value);
   auto t = makeTableOn<typename T::self_t>(table->asArrowTableRef().slice({static_cast<uint64_t>(offset), count}), *table);
   if (t.tableSize() != 0) {
     table->copyIndexBindings(t);
@@ -1693,12 +1703,22 @@ auto doSliceByCached(T const* table, framework::expressions::BindingNode const& 
 }
 
 template <soa::is_filtered_table T>
+auto doSliceByCached(T const* table, framework::SliceInfoPtr const& sliceInfo, int value)
+{
+  auto [offset, count] = sliceInfo.getSliceFor(value);
+  return prepareFilteredSlice(table, table->asArrowTableRef().slice({static_cast<uint64_t>(offset), count}));
+}
+
+template <soa::is_table T>
+auto doSliceByCached(T const* table, framework::expressions::BindingNode const& node, int value, o2::framework::SliceCache& cache)
+{
+  return doSliceByCached(table, getSliceInfoFor<T>(node, cache), value);
+}
+
+template <soa::is_filtered_table T>
 auto doFilteredSliceByCached(T const* table, framework::expressions::BindingNode const& node, int value, o2::framework::SliceCache& cache)
 {
-  auto localCache = cache.ptr->getCacheFor({"", originReplacement(cache.ptr->newOrigin)(o2::soa::getMatcherFromTypeForKey<T>(node.name)),
-                                            node.name});
-  auto [offset, count] = localCache.getSliceFor(value);
-  return prepareFilteredSlice(table, table->asArrowTableRef().slice({static_cast<uint64_t>(offset), count}));
+  return doSliceByCached(table, getSliceInfoFor<T>(node, cache), value);
 }
 
 template <soa::is_table T>

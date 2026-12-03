@@ -84,6 +84,7 @@ struct GroupedCombinationsGenerator {
         mGrouping = std::make_shared<G>(soa::makeTableOn<G>(grouping.asArrowTableRef(), grouping));
       }
       setMultipleGroupingTables<sizeof...(As)>(grouping);
+      updateSliceInfos(std::make_index_sequence<sizeof...(As)>());
       if (!this->mIsEnd) {
         setCurrentGroupedCombination();
       }
@@ -103,6 +104,7 @@ struct GroupedCombinationsGenerator {
       }
       mAssociated = std::make_shared<std::tuple<As...>>(std::make_tuple(std::get<has_type_at_v<As>(pack<T2s...>{})>(associated)...));
       setMultipleGroupingTables<sizeof...(As)>(grouping);
+      updateSliceInfos(std::make_index_sequence<sizeof...(As)>());
       if (!this->mIsEnd) {
         setCurrentGroupedCombination();
       }
@@ -158,6 +160,19 @@ struct GroupedCombinationsGenerator {
     }
 
    private:
+    /// Look up the slicing cache entries of the associated tables once per
+    /// set of tables, instead of once per slice
+    template <std::size_t... Is>
+    void updateSliceInfos(std::index_sequence<Is...>)
+    {
+      ([this]() {
+        if (std::get<Is>(*mAssociated).size() != 0) {
+          mSliceInfos[Is] = soa::getSliceInfoFor<std::decay_t<pack_element_t<Is, pack<As...>>>>(mIndexColumns[Is], *cache);
+        }
+      }(),
+       ...);
+    }
+
     std::tuple<As...> getAssociatedTables()
     {
       return doGetAssociatedTables(std::make_index_sequence<sizeof...(As)>());
@@ -176,7 +191,7 @@ struct GroupedCombinationsGenerator {
       if (std::get<I>(*mAssociated).size() == 0) {
         return std::get<I>(*mAssociated);
       }
-      return std::get<I>(*mAssociated).sliceByCached(mIndexColumns[I], ind, *cache);
+      return soa::doSliceByCached(&std::get<I>(*mAssociated), mSliceInfos[I], ind);
     }
 
     void setCurrentGroupedCombination()
@@ -189,6 +204,7 @@ struct GroupedCombinationsGenerator {
     }
 
     std::array<expressions::BindingNode, sizeof...(As)> mIndexColumns;
+    std::array<SliceInfoPtr, sizeof...(As)> mSliceInfos;
     std::shared_ptr<G> mGrouping;
     std::shared_ptr<std::tuple<As...>> mAssociated;
     std::optional<std::tuple<As...>> mSlices;
