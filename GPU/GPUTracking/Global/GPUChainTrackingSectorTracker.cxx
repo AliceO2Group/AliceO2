@@ -36,6 +36,8 @@
 
 using namespace o2::gpu;
 
+static_assert(GPUSettingsProcessing().debugMask == GPUChainTrackingDebugFlags::sectionDefault, "Default of debugMask in GPUSettingsList.template must match GPUChainTrackingDebugFlags::sectionDefault");
+
 uint32_t GPUChainTracking::StreamForSector(uint32_t sector, const GPUReconstruction* rec)
 {
   uint32_t nStreams = std::min<uint32_t>(rec->NStreams(), std::max<int32_t>(rec->GetProcessingSettings().nStreamsTPCSectorTracking, 1));
@@ -155,7 +157,7 @@ int32_t GPUChainTracking::RunTPCTrackingSectors_internal()
     }
 
     if (GetProcessingSettings().debugLevel >= 6) {
-      if ((GetProcessingSettings().debugMask & 63)) {
+      if (GetProcessingSettings().debugMask & GPUChainTrackingDebugFlags::sectionSectorTracking) {
         *mDebugFile << "\n\nReconstruction: Sector " << iSector << "/" << NSECTORS << std::endl;
       }
       if (GetProcessingSettings().debugMask & GPUChainTrackingDebugFlags::TPCSectorTrackingData) {
