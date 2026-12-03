@@ -160,11 +160,10 @@ struct GroupSlicer {
       return *this;
     }
 
-    auto associatedTables()
-    {
-      return std::make_tuple(prepareArgument<A>()...);
-    }
-
+    /// The associated table A1 for the current grouping element: a slice for
+    /// tables related to the grouping table, otherwise the full table. Slices are
+    /// returned as prvalues, so that the caller can bind them without a copy;
+    /// their internal indices still need to be bound to the full table.
     template <soa::is_smallgroups A1>
       requires(o2::soa::relatedByIndex<std::decay_t<G>, std::decay_t<A1>>() && soa::is_filtered_table<A1>)
     auto prepareArgument()
@@ -194,9 +193,7 @@ struct GroupSlicer {
           }
         }
       }
-      auto typedTable = soa::makeTableOn<std::decay_t<A1>>(originalTable.asArrowTableRef(), originalTable, std::move(s));
-      typedTable.bindInternalIndicesTo(&originalTable);
-      return typedTable;
+      return soa::makeTableOn<std::decay_t<A1>>(originalTable.asArrowTableRef(), originalTable, std::move(s));
     }
 
     template <soa::is_filtered_table A1>
@@ -230,9 +227,7 @@ struct GroupSlicer {
                        return idx - static_cast<int64_t>(offset);
                      });
 
-      auto typedTable = soa::makeTableOn<std::decay_t<A1>>(groupedElementsTable, originalTable, std::move(slicedSelection));
-      typedTable.bindInternalIndicesTo(&originalTable);
-      return typedTable;
+      return soa::makeTableOn<std::decay_t<A1>>(groupedElementsTable, originalTable, std::move(slicedSelection));
     }
 
     template <soa::is_table A1>
@@ -252,9 +247,7 @@ struct GroupSlicer {
       }
       // optimized split
       auto [offset, count] = sliceInfos[index].getSliceFor(pos);
-      auto groupedElementsTable = originalTable.rawSlice(offset, offset + count - 1);
-      groupedElementsTable.bindInternalIndicesTo(&originalTable);
-      return groupedElementsTable;
+      return soa::makeTableOn<std::decay_t<A1>>(originalTable.asArrowTableRef().slice({static_cast<uint64_t>(offset), static_cast<int64_t>(count)}), originalTable);
     }
 
     template <soa::is_table A1>
