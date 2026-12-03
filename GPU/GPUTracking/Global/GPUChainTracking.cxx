@@ -770,9 +770,9 @@ int32_t GPUChainTracking::RunChain()
         if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent) {
           GPUInfo("Preempting tpcZS input of foreign chain");
         }
-        mPipelineFinalizationCtx.reset(new GPUChainTrackingFinalContext);
+        mPipelineFinalizationCtx = std::make_shared<GPUChainTrackingFinalContext>();
         mPipelineFinalizationCtx->rec = this->mRec;
-        foreignChain->mPipelineNotifyCtx = mPipelineFinalizationCtx.get();
+        foreignChain->mPipelineNotifyCtx = mPipelineFinalizationCtx;
       }
     }
     if (runRecoStep(RecoStep::TPCCompression, &GPUChainTracking::RunTPCCompression)) {
