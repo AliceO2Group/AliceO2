@@ -22,6 +22,7 @@
 #include "Framework/SHA1.h"
 #include "utils/timer.h"
 #include "utils/unique_file.h"
+#include "utils/stdfilelock.h"
 
 #include <algorithm>
 #include <array>
@@ -32,6 +33,7 @@
 #include <iterator>
 #include <ranges>
 #include <stdexcept>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -190,26 +192,7 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
       std::filesystem::create_directories(mProc.rtctech.cacheFolder);
     }
     if (mProc.rtctech.cacheMutex) {
-      mode_t mask = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
-      mFd = open((mProc.rtctech.cacheFolder + "/cache_" + backend + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, mask);
-      if (mFd == -1) {
-        throw std::runtime_error("Error opening rtc cache mutex lock file");
-      }
-      fchmod(mFd, mask);
-      if (lockf(mFd, F_LOCK, 0)) {
-        close(mFd);
-        mFd = -1;
-        throw std::runtime_error("Error locking rtc cache mutex file");
-      }
-    }
-  }
-  ~Cache()
-  {
-    if (mFd != -1) {
-      if (lockf(mFd, F_ULOCK, 0)) {
-        GPUError("Error unlocking RTC cache mutex file");
-      }
-      close(mFd);
+      mLock.emplace((mProc.rtctech.cacheFolder + "/cache_" + backend + ".lock").c_str());
     }
   }
   Cache(const Cache&) = delete;
@@ -350,7 +333,7 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
   const std::string mPrefix;
   std::string mFileName, mFile;
   char mSHA[N_SHA][21];
-  int32_t mFd = -1;
+  std::optional<stdfilelock> mLock;
 };
 
 } // namespace o2::gpu::internal::rtchelpers

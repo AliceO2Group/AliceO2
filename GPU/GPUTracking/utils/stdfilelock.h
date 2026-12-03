@@ -15,6 +15,7 @@
 #ifndef Q_STDFILELOCK_H
 #define Q_STDFILELOCK_H
 
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <fcntl.h>
@@ -30,7 +31,7 @@ class stdfilelock
   stdfilelock(const char* file)
   {
     const mode_t mask = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
-    mFd = open(file, O_RDWR | O_CREAT | O_CLOEXEC, mask);
+    mFd = open(file, (std::filesystem::exists(file) ? 0 : O_CREAT) | O_RDWR | O_CLOEXEC | O_NOFOLLOW, mask);
     if (mFd == -1) {
       throw std::runtime_error(std::string("Error opening lock file ") + file);
     }
