@@ -89,9 +89,8 @@ class GeneratorKrDecay : public Generator
   int mNPerEvent = 1000; // Kr decays per event; overridable at runtime via KR_N_PER_EVENT env var
   std::unique_ptr<o2::tpc::KrDecayTable> mTable;
   std::vector<std::array<double, 3>> mVertices;
-  // No ClassDefOverride: the base Generator class's dictionary is sufficient
-  // for a runtime-only generator that is never streamed via ROOT I/O
-  // (matches o2::eventgen::GeneratorGeantinos and other Generator subclasses).
+
+  ClassDefOverride(GeneratorKrDecay, 0); // runtime-only generator, never streamed
 };
 
 } // namespace o2::eventgen
