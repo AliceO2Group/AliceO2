@@ -79,7 +79,12 @@ enum class loglevel : int32_t {
 #endif
 #if defined(GPUCA_STANDALONE) && !defined(GPUCA_GPUCODE)
 #if !defined(GPUCA_NO_FMT)
+#pragma GCC diagnostic push
+#if defined(__FAST_MATH__) && defined(__clang__)
+#pragma GCC diagnostic ignored "-Wnan-infinity-disabled"
+#endif
 #include <fmt/format.h>
+#pragma GCC diagnostic pop
 #else
 namespace fmt
 {
@@ -94,7 +99,12 @@ static const char* format(Args... args)
 
 // ---------- end GPUCA_STANDALONE / COMPILEKERNELS ----------
 #else
+#pragma GCC diagnostic push
+#if defined(GPUCA_GPUCODE) && defined(__FAST_MATH__) && defined(__clang__)
+#pragma GCC diagnostic ignored "-Wnan-infinity-disabled"
+#endif
 #include <Framework/Logger.h>
+#pragma GCC diagnostic pop
 #endif // clang-format on
 
 #endif
