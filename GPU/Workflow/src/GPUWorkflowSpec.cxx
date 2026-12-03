@@ -567,7 +567,7 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
       pc.inputs().get<o2::its::GeometryTGeo*>("itsTGeo");
     }
     if (GRPGeomHelper::instance().getGRPECS()->isDetReadOut(o2::detectors::DetID::TPC) && mConfParam->tpcTriggeredMode ^ !GRPGeomHelper::instance().getGRPECS()->isDetContinuousReadOut(o2::detectors::DetID::TPC)) {
-      LOG(fatal) << "configKeyValue tpcTriggeredMode does not match GRP isDetContinuousReadOut(TPC) setting";
+      LOG(fatal) << "configKeyValue tpcTriggeredMode (" << mConfParam->tpcTriggeredMode << ") does not match GRP isDetContinuousReadOut(TPC) setting";
     }
   }
 
