@@ -90,7 +90,8 @@ class DataProcessingDevice : public fair::mq::Device
   static void doRun(ServiceRegistryRef);
   static void doPrepare(ServiceRegistryRef);
   static void handleData(ServiceRegistryRef, InputChannelInfo&);
-  static bool tryDispatchComputation(ServiceRegistryRef ref, std::vector<DataRelayer::RecordAction>& completed);
+  /// @a drainingAtEndOfStream: the caller sends the end of stream itself, once all is processed.
+  static bool tryDispatchComputation(ServiceRegistryRef ref, std::vector<DataRelayer::RecordAction>& completed, bool drainingAtEndOfStream = false);
 
  protected:
   void error(const char* msg);

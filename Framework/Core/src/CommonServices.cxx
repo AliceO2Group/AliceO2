@@ -597,17 +597,11 @@ auto decongestionCallbackOrdered = [](AsyncTask& task, size_t id) -> void {
   auto& ref = task.user<DecongestionContext>().ref;
 
   auto& decongestion = ref.get<DecongestionService>();
-  auto& state = ref.get<DeviceState>();
   auto& timesliceIndex = ref.get<TimesliceIndex>();
-  O2_SIGNPOST_ID_GENERATE(cid, async_queue);
   int64_t oldNextTimeslice = decongestion.nextTimeslice;
   decongestion.nextTimeslice = std::max(decongestion.nextTimeslice, (int64_t)oldestPossibleOutput.timeslice.value);
   if (oldNextTimeslice != decongestion.nextTimeslice) {
-    if (state.transitionHandling != TransitionHandlingState::NoTransition && DefaultsHelpers::onlineDeploymentMode()) {
-      O2_SIGNPOST_EVENT_EMIT_WARN(async_queue, cid, "oldest_possible_timeslice", "Stop transition requested. Some Lifetime::Timeframe data got dropped starting at %" PRIi64, oldNextTimeslice);
-    } else {
-      O2_SIGNPOST_EVENT_EMIT_CRITICAL(async_queue, cid, "oldest_possible_timeslice", "Some Lifetime::Timeframe data got dropped starting at %" PRIi64, oldNextTimeslice);
-    }
+    DataProcessingHelpers::skipTimeslices(ref, oldNextTimeslice, decongestion.nextTimeslice);
     timesliceIndex.rescan();
   }
 };
@@ -676,6 +670,7 @@ o2::framework::ServiceSpec
           break;
         }
       }
+      decongestion->pendingGaps.assign(services.get<DeviceSpec const>().upstreamSourceLanes, -1);
       auto& queue = services.get<AsyncQueue>();
       decongestion->oldestPossibleTimesliceTask = AsyncQueueHelpers::create(queue, {.name = "oldest-possible-timeslice", .score = 100});
       return ServiceHandle{TypeIdHelpers::uniqueId<DecongestionService>(), decongestion, ServiceKind::Serial};
@@ -752,6 +747,7 @@ o2::framework::ServiceSpec
       decongestion->nextEnumerationTimesliceRewinded = false;
       decongestion->lastTimeslice = 0;
       decongestion->nextTimeslice = 0;
+      std::ranges::fill(decongestion->pendingGaps, -1);
       decongestion->oldestPossibleTimesliceTask = {0};
       auto &state = services.get<DeviceState>();
       for (auto &channel : state.inputChannelInfos) {

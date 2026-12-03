@@ -11,6 +11,7 @@
 
 #include "Framework/CompletionPolicyHelpers.h"
 #include "Framework/CompletionPolicy.h"
+#include "Framework/DataProcessingHelpers.h"
 #include "Framework/DataProcessingHeader.h"
 #include "Framework/InputSpan.h"
 #include "Framework/DeviceSpec.h"
@@ -191,7 +192,7 @@ CompletionPolicy CompletionPolicyHelpers::consumeWhenAllOrdered(const char* name
         return CompletionPolicy::CompletionOp::Retry;
       }
     }
-    decongestionService.nextTimeslice++;
+    DataProcessingHelpers::consumeTimeslice(ref, decongestionService.nextTimeslice++);
     return CompletionPolicy::CompletionOp::ConsumeAndRescan;
   };
   return CompletionPolicy{name, matcher, callbackFull};
