@@ -21,6 +21,7 @@
 # and writes RESULT_DIR/benchmarkResults.csv (one line per commit, all values) and RESULT_DIR/benchmarkResults.html (table, hover for column names).
 
 import csv
+import math
 import html
 import os
 import re
@@ -34,7 +35,8 @@ MISSING = "-"
 # light red / green background, from the commit after that value on, until the first commit going in the other direction; the extreme of the trend is then the reference for the next one.
 THRESHOLDS = {
     "tracks": {"rel": 0.001, "abs": None, "min": 0},
-    "qa": {"rel": None, "abs": 0.1, "min": 0},  # QA values are percentages: absolute change in percent points
+    "qa": {"rel": None, "abs": 0.02, "min": 0},  # QA percentages: absolute change in percent points
+    "qacount": {"rel": 0.0002, "abs": None, "min": 0},  # QA cluster counts: relative change
     "pipeline": {"rel": 0.01, "abs": None, "min": 0},
     "step": {"rel": 0.02, "abs": None, "min": 0},
     "kernel": {"rel": 0.05, "abs": 2000, "min": 500},
@@ -43,18 +45,31 @@ TREND_FACTOR = 2
 SMALL_FRACTION_STEPS = 0.01  # Steps / kernels below this fraction of the pipeline time are dropped without the options allsteps / allkernels
 SMALL_FRACTION_KERNELS = 0.001
 TOP_PIPELINE, TOP_OTHER = 0.95, 0.9  # Fraction of the plot height reached by the maximum of the pipeline time / of the steps or kernels with the pipeline time on the second axis
+MESSAGE_WIDTH = "30em"  # Display width of the commit message column in the table, longer messages are cut with "..." by the browser
 PLOT_KERNELS = 10  # Number of slowest kernels (in table order) in the kernel plot
 OPTIONS = ("allsteps", "allkernels", "allcommits", "minKernelTime=", "kernelFilter=")
 
-# QA values taken from qa.txt: (column name, regex with the value as group 1, +1 if higher is better, -1 if lower is better, 0 neutral)
+# QA values taken from qa.txt: (column name, regex with the value as group 1, +1 if higher is better, -1 if lower is better, 0 neutral, threshold category)
+# Eff / clone / fake: the first number of the QA Stats line, the average over the pt bins (the number in brackets is the ratio of the sums over all tracks)
+RE_QA_STATS = r"^QA Stats: %s +- Eff +([\d.]+) \( *[\d.]+\) - Clone +([\d.]+) \( *[\d.]+\) - Fake +([\d.]+)"
+RE_QA_CLUSTERS = r"^\s*%s: +([\d,]+) \( *([\d.]+)%%\)"
 QA_VALUES = [
-    ("QA Prim findable Eff", r"^QA Stats: Prim findable +- Eff +([\d.]+)", 1),
-    ("QA Prim findable Fake", r"^QA Stats: Prim findable .* Fake +([\d.]+)", -1),
-    ("QA Sec findable Eff", r"^QA Stats: Sec findable +- Eff +([\d.]+)", 1),
-    ("QA Correctly attached clusters (%)", r"^\s*Correctly attached clusters: +[\d,]+ \( *([\d.]+)%\)", 1),
-    ("QA Fake attached clusters (%)", r"^\s*Fake attached clusters: +[\d,]+ \( *([\d.]+)%\)", -1),
+    ("QA Prim findable Eff (%)", (RE_QA_STATS % "Prim findable", 1), 1, "qa"),
+    ("QA Prim findable Clone (%)", (RE_QA_STATS % "Prim findable", 2), -1, "qa"),
+    ("QA Prim findable Fake (%)", (RE_QA_STATS % "Prim findable", 3), -1, "qa"),
+    ("QA Sec all Eff (%)", (RE_QA_STATS % "Sec all", 1), 1, "qa"),
+    ("QA Sec all Clone (%)", (RE_QA_STATS % "Sec all", 2), -1, "qa"),
+    ("QA Sec all Fake (%)", (RE_QA_STATS % "Sec all", 3), -1, "qa"),
+    ("QA Correctly attached clusters", (RE_QA_CLUSTERS % "Correctly attached clusters", 1), 1, "qacount"),
+    ("QA Correctly attached clusters (%)", (RE_QA_CLUSTERS % "Correctly attached clusters", 2), 1, "qa"),
+    ("QA Fake attached clusters (%)", (RE_QA_CLUSTERS % "Fake attached clusters", 2), -1, "qa"),
+    ("QA Adjacent clusters (not rejected) (%)", (RE_QA_CLUSTERS % "Adjacent clusters \\(not rejected\\)", 2), 0, "qa"),
+    ("QA Fake adjacent clusters (not rejected) (%)", (RE_QA_CLUSTERS % "Fake adjacent clusters \\(not rejected\\)", 2), -1, "qa"),
 ]
-QA_REGEX = [(n, re.compile(x), b) for n, x, b in QA_VALUES]
+QA_EFF_PLOT = ([n for n, _, _, _ in QA_VALUES[3:6]], [n for n, _, _, _ in QA_VALUES[:3]])  # Plot with eff / clone / fake: Sec all on the left, Prim findable on the right axis
+QA_DELTA_STEPS = (1, 0.1)  # QA plots: change in percent points per grid line on the left / right axis
+QA_CLUSTER_PLOT = (["QA Fake attached clusters (%)", "QA Adjacent clusters (not rejected) (%)", "QA Fake adjacent clusters (not rejected) (%)"], ["QA Correctly attached clusters (%)"])  # Left / right axis
+QA_REGEX = [(n, re.compile(x), g) for n, (x, g), _, _ in QA_VALUES]
 RE_TRACKS = re.compile(r"^Output Tracks(?: \([^)]*\))?: (\d+)")  # Old format without "(type)"
 RE_PIPELINE = re.compile(r"wall time: ([\d.]+), (\d+) iterations, ([\d.]+) per event")
 RE_STEP = re.compile(r"^Execution Time: Step              : +(\S.*?) +(TPC .*?) Time: +([\d,]+) us +\( Total Time : +([\d,]+) us, CPU Time : +([\d,]+) us")
@@ -104,10 +119,10 @@ def parseCommit(d):
     lines = readLines(os.path.join(d, "qa.txt"))
     if lines:
         for l in lines:
-            for n, x, b in QA_REGEX:
+            for n, x, g in QA_REGEX:
                 m = x.match(l)
                 if m and n not in r["qa"]:
-                    r["qa"][n] = float(m.group(1))
+                    r["qa"][n] = num(m.group(g))
     lines = readLines(os.path.join(d, "taskTimes.txt"))
     if lines:
         for l in lastRun(lines):
@@ -219,75 +234,136 @@ def maxValue(results, key, n):
 PLOT_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf", "#000080", "#808000"]
 
 
-def svgPlot(title, results, series, series2=None):
-    """Inline SVG line plot, x = commit index, y = time in ms; hover on a line / legend entry highlights it, hover on a point shows commit and value.
-    series2: optional (name, values) on a second y axis (right), drawn dashed in black."""
+def deltaSeries(p):
+    """For plots with p["delta"] = (left step, right step): per series the change to its first value in grid lines (left / right step per line), offset by one grid line per series.
+    Returns [(label, plotted values, original values, right axis)]."""
+    out = []
+    for right, sr in ((False, p["series"]), (True, p["series2"])):
+        for name, vs in sr:
+            first = next((v for v in vs if v is not None), None)
+            if first is None:
+                continue
+            k = len(out)
+            out.append((name + (" (right axis)" if right else ""), [None if v is None else (v - first) / p["delta"][right] + k for v in vs], vs, right))
+    return out
+
+
+def svgPlot(results, p):
+    """Inline SVG line plot of plot spec p (see plotSpecs), x = commit index; hover on a line / legend entry highlights it, hover on a point shows commit and value.
+    Series on the second y axis (right) are drawn dashed."""
     W, H, L, R, T, B = 1160, 420, 70, 390, 30, 40
-    vals = [v for _, vs in series for v in vs if v is not None]
+    vals = [v for _, vs in p["series"] for v in vs if v is not None]
     if not vals:
         return ""
-    ymax = max(vals) / (TOP_OTHER if series2 else TOP_PIPELINE)
-    ymin = min(0, min(vals))
+    sc = p["scale"]
     n = max(len(results) - 1, 1)
     X = lambda i: L + (W - L - R) * i / n
-    Y = lambda v: T + (H - T - B) * (1 - (v - ymin) / (ymax - ymin))
-    o = ['<svg class="plot" width="%d" height="%d" viewBox="0 0 %d %d"><text x="%d" y="18" class="ptitle">%s</text>' % (W, H, W, H, L, html.escape(title))]
+    o = ['<svg class="plot" width="%d" height="%d" viewBox="0 0 %d %d"><text x="%d" y="18" class="ptitle">%s</text>' % (W, H, W, H, L, html.escape(p["title"]))]
     o.append('<rect x="%d" y="%d" width="%d" height="%d" class="frame"/>' % (L, T, W - L - R, H - T - B))
-    for k in range(6):
-        v = ymin + (ymax - ymin) * k / 5
-        o.append('<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" class="grid"/><text x="%d" y="%.1f" class="ylab">%.4g</text>' % (L, W - R, Y(v), Y(v), L - 5, Y(v) + 4, v / 1000))
     for k in range(0, len(results), max(1, len(results) // 10)):
         o.append('<text x="%.1f" y="%d" class="xlab">%d</text>' % (X(k), H - B + 15, k))
-    o.append('<text x="%d" y="%d" class="xlab">commit index</text><text x="15" y="%d" class="ylab" transform="rotate(-90 15 %d)">time (ms)</text>' % ((W - R + L) // 2, H - 5, (H) // 2, H // 2))
-    if series2 and any(v is not None for v in series2[1]):
-        v2 = [v for v in series2[1] if v is not None]
-        y2min, y2max = 0, max(v2) / TOP_PIPELINE
-        Y2 = lambda v: T + (H - T - B) * (1 - (v - y2min) / (y2max - y2min))
+    o.append('<text x="%d" y="%d" class="xlab">commit index</text>' % ((W - R + L) // 2, H - 5))
+    if p.get("delta"):
+        ds = deltaSeries(p)
+        allSeries = [(label, vs, right) for label, vs, _, right in ds]
+        orig = [o for _, _, o, _ in ds]
+        v = [x for _, vs, _ in allSeries for x in vs if x is not None]
+        ymin, ymax = math.floor(min(v)) - 1, math.ceil(max(v)) + 1
+        Yd = lambda x: T + (H - T - B) * (1 - (x - ymin) / (ymax - ymin))
+        axes = {False: Yd, True: Yd}
+        step = max(1, (ymax - ymin) // 25)  # Label at most ~25 grid lines
+        for k in range(ymin, ymax + 1):
+            o.append('<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" class="grid"/>' % (L, W - R, Yd(k), Yd(k)))
+            if k % step == 0:
+                o.append('<text x="%d" y="%.1f" class="ylab">%+.4g</text><text x="%d" y="%.1f" class="y2lab">%+.4g</text>' % (L - 5, Yd(k) + 4, k * p["delta"][0], W - R + 5, Yd(k) + 4, k * p["delta"][1]))
+        for right, x2 in ((False, 15), (True, W - R + 55)):
+            o.append('<text x="%d" y="%d" class="ylab" transform="rotate(%d %d %d)">%s</text>' % (x2, H // 2, 90 if right else -90, x2, H // 2, html.escape("change to first value (%g per line)" % p["delta"][right])))
+    else:
+        allSeries = [(name, vs, False) for name, vs in p["series"]] + [(name, vs, True) for name, vs in p["series2"] if any(v is not None for v in vs)]
+        orig = [vs for _, vs, _ in allSeries]
+        axes = {}
+    for right in (False, True) if not p.get("delta") else ():
+        v = [x for _, vs, r in allSeries if r == right for x in vs if x is not None]
+        if not v:
+            continue
+        ymin, ymax = min(0, min(v)), max(v) / (TOP_PIPELINE if right or not p["series2"] else TOP_OTHER)
+        axes[right] = (lambda ymin, ymax: lambda x: T + (H - T - B) * (1 - (x - ymin) / (ymax - ymin)))(ymin, ymax)
         for k in range(6):
-            v = y2min + (y2max - y2min) * k / 5
-            o.append('<text x="%d" y="%.1f" class="y2lab">%.4g</text>' % (W - R + 5, Y2(v) + 4, v / 1000))
-        x2 = W - R + 55
-        o.append('<text x="%d" y="%d" class="ylab" transform="rotate(90 %d %d)">%s (ms)</text>' % (x2, H // 2, x2, H // 2, html.escape(series2[0])))
-        s = len(series)
-        pts = " ".join("%.1f,%.1f" % (X(i), Y2(v)) for i, v in enumerate(series2[1]) if v is not None)
-        o.append('<g class="series" data-s="%d"><polyline points="%s" stroke="#000" stroke-dasharray="5,3" data-t="%s"/>' % (s, pts, html.escape(series2[0] + " (right axis)")))
-        for i, v in enumerate(series2[1]):
-            if v is not None:
-                o.append('<circle cx="%.1f" cy="%.1f" r="2" fill="#000" data-t="%s"/>' % (X(i), Y2(v), html.escape("%s\ncommit %d %s %s\n%s us" % (series2[0], i, results[i]["hash"][:10], results[i]["dates"][4], fmt(v)))))
-        o.append('</g><g class="legend" data-s="%d"><rect x="%d" y="%d" width="%d" height="16" class="lhit"/><rect x="%d" y="%d" width="12" height="3" fill="#000"/><text x="%d" y="%d">%s (right axis)</text></g>' % (s, W - R + 66, T - 1 + 16 * s, R - 66, W - R + 70, T + 6 + 16 * s, W - R + 86, T + 11 + 16 * s, html.escape(series2[0])))
-    for s, (name, vs) in enumerate(series):
-        col = PLOT_COLORS[s % len(PLOT_COLORS)]
+            y = ymin + (ymax - ymin) * k / 5
+            if right:
+                o.append('<text x="%d" y="%.1f" class="y2lab">%.4g</text>' % (W - R + 5, axes[right](y) + 4, y / sc))
+            else:
+                o.append('<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" class="grid"/><text x="%d" y="%.1f" class="ylab">%.4g</text>' % (L, W - R, axes[right](y), axes[right](y), L - 5, axes[right](y) + 4, y / sc))
+        x2 = W - R + 55 if right else 15
+        o.append('<text x="%d" y="%d" class="ylab" transform="rotate(%d %d %d)">%s</text>' % (x2, H // 2, 90 if right else -90, x2, H // 2, html.escape(p["y2label"] if right else p["ylabel"])))
+    for s, (name, vs, right) in enumerate(allSeries):
+        Y = axes[right]
+        col = "#000" if right and len(p["series2"]) == 1 and not p.get("delta") else PLOT_COLORS[s % len(PLOT_COLORS)]
+        label = name + (" (right axis)" if right and not p.get("delta") else "")
         pts = " ".join("%.1f,%.1f" % (X(i), Y(v)) for i, v in enumerate(vs) if v is not None)
-        o.append('<g class="series" data-s="%d"><polyline points="%s" stroke="%s" data-t="%s"/>' % (s, pts, col, html.escape(name)))
+        o.append('<g class="series" data-s="%d"><polyline points="%s" stroke="%s"%s data-t="%s"/>' % (s, pts, col, ' stroke-dasharray="5,3"' if right else "", html.escape(label)))
         for i, v in enumerate(vs):
             if v is not None:
-                o.append('<circle cx="%.1f" cy="%.1f" r="2.5" fill="%s" data-t="%s"/>' % (X(i), Y(v), col, html.escape("%s\ncommit %d %s %s\n%s us" % (name, i, results[i]["hash"][:10], results[i]["dates"][4], fmt(v)))))
-        o.append('</g><g class="legend" data-s="%d"><rect x="%d" y="%d" width="%d" height="16" class="lhit"/><rect x="%d" y="%d" width="12" height="3" fill="%s"/><text x="%d" y="%d">%s</text></g>' % (s, W - R + 66, T - 1 + 16 * s, R - 66, W - R + 70, T + 6 + 16 * s, col, W - R + 86, T + 11 + 16 * s, html.escape(name[:45])))
+                o.append('<circle cx="%.1f" cy="%.1f" r="%s" fill="%s" data-t="%s"/>' % (X(i), Y(v), "2" if right else "2.5", col, html.escape("%s\ncommit %d %s %s\n%s %s" % (label, i, results[i]["hash"][:10], results[i]["dates"][4], fmt(orig[s][i]), p["unit"]))))
+        o.append('</g><g class="legend" data-s="%d"><rect x="%d" y="%d" width="%d" height="16" class="lhit"/><rect x="%d" y="%d" width="12" height="3" fill="%s"/><text x="%d" y="%d">%s</text></g>' % (s, W - R + 66, T - 1 + 16 * s, R - 66, W - R + 70, T + 6 + 16 * s, col, W - R + 86, T + 11 + 16 * s, html.escape(label[:45])))
     o.append("</svg>")
     return "".join(o)
 
 
-def pdfPlot(file, title, results, series, series2=None):
+def pdfPlot(file, results, p):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(14, 6))
-    for s, (name, vs) in enumerate(series):
+    if p.get("delta"):
+        ds = deltaSeries(p)
+        for s, (label, vs, _, right) in enumerate(ds):
+            xs = [i for i, v in enumerate(vs) if v is not None]
+            ax.plot(xs, [vs[i] for i in xs], marker=".", markersize=3, linewidth=1, linestyle="--" if right else "-", color=PLOT_COLORS[s % len(PLOT_COLORS)], label=label)
+        v = [x for _, vs, _, _ in ds for x in vs if x is not None]
+        ymin, ymax = math.floor(min(v)) - 1, math.ceil(max(v)) + 1
+        step = max(1, (ymax - ymin) // 25)
+        ax.set_ylim(ymin, ymax)
+        ax.set_yticks(range(ymin, ymax + 1), minor=True)
+        ticks = [k for k in range(ymin, ymax + 1) if k % step == 0]
+        ax.set_yticks(ticks, ["%+.4g" % (k * p["delta"][0]) for k in ticks])
+        ax.grid(alpha=0.3, which="both")
+        ax2 = ax.twinx()
+        ax2.set_ylim(ymin, ymax)
+        ax2.set_yticks(ticks, ["%+.4g" % (k * p["delta"][1]) for k in ticks])
+        ax.set_ylabel("change to first value (%g per line)" % p["delta"][0])
+        ax2.set_ylabel("change to first value (%g per line), dashed curves" % p["delta"][1])
+        ax.set_title(p["title"])
+        ax.set_xlabel("commit index")
+        ax.set_xlim(0, max(len(results) - 1, 1))
+        ax.legend(fontsize=7, loc="upper left", bbox_to_anchor=(1.07, 1))
+        fig.tight_layout()
+        fig.savefig(file)
+        plt.close(fig)
+        return
+    sc = p["scale"]
+    s = 0
+    for name, vs in p["series"]:
         xs = [i for i, v in enumerate(vs) if v is not None]
-        ax.plot(xs, [vs[i] / 1000 for i in xs], marker=".", markersize=3, linewidth=1, color=PLOT_COLORS[s % len(PLOT_COLORS)], label=name)
-    ax.set_title(title)
+        ax.plot(xs, [vs[i] / sc for i in xs], marker=".", markersize=3, linewidth=1, color=PLOT_COLORS[s % len(PLOT_COLORS)], label=name)
+        s += 1
+    ax.set_title(p["title"])
     ax.set_xlabel("commit index")
-    ax.set_ylabel("time (ms)")
-    ymax = max((v for _, vs in series for v in vs if v is not None), default=0) / 1000
-    ax.set_ylim(0, ymax / (TOP_OTHER if series2 else TOP_PIPELINE) if ymax > 0 else None)
+    ax.set_xlim(0, max(len(results) - 1, 1))  # All commits, as in the HTML plots
+    ax.set_ylabel(p["ylabel"])
+    ymax = max((v for _, vs in p["series"] for v in vs if v is not None), default=0) / sc
+    ax.set_ylim(0, ymax / (TOP_OTHER if p["series2"] else TOP_PIPELINE) if ymax > 0 else None)
     ax.grid(alpha=0.3)
     handles, labels = ax.get_legend_handles_labels()
-    if series2 and any(v is not None for v in series2[1]):
+    series2 = [(name, vs) for name, vs in p["series2"] if any(v is not None for v in vs)]
+    if series2:
         ax2 = ax.twinx()
-        xs = [i for i, v in enumerate(series2[1]) if v is not None]
-        ax2.plot(xs, [series2[1][i] / 1000 for i in xs], linestyle="--", linewidth=1, color="black", label=series2[0] + " (right axis)")
-        ax2.set_ylabel(series2[0] + " (ms)")
-        ax2.set_ylim(0, max(series2[1][i] for i in xs) / 1000 / TOP_PIPELINE)
+        for name, vs in series2:
+            xs = [i for i, v in enumerate(vs) if v is not None]
+            ax2.plot(xs, [vs[i] / sc for i in xs], linestyle="--", linewidth=1, color="black" if len(series2) == 1 else PLOT_COLORS[s % len(PLOT_COLORS)], label=name + " (right axis)")
+            s += 1
+        ax2.set_ylabel(p["y2label"])
+        ax2.set_ylim(0, max(v for _, vs in series2 for v in vs if v is not None) / sc / TOP_PIPELINE)
         h2, l2 = ax2.get_legend_handles_labels()
         handles, labels = handles + h2, labels + l2
     ax.legend(handles, labels, fontsize=7, loc="upper left", bbox_to_anchor=(1.07, 1))
@@ -358,7 +434,7 @@ def main():
     if "kernelFilter" in options:
         kernelNames = [n for n in kernelNames if options["kernelFilter"] in n]
 
-    qaNames = [n for n, x, b in QA_VALUES if any(n in r["qa"] for r in results)]
+    qaNames = [n for n, _, _, _ in QA_VALUES if any(n in r["qa"] for r in results)]
     csvFile = os.path.join(outDir, "benchmarkResults.csv")
     with open(csvFile, "w", newline="") as f:
         w = csv.writer(f)
@@ -366,11 +442,11 @@ def main():
         for i, r in enumerate(results):
             w.writerow([i, r["hash"], r["dates"][2], r["dates"][3], r["dates"][4], r["status"] or "ok"] + [fmt(r["pipeline"].get(n)) for n in pipelineNames] + [fmt(r["qa"].get(n)) for n in qaNames] + [fmt(r["steps"].get(n)) for n in stepNames] + [fmt(r["kernels"].get(n)) for n in kernelNames])
 
-    qaBetter = {n: b for n, x, b in QA_VALUES}
+    qaBetter = {n: (b, c) for n, _, b, c in QA_VALUES}
     tableSteps = [n for n in stepNames if not n.endswith(" CPU")]  # Table: total time per step, DMA and general steps as they are
     # Column groups: (title, [(column name, getter, category, better)]), better: +1 higher is better, -1 lower is better, 0 neutral
-    groups = [("Commit", [("Commit", None, None, 0)]),
-              ("Physics", [("Tracks (average) - pipelined", lambda r: r["pipeline"].get("Tracks (average)"), "tracks", 0)] + [(n, (lambda n: lambda r: r["qa"].get(n))(n), "qa", qaBetter[n]) for n in qaNames]),
+    groups = [("Commit", [("Commit", None, None, 0), ("Message", None, None, 0)]),
+              ("Physics", [("Tracks (average) - pipelined", lambda r: r["pipeline"].get("Tracks (average)"), "tracks", 0)] + [(n, (lambda n: lambda r: r["qa"].get(n))(n), qaBetter[n][1], qaBetter[n][0]) for n in qaNames]),
               ("Time (us)", [("Pipeline time per event (us)", lambda r: r["pipeline"].get("Pipeline time per event (us)"), "pipeline", -1)]),
               ("Steps (us)", [("Step " + n, (lambda n: lambda r: r["steps"].get(n))(n), "step", -1) for n in tableSteps]),
               ("Kernels (us)", [("Kernel " + n, (lambda n: lambda r: r["kernels"].get(n))(n), "kernel", -1) for n in kernelNames])]
@@ -394,10 +470,14 @@ def main():
         cells = []
         for name, first, values, text, back, better in cols:
             c = ["first"] if first else []
-            if values is None:
+            if values is None:  # Commit number and message
                 tip = "%s\n%s\nAuthorDate %s\nCommitDate %s%s" % (r["hash"], r["dates"][4], r["dates"][2], r["dates"][3], ("\n" + r["status"]) if r["status"] else "")
-                c += ["commit"] + (["failed"] if r["status"] and r["status"] != "failed: qa" else [])
-                txt = r["hash"][:10]
+                if name == "Commit":
+                    c += ["commit"] + (["failed"] if r["status"] and r["status"] != "failed: qa" else [])
+                    txt = str(i)
+                else:
+                    c += ["msg"]
+                    txt = r["dates"][4]
             else:
                 v = values[i]
                 tip = name
@@ -406,8 +486,28 @@ def main():
                     tip += "\nprevious %s, change %+.2f%%" % (fmt(prev), (v - prev) / prev * 100)
                 c += (["missing"] if v is None else []) + markClass("t", text[i], better) + markClass("b", back[i], better)
                 txt = fmt(v)
-            cells.append('<td class="%s" data-t="%s">%s</td>' % (" ".join(c), html.escape(tip), html.escape(txt)))
+            content = ('<div class="msg">%s</div>' if "msg" in c else "%s") % html.escape(txt)  # Cut by display width, not by the number of characters
+            cells.append('<td class="%s" data-t="%s">%s</td>' % (" ".join(c), html.escape(tip), content))
         out.append("<tr>%s</tr>" % "".join(cells))
+    cells = []  # Last row: change between the first and the last commit with a value, marked with the threshold criterion only (no trend)
+    for (name, first, values, text, back, better), cat in zip(cols, [cat for g, cl in groups for _, _, cat, _ in cl]):
+        c = ["first"] if first else []
+        if values is None:
+            c += ["commit"] if name == "Commit" else ["msg"]
+            txt, tip = ("Δ", "Change first → last commit") if name == "Commit" else ("Change first → last commit", "Difference in percent points for percentages, relative change in percent otherwise")
+        else:
+            v = [x for x in values if x is not None]
+            if len(v) < 2:
+                c += ["missing"]
+                txt, tip = MISSING, name
+            else:
+                diff = THRESHOLDS[cat]["rel"] is None  # Percentages with absolute threshold: difference in percent points
+                txt = ("%+.3f" % (v[-1] - v[0])) if diff else ("%+.2f" % ((v[-1] - v[0]) / v[0] * 100) if v[0] else MISSING)
+                tip = "%s\nfirst %s, last %s" % (name, fmt(v[0]), fmt(v[-1]))
+                c += markClass("t", significant(v[0], v[-1], THRESHOLDS[cat]), better)
+        content = ('<div class="msg">%s</div>' if "msg" in c else "%s") % html.escape(txt)
+        cells.append('<td class="%s" data-t="%s">%s</td>' % (" ".join(c), html.escape(tip), content))
+    out.append('<tr class="total">%s</tr>' % "".join(cells))
     legend = "; ".join("%s: %s%s%s" % (k, ("%g%%" % (t["rel"] * 100)) if t["rel"] is not None else "", (" or %g" % t["abs"] if t["rel"] is not None else "%g" % t["abs"]) if t["abs"] is not None else "", (" (only above %g)" % t["min"]) if t["min"] else "") for k, t in THRESHOLDS.items())
 
     htmlFile = os.path.join(outDir, "benchmarkResults.html")
@@ -420,7 +520,9 @@ table { border-collapse: collapse; }
 td, th { border: 1px solid #ccc; padding: 2px 5px; text-align: right; white-space: nowrap; }
 th.grp { background: #eee; text-align: center; border-left: 3px solid #333; }
 td.first { border-left: 3px solid #333; }
-td.commit { font-family: monospace; text-align: left; position: sticky; left: 0; background: #fff; }
+td.commit { position: sticky; left: 0; background: #fff; }
+td.msg { text-align: left; }
+div.msg { width: %s; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.missing { color: #aaa; text-align: center; }
 td.failed { background: #f99; }
 td.tbad { color: #c00; font-weight: bold; }
@@ -430,10 +532,11 @@ td.bbad { background: #fdd; }
 td.bgood { background: #dfd; }
 td.bneutral { background: #ddf; }
 tr:hover td { filter: brightness(0.88); }
+tr.total td { border-top: 3px solid #333; }
 #tip { position: fixed; display: none; background: #ffe; border: 1px solid #888; padding: 3px 6px; white-space: pre; pointer-events: none; z-index: 10; }
 </style></head><body>
-<p>%d commits, oldest first. Hover over a value to see its column (over a commit id: message, dates and status). Commit id in red: build or a benchmark run failed (a failed QA run alone is only shown in the tooltip). Kernels sorted by time in the last commit containing them.<br>
-Text in red / green: worse / better than the previous commit with a value (blue: changed, no preferred direction), thresholds %s. Background light red / green: worse / better by more than %g times the threshold than the best / worst value since the last marked jump, from the commit after that value on, until the first commit going in the other direction.</p>
+<p>%d commits, oldest first. Hover over a value to see its column (over the commit number or message: hash, message, dates and status). Commit number in red: build or a benchmark run failed (a failed QA run alone is only shown in the tooltip). Kernels sorted by time in the last commit containing them.<br>
+Text in red / green: worse / better than the previous commit with a value (blue: changed, no preferred direction), thresholds %s. Background light red / green: worse / better by more than %g times the threshold than the best / worst value since the last marked jump, from the commit after that value on, until the first commit going in the other direction. Last row: change between the first and the last commit with a value (percent points for percentages, relative change in percent otherwise, without %% sign), marked with the threshold only.</p>
 <table>
 %s
 </table>
@@ -447,12 +550,18 @@ document.querySelectorAll("td").forEach(td => {
 });
 </script>
 </body></html>
-""" % (len(results), html.escape(legend), TREND_FACTOR, "\n".join(out)))
-    plots = [("pipeline", "Pipeline time per event", [("Pipeline time per event", [r["pipeline"].get("Pipeline time per event (us)") for r in results])]),
-             ("steps", "Step times (total time)", [(n, [r["steps"].get(n) for r in results]) for n in tableSteps]),
-             ("kernels", "Kernel times (slowest %d of the table)" % PLOT_KERNELS, [(n, [r["kernels"].get(n) for r in results]) for n in kernelNames[:PLOT_KERNELS]])]
-    plots = [p for p in plots if p[2]]
-    pipelineSeries = plots[0][2][0] if plots and plots[0][0] == "pipeline" else None  # Second y axis in the other plots
+""" % (MESSAGE_WIDTH, len(results), html.escape(legend), TREND_FACTOR, "\n".join(out)))
+    pipeline = ("Pipeline time per event", [r["pipeline"].get("Pipeline time per event (us)") for r in results])
+    qaSeries = lambda names: [(n[3:], [r["qa"].get(n) for r in results]) for n in names if n in qaNames]  # Without "QA " prefix
+    timePlot = {"scale": 1000, "unit": "us", "ylabel": "time (ms)", "y2label": "Pipeline time per event (ms)"}
+    qaPlot = {"scale": 1, "unit": "%", "ylabel": "%", "y2label": "%"}
+    # Plot specs: name (PDF file), title, series (left axis), series2 (right axis), scale (value / scale on the axis), unit (tooltip), axis labels
+    plots = [dict(timePlot, name="pipeline", title="Pipeline time per event", series=[pipeline], series2=[]),
+             dict(timePlot, name="steps", title="Step times (total time)", series=[(n, [r["steps"].get(n) for r in results]) for n in tableSteps], series2=[pipeline]),
+             dict(timePlot, name="kernels", title="Kernel times (slowest %d of the table)" % PLOT_KERNELS, series=[(n, [r["kernels"].get(n) for r in results]) for n in kernelNames[:PLOT_KERNELS]], series2=[pipeline]),
+             dict(qaPlot, name="qa_tracks", title="Tracking efficiency, clone and fake rate (average over pt bins), change to the first commit in percent points, curves offset by one line", series=qaSeries(QA_EFF_PLOT[0]), series2=qaSeries(QA_EFF_PLOT[1]), delta=QA_DELTA_STEPS),
+             dict(qaPlot, name="qa_clusters", title="Cluster attachment (fraction of all clusters), change to the first commit in percent points, curves offset by one line", series=qaSeries(QA_CLUSTER_PLOT[0]), series2=qaSeries(QA_CLUSTER_PLOT[1]), delta=QA_DELTA_STEPS)]
+    plots = [p for p in plots if any(v is not None for _, vs in p["series"] for v in vs)]
     plotFile = os.path.join(outDir, "benchmarkPlots.html")
     with open(plotFile, "w") as f:
         f.write("""<!doctype html>
@@ -496,13 +605,13 @@ document.querySelectorAll("svg.plot").forEach(svg => {
 });
 </script>
 </body></html>
-""" % (len(results), "\n".join(svgPlot(t, results, sr, pipelineSeries if name != "pipeline" else None) for name, t, sr in plots)))
+""" % (len(results), "\n".join(svgPlot(results, p) for p in plots)))
     pdfs = []
     try:
         import matplotlib  # noqa: F401
-        for name, t, sr in plots:
-            pdfs.append(os.path.join(outDir, "benchmarkPlot_%s.pdf" % name))
-            pdfPlot(pdfs[-1], t, results, sr, pipelineSeries if name != "pipeline" else None)
+        for p in plots:
+            pdfs.append(os.path.join(outDir, "benchmarkPlot_%s.pdf" % p["name"]))
+            pdfPlot(pdfs[-1], results, p)
     except ImportError:
         print("Warning: matplotlib not available, no PDF plots (it is available in the environment of prepare.sh)")
     print("Wrote %s, %s and %s%s (%d commits, %d steps, %d kernels)" % (csvFile, htmlFile, plotFile, "".join(", " + os.path.basename(x) for x in pdfs), len(results), len(stepNames), len(kernelNames)))
