@@ -47,6 +47,11 @@ template <int>
 class TimeFrame;
 } // namespace o2::its
 
+namespace o2::gtrk
+{
+class DeviceBackend;
+} // namespace o2::gtrk
+
 namespace o2::gpu
 {
 class GPUChain;
@@ -204,11 +209,13 @@ class GPUReconstruction
 
   // Helpers to fetch processors from other shared libraries
   virtual void GetITSTraits(std::unique_ptr<o2::its::TrackerTraits<7>>* trackerTraits, std::unique_ptr<o2::its::VertexerTraits<7>>* vertexerTraits, std::unique_ptr<o2::its::TimeFrame<7>>* timeFrame);
+  virtual void GetGenericTrackingRuntime(std::unique_ptr<o2::gtrk::DeviceBackend>* runtime, int32_t device); // GenericTracking's backend on a device, none without a GPU backend; also before Init
   bool slavesExist() { return mSlaves.size() || mMaster; }
   int slaveId() { return mSlaveId; }
 
   // Getters / setters for parameters
   DeviceType GetDeviceType() const;
+  virtual int32_t GetDeviceId() const { return -1; } // The device the backend selected, -1 without one
   bool IsGPU() const { return GetDeviceType() != DeviceType::INVALID_DEVICE && GetDeviceType() != DeviceType::CPU; }
   virtual bool backendSupportsRTC() const { return false; }
   virtual int8_t rtcCompilePerKernelDefault() const { return 1; }
@@ -232,6 +239,8 @@ class GPUReconstruction
   GPUOutputControl& OutputControl() { return mOutputControl; }
   uint32_t NStreams() const { return mNStreams; }
   const void* DeviceMemoryBase() const { return mDeviceMemoryBase; }
+  // The device pool's free memory between its two ends, both aligned inwards to GPU_MEMALIGN; 0 if none
+  size_t DeviceMemoryGap() const;
   virtual const GPUDefParameters& getGPUParameters(bool doGPU) const = 0;
   int32_t GetTPCCompressionGatherMode() const; // tpcCompressionGatherMode with -1 (auto) resolved
 
