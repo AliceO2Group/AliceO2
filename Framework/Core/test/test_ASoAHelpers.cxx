@@ -72,7 +72,9 @@ TEST_CASE("IteratorTuple")
   REQUIRE(*(static_cast<test::X>(std::get<1>(maxOffset2)).getIterator().mCurrentPos) == 8);
 
   expressions::Filter filter = test::x > 3;
-  auto filtered = Filtered<TestA>{{tests.asArrowTableRef()}, o2::framework::expressions::createSelection(tests.asArrowTable(), filter)};
+  // a Filtered table only views a gandiva::Selection: keep it alive while the table is used
+  auto selection = o2::framework::expressions::createSelection(tests.asArrowTable(), filter);
+  auto filtered = Filtered<TestA>{{tests.asArrowTableRef()}, selection};
   std::tuple<Filtered<TestA>, Filtered<TestA>> filteredTuple = std::make_tuple(filtered, filtered);
 
   auto it1 = std::get<0>(filteredTuple).begin();
