@@ -179,7 +179,9 @@ struct GroupSlicer {
       // generic split
       auto selection = sliceInfosUnsorted[index].getSliceFor(pos);
       if constexpr (std::decay_t<A1>::applyFilters) {
-        if (!selections[index]->empty()) {
+        // a selection of sorted, unique rows that is as long as the full table
+        // selects every row: the intersection is then the group itself
+        if (!selections[index]->empty() && std::ssize(*selections[index]) != originalTable.tableSize()) {
           // intersect with the filter of the full table: the result is a new selection
           o2::soa::SelectionVector s;
           if (!selection.empty()) {
@@ -189,7 +191,7 @@ struct GroupSlicer {
           return soa::makeTableOn<std::decay_t<A1>>(std::move(range), originalTable, std::move(s));
         }
       }
-      // no filter to apply: view the rows of the group in the slicing cache,
+      // no filter to apply, or one that selects every row: view the rows of the group in the slicing cache,
       // which lives throughout the process call, instead of copying them
       return soa::makeTableOn<std::decay_t<A1>>(soa::unsortedSliceRange(originalTable.asArrowTableRef(), selection), originalTable, selection);
     }

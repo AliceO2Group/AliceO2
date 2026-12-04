@@ -183,8 +183,8 @@ static void BM_SparseGroupSlicerUnrelated(benchmark::State& state)
 BENCHMARK(BM_SparseGroupSlicerUnrelated)->RangeMultiplier(8)->Range(1 << 10, 1 << 16);
 
 // The path of a process(Collision const&, SmallGroups<Tracks> const&) signature:
-// the tracks are sliced through the unsorted cache. With all tracks selected, the
-// rows of each group are intersected with the selection of the full table.
+// the tracks are sliced through the unsorted cache. All tracks are selected, so
+// the slices view the rows of each group in the slicing cache.
 // The second argument is the number of collisions per track: 100 is the sparse
 // case, 1 gives every collision a track, so that every group has rows.
 template <typename T>
@@ -221,6 +221,21 @@ static void BM_SparseGroupSlicerSmallGroups(benchmark::State& state)
 }
 
 BENCHMARK(BM_SparseGroupSlicerSmallGroups)->ArgsProduct({benchmark::CreateRange(1 << 10, 1 << 16, 8), {defaultCollisionsPerTrack, 1}});
+
+// The same with a filter that rejects every other track: the rows of each group
+// are intersected with the selection of the full table into a new selection
+static void BM_SparseGroupSlicerSmallGroupsPartial(benchmark::State& state)
+{
+  SparseData data(state.range(0), state.range(1));
+  SelectionVector half;
+  for (int64_t i = 0; i < data.trackTable->num_rows(); i += 2) {
+    half.push_back(i);
+  }
+  SmallGroups<o2::aod::StoredTracks> tracks{{data.trackTable}, std::move(half)};
+  runGroupSlicerSmallGroups(state, tracks, data);
+}
+
+BENCHMARK(BM_SparseGroupSlicerSmallGroupsPartial)->ArgsProduct({benchmark::CreateRange(1 << 10, 1 << 16, 8), {defaultCollisionsPerTrack, 1}});
 
 // The same with SmallGroupsUnfiltered, or SmallGroups with no selection on the
 // full table: the slices view the rows of each group in the slicing cache
