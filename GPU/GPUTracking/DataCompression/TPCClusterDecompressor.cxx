@@ -28,26 +28,13 @@
 using namespace o2::gpu;
 using namespace o2::tpc;
 
-int32_t TPCClusterDecompressor::decompress(const CompressedClustersFlat* clustersCompressed, o2::tpc::ClusterNativeAccess& clustersNative, const std::function<o2::tpc::ClusterNative*(size_t)>& allocator, const GPUParam& param, bool deterministicRec)
+int32_t TPCClusterDecompressor::decompress(const CompressedClusters& clustersCompressed, o2::tpc::ClusterNativeAccess& clustersNative, const std::function<o2::tpc::ClusterNative*(size_t)>& allocator, const GPUParam& param, bool deterministicRec)
 {
-  CompressedClusters c;
-  const CompressedClusters* p;
-  if (clustersCompressed->ptrForward) {
-    p = clustersCompressed->ptrForward;
-  } else {
-    c = *clustersCompressed;
-    p = &c;
+  if (clustersCompressed.nTracks && clustersCompressed.solenoidBz != -1e6f && clustersCompressed.solenoidBz != param.bzkG) {
+    throw std::runtime_error(std::format("Configured solenoid Bz {:f} does not match value used for track model encoding {:f}", param.bzkG, clustersCompressed.solenoidBz));
   }
-  return decompress(p, clustersNative, allocator, param, deterministicRec);
-}
-
-int32_t TPCClusterDecompressor::decompress(const CompressedClusters* clustersCompressed, o2::tpc::ClusterNativeAccess& clustersNative, const std::function<o2::tpc::ClusterNative*(size_t)>& allocator, const GPUParam& param, bool deterministicRec)
-{
-  if (clustersCompressed->nTracks && clustersCompressed->solenoidBz != -1e6f && clustersCompressed->solenoidBz != param.bzkG) {
-    throw std::runtime_error(std::format("Configured solenoid Bz {:f} does not match value used for track model encoding {:f}", param.bzkG, clustersCompressed->solenoidBz));
-  }
-  if (clustersCompressed->nTracks && clustersCompressed->maxTimeBin != -1e6 && clustersCompressed->maxTimeBin != param.continuousMaxTimeBin) {
-    throw std::runtime_error(std::format("Configured max time bin {} does not match value used for track model encoding {}", param.continuousMaxTimeBin, clustersCompressed->maxTimeBin));
+  if (clustersCompressed.nTracks && clustersCompressed.maxTimeBin != -1e6 && clustersCompressed.maxTimeBin != param.continuousMaxTimeBin) {
+    throw std::runtime_error(std::format("Configured max time bin {} does not match value used for track model encoding {}", param.continuousMaxTimeBin, clustersCompressed.maxTimeBin));
   }
   std::vector<ClusterNative> clusters[NSECTORS][GPUTPCGeometry::NROWS];
   std::atomic_flag locks[NSECTORS][GPUTPCGeometry::NROWS];
@@ -55,34 +42,34 @@ int32_t TPCClusterDecompressor::decompress(const CompressedClusters* clustersCom
     (&locks[0][0])[i].clear();
   }
   const uint32_t maxTime = param.continuousMaxTimeBin > 0 ? ((param.continuousMaxTimeBin + 1) * ClusterNative::scaleTimePacked - 1) : constants::TPC_MAX_TIME_BIN_TRIGGERED;
-  tbb::parallel_for(tbb::blocked_range<uint32_t>(0, clustersCompressed->nTracks), [&](const tbb::blocked_range<uint32_t>& range) {
+  tbb::parallel_for(tbb::blocked_range<uint32_t>(0, clustersCompressed.nTracks), [&](const tbb::blocked_range<uint32_t>& range) {
     uint32_t offset = 0, lasti = 0;
     for (uint32_t i = range.begin(); i < range.end(); i++) {
       if (i < lasti) {
         offset = lasti = 0; // dynamic scheduling order, need to reinitialize offset
       }
       while (lasti < i) {
-        offset += clustersCompressed->nTrackClusters[lasti++];
+        offset += clustersCompressed.nTrackClusters[lasti++];
       }
       lasti++;
-      TPCClusterDecompressionCore::decompressTrack(*clustersCompressed, param, maxTime, i, offset, clusters, locks);
+      TPCClusterDecompressionCore::decompressTrack(clustersCompressed, param, maxTime, i, offset, clusters, locks);
     }
   });
-  size_t nTotalClusters = clustersCompressed->nAttachedClusters + clustersCompressed->nUnattachedClusters;
+  size_t nTotalClusters = clustersCompressed.nAttachedClusters + clustersCompressed.nUnattachedClusters;
   ClusterNative* clusterBuffer = allocator(nTotalClusters);
   uint32_t offsets[NSECTORS][GPUTPCGeometry::NROWS];
   uint32_t offset = 0;
   uint32_t decodedAttachedClusters = 0;
   for (uint32_t i = 0; i < NSECTORS; i++) {
     for (uint32_t j = 0; j < GPUTPCGeometry::NROWS; j++) {
-      clustersNative.nClusters[i][j] = clusters[i][j].size() + ((i * GPUTPCGeometry::NROWS + j >= clustersCompressed->nSliceRows) ? 0 : clustersCompressed->nSliceRowClusters[i * GPUTPCGeometry::NROWS + j]);
+      clustersNative.nClusters[i][j] = clusters[i][j].size() + ((i * GPUTPCGeometry::NROWS + j >= clustersCompressed.nSliceRows) ? 0 : clustersCompressed.nSliceRowClusters[i * GPUTPCGeometry::NROWS + j]);
       offsets[i][j] = offset;
-      offset += (i * GPUTPCGeometry::NROWS + j >= clustersCompressed->nSliceRows) ? 0 : clustersCompressed->nSliceRowClusters[i * GPUTPCGeometry::NROWS + j];
+      offset += (i * GPUTPCGeometry::NROWS + j >= clustersCompressed.nSliceRows) ? 0 : clustersCompressed.nSliceRowClusters[i * GPUTPCGeometry::NROWS + j];
       decodedAttachedClusters += clusters[i][j].size();
     }
   }
-  if (decodedAttachedClusters != clustersCompressed->nAttachedClusters) {
-    GPUWarning("%u / %u clusters failed track model decoding (%f %%)", clustersCompressed->nAttachedClusters - decodedAttachedClusters, clustersCompressed->nAttachedClusters, 100.f * (float)(clustersCompressed->nAttachedClusters - decodedAttachedClusters) / (float)clustersCompressed->nAttachedClusters);
+  if (decodedAttachedClusters != clustersCompressed.nAttachedClusters) {
+    GPUWarning("%u / %u clusters failed track model decoding (%f %%)", clustersCompressed.nAttachedClusters - decodedAttachedClusters, clustersCompressed.nAttachedClusters, 100.f * (float)(clustersCompressed.nAttachedClusters - decodedAttachedClusters) / (float)clustersCompressed.nAttachedClusters);
   }
   clustersNative.clustersLinear = clusterBuffer;
   clustersNative.setOffsetPtrs();
@@ -93,8 +80,8 @@ int32_t TPCClusterDecompressor::decompress(const CompressedClusters* clustersCom
         memcpy((void*)buffer, (const void*)clusters[i][j].data(), clusters[i][j].size() * sizeof(clusterBuffer[0]));
       }
       ClusterNative* clout = buffer + clusters[i][j].size();
-      uint32_t end = offsets[i][j] + ((i * GPUTPCGeometry::NROWS + j >= clustersCompressed->nSliceRows) ? 0 : clustersCompressed->nSliceRowClusters[i * GPUTPCGeometry::NROWS + j]);
-      TPCClusterDecompressionCore::decompressHits(*clustersCompressed, offsets[i][j], end, clout);
+      uint32_t end = offsets[i][j] + ((i * GPUTPCGeometry::NROWS + j >= clustersCompressed.nSliceRows) ? 0 : clustersCompressed.nSliceRowClusters[i * GPUTPCGeometry::NROWS + j]);
+      TPCClusterDecompressionCore::decompressHits(clustersCompressed, offsets[i][j], end, clout);
       if (param.rec.tpc.clustersEdgeFixDistance > 0.f) {
         constexpr GPUTPCGeometry geo;
         for (uint32_t k = 0; k < clustersNative.nClusters[i][j]; k++) {
