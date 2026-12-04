@@ -1603,6 +1603,16 @@ R makeTableOn(ArrowTableRef ref, P const& parent, Args&&... args)
   }
 }
 
+/// The range of an unsorted slice, which is a selection over the whole table:
+/// the full range of ref when the selection has rows, an empty range when it
+/// has none, so that an empty slice skips making its iterators, as an empty
+/// sorted slice does. An empty unsorted slice therefore has no raw access to
+/// the rows of the table.
+inline ArrowTableRef unsortedSliceRange(ArrowTableRef const& ref, std::span<int64_t const> selection)
+{
+  return selection.empty() ? ref.makeEmpty() : ref;
+}
+
 // The slicing helpers below that return a named table have explicit return
 // types: clang does not apply the named return value optimization in function
 // templates with a deduced return type, and would copy the table on return.
@@ -1627,7 +1637,7 @@ typename T::self_t doSliceBy(T const* table, o2::framework::PresliceBase<C, Poli
 template <soa::is_filtered_table T>
 soa::Filtered<typename T::base_t> doSliceByHelper(T const* table, std::span<const int64_t> const& selection)
 {
-  auto t = makeTableOn<soa::Filtered<typename T::base_t>>(table->asArrowTableRef(), *table, selection);
+  auto t = makeTableOn<soa::Filtered<typename T::base_t>>(unsortedSliceRange(table->asArrowTableRef(), selection), *table, selection);
   if (t.tableSize() != 0) {
     table->copyIndexBindings(t);
     t.bindInternalIndicesTo(table);
@@ -1640,7 +1650,7 @@ template <soa::is_table T>
   requires(!soa::is_filtered_table<T>)
 soa::Filtered<T> doSliceByHelper(T const* table, std::span<const int64_t> const& selection)
 {
-  auto t = makeTableOn<soa::Filtered<T>>(table->asArrowTableRef(), *table, selection);
+  auto t = makeTableOn<soa::Filtered<T>>(unsortedSliceRange(table->asArrowTableRef(), selection), *table, selection);
   if (t.tableSize() != 0) {
     table->copyIndexBindings(t);
     t.bindInternalIndicesTo(table);
@@ -1773,15 +1783,16 @@ template <soa::is_table T>
 std::conditional_t<soa::is_filtered_table<T>, typename T::self_t, Filtered<T>> doSliceByCachedUnsorted(T const* table, framework::expressions::BindingNode const& node, int value, o2::framework::SliceCache& cache)
 {
   auto localCache = getSliceInfoUnsortedFor<T>(node, cache);
+  auto selection = localCache.getSliceFor(value);
   if constexpr (soa::is_filtered_table<T>) {
-    auto t = makeTableOn<typename T::self_t>(table->asArrowTableRef(), *table, localCache.getSliceFor(value));
+    auto t = makeTableOn<typename T::self_t>(unsortedSliceRange(table->asArrowTableRef(), selection), *table, selection);
     if (t.tableSize() != 0) {
       t.intersectWithSelection(table->getSelectedRows());
       table->copyIndexBindings(t);
     }
     return t;
   } else {
-    auto t = makeTableOn<Filtered<T>>(table->asArrowTableRef(), *table, localCache.getSliceFor(value));
+    auto t = makeTableOn<Filtered<T>>(unsortedSliceRange(table->asArrowTableRef(), selection), *table, selection);
     if (t.tableSize() != 0) {
       table->copyIndexBindings(t);
     }

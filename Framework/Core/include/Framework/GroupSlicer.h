@@ -193,7 +193,8 @@ struct GroupSlicer {
           }
         }
       }
-      return soa::makeTableOn<std::decay_t<A1>>(originalTable.asArrowTableRef(), originalTable, std::move(s));
+      auto range = soa::unsortedSliceRange(originalTable.asArrowTableRef(), s);
+      return soa::makeTableOn<std::decay_t<A1>>(range, originalTable, std::move(s));
     }
 
     template <soa::is_filtered_table A1>
