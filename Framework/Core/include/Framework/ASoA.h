@@ -3870,7 +3870,8 @@ class FilteredBase : public T
   FilteredBase(std::vector<ArrowTableRef>&& tables, is_a_selection auto selection)
     : T{std::move(tables)}
   {
-    adoptSelection(selection);
+    // selection is this table's own copy: move it in instead of copying it again
+    adoptSelection(std::move(selection));
     T::bindInternalIndicesTo(this);
     resetRanges();
     mFilteredBegin.bindInternalIndices(this);
@@ -3881,7 +3882,8 @@ class FilteredBase : public T
   FilteredBase(ArrowTableRef table, P const& parent, is_a_selection auto selection)
     : T{std::move(table), parent}
   {
-    adoptSelection(selection);
+    // selection is this table's own copy: move it in instead of copying it again
+    adoptSelection(std::move(selection));
     T::bindInternalIndicesTo(this);
     resetRanges();
     mFilteredBegin.bindInternalIndices(this);
@@ -4459,12 +4461,12 @@ struct SmallGroupsBase : public Filtered<T> {
   static constexpr bool applyFilters = APPLY;
 
   SmallGroupsBase(std::vector<ArrowTableRef>&& tables, is_a_selection auto selection)
-    : Filtered<T>(std::move(tables), selection) {}
+    : Filtered<T>(std::move(tables), std::move(selection)) {}
 
   template <typename P>
     requires(std::constructible_from<T, ArrowTableRef, P const&>)
   SmallGroupsBase(ArrowTableRef table, P const& parent, is_a_selection auto selection)
-    : Filtered<T>(std::move(table), parent, selection) {}
+    : Filtered<T>(std::move(table), parent, std::move(selection)) {}
 };
 
 template <typename T>
