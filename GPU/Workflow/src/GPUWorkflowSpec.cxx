@@ -105,6 +105,7 @@ GPURecoWorkflowSpec::GPURecoWorkflowSpec(GPURecoWorkflowSpec::CompletionPolicyDa
   if (mSpecConfig.enableDoublePipeline == 1 && gPolicyOrder) {
     *gPolicyOrder = &mPolicyOrder;
   }
+  createGenericTracking();
 }
 
 GPURecoWorkflowSpec::~GPURecoWorkflowSpec() = default;
@@ -229,7 +230,7 @@ void GPURecoWorkflowSpec::init(InitContext& ic)
   /* if (config.configProcessing.doublePipeline && ic.services().get<ThreadPool>().poolSize != 2) {
     throw std::runtime_error("double pipeline requires exactly 2 threads");
   } */
-  if (config.configProcessing.doublePipeline && (mSpecConfig.readTRDtracklets || mSpecConfig.runITSTracking || !(mSpecConfig.zsOnTheFly || mSpecConfig.zsDecoder))) {
+  if (config.configProcessing.doublePipeline && (mSpecConfig.readTRDtracklets || mSpecConfig.runITSTracking || mSpecConfig.runGenericTrackingITS || mSpecConfig.runGenericTrackingMFT || !(mSpecConfig.zsOnTheFly || mSpecConfig.zsDecoder))) {
     LOG(fatal) << "GPU two-threaded pipeline works only with TPC-only processing, and with ZS input";
   }
 
@@ -290,6 +291,7 @@ void GPURecoWorkflowSpec::init(InitContext& ic)
     if (mSpecConfig.runITSTracking) {
       initFunctionITS(ic);
     }
+    initFunctionGenericTracking(ic);
   }
 
   if (mSpecConfig.enableDoublePipeline) {
@@ -340,6 +342,7 @@ void GPURecoWorkflowSpec::init(InitContext& ic)
 void GPURecoWorkflowSpec::stop()
 {
   LOGF(info, "GPU Reconstruction total timing: Cpu: %.3e Real: %.3e s in %d slots", mTimer->CpuTime(), mTimer->RealTime(), mTimer->Counter() - 1);
+  stopGenericTracking();
   handlePipelineStop();
 }
 
@@ -348,6 +351,7 @@ void GPURecoWorkflowSpec::endOfStream(EndOfStreamContext& ec)
   if (mSpecConfig.runITSTracking) {
     endOfStreamITS();
   }
+  endOfStreamGenericTracking();
   handlePipelineEndOfStream(ec);
 }
 
@@ -357,6 +361,9 @@ void GPURecoWorkflowSpec::finaliseCCDB(o2::framework::ConcreteDataMatcher& match
     finaliseCCDBTPC(matcher, obj);
     if (mSpecConfig.runITSTracking) {
       finaliseCCDBITS(matcher, obj);
+    }
+    if (finaliseCCDBGenericTracking(matcher, obj)) {
+      return;
     }
   }
   if (GRPGeomHelper::instance().finaliseCCDB(matcher, obj)) {
@@ -708,6 +715,7 @@ Inputs GPURecoWorkflowSpec::inputs()
     }
   }
 
+  appendInputsGenericTracking(inputs);
   return inputs;
 };
 
@@ -784,12 +792,14 @@ Outputs GPURecoWorkflowSpec::outputs()
     }
   }
 
+  appendOutputsGenericTracking(outputSpecs);
   return outputSpecs;
 };
 
 void GPURecoWorkflowSpec::deinitialize()
 {
   ExitPipeline();
+  mGenericTracking.clear(); // its GPU before the reconstruction's
   mQA.reset(nullptr);
   mDisplayFrontend.reset(nullptr);
   mGPUReco.reset(nullptr);
