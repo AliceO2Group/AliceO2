@@ -21,6 +21,8 @@
 #include "GPUCommonAlgorithm.h"
 #include "GPUO2DataTypes.h"
 #include "GPUTPCGeometry.h"
+#include "DataFormatsTPC/ClusterNative.h"
+#include "DataFormatsTPC/CompressedClusters.h"
 
 #ifndef GPUCA_GPUCODE
 #include <functional>

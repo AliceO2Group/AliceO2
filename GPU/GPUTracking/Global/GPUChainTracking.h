@@ -23,9 +23,15 @@
 #include <atomic>
 #include <mutex>
 #include <functional>
+#include <memory>
 #include <array>
 #include <vector>
 #include <utility>
+
+namespace o2
+{
+struct InteractionRecord;
+} // namespace o2
 
 namespace o2::dataformats
 {
@@ -316,6 +322,7 @@ class GPUChainTracking : public GPUChain
   void RunTPCTrackingMerger_MergeBorderTracks(uint8_t mergeMode, GPUReconstruction::krnlDeviceType deviceType);
   void RunTPCTrackingMerger_Resolve(int8_t useOrigTrackParam, int8_t mergeAll, GPUReconstruction::krnlDeviceType deviceType);
   void RunTPCClusterFilter(o2::tpc::ClusterNativeAccess* clusters, std::function<o2::tpc::ClusterNative*(size_t)> allocator, bool applyClusterCuts);
+  std::shared_ptr<const o2::tpc::CompressedClusters> RunTPCClusterFilterInput(const o2::tpc::CompressedClustersFlat* input, std::function<bool(const o2::InteractionRecord& chkVal, float chkExt)> chkFunction);
   bool NeedTPCClustersOnGPU();
   void WriteReducedClusters();
   void SortClusters(bool buildNativeGPU, bool propagateMCLabels, o2::tpc::ClusterNativeAccess* clusterAccess, o2::tpc::ClusterNative* clusters);

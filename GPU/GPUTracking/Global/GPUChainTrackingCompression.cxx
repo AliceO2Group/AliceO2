@@ -254,8 +254,9 @@ int32_t GPUChainTracking::RunTPCDecompression()
     };
     auto& decompressTimer = getTimer<TPCClusterDecompressor>("TPCDecompression", 0);
     auto allocatorUse = runFiltering ? std::function<ClusterNative*(size_t)>{allocatorTmp} : std::function<ClusterNative*(size_t)>{allocatorFinal};
+    const auto& filteredInput = RunTPCClusterFilterInput(mIOPtrs.tpcCompressedClusters, nullptr);
     decompressTimer.Start();
-    if (decomp.decompress(*mIOPtrs.tpcCompressedClusters, *mClusterNativeAccess, allocatorUse, param(), GetProcessingSettings().deterministicGPUReconstruction || GetProcessingSettings().debugLevel >= 4 || GetProcessingSettings().tpcSortClusters)) {
+    if (decomp.decompress(filteredInput ? *filteredInput : *mIOPtrs.tpcCompressedClusters, *mClusterNativeAccess, allocatorUse, param(), GetProcessingSettings().deterministicGPUReconstruction || GetProcessingSettings().debugLevel >= 4 || GetProcessingSettings().tpcSortClusters)) {
       GPUError("Error decompressing clusters");
       return 1;
     }
