@@ -25,6 +25,7 @@
 #include "Framework/GroupSlicer.h"
 #include "Framework/StructToTuple.h"
 #include "Framework/TypeIdHelpers.h"
+#include "Framework/VariantHelpers.h"
 #include "Framework/ArrowTableSlicingCache.h"
 #include "Framework/AnalysisDataModel.h"
 #include "Framework/DanglingEdgesContext.h"
@@ -401,9 +402,18 @@ struct AnalysisDataProcessorBuilder {
           // the slices are passed as prvalues and bound to the parameters
           // directly, so that they are not copied on their way to the process function
           [&](auto&&... associatedSlices) {
-            (associatedSlices.setPointerReconstructor(pointerReconstructor), ...);
-            (associatedSlices.bindInternalIndicesTo(&std::get<std::decay_t<decltype(associatedSlices)>>(associatedTables)), ...);
-            (binder(associatedSlices), ...);
+            auto prepareSlice = framework::overloaded{
+              [&]<typename S>(S&& t)
+                requires(!std::is_lvalue_reference_v<S>)
+              {
+                t.setPointerReconstructor(pointerReconstructor);
+                t.bindInternalIndicesTo(&std::get<std::decay_t<S>>(associatedTables));
+                binder(t);
+              },
+              // tables not related to the grouping table are passed as references to
+              // the full tables, which got the same bindings before the slicer was made
+              [](auto&) {}};
+            (prepareSlice(std::forward<decltype(associatedSlices)>(associatedSlices)), ...);
 
             // bind partitions and grouping table
             homogeneous_apply_refs_sized<numElements>([&groupingTable](auto& x) {

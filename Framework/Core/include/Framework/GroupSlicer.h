@@ -178,23 +178,20 @@ struct GroupSlicer {
       }
       // generic split
       auto selection = sliceInfosUnsorted[index].getSliceFor(pos);
-      // intersect selections
-      o2::soa::SelectionVector s;
-      if (selections[index]->empty()) {
-        if (!selection.empty()) {
-          std::copy(selection.begin(), selection.end(), std::back_inserter(s));
-        }
-      } else {
-        if (!selection.empty()) {
-          if constexpr (std::decay_t<A1>::applyFilters) {
+      if constexpr (std::decay_t<A1>::applyFilters) {
+        if (!selections[index]->empty()) {
+          // intersect with the filter of the full table: the result is a new selection
+          o2::soa::SelectionVector s;
+          if (!selection.empty()) {
             std::set_intersection(selection.begin(), selection.end(), selections[index]->begin(), selections[index]->end(), std::back_inserter(s));
-          } else {
-            std::copy(selection.begin(), selection.end(), std::back_inserter(s));
           }
+          auto range = soa::unsortedSliceRange(originalTable.asArrowTableRef(), s);
+          return soa::makeTableOn<std::decay_t<A1>>(std::move(range), originalTable, std::move(s));
         }
       }
-      auto range = soa::unsortedSliceRange(originalTable.asArrowTableRef(), s);
-      return soa::makeTableOn<std::decay_t<A1>>(std::move(range), originalTable, std::move(s));
+      // no filter to apply: view the rows of the group in the slicing cache,
+      // which lives throughout the process call, instead of copying them
+      return soa::makeTableOn<std::decay_t<A1>>(soa::unsortedSliceRange(originalTable.asArrowTableRef(), selection), originalTable, selection);
     }
 
     template <soa::is_filtered_table A1>
