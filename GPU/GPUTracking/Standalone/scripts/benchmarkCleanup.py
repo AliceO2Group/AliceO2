@@ -55,9 +55,21 @@ for entry in os.scandir(resultDir):
     elif entry.is_symlink() or entry.is_dir():
         print("Skipping unrecognized result directory or link " + entry.path)
 folders.sort()
+inRange = len(keep)
+pending = list(keep.intersection(folders))
+while pending:
+    commit = pending.pop()
+    ref = os.path.join(resultDir, commit, "nochange.txt")
+    if os.path.isfile(ref):
+        with open(ref) as f:
+            target = f.read().strip()
+        if target in folders and target not in keep:
+            print("Keeping " + target + " referenced by " + commit)
+            keep.add(target)
+            pending.append(target)
 remove = [d for d in folders if d not in keep]
 for d in remove:
     print(("Removing " if run else "Would remove ") + os.path.join(resultDir, d))
     if run:
         shutil.rmtree(os.path.join(resultDir, d))
-print("%d of %d commit folders %s, %d kept (%d commits in range)" % (len(remove), len(folders), "removed" if run else "to be removed (add RUN to remove them)", len(folders) - len(remove), len(keep)))
+print("%d of %d commit folders %s, %d kept (%d commits in range)" % (len(remove), len(folders), "removed" if run else "to be removed (add RUN to remove them)", len(folders) - len(remove), inRange))

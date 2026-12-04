@@ -14,19 +14,43 @@
 # If the environment variable BENCHMARK_QA_ARGUMENTS is set, its content (split like a shell command line) replaces the ca options for the qa run.
 # If the environment variable BENCHMARK_QA_RUNDIR is set, the qa run uses this second standalone folder (own config.cmake, same sources), which is built separately, so that both builds stay incremental.
 # Builds and benchmarks every commit in the range (any git revision: hash, branch, tag, HEAD~2, ...) that has no folder RESULT_DIR/benchmarkResults/<hash> yet, and stores the ca outputs there.
+# The folder contains the file running.tmp while its commit is processed, a folder with this file was interrupted and is redone.
+# Recommended: STANDALONE_DIR with an optimized build with GPUCA_RTC_NO_COMPILED_KERNELS enabled (faster builds) for the performance runs, and BENCHMARK_QA_RUNDIR with a second build without GPU backends and with GPUCA_DETERMINISTIC_MODE=GPU for the qa.
+# If the build of a commit compiles nothing (from the second built commit on), the file nochange.txt with the hash of the last benchmarked commit is written: the binaries and thus the results are the same.
 # The checkouts may change or remove this file: that is safe, since Python has compiled the whole script before it runs, and it must stay a single file without imports after startup.
 
+import atexit
+import fcntl
 import os
+import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 
-QA_PLOTS_DIR = "plotsBenchmark"  # QA plots folder in STANDALONE_DIR (not the default plots, which may be in use), moved to <commit>/plots after the QA run
 RUNS = [("pipelined", ["--PROCdoublePipeline", "--runs", "10", "-e", "reference_50kHz"]),
         ("taskTimes", ["--runs", "5", "-e", "reference_50kHz", "--PROCrecoTaskTiming", "1"]),
         ("kernelTimes", ["--runs", "5", "-e", "reference_50kHz", "--debug", "1"]),
-        ("qa", ["-e", "sim-pbpb-50", "--qa", "--QAplotsDir", QA_PLOTS_DIR])]
+        ("qa", ["-e", "sim-pbpb-50", "--qa"])]
+RUNNING_FILE = "running.tmp"
+RE_COMPILED = re.compile(rb"^\[ *\d+%\] (?!Built target )", re.MULTILINE)  # Progress line of a rule that make executed (Building / Linking / Generating / ...), up-to-date targets print only "Built target"
+
+
+def run(cmd, **kwargs):
+    """Like subprocess.run, returns (return code, stdout), but runs cmd in an own process group, which is killed completely if the script is interrupted: make would leave its compile jobs running otherwise."""
+    p = subprocess.Popen(cmd, start_new_session=True, **kwargs)
+    try:
+        out = p.communicate()[0]
+        return p.returncode, out
+    except BaseException:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.wait()
+        raise
 
 
 def git(src, *args, check=True):
@@ -58,8 +82,33 @@ for d in sorted({caDir, qaDir}):
         sys.exit(os.path.join(d, "src") + " is not a symlink to the sources")
     if os.path.realpath(os.path.join(d, "src")) != os.path.realpath(src):
         sys.exit(os.path.join(d, "src") + " and " + src + " point to different source folders")
-if os.path.lexists(os.path.join(qaDir, QA_PLOTS_DIR)):
-    sys.exit(os.path.join(qaDir, QA_PLOTS_DIR) + " exists already, please remove it")
+for sig in (signal.SIGTERM, signal.SIGHUP):  # Like Ctrl-C (KeyboardInterrupt): restore the sources, remove the logs and kill the running make / ca also on kill or when the terminal is closed (unless ignored, e.g. with nohup)
+    if signal.getsignal(sig) != signal.SIG_IGN:
+        signal.signal(sig, lambda *args: sys.exit("Terminated"))
+# Lock stable directory inodes across checkouts, result recovery and removal of the activity logs.
+logDirs = {os.path.realpath(d) for d in (caDir, qaDir, os.path.dirname(resultDir))}
+for d in sorted(logDirs | {os.path.realpath(resultDir), git(src, "rev-parse", "--absolute-git-dir")}):
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("Another benchmark is using " + d)
+    except OSError as e:
+        sys.exit("Cannot lock " + d + ": " + str(e))
+    atexit.register(os.close, fd)
+
+logs = []
+for d in sorted(logDirs):
+    f = tempfile.NamedTemporaryFile(mode="w", dir=d, prefix="benchmarkCommits-", suffix=".log")
+    atexit.register(f.close)
+    logs.append(f)
+
+
+def progress(message):
+    print(message, flush=True)
+    for f in logs:
+        print(message, file=f, flush=True)
+
 
 if git(src, "status", "--porcelain", "--untracked-files=no"):
     sys.exit("Source folder " + os.path.realpath(src) + " has uncommitted changes")
@@ -71,57 +120,67 @@ if git(src, "merge-base", "--is-ancestor", first, last, check=False):
     if git(src, "merge-base", "--is-ancestor", last, first, check=False):
         sys.exit("Commit " + sys.argv[3] + " is not an ancestor of " + sys.argv[4])
     first, last = last, first  # range given in reverse order
-commits = [first] + git(src, "rev-list", "--reverse", first + ".." + last).split()
-todo = [c for c in commits if not os.path.exists(os.path.join(resultDir, c))]
-print("%d commits in range, %d already benchmarked, source currently at %s" % (len(commits), len(commits) - len(todo), origHead), flush=True)
+commits = [first] + git(src, "rev-list", "--date-order", "--reverse", first + ".." + last).split()  # Ancestors before descendants, otherwise (only with merges) by commit date
+todo = [c for c in commits if not os.path.exists(os.path.join(resultDir, c)) or os.path.exists(os.path.join(resultDir, c, RUNNING_FILE))]
+progress("%d commits in range, %d already benchmarked, source currently at %s" % (len(commits), len(commits) - len(todo), origHead))
 for d in sorted({caDir, qaDir}) if todo else []:
-    if subprocess.run(["make", "clean"], cwd=d, stdout=subprocess.DEVNULL).returncode:
+    if run(["make", "clean"], cwd=d, stdout=subprocess.DEVNULL)[0]:
         sys.exit("make clean failed in " + d)
 
 
 def build(d, logFile):
-    p = subprocess.run(["make", "-j", str(os.cpu_count())], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if p.returncode:
+    """Returns (success, compiled): compiled is False if make had nothing to do."""
+    ret, out = run(["make", "-j", str(os.cpu_count())], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if ret:
         with open(logFile, "wb") as f:
-            f.write(p.stdout)
-        print("Compilation failed in " + d, flush=True)
-    return p.returncode == 0
+            f.write(out)
+        progress("Compilation failed in " + d)
+    return ret == 0, ret != 0 or RE_COMPILED.search(out) is not None
 
 
+lastBenchmarked = None  # Last commit built and benchmarked in this run, the builds are from this commit or a later one without changes
 try:
     for iCommit, commit in enumerate(todo):
-        commitDir = os.path.join(resultDir, commit) + ".tmp"  # Renamed to <hash> when the commit is complete, so that an interrupted commit is redone
-        if os.path.lexists(commitDir):
+        commitDir = os.path.join(resultDir, commit)
+        if os.path.lexists(commitDir):  # Interrupted before
             shutil.rmtree(commitDir)
         os.mkdir(commitDir)
+        open(os.path.join(commitDir, RUNNING_FILE), "w").close()
         shutil.copyfile(os.path.join(caDir, "config.cmake"), os.path.join(commitDir, "config.cmake"))  # follows symlinks
         if qaDir != caDir:
             shutil.copyfile(os.path.join(qaDir, "config.cmake"), os.path.join(commitDir, "config.cmake.qa"))
         git(src, "checkout", "-q", "--detach", commit)
-        print("Building commit %d/%d (%s)" % (iCommit + 1, len(todo), commit), flush=True)
-        if not build(caDir, os.path.join(commitDir, "compilation.failed")):
-            os.rename(commitDir, commitDir[:-4])
-            continue
-        with open(os.path.join(commitDir, "command.txt"), "w") as fCmd:
-            for iRun, (name, args) in enumerate(RUNS):
-                runDir = qaDir if name == "qa" else caDir
-                if runDir != caDir:
-                    print("Building commit %d/%d (%s) in %s" % (iCommit + 1, len(todo), commit, runDir), flush=True)
-                    if not build(runDir, os.path.join(commitDir, name + ".failed")):  # Build log as failed run
-                        continue
-                cmd = ["./ca"] + args + (qaArgs if name == "qa" else userArgs)
-                print("Benchmarking commit %d/%d (%s), runs %d/%d (%s)" % (iCommit + 1, len(todo), commit, iRun + 1, len(RUNS), shlex.join(cmd)), flush=True)
-                fCmd.write(name + ": " + shlex.join(cmd) + ("" if runDir == caDir else " (in " + runDir + ")") + "\n")
-                fCmd.flush()
-                outFile = os.path.join(commitDir, name + ".txt")
-                with open(outFile, "wb") as f:
-                    ret = subprocess.run(cmd, cwd=runDir, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT).returncode
-                if ret:
-                    os.rename(outFile, os.path.join(commitDir, name + ".failed"))
-                    print("Run failed with return value %d" % ret, flush=True)
-                if name == "qa" and os.path.lexists(os.path.join(runDir, QA_PLOTS_DIR)):
-                    shutil.move(os.path.join(runDir, QA_PLOTS_DIR), os.path.join(commitDir, "plots"))
-        os.rename(commitDir, commitDir[:-4])
+        progress("Building commit %d/%d (%s)" % (iCommit + 1, len(todo), commit))
+        ok, compiled = build(caDir, os.path.join(commitDir, "compilation.failed"))
+        if ok and not compiled and qaDir != caDir:
+            compiled = build(qaDir, os.devnull) != (True, False)  # A failure is handled as failed qa run below
+        if ok and not compiled and lastBenchmarked:
+            with open(os.path.join(commitDir, "nochange.txt"), "w") as f:
+                f.write(lastBenchmarked + "\n")
+            progress("Nothing compiled, same binaries as for " + lastBenchmarked)
+        elif ok:
+            lastBenchmarked = commit
+            with open(os.path.join(commitDir, "command.txt"), "w") as fCmd:
+                for iRun, (name, args) in enumerate(RUNS):
+                    runDir = qaDir if name == "qa" else caDir
+                    if runDir != caDir:
+                        progress("Building commit %d/%d (%s) in %s" % (iCommit + 1, len(todo), commit, runDir))
+                        if not build(runDir, os.path.join(commitDir, name + ".failed"))[0]:  # Build log as failed run
+                            continue
+                    cmd = ["./ca"] + args + (["--QAplotsDir", os.path.join(commitDir, "plots")] + qaArgs if name == "qa" else userArgs)
+                    progress("Benchmarking commit %d/%d (%s), runs %d/%d (%s)" % (iCommit + 1, len(todo), commit, iRun + 1, len(RUNS), shlex.join(cmd)))
+                    fCmd.write(name + ": " + shlex.join(cmd) + ("" if runDir == caDir else " (in " + runDir + ")") + "\n")
+                    fCmd.flush()
+                    outFile = os.path.join(commitDir, name + ".txt")
+                    errFile = os.path.join(commitDir, name + ".error")  # Separate, messages on stderr would end up in the middle of the lines parsed by benchmarkAnalyze.py
+                    with open(outFile, "wb") as f, open(errFile, "wb") as fErr:
+                        ret = run(cmd, cwd=runDir, stdin=subprocess.DEVNULL, stdout=f, stderr=fErr)[0]
+                    if os.path.getsize(errFile) == 0:
+                        os.remove(errFile)
+                    if ret:
+                        os.rename(outFile, os.path.join(commitDir, name + ".failed"))
+                        progress("Run failed with return value %d" % ret)
+        os.remove(os.path.join(commitDir, RUNNING_FILE))
 finally:
     git(src, "checkout", "-q", origHead)
-    print("Restored source to " + origHead + " (the builds in " + " and ".join(sorted({caDir, qaDir})) + " are from the last benchmarked commit)", flush=True)
+    progress("Restored source to " + origHead + " (the builds in " + " and ".join(sorted({caDir, qaDir})) + " are from the last benchmarked commit)")
