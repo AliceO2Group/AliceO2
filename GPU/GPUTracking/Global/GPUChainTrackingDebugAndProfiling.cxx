@@ -17,6 +17,8 @@
 #include "GPUMemorySizeScalers.h"
 #include "GPUConstantMem.h"
 #include "GPUTPCClusterFilter.h"
+#include "TPCClusterDecompressionFilter.inc"
+#include "TPCFastTransformPOD.h"
 #include "utils/unique_file.h"
 #include <map>
 #include <memory>
@@ -388,6 +390,25 @@ void GPUChainTracking::RunTPCClusterFilter(o2::tpc::ClusterNativeAccess* cluster
       outputBuffer = allocator(countTotal);
     }
   }
+}
+
+std::shared_ptr<const o2::tpc::CompressedClusters> GPUChainTracking::RunTPCClusterFilterInput(const o2::tpc::CompressedClustersFlat* input, std::function<bool(const o2::InteractionRecord& chkVal, float chkExt)> chkFunction)
+{
+  if (!chkFunction) {
+    return nullptr;
+  }
+  std::vector<bool> rejectHits, rejectTracks, rejectTrackHits, rejectTrackHitsReduced;
+  std::vector<std::pair<std::vector<uint32_t>, std::vector<uint16_t>>> tmpBuffer;
+  const float etaFactor = 0, maxZ = 0;
+
+  struct Holder {
+    o2::tpc::CompressedClusters clusters;
+  };
+  auto holder = std::make_shared<Holder>();
+  const auto firstOrbit = mIOPtrs.settingsTF && mIOPtrs.settingsTF->hasTfStartOrbit ? mIOPtrs.settingsTF->tfStartOrbit : 0u;
+  o2::gpu::TPCClusterDecompressionFilter::runFilter(param(), *processors()->calibObjects.fastTransform, *input, holder->clusters, rejectHits, rejectTracks, rejectTrackHits, rejectTrackHitsReduced, tmpBuffer, 1, firstOrbit, chkFunction, etaFactor, maxZ);
+
+  return {holder, &holder->clusters};
 }
 
 void GPUChainTracking::DumpClusters(std::ostream& out, const o2::tpc::ClusterNativeAccess* clusters)

@@ -29,7 +29,7 @@ GPUdi() GPUAlwaysInline() int32_t GPUTPCGMPropagator::RejectCluster(float chi2Y,
   if (chi2Z > param.rec.tpc.maxChi2ZSplitSharedEdgeSingle && (clusterState & (GPUTPCGMMergedTrackHit::flagSplit | GPUTPCGMMergedTrackHit::flagShared | GPUTPCGMMergedTrackHit::flagEdge | GPUTPCGMMergedTrackHit::flagSingle))) {
     return 2;
   }
-  if (chi2Y >param.rec.tpc.maxChi2YSplitShared && (clusterState & (GPUTPCGMMergedTrackHit::flagSplit | GPUTPCGMMergedTrackHit::flagShared))) {
+  if (chi2Y > param.rec.tpc.maxChi2YSplitShared && (clusterState & (GPUTPCGMMergedTrackHit::flagSplit | GPUTPCGMMergedTrackHit::flagShared))) {
     return 2;
   }
   if (chi2Y > param.rec.tpc.maxChi2YEdge && (clusterState & GPUTPCGMMergedTrackHit::flagEdge)) {
