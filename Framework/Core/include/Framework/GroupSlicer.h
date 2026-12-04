@@ -217,6 +217,10 @@ struct GroupSlicer {
       uint64_t offset = oc.first;
       auto count = oc.second;
       auto groupedElementsTable = originalTable.asArrowTableRef().slice({offset, count});
+      if (count == 0) {
+        // an empty group selects no rows; starts[index] stays valid for the next groups
+        return soa::makeTableOn<std::decay_t<A1>>(groupedElementsTable, originalTable, soa::SelectionVector{});
+      }
 
       // for each grouping element we need to slice the selection vector
       auto start_iterator = std::lower_bound(starts[index], selections[index]->end(), offset);

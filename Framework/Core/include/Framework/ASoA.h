@@ -1676,7 +1676,8 @@ SelectionVector sliceSelection(std::span<int64_t const> const& mSelectedRows, in
 template <soa::is_filtered_table T>
 Filtered<typename T::base_t> prepareFilteredSlice(T const* table, o2::soa::ArrowTableRef slice)
 {
-  if (slice.range.offset >= static_cast<uint64_t>(table->tableSize())) {
+  // an empty range selects no rows: skip slicing the selection of the table
+  if (slice.range.size == 0 || slice.range.offset >= static_cast<uint64_t>(table->tableSize())) {
     auto fresult = makeTableOn<Filtered<typename T::base_t>>(slice, *table, SelectionVector{});
     if (fresult.tableSize() != 0) {
       table->copyIndexBindings(fresult);
