@@ -3864,7 +3864,7 @@ class FilteredBase : public T
 
   [[nodiscard]] RowViewSentinel end() const
   {
-    return RowViewSentinel{*mFilteredEnd};
+    return RowViewSentinel{mFilteredEnd};
   }
 
   auto& cached_begin()
@@ -4031,9 +4031,9 @@ class FilteredBase : public T
     if (mCached) {
       mSelectedRows = std::span{mSelectedRowsCache};
     }
-    mFilteredEnd.reset(new RowViewSentinel{static_cast<int64_t>(mSelectedRows.size())});
+    mFilteredEnd = static_cast<int64_t>(mSelectedRows.size());
     if (tableSize() == 0) {
-      mFilteredBegin = *mFilteredEnd;
+      mFilteredBegin = RowViewSentinel{mFilteredEnd};
     } else if (mFilteredBeginBuilt) {
       mFilteredBegin.resetSelection(mSelectedRows);
     } else if (!mSelectedRows.empty()) {
@@ -4080,7 +4080,8 @@ class FilteredBase : public T
   /// whether mFilteredBegin has been made; it is not while no row is selected
   bool mFilteredBeginBuilt = false;
   iterator mFilteredBegin;
-  std::shared_ptr<RowViewSentinel> mFilteredEnd;
+  /// the number of selected rows, which end() returns as a sentinel
+  int64_t mFilteredEnd = 0;
 };
 
 template <typename T>
