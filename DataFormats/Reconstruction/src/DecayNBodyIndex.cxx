@@ -26,4 +26,14 @@ std::unordered_map<uint64_t, uint16_t> PoolRejRecord::vector2map(const std::vect
   return mp;
 }
 
+std::unordered_map<uint64_t, uint32_t> V0RejRecord::vector2map(const std::vector<o2::dataformats::V0RejRecord>& v)
+{
+  std::unordered_map<uint64_t, uint32_t> mp;
+  mp.reserve(v.size());
+  for (const auto& r : v) {
+    mp[getV0RejectionKey(r.gidP, r.gidN)] |= r.rej;
+  }
+  return mp;
+}
+
 } // namespace o2::dataformats

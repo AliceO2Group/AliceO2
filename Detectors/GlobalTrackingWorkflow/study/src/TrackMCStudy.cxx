@@ -457,7 +457,7 @@ void TrackMCStudy::process(const o2::globaltracking::RecoContainer& recoData)
       pvLbl = pvvecLbl[iv];
       pvID = iv;
       if (pvLbl.isSet() && pvLbl.getEventID() < mMCVtVec.size()) {
-        mMCVtVec[pvLbl.getEventID()].recVtx.emplace_back(RecPV{pvvec[iv], pvLbl});
+        mMCVtVec[pvLbl.getEventID()].recVtx.emplace_back(RecPV{pvvec[iv], pvLbl, iv});
       }
     }
     const auto& vtref = vtxRefs[iv];

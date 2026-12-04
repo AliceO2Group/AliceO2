@@ -310,7 +310,8 @@ struct ITSHitInfo {
 struct RecPV {
   o2::dataformats::PrimaryVertex pv{};
   o2::MCEventLabel mcEvLbl{};
-  ClassDefNV(RecPV, 1);
+  int id = -1; // ID (index in the primary vertices array of the TF) of this vertex, e.g. for the lookup of the SVertexer pool rejection records
+  ClassDefNV(RecPV, 2);
 };
 
 struct MCVertex {
