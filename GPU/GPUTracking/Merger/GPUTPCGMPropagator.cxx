@@ -13,6 +13,7 @@
 /// \author Sergey Gorbunov, David Rohr
 
 #include "GPUTPCGMPropagator.h"
+#include "GPUTPCGMPropagator.inc"
 #include "GPUTPCGMPhysicalTrackModel.h"
 #include "GPUParam.h"
 #include "GPUTPCGMMergedTrackHit.h"
@@ -686,7 +687,7 @@ GPUd() int32_t GPUTPCGMPropagator::Update(float posY, float posZ, int16_t cluste
   }
   float dChi2 = chi2Y + chi2Z;
   // GPUInfo("hits %d chi2 %f, new %f %f (dy %f dz %f)", N, mChi2, chi2Y, chi2Z, z0, z1);
-  if (rejectChi2 && RejectCluster(chi2Y * param->rec.tpc.clusterRejectChi2TolleranceY, chi2Z * param->rec.tpc.clusterRejectChi2TolleranceZ, clusterState)) {
+  if (rejectChi2 && RejectCluster(chi2Y * param->rec.tpc.clusterRejectChi2TolleranceY, chi2Z * param->rec.tpc.clusterRejectChi2TolleranceZ, clusterState, *param)) {
     return updateErrorClusterRejectedInUpdate;
   }
   mT->Chi2() += dChi2;

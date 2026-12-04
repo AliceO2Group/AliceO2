@@ -105,25 +105,7 @@ class GPUTPCGMPropagator
   GPUd() void InterpolateFill(gputpcgmmergertypes::InterpolationErrorHit* inter);
   GPUd() float PredictChi2(float posY, float posZ, int32_t iRow, const GPUParam& param, int16_t clusterState, uint8_t sector, float time, float avgCharge, float charge) const;
   GPUd() float PredictChi2(float posY, float posZ, float err2Y, float err2Z) const;
-  GPUd() static int32_t RejectCluster(float chiY, float chiZ, uint8_t clusterState)
-  {
-    if (chiY > 9.f || chiZ > 9.f) {
-      return 2;
-    }
-    if (chiZ > 6.25f && (clusterState & (GPUTPCGMMergedTrackHit::flagSplit | GPUTPCGMMergedTrackHit::flagShared | GPUTPCGMMergedTrackHit::flagEdge | GPUTPCGMMergedTrackHit::flagSingle))) {
-      return 2;
-    }
-    if (chiY > 6.25f && (clusterState & (GPUTPCGMMergedTrackHit::flagSplit | GPUTPCGMMergedTrackHit::flagShared))) {
-      return 2;
-    }
-    if (chiY > 1.f && (clusterState & GPUTPCGMMergedTrackHit::flagEdge)) {
-      return 2;
-    }
-    if (chiY > 2.f && (clusterState & GPUTPCGMMergedTrackHit::flagSingle)) {
-      return 2;
-    }
-    return 0;
-  }
+  GPUd() static int32_t RejectCluster(float chi2Y, float chi2Z, uint8_t clusterState, const GPUParam& param);
 
   /// Bz in local coordinates rotated to mAlpha
   GPUd() float GetBz(float X, float Y, float Z) const;
