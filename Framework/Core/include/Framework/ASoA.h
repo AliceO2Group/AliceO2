@@ -2108,25 +2108,11 @@ class Table
 
   Table(o2::soa::ArrowTableRef tableRef)
     : mArrowTableRef(tableRef),
-      mEnd{tableRef.range.size}
+      mEnd{tableRef.range.size},
+      mBegin{lookupColumnsAndMakeBegin()}
   {
-    if (mArrowTableRef.tablePtr->num_rows() == 0) {
-      for (size_t ci = 0; ci < framework::pack_size(columns_t{}); ++ci) {
-        mColumnChunks[ci] = nullptr;
-      }
-      mBegin = mEnd;
-    } else {
-      auto lookups = [this]<typename... C>(framework::pack<C...>) -> std::array<arrow::ChunkedArray*, framework::pack_size(columns_t{})> { return {lookupColumn<C>()...}; }(columns_t{});
-      for (size_t ci = 0; ci < framework::pack_size(columns_t{}); ++ci) {
-        mColumnChunks[ci] = lookups[ci];
-      }
-      if (mEnd.index == 0) {
-        // empty range: nothing to iterate, begin is already at the end
-        mBegin = mEnd;
-      } else {
-        mBegin = unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}};
-        mBegin.bindInternalIndices(this);
-      }
+    if (mEnd.index != 0) {
+      mBegin.bindInternalIndices(this);
     }
   }
 
@@ -2138,22 +2124,10 @@ class Table
     requires(isColumnPrefix<typename P::chunk_columns_t, columns_t>())
   Table(o2::soa::ArrowTableRef tableRef, P const& parent)
     : mArrowTableRef(tableRef),
-      mEnd{tableRef.range.size}
+      mEnd{tableRef.range.size},
+      mBegin{inheritColumnsAndMakeBegin(parent)}
   {
-    if (O2_BUILTIN_UNLIKELY(tableRef.tablePtr != parent.asArrowTableRef().tablePtr)) {
-      parentTableMismatch(o2::aod::label<ref>());
-    }
-    auto inheritedEnd = std::ranges::copy(parent.getColumnChunks(), std::begin(mColumnChunks)).out;
-    std::fill(inheritedEnd, std::end(mColumnChunks), nullptr);
-    if (mEnd.index == 0) {
-      // empty range: nothing to iterate, begin is already at the end
-      mBegin = mEnd;
-    } else if (parent.hasCachedBegin()) {
-      // copy the parent's column iterators and only position the copy on the range
-      mBegin = unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}, parent.cachedUnfilteredBegin()};
-      mBegin.bindInternalIndices(this);
-    } else {
-      mBegin = unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}};
+    if (mEnd.index != 0) {
       mBegin.bindInternalIndices(this);
     }
   }
@@ -2422,6 +2396,56 @@ class Table
       position = getPositionFromLabel(table, T::columnLabel());
     }
     return table->column(position).get();
+  }
+
+  // mBegin is made in the constructors' initializer lists by the helpers below,
+  // which also fill mColumnChunks (declared before it), so that it is
+  // constructed once, in place, instead of being default-initialized (which
+  // zero-fills every column) and then assigned.
+
+  /// The begin iterator of an empty range: at the end, with no column bound
+  iterator makeEmptyBegin() const
+  {
+    iterator it;
+    it = mEnd;
+    return it;
+  }
+
+  /// Look up the column arrays by label and make the begin iterator
+  iterator lookupColumnsAndMakeBegin()
+  {
+    if (mArrowTableRef.tablePtr->num_rows() == 0) {
+      std::fill(std::begin(mColumnChunks), std::end(mColumnChunks), nullptr);
+      return makeEmptyBegin();
+    }
+    auto lookups = [this]<typename... C>(framework::pack<C...>) -> std::array<arrow::ChunkedArray*, framework::pack_size(columns_t{})> { return {lookupColumn<C>()...}; }(columns_t{});
+    std::ranges::copy(lookups, std::begin(mColumnChunks));
+    if (mEnd.index == 0) {
+      // empty range: nothing to iterate, begin is already at the end
+      return makeEmptyBegin();
+    }
+    return unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}};
+  }
+
+  /// Take the column arrays from the parent and make the begin iterator,
+  /// copying the parent's column iterators when it has them
+  template <typename P>
+  iterator inheritColumnsAndMakeBegin(P const& parent)
+  {
+    if (O2_BUILTIN_UNLIKELY(mArrowTableRef.tablePtr != parent.asArrowTableRef().tablePtr)) {
+      parentTableMismatch(o2::aod::label<ref>());
+    }
+    auto inheritedEnd = std::ranges::copy(parent.getColumnChunks(), std::begin(mColumnChunks)).out;
+    std::fill(inheritedEnd, std::end(mColumnChunks), nullptr);
+    if (mEnd.index == 0) {
+      // empty range: nothing to iterate, begin is already at the end
+      return makeEmptyBegin();
+    }
+    if (parent.hasCachedBegin()) {
+      // copy the parent's column iterators and only position the copy on the range
+      return unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}, parent.cachedUnfilteredBegin()};
+    }
+    return unfiltered_iterator{mColumnChunks, {mEnd.index, mArrowTableRef.range.offset}};
   }
 
   ArrowTableRef mArrowTableRef;
