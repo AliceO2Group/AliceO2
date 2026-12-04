@@ -111,6 +111,16 @@ void GPUReconstructionCUDA::GetITSTraits(std::unique_ptr<o2::its::TrackerTraits<
   }
 }
 
+#if !defined(GPUCA_STANDALONE)
+namespace o2::gtrk::gpu::cuda
+{
+void makeRuntime(std::unique_ptr<DeviceBackend>* runtime, int32_t device); // GTrkGPUCUDA's
+} // namespace o2::gtrk::gpu::cuda
+void GPUReconstructionCUDA::GetGenericTrackingRuntime(std::unique_ptr<o2::gtrk::DeviceBackend>* runtime, int32_t device) { o2::gtrk::gpu::cuda::makeRuntime(runtime, device); }
+#else
+void GPUReconstructionCUDA::GetGenericTrackingRuntime(std::unique_ptr<o2::gtrk::DeviceBackend>* /*runtime*/, int32_t /*device*/) {}
+#endif
+
 int32_t GPUReconstructionCUDA::InitDevice_Runtime()
 {
   if (GetProcessingSettings().rtc.enable && mMaster == nullptr) {
