@@ -250,9 +250,11 @@ struct GroupSlicer {
       return soa::makeTableOn<std::decay_t<A1>>(originalTable.asArrowTableRef().slice({static_cast<uint64_t>(offset), static_cast<int64_t>(count)}), originalTable);
     }
 
+    /// Tables not related to the grouping table are the same for every grouping
+    /// element, so the full table is returned by reference instead of a copy.
     template <soa::is_table A1>
       requires(!o2::soa::relatedByIndex<std::decay_t<G>, std::decay_t<A1>>() && !soa::is_smallgroups<A1>)
-    auto prepareArgument()
+    A1& prepareArgument()
     {
       return std::get<A1>(*mAt);
     }
