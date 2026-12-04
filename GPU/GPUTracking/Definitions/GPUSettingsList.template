@@ -56,6 +56,7 @@ AddOptionRTC(maxChi2ZSplitSharedEdgeSingle, float, 6.25f, "", 0, "Cluster Chi2 c
 AddOptionRTC(maxChi2YSplitShared, float, 6.25f, "", 0, "Cluster Chi2 cut in Y for split and shared clusters")
 AddOptionRTC(maxChi2YEdge, float, 1.f, "", 0, "Cluster Chi2 cut in Y for edge clusters")
 AddOptionRTC(maxChi2YSingle, float, 2.f, "", 0, "Cluster Chi2 cut in Y for single clusters")
+AddOptionRTC(maxChi2NDFTrack, float, 3.5f, "", 0, "Max Chi2 / NDF for tracks")
 AddOptionRTC(minNClustersTrackSeed, int32_t, -1, "", 0, "required min number of clusters on the track after track following (before merging)")
 AddOptionRTC(minNClustersFinalTrack, int32_t, -1, "", 0, "required min number of clusters on the final track")
 AddOptionRTC(searchWindowDZDR, float, 2.5f, "", 0, "Use DZDR window for seeding instead of neighboursSearchArea")

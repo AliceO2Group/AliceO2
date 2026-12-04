@@ -1660,7 +1660,7 @@ GPUdii() void GPUTPCGMTrackParam::RefitTrack(GPUTPCGMMergedTrack& GPUrestrict() 
     merger.RetryRefitIds()[nRefit] = iTrk; // TODO: With rebuildTrackInFit the retry runs on the rebuilt clusters, so it cannot recover tracks that lost their clusters in the rebuild
     return;
   }
-  if (retryAttempt && (t.mNDF < 10 || t.mChi2 / t.mNDF >= 6.f)) {
+  if ((!merger.Param().rec.tpc.rebuildTrackInFit || rebuiltKernel || retryAttempt) && (t.mNDF < 10 || t.mChi2 / t.mNDF >= merger.Param().rec.tpc.maxChi2NDFTrack)) {
     ok = false;
   }
 
