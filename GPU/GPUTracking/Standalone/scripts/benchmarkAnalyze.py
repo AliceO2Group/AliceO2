@@ -10,15 +10,16 @@
 # granted to it by virtue of its status as an Intergovernmental Organization
 # or submit itself to any jurisdiction.
 
-# Usage: benchmarkAnalyze.py RESULT_DIR GIT_REPO [OPTIONS], OPTIONS comma separated without spaces:
+# Usage: benchmarkAnalyze.py RESULT_DIR GIT_REPO FIRST_COMMIT LAST_COMMIT [OPTIONS], OPTIONS comma separated without spaces:
 #   allsteps: keep the Total Wall step and steps whose maximum is below SMALL_FRACTION_STEPS of the pipeline time (of the last commit with one)
 #   allkernels: keep kernels whose maximum is below SMALL_FRACTION_KERNELS of the pipeline time
 #   minKernelTime=n: keep kernels whose maximum is at least n us instead (overrides the fraction)
 #   kernelFilter=xxx: keep only kernels whose name contains xxx
-#   allcommits: keep commits whose compilation failed
-# Also writes RESULT_DIR/benchmarkPlots.html (interactive) and, if matplotlib is available, RESULT_DIR/benchmarkPlot_<plot>.pdf.
-# Processes RESULT_DIR/benchmarkResults/<hash>/ created by benchmarkCommits.py, orders the commits by time using GIT_REPO,
-# and writes RESULT_DIR/benchmarkResults.csv (one line per commit, all values) and RESULT_DIR/benchmarkResults.html (table, hover for column names).
+#   allcommits: keep commits whose compilation failed or that compiled nothing (nochange.txt)
+# Processes the folders RESULT_DIR/benchmarkResults/<hash>/ (created by benchmarkCommits.py) of the commits in the range FIRST_COMMIT..LAST_COMMIT (both included, any git revisions of GIT_REPO, one must be an ancestor of the other),
+# ordered as benchmarkCommits.py processes them: ancestors before descendants, commits without such a relation (only with merges) by commit date.
+# Needs matplotlib (available in the environment of prepare.sh). Writes RESULT_DIR/benchmarkPlots.html (interactive), RESULT_DIR/benchmarkPlot_<plot>.pdf,
+# and RESULT_DIR/benchmarkResults.csv (one line per commit, all values) and RESULT_DIR/benchmarkResults.html (table, hover for column names).
 
 import csv
 import math
@@ -35,8 +36,8 @@ MISSING = "-"
 # light red / green background, from the commit after that value on, until the first commit going in the other direction; the extreme of the trend is then the reference for the next one.
 THRESHOLDS = {
     "tracks": {"rel": 0.001, "abs": None, "min": 0},
-    "qa": {"rel": None, "abs": 0.02, "min": 0},  # QA percentages: absolute change in percent points
-    "qacount": {"rel": 0.0002, "abs": None, "min": 0},  # QA cluster counts: relative change
+    "qa": {"rel": None, "abs": 0, "min": 0},  # QA percentages: any change (the qa is deterministic), shown as absolute change in percent points
+    "qacount": {"rel": 0, "abs": None, "min": 0},  # QA track / cluster counts: any change, shown as relative change
     "pipeline": {"rel": 0.01, "abs": None, "min": 0},
     "step": {"rel": 0.02, "abs": None, "min": 0},
     "kernel": {"rel": 0.05, "abs": 2000, "min": 500},
@@ -55,10 +56,10 @@ RE_QA_STATS = r"^QA Stats: %s +- Eff +([\d.]+) \( *[\d.]+\) - Clone +([\d.]+) \(
 RE_QA_CLUSTERS = r"^\s*%s: +([\d,]+) \( *([\d.]+)%%\)"
 QA_VALUES = [
     ("QA Prim findable Eff (%)", (RE_QA_STATS % "Prim findable", 1), 1, "qa"),
-    ("QA Prim findable Clone (%)", (RE_QA_STATS % "Prim findable", 2), -1, "qa"),
+    ("QA Prim findable Clone (%)", (RE_QA_STATS % "Prim findable", 2), 0, "qa"),
     ("QA Prim findable Fake (%)", (RE_QA_STATS % "Prim findable", 3), -1, "qa"),
     ("QA Sec all Eff (%)", (RE_QA_STATS % "Sec all", 1), 1, "qa"),
-    ("QA Sec all Clone (%)", (RE_QA_STATS % "Sec all", 2), -1, "qa"),
+    ("QA Sec all Clone (%)", (RE_QA_STATS % "Sec all", 2), 0, "qa"),
     ("QA Sec all Fake (%)", (RE_QA_STATS % "Sec all", 3), -1, "qa"),
     ("QA Correctly attached clusters", (RE_QA_CLUSTERS % "Correctly attached clusters", 1), 1, "qacount"),
     ("QA Correctly attached clusters (%)", (RE_QA_CLUSTERS % "Correctly attached clusters", 2), 1, "qa"),
@@ -99,9 +100,12 @@ def readLines(path):
 
 
 def parseCommit(d):
-    r = {"pipeline": {}, "qa": {}, "steps": {}, "kernels": {}, "status": ""}
+    r = {"pipeline": {}, "qa": {}, "qaTracks": None, "steps": {}, "kernels": {}, "status": ""}
     if os.path.exists(os.path.join(d, "compilation.failed")):
         r["status"] = "compilation failed"
+        return r
+    if os.path.exists(os.path.join(d, "nochange.txt")):
+        r["status"] = "no change"
         return r
     failed = [f[:-7] for f in os.listdir(d) if f.endswith(".failed")]
     if failed:
@@ -112,12 +116,15 @@ def parseCommit(d):
         r["pipeline"]["Pipeline time per event (us)"] = None
         tracks = [int(m.group(1)) for m in map(RE_TRACKS.match, lines) if m]
         if tracks:
-            r["pipeline"]["Tracks (average)"] = sum(tracks) / len(tracks)
+            r["pipeline"]["Tracks (average)"] = round(sum(tracks) / len(tracks))
         for m in map(RE_PIPELINE.search, lines):  # search: other output (e.g. CUDA warnings) can overwrite the start of the line
             if m:
                 r["pipeline"]["Pipeline time per event (us)"] = round(float(m.group(3)) * 1e6)
     lines = readLines(os.path.join(d, "qa.txt"))
     if lines:
+        tracks = [int(m.group(1)) for m in map(RE_TRACKS.match, lines) if m]
+        if tracks:
+            r["qaTracks"] = round(sum(tracks) / len(tracks))
         for l in lines:
             for n, x, g in QA_REGEX:
                 m = x.match(l)
@@ -148,17 +155,25 @@ def parseCommit(d):
     return r
 
 
-def gitDates(repo, hashes):
-    dates = {}
-    p = subprocess.run(["git", "-C", repo, "cat-file", "--batch-check=%(objectname) %(objecttype)"], input="\n".join(hashes), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    known = [l.split()[0] for l in p.stdout.split("\n") if l.endswith(" commit")]  # git show fails completely if one commit is unknown
-    if known:
-        p = subprocess.run(["git", "-C", repo, "show", "-s", "--format=%H%x1f%at%x1f%ct%x1f%aI%x1f%cI%x1f%s"] + known, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        for l in p.stdout.split("\n"):
-            f = l.split("\x1f")
-            if len(f) == 6:
-                dates[f[0]] = (int(f[2]), int(f[1]), f[3], f[4], f[5])
-    return dates
+def gitHistory(repo, firstArg, lastArg):
+    """Commits of the range (both included) in processing order as {hash: (author date, commit date, subject)}."""
+    def git(*args, check=True):
+        p = subprocess.run(["git", "-C", repo] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if check and p.returncode:
+            sys.exit("git " + " ".join(args) + " failed: " + p.stderr.strip())
+        return p.stdout if check else p.returncode
+
+    first, last = (git("rev-parse", "--verify", c + "^{commit}").strip() for c in (firstArg, lastArg))
+    if git("merge-base", "--is-ancestor", first, last, check=False):
+        if git("merge-base", "--is-ancestor", last, first, check=False):
+            sys.exit("Neither of the commits " + firstArg + " and " + lastArg + " is an ancestor of the other")
+        first, last = last, first  # range given in reverse order
+    history = {}
+    for line in (git("log", "--no-walk", "--no-decorate", "--no-show-signature", "--format=%H%x00%aI%x00%cI%x00%s", first) + git("log", "--reverse", "--date-order", "--no-decorate", "--no-show-signature", "--format=%H%x00%aI%x00%cI%x00%s", first + ".." + last)).split("\n"):
+        if line:
+            commit, *metadata = line.split("\0", 3)
+            history[commit] = metadata
+    return history
 
 
 def mergeNames(results, key):
@@ -176,6 +191,8 @@ def significant(prev, cur, t, factor=1, orEqual=False):
     if prev is None or cur is None or max(prev, cur) <= t["min"]:
         return 0
     d = abs(cur - prev)
+    if d == 0:
+        return 0
     exceeds = (lambda a, b: a >= b) if orEqual else (lambda a, b: a > b)
     if (t["rel"] is not None and exceeds(d, factor * t["rel"] * abs(prev))) or (t["abs"] is not None and exceeds(d, factor * t["abs"])):
         return 1 if cur > prev else -1
@@ -306,7 +323,7 @@ def svgPlot(results, p):
         o.append('<g class="series" data-s="%d"><polyline points="%s" stroke="%s"%s data-t="%s"/>' % (s, pts, col, ' stroke-dasharray="5,3"' if right else "", html.escape(label)))
         for i, v in enumerate(vs):
             if v is not None:
-                o.append('<circle cx="%.1f" cy="%.1f" r="%s" fill="%s" data-t="%s"/>' % (X(i), Y(v), "2" if right else "2.5", col, html.escape("%s\ncommit %d %s %s\n%s %s" % (label, i, results[i]["hash"][:10], results[i]["dates"][4], fmt(orig[s][i]), p["unit"]))))
+                o.append('<circle cx="%.1f" cy="%.1f" r="%s" fill="%s" data-t="%s"/>' % (X(i), Y(v), "2" if right else "2.5", col, html.escape("%s\ncommit %d %s %s\n%s %s" % (label, i, results[i]["hash"][:10], results[i]["dates"][2], fmt(orig[s][i]), p["unit"]))))
         o.append('</g><g class="legend" data-s="%d"><rect x="%d" y="%d" width="%d" height="16" class="lhit"/><rect x="%d" y="%d" width="12" height="3" fill="%s"/><text x="%d" y="%d">%s</text></g>' % (s, W - R + 66, T - 1 + 16 * s, R - 66, W - R + 70, T + 6 + 16 * s, col, W - R + 86, T + 11 + 16 * s, html.escape(label[:45])))
     o.append("</svg>")
     return "".join(o)
@@ -378,15 +395,19 @@ def fmt(v):
     if v is None:
         return MISSING
     if isinstance(v, float) and v != int(v):
-        return "%.3f" % v if v < 1000 else "%.0f" % v
+        return str(v)
     return "%d" % v
 
 
 def main():
-    if len(sys.argv) < 3 or len(sys.argv) > 4:
-        sys.exit("Usage: " + sys.argv[0] + " RESULT_DIR GIT_REPO [OPTIONS], OPTIONS comma separated: " + ",".join(OPTIONS))
+    if len(sys.argv) < 5 or len(sys.argv) > 6:
+        sys.exit("Usage: " + sys.argv[0] + " RESULT_DIR GIT_REPO FIRST_COMMIT LAST_COMMIT [OPTIONS], OPTIONS comma separated: " + ",".join(OPTIONS))
+    try:
+        import matplotlib  # noqa: F401
+    except ImportError:
+        sys.exit("matplotlib not available, needed for the PDF plots (it is available in the environment of prepare.sh)")
     options = {}
-    for o in sys.argv[3].split(",") if len(sys.argv) > 3 and sys.argv[3] else []:
+    for o in sys.argv[5].split(",") if len(sys.argv) > 5 and sys.argv[5] else []:
         k, eq, v = o.partition("=")
         if k + eq not in OPTIONS:
             sys.exit("Unknown option: " + o + ", valid: " + ",".join(x + ("..." if x.endswith("=") else "") for x in OPTIONS))
@@ -400,14 +421,11 @@ def main():
     repo = sys.argv[2]
     if not os.path.isdir(resultDir):
         sys.exit("Folder " + resultDir + " does not exist")
-    hashes = sorted(h for h in os.listdir(resultDir) if os.path.isdir(os.path.join(resultDir, h)) and not h.endswith(".tmp"))  # .tmp: commit still being benchmarked
-    dates = gitDates(repo, hashes)
-    unknown = [h for h in hashes if h not in dates]
-    if unknown:
-        print("Warning: excluding %d of %d commits not found in %s: %s" % (len(unknown), len(hashes), repo, " ".join(unknown)))
-    hashes = sorted((h for h in hashes if h in dates), key=lambda h: dates[h])  # commit date, then author date
+    history = gitHistory(repo, sys.argv[3], sys.argv[4])
+    dates = {h: m for h, m in history.items() if os.path.isdir(os.path.join(resultDir, h)) and not os.path.exists(os.path.join(resultDir, h, "running.tmp"))}  # running.tmp: commit still being benchmarked
+    print("%d commits in range, %d with results" % (len(history), len(dates)))
     results = []
-    for h in hashes:
+    for h in dates:
         r = parseCommit(os.path.join(resultDir, h))
         r["hash"] = h
         r["dates"] = dates[h]
@@ -415,9 +433,9 @@ def main():
 
     if "allcommits" not in options:
         n = len(results)
-        results = [r for r in results if r["status"] != "compilation failed"]
+        results = [r for r in results if r["status"] not in ("compilation failed", "no change")]
         if n != len(results):
-            print("Dropping %d commits whose compilation failed" % (n - len(results)))
+            print("Dropping %d commits whose compilation failed or that compiled nothing" % (n - len(results)))
 
     pipelineNames = mergeNames(results, "pipeline")
     stepNames = mergeNames(results, "steps")
@@ -426,29 +444,28 @@ def main():
     for r in results:
         lastTime.update(r["kernels"])
     kernelNames.sort(key=lambda n: -lastTime[n])
+    qaNames = [n for n, _, _, _ in QA_VALUES if any(n in r["qa"] for r in results)]
+    csvFile = os.path.join(outDir, "benchmarkResults.csv")
+    with open(csvFile, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["Index", "Commit", "AuthorDate", "CommitDate", "Message", "Status"] + pipelineNames + ["QA Tracks (average)"] + qaNames + ["Step: " + n for n in stepNames] + ["Kernel: " + n for n in kernelNames])
+        for i, r in enumerate(results):
+            w.writerow([i, r["hash"], r["dates"][0], r["dates"][1], r["dates"][2], r["status"] or "ok"] + [fmt(r["pipeline"].get(n)) for n in pipelineNames] + [fmt(r["qaTracks"])] + [fmt(r["qa"].get(n)) for n in qaNames] + [fmt(r["steps"].get(n)) for n in stepNames] + [fmt(r["kernels"].get(n)) for n in kernelNames])
+
     pipelineTime = next((r["pipeline"]["Pipeline time per event (us)"] for r in reversed(results) if r["pipeline"].get("Pipeline time per event (us)")), None)
-    if pipelineTime:
-        if "allsteps" not in options:
-            stepNames = [n for n in stepNames if n != "Total Wall" and maxValue(results, "steps", n) >= SMALL_FRACTION_STEPS * pipelineTime]
+    if "allsteps" not in options:
+        stepNames = [n for n in stepNames if n != "Total Wall" and (not pipelineTime or maxValue(results, "steps", n) >= SMALL_FRACTION_STEPS * pipelineTime)]
     if "allkernels" not in options and (minKernelTime is not None or pipelineTime):
         limit = minKernelTime if minKernelTime is not None else SMALL_FRACTION_KERNELS * pipelineTime
         kernelNames = [n for n in kernelNames if maxValue(results, "kernels", n) >= limit]
     if "kernelFilter" in options:
         kernelNames = [n for n in kernelNames if options["kernelFilter"] in n]
 
-    qaNames = [n for n, _, _, _ in QA_VALUES if any(n in r["qa"] for r in results)]
-    csvFile = os.path.join(outDir, "benchmarkResults.csv")
-    with open(csvFile, "w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["Index", "Commit", "AuthorDate", "CommitDate", "Message", "Status"] + pipelineNames + qaNames + ["Step: " + n for n in stepNames] + ["Kernel: " + n for n in kernelNames])
-        for i, r in enumerate(results):
-            w.writerow([i, r["hash"], r["dates"][2], r["dates"][3], r["dates"][4], r["status"] or "ok"] + [fmt(r["pipeline"].get(n)) for n in pipelineNames] + [fmt(r["qa"].get(n)) for n in qaNames] + [fmt(r["steps"].get(n)) for n in stepNames] + [fmt(r["kernels"].get(n)) for n in kernelNames])
-
     qaBetter = {n: (b, c) for n, _, b, c in QA_VALUES}
     tableSteps = [n for n in stepNames if not n.endswith(" CPU")]  # Table: total time per step, DMA and general steps as they are
     # Column groups: (title, [(column name, getter, category, better)]), better: +1 higher is better, -1 lower is better, 0 neutral
     groups = [("Commit", [("Commit", None, None, 0), ("Message", None, None, 0)]),
-              ("Physics", [("Tracks (average) - pipelined", lambda r: r["pipeline"].get("Tracks (average)"), "tracks", 0)] + [(n, (lambda n: lambda r: r["qa"].get(n))(n), qaBetter[n][1], qaBetter[n][0]) for n in qaNames]),
+              ("Physics", [("Tracks (average) - pipelined", lambda r: r["pipeline"].get("Tracks (average)"), "tracks", 0), ("Tracks (average) - QA", lambda r: r["qaTracks"], "qacount", 0)] + [(n, (lambda n: lambda r: r["qa"].get(n))(n), qaBetter[n][1], qaBetter[n][0]) for n in qaNames]),
               ("Time (us)", [("Pipeline time per event (us)", lambda r: r["pipeline"].get("Pipeline time per event (us)"), "pipeline", -1)]),
               ("Steps (us)", [("Step " + n, (lambda n: lambda r: r["steps"].get(n))(n), "step", -1) for n in tableSteps]),
               ("Kernels (us)", [("Kernel " + n, (lambda n: lambda r: r["kernels"].get(n))(n), "kernel", -1) for n in kernelNames])]
@@ -473,13 +490,13 @@ def main():
         for name, first, values, text, back, better in cols:
             c = ["first"] if first else []
             if values is None:  # Commit number and message
-                tip = "%s\n%s\nAuthorDate %s\nCommitDate %s%s" % (r["hash"], r["dates"][4], r["dates"][2], r["dates"][3], ("\n" + r["status"]) if r["status"] else "")
+                tip = "%s\n%s\nAuthorDate %s\nCommitDate %s%s" % (r["hash"], r["dates"][2], r["dates"][0], r["dates"][1], ("\n" + r["status"]) if r["status"] else "")
                 if name == "Commit":
-                    c += ["commit"] + (["failed"] if r["status"] and r["status"] != "failed: qa" else [])
+                    c += ["commit"] + (["failed"] if r["status"] and r["status"] not in ("failed: qa", "no change") else [])
                     txt = str(i)
                 else:
                     c += ["msg"]
-                    txt = r["dates"][4]
+                    txt = r["dates"][2]
             else:
                 v = values[i]
                 tip = name
@@ -510,7 +527,7 @@ def main():
         content = ('<div class="msg">%s</div>' if "msg" in c else "%s") % html.escape(txt)
         cells.append('<td class="%s" data-t="%s">%s</td>' % (" ".join(c), html.escape(tip), content))
     out.append('<tr class="total">%s</tr>' % "".join(cells))
-    legend = "; ".join("%s: %s%s%s" % (k, ("%g%%" % (t["rel"] * 100)) if t["rel"] is not None else "", (" or %g" % t["abs"] if t["rel"] is not None else "%g" % t["abs"]) if t["abs"] is not None else "", (" (only above %g)" % t["min"]) if t["min"] else "") for k, t in THRESHOLDS.items())
+    legend = "; ".join("%s: %s%s%s" % (k, ("%g%%" % (t["rel"] * 100)) if t["rel"] is not None else "", (" or %g" % t["abs"] if t["rel"] is not None else "%g" % t["abs"]) if t["abs"] is not None else "", (" (only above %g)" % t["min"]) if t["min"] else "") for k, t in THRESHOLDS.items() if k not in ("qa", "qacount"))
 
     htmlFile = os.path.join(outDir, "benchmarkResults.html")
     with open(htmlFile, "w") as f:
@@ -537,8 +554,8 @@ tr:hover td { filter: brightness(0.88); }
 tr.total td { border-top: 3px solid #333; }
 #tip { position: fixed; display: none; background: #ffe; border: 1px solid #888; padding: 3px 6px; white-space: pre; pointer-events: none; z-index: 10; }
 </style></head><body>
-<p>%d commits, oldest first. Hover over a value to see its column (over the commit number or message: hash, message, dates and status). Commit number in red: build or a benchmark run failed (a failed QA run alone is only shown in the tooltip). Kernels sorted by time in the last commit containing them.<br>
-Text in red / green: worse / better than the previous commit with a value (blue: changed, no preferred direction), thresholds %s. Background light red / green: worse / better by more than %g times the threshold than the best / worst value since the last marked jump, from the commit after that value on, until the first commit going in the other direction. Last row: change between the first and the last commit with a value (percent points for percentages, relative change in percent otherwise, without %% sign), marked with the threshold only.</p>
+<p>%d commits, ancestors before descendants. Hover over a value to see its column (over the commit number or message: hash, message, dates and status). Commit number in red: build or a benchmark run failed (a failed QA run alone is only shown in the tooltip). Kernels sorted by time in the last commit containing them.<br>
+Text in red / green: worse / better than the previous commit with a value (blue: changed, no preferred direction), thresholds %s. Background light red / green: worse / better by more than %g times the threshold than the best / worst value since the last marked jump, from the commit after that value on, until the first commit going in the other direction. Last row: change between the first and the last commit with a value (percent points for percentages, relative change in percent otherwise, without %% sign), marked with the threshold only. QA values (tracks, efficiencies, clusters) are marked on any change.</p>
 <table>
 %s
 </table>
@@ -563,6 +580,7 @@ document.querySelectorAll("td").forEach(td => {
              dict(timePlot, name="kernels", title="Kernel times (slowest %d of the table)" % PLOT_KERNELS, series=[(n, [r["kernels"].get(n) for r in results]) for n in kernelNames[:PLOT_KERNELS]], series2=[pipeline]),
              dict(qaPlot, name="qa_tracks", title="Tracking efficiency, clone and fake rate (average over pt bins), change to the first commit in percent points, curves offset by one line", series=qaSeries(QA_EFF_PLOT[0]), series2=qaSeries(QA_EFF_PLOT[1]), delta=QA_DELTA_STEPS),
              dict(qaPlot, name="qa_clusters", title="Cluster attachment (fraction of all clusters), change to the first commit in percent points, curves offset by one line", series=qaSeries(QA_CLUSTER_PLOT[0]), series2=qaSeries(QA_CLUSTER_PLOT[1]), delta=QA_DELTA_STEPS)]
+    plotNames = [p["name"] for p in plots]
     plots = [p for p in plots if any(v is not None for _, vs in p["series"] for v in vs)]
     plotFile = os.path.join(outDir, "benchmarkPlots.html")
     with open(plotFile, "w") as f:
@@ -586,7 +604,7 @@ polyline { fill: none; stroke-width: 1.5; }
 .legend.hl text { font-weight: bold; }
 #tip { position: fixed; display: none; background: #ffe; border: 1px solid #888; padding: 3px 6px; white-space: pre; pointer-events: none; z-index: 10; }
 </style></head><body>
-<p>%d commits, oldest first (same filters as the table). Hover over a line or legend entry to highlight it, over a point for commit and value.</p>
+<p>%d commits, ancestors before descendants (same filters as the table). Hover over a line or legend entry to highlight it, over a point for commit and value.</p>
 %s
 <div id="tip"></div>
 <script>
@@ -609,13 +627,14 @@ document.querySelectorAll("svg.plot").forEach(svg => {
 </body></html>
 """ % (len(results), "\n".join(svgPlot(results, p) for p in plots)))
     pdfs = []
-    try:
-        import matplotlib  # noqa: F401
-        for p in plots:
-            pdfs.append(os.path.join(outDir, "benchmarkPlot_%s.pdf" % p["name"]))
-            pdfPlot(pdfs[-1], results, p)
-    except ImportError:
-        print("Warning: matplotlib not available, no PDF plots (it is available in the environment of prepare.sh)")
+    for p in plots:
+        path = os.path.join(outDir, "benchmarkPlot_%s.pdf" % p["name"])
+        pdfPlot(path, results, p)
+        pdfs.append(path)
+    for name in plotNames:  # Remove the PDFs of plots without data, left from a previous call
+        path = os.path.join(outDir, "benchmarkPlot_%s.pdf" % name)
+        if path not in pdfs and os.path.isfile(path):
+            os.remove(path)
     print("Wrote %s, %s and %s%s (%d commits, %d steps, %d kernels)" % (csvFile, htmlFile, plotFile, "".join(", " + os.path.basename(x) for x in pdfs), len(results), len(stepNames), len(kernelNames)))
 
 
