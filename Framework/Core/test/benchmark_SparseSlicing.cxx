@@ -45,7 +45,7 @@ using namespace o2::soa;
 
 namespace
 {
-constexpr int collisionsPerTrack = 100; // 1% of the collisions have a track
+constexpr int64_t defaultCollisionsPerTrack = 100; // 1% of the collisions have a track
 
 using BinningType = ColumnBinningPolicy<o2::aod::collision::PosX, o2::aod::collision::PosY>;
 
@@ -60,7 +60,7 @@ struct SparseData {
   ArrowTableSlicingCache unsortedSlicingCache;
   SliceCache unsortedCache{nullptr};
 
-  explicit SparseData(int64_t nCollisions)
+  explicit SparseData(int64_t nCollisions, int64_t collisionsPerTrack = defaultCollisionsPerTrack)
     : slicingCache{{{getLabelFromType<o2::aod::StoredTracks>(),
                      getMatcherFromTypeForKey<o2::aod::StoredTracks>(key()), key()}}},
       unsortedSlicingCache{{}, {{getLabelFromType<o2::aod::StoredTracks>(), getMatcherFromTypeForKey<o2::aod::StoredTracks>(key()), key()}}}
@@ -181,6 +181,57 @@ static void BM_SparseGroupSlicerUnrelated(benchmark::State& state)
 }
 
 BENCHMARK(BM_SparseGroupSlicerUnrelated)->RangeMultiplier(8)->Range(1 << 10, 1 << 16);
+
+// The path of a process(Collision const&, SmallGroups<Tracks> const&) signature:
+// the tracks are sliced through the unsorted cache. With all tracks selected, the
+// rows of each group are intersected with the selection of the full table.
+// The second argument is the number of collisions per track: 100 is the sparse
+// case, 1 gives every collision a track, so that every group has rows.
+template <typename T>
+void runGroupSlicerSmallGroups(benchmark::State& state, T const& tracks, SparseData& data)
+{
+  o2::aod::Collisions collisions{data.collisionTable};
+  auto associated = std::make_tuple(tracks);
+
+  int64_t slices = 0;
+  int64_t rows = 0;
+  for (auto _ : state) {
+    slices = 0;
+    rows = 0;
+    GroupSlicer slicer(collisions, associated, data.unsortedSlicingCache);
+    for (auto& slice : slicer) {
+      [&](auto&&... tables) {
+        (tables.bindInternalIndicesTo(&std::get<std::decay_t<decltype(tables)>>(associated)), ...);
+        rows += (tables.size() + ...);
+      }(slice.template prepareArgument<T>());
+      ++slices;
+    }
+    benchmark::DoNotOptimize(rows);
+  }
+  setCounters(state, slices, rows);
+}
+
+static void BM_SparseGroupSlicerSmallGroups(benchmark::State& state)
+{
+  SparseData data(state.range(0), state.range(1));
+  SelectionVector all(data.trackTable->num_rows());
+  std::iota(all.begin(), all.end(), 0);
+  SmallGroups<o2::aod::StoredTracks> tracks{{data.trackTable}, std::move(all)};
+  runGroupSlicerSmallGroups(state, tracks, data);
+}
+
+BENCHMARK(BM_SparseGroupSlicerSmallGroups)->ArgsProduct({benchmark::CreateRange(1 << 10, 1 << 16, 8), {defaultCollisionsPerTrack, 1}});
+
+// The same with SmallGroupsUnfiltered, or SmallGroups with no selection on the
+// full table: the slices view the rows of each group in the slicing cache
+static void BM_SparseGroupSlicerSmallGroupsUnfiltered(benchmark::State& state)
+{
+  SparseData data(state.range(0), state.range(1));
+  SmallGroupsUnfiltered<o2::aod::StoredTracks> tracks{{data.trackTable}, SelectionVector{}};
+  runGroupSlicerSmallGroups(state, tracks, data);
+}
+
+BENCHMARK(BM_SparseGroupSlicerSmallGroupsUnfiltered)->ArgsProduct({benchmark::CreateRange(1 << 10, 1 << 16, 8), {defaultCollisionsPerTrack, 1}});
 
 static void BM_SparseSliceByCached(benchmark::State& state)
 {
