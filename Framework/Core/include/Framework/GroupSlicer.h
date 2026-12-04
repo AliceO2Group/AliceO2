@@ -194,7 +194,7 @@ struct GroupSlicer {
         }
       }
       auto range = soa::unsortedSliceRange(originalTable.asArrowTableRef(), s);
-      return soa::makeTableOn<std::decay_t<A1>>(range, originalTable, std::move(s));
+      return soa::makeTableOn<std::decay_t<A1>>(std::move(range), originalTable, std::move(s));
     }
 
     template <soa::is_filtered_table A1>
@@ -219,7 +219,7 @@ struct GroupSlicer {
       auto groupedElementsTable = originalTable.asArrowTableRef().slice({offset, count});
       if (count == 0) {
         // an empty group selects no rows; starts[index] stays valid for the next groups
-        return soa::makeTableOn<std::decay_t<A1>>(groupedElementsTable, originalTable, soa::SelectionVector{});
+        return soa::makeTableOn<std::decay_t<A1>>(std::move(groupedElementsTable), originalTable, soa::SelectionVector{});
       }
 
       // for each grouping element we need to slice the selection vector
@@ -232,7 +232,7 @@ struct GroupSlicer {
                        return idx - static_cast<int64_t>(offset);
                      });
 
-      return soa::makeTableOn<std::decay_t<A1>>(groupedElementsTable, originalTable, std::move(slicedSelection));
+      return soa::makeTableOn<std::decay_t<A1>>(std::move(groupedElementsTable), originalTable, std::move(slicedSelection));
     }
 
     template <soa::is_table A1>

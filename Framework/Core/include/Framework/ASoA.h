@@ -1609,12 +1609,14 @@ consteval bool isColumnPrefix()
 template <typename R, typename P, typename... Args>
 R makeTableOn(ArrowTableRef ref, P const& parent, Args&&... args)
 {
+  // ref is moved along to the table, so that the shared_ptr to the arrow
+  // table is not copied (and its reference count updated) at every step
   if constexpr (std::constructible_from<R, ArrowTableRef, P const&, Args&&...>) {
-    return R(ref, parent, std::forward<Args>(args)...);
+    return R(std::move(ref), parent, std::forward<Args>(args)...);
   } else if constexpr (std::constructible_from<R, ArrowTableRef, Args&&...>) {
-    return R(ref, std::forward<Args>(args)...);
+    return R(std::move(ref), std::forward<Args>(args)...);
   } else {
-    return R(std::vector<ArrowTableRef>{ref}, std::forward<Args>(args)...);
+    return R(std::vector<ArrowTableRef>{std::move(ref)}, std::forward<Args>(args)...);
   }
 }
 
@@ -1641,7 +1643,7 @@ typename T::self_t doSliceBy(T const* table, o2::framework::PresliceBase<C, Poli
     }
   }
   auto out = container.getSliceFor(value, table->asArrowTableRef());
-  auto t = makeTableOn<typename T::self_t>(out, *table);
+  auto t = makeTableOn<typename T::self_t>(std::move(out), *table);
   if (t.tableSize() != 0) {
     table->copyIndexBindings(t);
     t.bindInternalIndicesTo(table);
@@ -1693,14 +1695,14 @@ Filtered<typename T::base_t> prepareFilteredSlice(T const* table, o2::soa::Arrow
 {
   // an empty range selects no rows: skip slicing the selection of the table
   if (slice.range.size == 0 || slice.range.offset >= static_cast<uint64_t>(table->tableSize())) {
-    auto fresult = makeTableOn<Filtered<typename T::base_t>>(slice, *table, SelectionVector{});
+    auto fresult = makeTableOn<Filtered<typename T::base_t>>(std::move(slice), *table, SelectionVector{});
     if (fresult.tableSize() != 0) {
       table->copyIndexBindings(fresult);
     }
     return fresult;
   }
   auto slicedSelection = sliceSelection(table->getSelectedRows(), slice.range.size, slice.range.offset);
-  auto fresult = makeTableOn<Filtered<typename T::base_t>>(slice, *table, std::move(slicedSelection));
+  auto fresult = makeTableOn<Filtered<typename T::base_t>>(std::move(slice), *table, std::move(slicedSelection));
   if (fresult.tableSize() != 0) {
     table->copyIndexBindings(fresult);
   }
@@ -2122,8 +2124,8 @@ class Table
   using unfiltered_const_iterator = unfiltered_iterator;
 
   Table(o2::soa::ArrowTableRef tableRef)
-    : mArrowTableRef(tableRef),
-      mEnd{tableRef.range.size},
+    : mArrowTableRef(std::move(tableRef)),
+      mEnd{mArrowTableRef.range.size},
       mBegin{lookupColumnsAndMakeBegin()}
   {
     if (mEnd.index != 0) {
@@ -2138,8 +2140,8 @@ class Table
   template <typename P>
     requires(isColumnPrefix<typename P::chunk_columns_t, columns_t>())
   Table(o2::soa::ArrowTableRef tableRef, P const& parent)
-    : mArrowTableRef(tableRef),
-      mEnd{tableRef.range.size},
+    : mArrowTableRef(std::move(tableRef)),
+      mEnd{mArrowTableRef.range.size},
       mBegin{inheritColumnsAndMakeBegin(parent)}
   {
     if (mEnd.index != 0) {
@@ -2275,7 +2277,9 @@ class Table
     return mArrowTableRef.tablePtr->Slice(mArrowTableRef.range.offset, mArrowTableRef.range.size);
   }
 
-  [[nodiscard]] ArrowTableRef asArrowTableRef() const
+  /// The arrow table and range of this table; copy it to keep it beyond the
+  /// lifetime of the table
+  [[nodiscard]] ArrowTableRef const& asArrowTableRef() const
   {
     return mArrowTableRef;
   }
@@ -3680,7 +3684,7 @@ struct Join : Table<o2::aod::Hash<"JOIN"_h>, o2::aod::Hash<"JOIN/0"_h>, o2::aod:
   template <typename P>
     requires(std::constructible_from<base, ArrowTableRef, P const&>)
   Join(ArrowTableRef table, P const& parent)
-    : base{table, parent}
+    : base{std::move(table), parent}
   {
     if (this->tableSize() != 0) {
       bindInternalIndicesTo(this);
@@ -3788,7 +3792,7 @@ struct Concat : Table<o2::aod::Hash<"CONC"_h>, o2::aod::Hash<"CONC/0"_h>, o2::ao
   using self_t = Concat<Ts...>;
 
   Concat(ArrowTableRef table)
-    : base{table}
+    : base{std::move(table)}
   {
     bindInternalIndicesTo(this);
   }
@@ -3875,7 +3879,7 @@ class FilteredBase : public T
   template <typename P>
     requires(std::constructible_from<T, ArrowTableRef, P const&>)
   FilteredBase(ArrowTableRef table, P const& parent, is_a_selection auto selection)
-    : T{table, parent}
+    : T{std::move(table), parent}
   {
     adoptSelection(selection);
     T::bindInternalIndicesTo(this);
@@ -4153,7 +4157,7 @@ class Filtered : public FilteredBase<T>
   template <typename P>
     requires(std::constructible_from<T, ArrowTableRef, P const&>)
   Filtered(ArrowTableRef table, P const& parent, is_a_selection auto selection)
-    : FilteredBase<T>{table, parent, std::forward<decltype(selection)>(selection)} {}
+    : FilteredBase<T>{std::move(table), parent, std::forward<decltype(selection)>(selection)} {}
 
   Filtered<T> operator+(is_a_selection auto selection)
   {
@@ -4295,7 +4299,7 @@ class Filtered<Filtered<T>> : public FilteredBase<typename T::table_t>
   template <typename P>
     requires(std::constructible_from<typename T::table_t, ArrowTableRef, P const&>)
   Filtered(ArrowTableRef table, P const& parent, is_a_selection auto selection)
-    : FilteredBase<typename T::table_t>{table, parent, std::forward<decltype(selection)>(selection)} {}
+    : FilteredBase<typename T::table_t>{std::move(table), parent, std::forward<decltype(selection)>(selection)} {}
 
   Filtered<Filtered<T>> operator+(is_a_selection auto selection)
   {
@@ -4431,7 +4435,7 @@ struct IndexTable : Table<L, D, O> {
   }
 
   IndexTable(ArrowTableRef table)
-    : base_t{table} {}
+    : base_t{std::move(table)} {}
 
   /// FIXME: this is a compatiblity for a generic constructor call with a vector
   ///        there has to be a safer way
@@ -4460,7 +4464,7 @@ struct SmallGroupsBase : public Filtered<T> {
   template <typename P>
     requires(std::constructible_from<T, ArrowTableRef, P const&>)
   SmallGroupsBase(ArrowTableRef table, P const& parent, is_a_selection auto selection)
-    : Filtered<T>(table, parent, selection) {}
+    : Filtered<T>(std::move(table), parent, selection) {}
 };
 
 template <typename T>
