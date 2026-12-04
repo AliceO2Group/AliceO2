@@ -34,6 +34,20 @@ expressions::BindingNode getMatchingIndexNode()
   return expressions::BindingNode{index_column_t::mLabel, o2::framework::TypeIdHelpers::uniqueId<typename index_column_t::column_t>(), expressions::selectArrowType<typename index_column_t::type>()};
 }
 
+namespace detail
+{
+/// Makes a T when converted to it. An element of a tuple (or of a tuple in an
+/// optional) initialized from it is made in place by the conversion function,
+/// instead of being moved from a temporary T. This is the resolution of
+/// CWG 2327 that clang and GCC implement; with a compiler that does not, the
+/// element is moved, as it would be from a T.
+template <typename T, typename F>
+struct MakeOnConversion {
+  F make;
+  operator T() const { return make(); }
+};
+} // namespace detail
+
 template <typename T1, typename GroupingPolicy, typename BP, typename G, typename... As>
   requires(sizeof...(As) > 0)
 struct GroupedCombinationsGenerator {
@@ -178,14 +192,23 @@ struct GroupedCombinationsGenerator {
     }
 
     /// Make the current combination: the grouping elements interleaved with the
-    /// slices of the associated tables. The slices are made as temporaries
-    /// referenced by a tuple of references, so that each of them is moved once,
-    /// directly into the combination.
+    /// slices of the associated tables. Each slice is made by a conversion
+    /// function when its element of the combination is initialized, so that it
+    /// is made in place rather than moved there.
     template <std::size_t... Is>
     void emplaceCurrentGrouped(std::index_sequence<Is...>)
     {
       std::apply([this](auto&&... elements) { mCurrentGrouped.emplace(std::forward<decltype(elements)>(elements)...); },
-                 std::tuple_cat(std::forward_as_tuple(std::get<Is>(GroupingPolicy::mCurrent), getAssociatedTable<Is>())...));
+                 std::tuple_cat(std::forward_as_tuple(std::get<Is>(GroupingPolicy::mCurrent),
+                                                      makeSliceOnConversion<Is>())...));
+    }
+
+    template <std::size_t I>
+    auto makeSliceOnConversion()
+    {
+      using slice_t = std::tuple_element_t<2 * I + 1, GroupedIteratorType>;
+      auto make = [this]() { return getAssociatedTable<I>(); };
+      return detail::MakeOnConversion<slice_t, decltype(make)>{make};
     }
 
     std::array<expressions::BindingNode, sizeof...(As)> mIndexColumns;
