@@ -3870,7 +3870,8 @@ class FilteredBase : public T
   FilteredBase(std::vector<ArrowTableRef>&& tables, is_a_selection auto selection)
     : T{std::move(tables)}
   {
-    // selection is this table's own copy: move it in instead of copying it again
+    // a SelectionVector is this table's own copy: it is moved in instead of
+    // being copied again (other selections are only viewed, see adoptSelection)
     adoptSelection(std::move(selection));
     T::bindInternalIndicesTo(this);
     resetRanges();
@@ -3882,7 +3883,8 @@ class FilteredBase : public T
   FilteredBase(ArrowTableRef table, P const& parent, is_a_selection auto selection)
     : T{std::move(table), parent}
   {
-    // selection is this table's own copy: move it in instead of copying it again
+    // a SelectionVector is this table's own copy: it is moved in instead of
+    // being copied again (other selections are only viewed, see adoptSelection)
     adoptSelection(std::move(selection));
     T::bindInternalIndicesTo(this);
     resetRanges();
@@ -4090,14 +4092,12 @@ class FilteredBase : public T
     // with no rows selected and no built iterator, begin is already at the end
   }
 
-  template <typename S>
-  inline void adoptSelection(S)
-  {
-  }
-
+  // A gandiva::Selection is not adopted, only viewed through a span, so it is
+  // taken by reference: the constructor's parameter keeps it alive while the
+  // table is set up, even when the constructor passes it on with std::move.
   template <typename S>
     requires(std::same_as<std::decay_t<S>, gandiva::Selection>)
-  inline void adoptSelection(S selection)
+  inline void adoptSelection(S const& selection)
   {
     mSelectedRows = getSpan(selection);
     mCached = false;
