@@ -16,6 +16,7 @@
 #include "ReconstructionDataFormats/GlobalTrackID.h"
 #include "Framework/Task.h"
 #include <memory>
+#include <utility>
 
 namespace o2::base
 {

@@ -17,6 +17,13 @@
 #include <boost/program_options/variables_map.hpp>
 #include <Field/MagneticField.h>
 #include <memory>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <fstream>
+#include <ios>
+#include <ostream>
+#include <string>
 
 #include "GPUDisplayMagneticField.h"
 

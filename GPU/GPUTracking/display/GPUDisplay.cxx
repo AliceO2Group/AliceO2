@@ -23,8 +23,9 @@
 #include <cstring>
 #include <stdexcept>
 #include <mutex>
-#include <condition_variable>
 #include <format>
+#include <algorithm>
+#include <cmath>
 
 #ifndef _WIN32
 #include "../utils/linux_helpers.h"

@@ -18,6 +18,7 @@
 
 #include "TPCFastTransform.h"
 #include "CorrectionMapsTypes.h"
+#include <memory>
 
 namespace o2::gpu
 {

@@ -18,6 +18,7 @@
 #include "GPUDisplay.h"
 #include "GPULogging.h"
 #include "frontend/GPUDisplayConsole.h"
+#include <tuple>
 
 namespace o2::gpu
 {

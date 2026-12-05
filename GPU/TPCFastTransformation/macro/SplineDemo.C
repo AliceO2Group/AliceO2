@@ -20,6 +20,11 @@
 #include "GPU/Spline1DHelperOld.h"
 #include "Math/Functor.h"
 #include "Math/ChebyshevApprox.h"
+#include <algorithm>
+#include <iostream>
+#include <memory>
+#include <ostream>
+#include <string>
 
 #endif
 

@@ -20,6 +20,7 @@
 
 #include <unordered_set>
 #include <array>
+#include <functional>
 
 namespace o2::gpu
 {

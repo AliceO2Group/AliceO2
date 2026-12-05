@@ -17,6 +17,7 @@
 
 #include "GPUCommonDef.h"
 #include "GPUCommonMath.h"
+#include <string>
 
 namespace o2::gpu
 {

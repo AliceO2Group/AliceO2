@@ -63,6 +63,12 @@
 #include <vector>
 #include <format>
 #include <iterator>
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
 
 // #define INSERT_SATURATED_SIGNALS
 

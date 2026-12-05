@@ -15,18 +15,20 @@
 #ifndef GPU_BENCHMARK_UTILS_H
 #define GPU_BENCHMARK_UTILS_H
 
+#include <cstdio>
+#include <iostream>
+#include <sstream>
+#include <type_traits>
+#include <vector>
+#include <string>
+#include <cmath>
+#include <utility>
+
 #if defined(__HIPCC__)
 #include "hip/hip_runtime.h"
 #endif
 
-#include <iostream>
-#include <sstream>
-#include <iomanip>
-#include <type_traits>
 #include <boost/program_options.hpp>
-#include <vector>
-#include <string>
-#include <cmath>
 
 #define KNRM "\x1B[0m"
 #define KRED "\x1B[31m"

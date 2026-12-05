@@ -19,6 +19,7 @@
 #include <pthread.h>
 #include "GPUChain.h"
 #include <vector>
+#include <string>
 
 namespace o2::gpu
 {

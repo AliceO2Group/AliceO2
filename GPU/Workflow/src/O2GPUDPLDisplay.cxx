@@ -13,26 +13,26 @@
 #include "Framework/ConfigParamSpec.h"
 #include "DataFormatsParameters/GRPObject.h"
 #include "DataFormatsGlobalTracking/RecoContainer.h"
-#include "CommonUtils/NameConf.h"
-#include "DetectorsBase/GeometryManager.h"
 #include "DetectorsBase/GRPGeomHelper.h"
 #include "TRDBase/GeometryFlat.h"
 #include "TRDBase/Geometry.h"
 #include "TOFBase/Geo.h"
 #include "ITSBase/GeometryTGeo.h"
-#include "DetectorsBase/Propagator.h"
 #include "GPUO2InterfaceDisplay.h"
 #include "GPUO2InterfaceUtils.h"
 #include "GPUO2InterfaceConfiguration.h"
 #include "TPCReconstruction/TPCFastTransformHelperO2.h"
 #include "TPCFastTransformPOD.h"
 #include "GlobalTrackingWorkflowHelpers/InputHelper.h"
-#include "DataFormatsTPC/WorkflowHelper.h"
-#include "DataFormatsTRD/RecoInputContainer.h"
 #include "GPUWorkflowHelper/GPUWorkflowHelper.h"
 #include "DataFormatsITSMFT/TopologyDictionary.h"
 #include "DetectorsRaw/HBFUtils.h"
 #include "DataFormatsITSMFT/DPLAlpideParamInitializer.h"
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace o2::framework;
 using namespace o2::dataformats;

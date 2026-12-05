@@ -23,6 +23,9 @@
 #include "GPUParam.h"
 #include "DataFormatsTPC/CompressedClusters.h"
 #include "GPUTPCGeometry.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <ostream>
+#endif
 
 namespace o2::gpu
 {

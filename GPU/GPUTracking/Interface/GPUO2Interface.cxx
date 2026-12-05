@@ -25,12 +25,12 @@
 #include "GPUQA.h"
 #include "GPUOutputControl.h"
 #include "DetectorsBase/Propagator.h"
-#include <iostream>
-#include <fstream>
 #include <thread>
-#include <optional>
-#include <mutex>
 #include <format>
+#include <array>
+#include <memory>
+#include <stdexcept>
+#include <vector>
 
 using namespace o2::gpu;
 

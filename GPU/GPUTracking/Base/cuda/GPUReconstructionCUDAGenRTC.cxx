@@ -19,6 +19,9 @@
 #include "GPUKernelsWith1Warp.inc"
 #include <algorithm>
 #include <format>
+#include <string>
+#include <string_view>
+#include <vector>
 
 using namespace o2::gpu;
 namespace rtchelpers = o2::gpu::internal::rtchelpers;

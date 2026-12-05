@@ -17,9 +17,9 @@
 
 #include "GPUReconstructionProcessing.h"
 #include <fstream>
-#include <stdexcept>
 #include <string>
-#include <vector>
+#include <cstddef>
+#include <memory>
 
 namespace Ort
 {
@@ -60,6 +60,8 @@ class GPUReconstructionCPU : public GPUReconstructionProcessing::KernelInterface
   };
 
   GPUReconstructionCPU(const GPUSettingsDeviceBackend& cfg) : GPUReconstructionProcessing::KernelInterface<GPUReconstructionCPU, GPUReconstructionProcessing>(cfg) {}
+
+  void runKernelBlocks(uint32_t nBlocks, int32_t nThreads, void (*run)(const void* ctx, uint32_t iBegin, uint32_t iEnd), const void* ctx);
 
   int32_t registerMemoryForGPU_internal(const void* ptr, size_t size) override { return 0; }
   int32_t unregisterMemoryForGPU_internal(const void* ptr) override { return 0; }

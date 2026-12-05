@@ -17,6 +17,9 @@
 
 #include "qconfig.h"
 #include "qconfig_helpers.h"
+#include <ios>
+#include <sstream>
+#include <string>
 
 template <class T>
 static std::string qConfigPrintRtc(const T& tSrc, bool useConstexpr, bool gpuConstexprArrayInConstantMem) // gpuConstexprArrayInConstantMem: put the values of constexpr arrays in GPUconstexpr() arrays at namespace scope (needed for CUDA / HIP), instead of static constexpr members

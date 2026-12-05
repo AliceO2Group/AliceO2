@@ -16,6 +16,8 @@
 
 #include "GPUReconstructionMetalKernelsSpecialize.inc"
 #include "GPUReconstructionProcessingKernels.inc"
+#include <format>
+#include <iterator>
 
 template void GPUReconstructionProcessing::KernelInterface<GPUReconstructionMetal, GPUReconstructionDeviceBase>::runKernelVirtual(const int num, const void* args);
 

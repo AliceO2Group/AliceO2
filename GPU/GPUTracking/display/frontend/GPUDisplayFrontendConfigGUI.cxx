@@ -9,11 +9,215 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file GPUDisplayFrontendConfigQtGUI.inc
+/// \file GPUDisplayFrontendConfigGUI.cxx
 /// \author David Rohr
 
-#ifndef GPUDISPLAYFRONTENDCONFIGQTGUI_INC
-#define GPUDISPLAYFRONTENDCONFIGQTGUI_INC
+#include "GPUDisplayFrontendConfig.h"
+#include "frontend/GPUDisplayInfo.inc"
+#include "GPULogging.h"
+#include <exception>
+#include <format>
+#include <functional>
+#include <initializer_list>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+using namespace o2::gpu;
+
+struct guiType { // Element type and choices, GUI_CHECKBOX, GUI_DROPDOWN(...), etc. in GPUDisplayFrontendConfigQtGUI.inc
+  guiType(GPUDisplayGUIChannel::ElementType t, std::vector<std::pair<std::string, GPUDisplayGUIValue>> c = {}, std::function<GPUDisplayGUIChannel::Options()> o = {}, uint32_t l = 0, int64_t b = 0, double s = 0) : type(t), choices(std::move(c)), options(std::move(o)), lines(l), bitMask(b), step(s) {}
+  GPUDisplayGUIChannel::ElementType type;
+  std::vector<std::pair<std::string, GPUDisplayGUIValue>> choices;
+  std::function<GPUDisplayGUIChannel::Options()> options; // GUI_SLIDER_DYNAMIC / GUI_DROPDOWN_DYNAMIC
+  uint32_t lines = 0;                                     // GUI_TEXTEDIT
+  int64_t bitMask = 0;                                    // GUI_CHECKBOX_BIT
+  double step = 0;                                        // GUI_SLIDER_STEP / GUI_SLIDER_DYNAMIC_STEP / GUI_MULTI_SLIDER
+};
+
+static std::vector<std::pair<std::string, GPUDisplayGUIValue>> guiSliderValues(std::initializer_list<GPUDisplayGUIValue> values) // Choices of GUI_SLIDER_VALUES, named by their value
+{
+  auto name = [](const auto& x) -> std::string {
+    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(x)>, std::string>) {
+      return x;
+    } else if constexpr (std::is_same_v<std::remove_cvref_t<decltype(x)>, GPUDisplayMultiSliderValue>) {
+      return "";
+    } else {
+      return qConfig::print_type(x);
+    }
+  };
+  std::vector<std::pair<std::string, GPUDisplayGUIValue>> retVal;
+  for (const auto& v : values) {
+    retVal.emplace_back(std::visit(name, v), v);
+  }
+  return retVal;
+}
+
+template <typename T>
+static std::vector<std::pair<std::string, GPUDisplayGUIValue>> guiNamedChoices(const T& names) // Choices of GUI_DROPDOWN_NAMES
+{
+  std::vector<std::pair<std::string, GPUDisplayGUIValue>> retVal;
+  for (const auto& name : names) {
+    retVal.emplace_back(name, (int64_t)retVal.size());
+  }
+  return retVal;
+}
+
+static GPUDisplayGUIChannel::Options guiRange(double min, double max) { return {.min = min, .max = max, .choices = {}}; } // For the lambda of GUI_SLIDER_DYNAMIC
+
+struct guiElement { // GUI_LAMBDA(...)
+  guiElement(std::string n, uint32_t i, guiType t, std::function<void(const GPUDisplayGUIValue&)> s, std::function<GPUDisplayGUIValue(const GPUDisplayGUIChannel::Settings&)> g) : name(std::move(n)), rttiIndex(i), type(std::move(t)), set(std::move(s)), get(std::move(g)) {}
+  std::string name;
+  uint32_t rttiIndex;
+  guiType type;
+  std::function<void(const GPUDisplayGUIValue&)> set;
+  std::function<GPUDisplayGUIValue(const GPUDisplayGUIChannel::Settings&)> get;
+};
+
+template <class T>
+static void guiAssign(T& dst, const GPUDisplayGUIValue& value) // Default GUI_LAMBDA setter: assign the GUI value, converted to the type of the option
+{
+  std::visit([&](const auto& v) {
+    using V = std::remove_cvref_t<decltype(v)>;
+    if constexpr (std::is_same_v<T, V>) {
+      dst = v;
+    } else if constexpr (std::is_same_v<T, GPUDisplayMultiSliderValue> || std::is_same_v<V, GPUDisplayMultiSliderValue>) {
+      throw std::runtime_error("GUI value of a multi slider for another element type, or vice versa");
+    } else if constexpr (std::is_same_v<T, std::string>) {
+      if constexpr (std::is_same_v<V, std::string>) {
+        dst = v;
+      } else {
+        dst = std::to_string(v);
+      }
+    } else if constexpr (std::is_same_v<V, std::string>) {
+      dst = static_cast<T>(std::stod(v)); // Throws for invalid text
+    } else {
+      dst = static_cast<T>(v);
+    }
+  },
+             value);
+}
+
+template <class T>
+static GPUDisplayGUIValue toGUIValue(const T& v)
+{
+  if constexpr (std::is_same_v<T, std::string>) {
+    return v;
+  } else if constexpr (std::is_integral_v<T>) {
+    return (int64_t)v;
+  } else {
+    static_assert(std::is_floating_point_v<T>, "Unsupported option type for the Qt GUI");
+    return (double)v;
+  }
+}
+
+static GPUDisplayGUIValue toGUIValue(const GPUDisplayMultiSliderValue& v) { return v; }
+
+template <class T>
+static GPUDisplayGUIValue toGUIValue(const GPUDisplayCopyableAtomic<T>& v)
+{
+  return toGUIValue(v.load());
+}
+
+struct guiVertical { // Argument between the elements of add_gui_binding: alignment of the following elements
+  bool vertical;
+};
+
+template <typename... Args>
+void GPUDisplayFrontend::add_gui_binding(Args&&... args)
+{
+  constexpr size_t nElements = (0 + ... + std::is_same_v<std::remove_cvref_t<Args>, guiElement>);
+  constexpr size_t nHorizontal = (0 + ... + std::is_same_v<std::remove_cvref_t<Args>, bool>);
+  constexpr size_t nVertical = (0 + ... + std::is_same_v<std::remove_cvref_t<Args>, guiVertical>);
+  static_assert(nElements >= 1 && nHorizontal <= 1 && sizeof...(Args) <= nElements + nHorizontal + nVertical + 1, "add_gui_binding needs at least one GUI element, and optionally the description, the horizontal flag, and guiVertical between elements");
+  GPUDisplayGUIChannel::Frame frame;
+  bool horizontal = false; // Initially the flag of the frame, changed by guiVertical
+  auto getHorizontal = [&](auto& arg) {
+    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(arg)>, bool>) {
+      horizontal = arg;
+    }
+  };
+  (getHorizontal(args), ...);
+  auto addElement = [&](auto& element) {
+    using Type = GPUDisplayGUIChannel::ElementType;
+    if (element.type.bitMask) { // The element sets / shows only these bits of the option
+      element.set = [this, set = std::move(element.set), get = element.get, mask = element.type.bitMask](const GPUDisplayGUIValue& v) {
+        const int64_t current = std::get<int64_t>(get({mDisplay->mCfgH, mDisplay->mCfgL, mDisplay->mCfgR, mDisplay->mCfgO, mDisplay->mCfgC}));
+        set(std::get<int64_t>(v) ? (current | mask) : (current & ~mask));
+      };
+      element.get = [get = std::move(element.get), mask = element.type.bitMask](const GPUDisplayGUIChannel::Settings& cfg) -> GPUDisplayGUIValue { return (int64_t)((std::get<int64_t>(get(cfg)) & mask) != 0); };
+    }
+    static const GPUDisplayGUIChannel::Settings defaults; // Only for the types of the values
+    const uint32_t id = mConfiguration->guiElements.size();
+    auto& el = frame.elements.emplace_back(GPUDisplayGUIChannel::Element{.name = element.name, .description = element.rttiIndex < mConfiguration->rttiEntries.size() ? mConfiguration->rttiEntries[element.rttiIndex].description : "", .rttiIndex = element.rttiIndex, .type = element.type.type, .id = id, .isInteger = std::holds_alternative<int64_t>(element.get(defaults)), .isString = std::holds_alternative<std::string>(element.get(defaults)), .lines = element.type.lines, .step = element.type.step, .choices = std::move(element.type.choices), .dynamicOptions = std::move(element.type.options), .get = element.get});
+    if (el.dynamicOptions && !((el.type == Type::SLIDER && el.choices.empty()) || el.type == Type::DROPDOWN)) {
+      throw std::runtime_error("GUI element " + element.name + ": dynamic options only for sliders with range and dropdown menus");
+    }
+    if (el.type == Type::SLIDER && !el.dynamicOptions) {
+      if (element.rttiIndex >= mConfiguration->rttiEntries.size()) {
+        throw std::runtime_error("GUI slider " + element.name + " needs an option with RTTI for min and max values");
+      }
+      const auto& e = mConfiguration->rttiEntries[element.rttiIndex];
+      if (e.min.empty() || e.max.empty()) {
+        throw std::runtime_error("GUI slider " + element.name + ": option " + e.name + " needs min and max values");
+      }
+      el.min = std::stod(e.min);
+      el.max = std::stod(e.max);
+    }
+    if (el.type == Type::TEXTBOX && element.rttiIndex < mConfiguration->rttiEntries.size() && !mConfiguration->rttiEntries[element.rttiIndex].min.empty() && !mConfiguration->rttiEntries[element.rttiIndex].max.empty()) {
+      el.min = std::stod(mConfiguration->rttiEntries[element.rttiIndex].min);
+      el.max = std::stod(mConfiguration->rttiEntries[element.rttiIndex].max);
+      el.hasRange = true;
+    }
+    if (el.step > 0 && !(el.type == Type::MULTI_SLIDER || (el.type == Type::SLIDER && el.choices.empty()))) {
+      throw std::runtime_error("GUI element " + element.name + ": a step only for sliders with a range and multi sliders");
+    }
+    if (el.type == Type::MULTI_SLIDER && (!std::holds_alternative<GPUDisplayMultiSliderValue>(element.get(defaults)) || el.step <= 0)) {
+      throw std::runtime_error("GUI multi slider " + element.name + " needs an option of type GPUDisplayMultiSliderValue and a step > 0");
+    }
+    if ((el.type == Type::RADIO_BUTTONS || el.type == Type::DROPDOWN) ? (el.choices.empty() && !el.dynamicOptions) : (!el.choices.empty() && el.type != Type::SLIDER)) {
+      throw std::runtime_error("GUI element " + element.name + ": choices are needed for radio buttons and dropdown menus, and only allowed for them and sliders");
+    }
+    el.horizontal = horizontal;
+    mConfiguration->guiElements.emplace_back(GPUDisplayFrontendConfig::guiElementCallbacks{element.rttiIndex, std::move(element.set)});
+  };
+  auto addArg = [&](auto& arg) {
+    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(arg)>, guiElement>) {
+      addElement(arg);
+    } else if constexpr (std::is_same_v<std::remove_cvref_t<decltype(arg)>, guiVertical>) {
+      horizontal = !arg.vertical;
+    } else if constexpr (!std::is_same_v<std::remove_cvref_t<decltype(arg)>, bool>) {
+      frame.description = arg;
+    }
+  };
+  (addArg(args), ...);
+  mConfiguration->guiLayout.emplace_back(std::move(frame));
+}
+
+void GPUDisplayFrontend::setGUILayout(GPUDisplayGUIChannel& channel) const { channel.layout = mConfiguration->guiLayout; }
+
+void GPUDisplayFrontend::applyGUIValues(const GPUDisplayGUIUpdate& update)
+{
+  for (const auto& [id, value] : update.values) {
+    if (id >= mConfiguration->guiElements.size()) {
+      continue;
+    }
+    const auto& e = mConfiguration->guiElements[id];
+    try {
+      e.set(value);
+    } catch (const std::exception& ex) {
+      GPUError("Invalid value from the GUI for element %u: %s", id, ex.what());
+      continue;
+    }
+    if (mDisplay->mCfgO.guiPrintInfo && e.rttiIndex < mConfiguration->configInfos.size()) {
+      showConfigInfo(e.rttiIndex);
+    }
+  }
+}
 
 #define GUI_CHECKBOX guiType(GPUDisplayGUIChannel::ElementType::CHECKBOX)
 #define GUI_CHECKBOX_BIT(mask) guiType(GPUDisplayGUIChannel::ElementType::CHECKBOX, {}, {}, 0, mask) // Checkbox for these bits of an integer option
@@ -32,7 +236,7 @@
 #define GUI_BUTTON guiType(GPUDisplayGUIChannel::ElementType::BUTTON)                                                      // Body of GUI_LAMBDA runs when the button is clicked
 // GUI element for an option, type one of the GUI_* above. The optional body sets the value from the GUI: val is a reference to obj.value, guiVal the GPUDisplayGUIValue from the GUI (int64_t, double, std::string, or GPUDisplayMultiSliderValue). Without body, guiVal is assigned to val.
 #define GUI_LAMBDA(name, obj, value, type, ...) guiElement(std::string(name), mFrontend->mConfiguration->getRTTIIndex(*this, &std::remove_cvref_t<decltype(obj)>::value), type, [this](const GPUDisplayGUIValue& guiVal) { [[maybe_unused]] auto& val = obj.value; __VA_OPT__(if constexpr (true) { __VA_ARGS__ } else) guiAssign(val, guiVal); }, [](const GPUDisplayGUIChannel::Settings& cfg) { return toGUIValue(cfg.obj.value); })
-#define GUI_ACTION(name, ...) guiElement(std::string(name), GPUDisplayFrontend::GPUDisplayConfiguration::INVALID_INDEX, GUI_BUTTON, [this](const GPUDisplayGUIValue&) { __VA_ARGS__ }, [](const GPUDisplayGUIChannel::Settings&) { return GPUDisplayGUIValue((int64_t)0); }) // Button without config option: runs the body
+#define GUI_ACTION(name, ...) guiElement(std::string(name), GPUDisplayFrontend::GPUDisplayFrontendConfig::INVALID_INDEX, GUI_BUTTON, [this](const GPUDisplayGUIValue&) { __VA_ARGS__ }, [](const GPUDisplayGUIChannel::Settings&) { return GPUDisplayGUIValue((int64_t)0); }) // Button without config option: runs the body
 
 void GPUDisplay::buildConfigQtGUI()
 {
@@ -198,5 +402,3 @@ void GPUDisplay::buildConfigQtGUI()
     GUI_LAMBDA("DarkMode", mCfgO, guiDarkMode, GUI_CHECKBOX),
     true);
 }
-
-#endif // GPUDISPLAYFRONTENDCONFIGQTGUI_INC

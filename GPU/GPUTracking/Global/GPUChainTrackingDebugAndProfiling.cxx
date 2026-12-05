@@ -25,6 +25,14 @@
 #include <string>
 #include <numeric>
 #include <format>
+#include <algorithm>
+#include <functional>
+#include <ostream>
+#include <stdexcept>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 #ifdef GPUCA_TRACKLET_CONSTRUCTOR_DO_PROFILE
 #include "bitmapfile.h"

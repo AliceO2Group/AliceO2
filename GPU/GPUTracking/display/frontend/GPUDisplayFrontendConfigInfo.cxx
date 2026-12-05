@@ -9,17 +9,24 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file GPUDisplayFrontendConfigInfo.inc
+/// \file GPUDisplayFrontendConfigInfo.cxx
 /// \author David Rohr
 
-#ifndef GPUDISPLAYFRONTENDCONFIGINFO_INC
-#define GPUDISPLAYFRONTENDCONFIGINFO_INC
+#include "GPUDisplayFrontendConfig.h"
+#include "frontend/GPUDisplayInfo.inc"
+#include <format>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 
-#define INFO_LAMBDA(obj, value, ...) std::pair(mFrontend->mConfiguration->getRTTIIndex(*this, &std::remove_cvref_t<decltype(obj)>::value), configKeyCallback([=, this]() { [[maybe_unused]] auto& val = obj.value; __VA_ARGS__ })) // Info printed after the callback of a key bound to the option, same val as in KEY_LAMBDA, local helpers captured by copy
+using namespace o2::gpu;
+
+#define INFO_LAMBDA(obj, value, ...) std::pair(mFrontend->mConfiguration->getRTTIIndex(*this, &std::remove_cvref_t<decltype(obj)>::value), GPUDisplayFrontend::GPUDisplayFrontendConfig::configKeyCallback([=, this]() { [[maybe_unused]] auto& val = obj.value; __VA_ARGS__ })) // Info printed after the callback of a key bound to the option, same val as in KEY_LAMBDA, local helpers captured by copy
 
 void GPUDisplay::buildConfigInfo()
 {
-  auto addInfo = [this](std::pair<uint32_t, configKeyCallback>&& info) { mFrontend->mConfiguration->configInfos[info.first] = std::move(info.second); };
+  auto addInfo = [this](std::pair<uint32_t, GPUDisplayFrontend::GPUDisplayFrontendConfig::configKeyCallback>&& info) { mFrontend->mConfiguration->configInfos[info.first] = std::move(info.second); };
   static constexpr std::tuple noInfo{&GPUDisplayControl::showConsole, &GPUSettingsDisplayLight::drawClusters, &GPUSettingsDisplayLight::drawInitLinks, &GPUSettingsDisplayLight::drawLinks, &GPUSettingsDisplayLight::drawSeeds,
                                      &GPUSettingsDisplayLight::drawTracklets, &GPUSettingsDisplayLight::drawTracks, &GPUSettingsDisplayLight::drawExtrapolatedTracks, &GPUSettingsDisplayLight::drawFinal}; // Options without info, not even the generic one
   std::apply([this](auto... member) { ((mFrontend->mConfiguration->configInfos[mFrontend->mConfiguration->getRTTIIndex(*this, member)] = []() {}), ...); }, noInfo);
@@ -120,5 +127,3 @@ void GPUDisplay::buildConfigInfo()
     SetInfo("Camera mode %d: %s", val, modeText[val]);
   }));
 }
-
-#endif // GPUDISPLAYFRONTENDCONFIGINFO_INC

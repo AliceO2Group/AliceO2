@@ -12,11 +12,18 @@
 /// \file Kernels.{cu, hip.cxx}
 /// \author: mconcas@cern.ch
 
-#include "../Shared/Kernels.h"
 #include <chrono>
 #include <cstdio>
-#include <numeric>
 #include <type_traits>
+#include <algorithm>
+#include <iomanip>
+#include <ios>
+#include <iostream>
+#include <ostream>
+#include <ratio>
+#include <utility>
+#include <vector>
+#include "../Shared/Kernels.h"
 
 // Memory partitioning schema
 //

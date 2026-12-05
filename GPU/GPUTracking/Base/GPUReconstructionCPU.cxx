@@ -34,11 +34,15 @@
 #include "GPUTPCClusterOccupancyMap.h"
 
 #include <array>
-#include <atomic>
 #include <ctime>
 #include <format>
 #include <span>
 #include <string>
+#include <algorithm>
+#include <memory>
+#include <random>
+#include <stdexcept>
+#include <type_traits>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -75,28 +79,33 @@ inline void GPUReconstructionCPU::runKernelBackend(const krnlSetupTime& _xyz, co
       return a;
     }
   };
+  const auto run = [&](uint32_t iBegin, uint32_t iEnd) {
+    typename T::GPUSharedMemory smem;
+    for (uint32_t iB = iBegin; iB < iEnd; iB++) {
+      T::template Thread<I>(x.nBlocks, 1, iB, 0, smem, T::Processor(mem)[y.index], arg(args)...);
+    }
+  };
+  runKernelBlocks(x.nBlocks, nThreads, [](const void* ctx, uint32_t iBegin, uint32_t iEnd) { (*static_cast<const decltype(run)*>(ctx))(iBegin, iEnd); }, &run);
+  if (deviceProcessors && _xyz.z.ev) {
+    RecordMarker(_xyz.z.ev, x.stream);
+  }
+}
+
+void GPUReconstructionCPU::runKernelBlocks(uint32_t nBlocks, int32_t nThreads, void (*run)(const void* ctx, uint32_t iBegin, uint32_t iEnd), const void* ctx)
+{
   if (nThreads > 1) {
     if (GetProcessingSettings().debugLevel >= 5 && !GetProcessingSettings().debugSilent) {
       GPUInfo("Running %d Threads", mThreading->activeThreads->max_concurrency());
     }
     tbb::this_task_arena::isolate([&] {
       mThreading->activeThreads->execute([&] {
-        tbb::parallel_for(tbb::blocked_range<uint32_t>(0, x.nBlocks, 1), [&](const tbb::blocked_range<uint32_t>& r) {
-          typename T::GPUSharedMemory smem;
-          for (uint32_t iB = r.begin(); iB < r.end(); iB++) {
-            T::template Thread<I>(x.nBlocks, 1, iB, 0, smem, T::Processor(mem)[y.index], arg(args)...);
-          }
-        });
+        tbb::parallel_for(tbb::blocked_range<uint32_t>(0, nBlocks, 1), [&](const tbb::blocked_range<uint32_t>& r) { run(ctx, r.begin(), r.end()); });
       });
     });
   } else {
-    for (uint32_t iB = 0; iB < x.nBlocks; iB++) {
-      typename T::GPUSharedMemory smem;
-      T::template Thread<I>(x.nBlocks, 1, iB, 0, smem, T::Processor(mem)[y.index], arg(args)...);
+    for (uint32_t iB = 0; iB < nBlocks; iB++) {
+      run(ctx, iB, iB + 1);
     }
-  }
-  if (deviceProcessors && _xyz.z.ev) {
-    RecordMarker(_xyz.z.ev, x.stream);
   }
 }
 

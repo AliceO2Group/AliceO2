@@ -19,6 +19,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <memory>
 
 #ifdef _WIN32
 extern "C" __declspec(dllexport) o2::gpu::GPUReconstruction* GPUReconstruction_Create_CPUDEVICE(const o2::gpu::GPUSettingsDeviceBackend& cfg);
@@ -70,6 +71,7 @@ class GPUReconstructionCPUDevice : public GPUReconstructionProcessing::KernelInt
  private:
   // Enqueue a task into the command queue of the stream, which waits for evList, runs work, and then marks ev as completed
   void EnqueueTask(int32_t stream, deviceEvent* evList, int32_t nEvents, deviceEvent* ev, std::function<void()>&& work);
+  static void runKernelBlocks(uint32_t nBlocks, void (*run)(const void* ctx, uint32_t iBegin, uint32_t iEnd), const void* ctx); // Runs run(ctx, ...) in parallel for all blocks, the threading is not instantiated per kernel
   static GPUReconstructionCPUDeviceEvent* getEvent(deviceEvent& ev);
   std::vector<std::vector<GPUReconstructionCPUDeviceEvent>> mEventStorage; // Backs the deviceEvents in mEvents, inner vectors are never resized
 

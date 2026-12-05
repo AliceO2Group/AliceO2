@@ -16,6 +16,7 @@
 #include "GPULogging.h"
 
 #include <string>
+#include <algorithm>
 
 using namespace o2::gpu;
 

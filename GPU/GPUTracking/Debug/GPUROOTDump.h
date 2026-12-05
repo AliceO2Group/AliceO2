@@ -23,10 +23,6 @@
 #else
 class TNtuple;
 #endif
-#ifndef GPUCA_GPUCODE
-#include <memory>
-#include <stdexcept>
-#endif
 
 namespace o2::gpu
 {

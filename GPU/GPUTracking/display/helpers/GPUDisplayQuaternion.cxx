@@ -15,6 +15,7 @@
 #include "GPUDisplay.h"
 
 #include <cmath>
+#include <algorithm>
 using namespace o2::gpu;
 
 void GPUDisplay::createQuaternionFromMatrix(float* v, const float* mat)

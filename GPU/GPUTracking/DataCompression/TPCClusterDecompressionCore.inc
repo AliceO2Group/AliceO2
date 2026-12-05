@@ -26,6 +26,8 @@
 
 #ifndef GPUCA_GPUCODE
 #include <functional>
+#include <atomic>
+#include <vector>
 #endif
 
 namespace o2::gpu

@@ -18,6 +18,12 @@
 #include "GPUReconstructionCUDADef.h"
 #include <cuda_profiler_api.h>
 #include <span>
+#include <algorithm>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
 
 #include "GPUReconstructionCUDA.h"
 #include "GPUReconstructionCUDAInternals.h"

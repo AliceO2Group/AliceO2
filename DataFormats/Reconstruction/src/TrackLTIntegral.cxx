@@ -11,6 +11,7 @@
 
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <cstdint>
+#include <cstdio>
 #endif
 
 #include "ReconstructionDataFormats/TrackLTIntegral.h"

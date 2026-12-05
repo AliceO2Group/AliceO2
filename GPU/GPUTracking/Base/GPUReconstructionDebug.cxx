@@ -27,6 +27,10 @@
 #include <iostream>
 #include <string>
 #include <bit>
+#include <cstddef>
+#include <memory>
+#include <system_error>
+#include <utility>
 
 using namespace o2::gpu;
 

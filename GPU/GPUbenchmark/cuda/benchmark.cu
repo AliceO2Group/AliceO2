@@ -14,6 +14,10 @@
 #include <unistd.h>
 
 #include "../Shared/Kernels.h"
+#include <iostream>
+#include <ostream>
+#include <string>
+#include <vector>
 #define VERSION "version 0.3"
 
 bool parseArgs(o2::benchmark::benchmarkOpts& conf, int argc, const char* argv[])

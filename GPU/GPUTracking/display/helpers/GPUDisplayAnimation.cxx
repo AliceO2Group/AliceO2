@@ -19,6 +19,11 @@
 
 #include <algorithm>
 #include <numeric>
+#include <array>
+#include <cmath>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace o2::gpu;
 

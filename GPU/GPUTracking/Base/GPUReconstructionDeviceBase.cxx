@@ -29,6 +29,7 @@ using namespace o2::gpu;
 #include "utils/stdfilelock.h"
 #include <optional>
 #include <string_view>
+#include <stdexcept>
 
 class GPUTPCRow;
 

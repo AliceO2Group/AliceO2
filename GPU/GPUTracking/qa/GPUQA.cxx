@@ -75,6 +75,15 @@
 #include <cinttypes>
 #include <fstream>
 #include <format>
+#include <array>
+#include <cmath>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 #include "utils/timer.h"
 

@@ -16,6 +16,8 @@
 #include "DataFormatsTPC/WorkflowHelper.h"
 #include "DataFormatsGlobalTracking/RecoContainerCreateTracksVariadic.h"
 #include <type_traits>
+#include <memory>
+#include <vector>
 
 using namespace o2::globaltracking;
 using namespace o2::gpu;

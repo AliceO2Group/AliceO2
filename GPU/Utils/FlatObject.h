@@ -19,8 +19,9 @@
 
 #if !defined(GPUCA_GPUCODE_DEVICE)
 #include <cstddef>
-#include <memory>
 #include <cstring>
+#include <algorithm>
+#include <string>
 #include <cassert>
 #endif
 

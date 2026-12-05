@@ -18,6 +18,11 @@
 #include "DataFormatsTPC/ClusterNative.h"
 #include "GPUSettings.h"
 #include <format>
+#include <algorithm>
+#include <ios>
+#include <ostream>
+#include <string_view>
+#include <vector>
 
 using namespace o2::gpu;
 using namespace o2::gpu::tpccf;

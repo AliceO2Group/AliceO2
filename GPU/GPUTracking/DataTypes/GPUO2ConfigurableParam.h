@@ -28,7 +28,7 @@
 #define GPUSETTINGS_DISPLAY
 #include "GPUSettings.h"
 #include "GPUDefMacros.h"
-#include <vector>
+#include <string>
 
 // clang-format off
 #define BeginNamespace(name) \

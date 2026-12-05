@@ -25,7 +25,8 @@
 #include "GPUTPCGMO2Output.h"
 #include "GPUTPCGlobalDebugSortKernels.h"
 #include "utils/strtag.h"
-#include <fstream>
+#include <algorithm>
+#include <stdexcept>
 
 using namespace o2::gpu;
 

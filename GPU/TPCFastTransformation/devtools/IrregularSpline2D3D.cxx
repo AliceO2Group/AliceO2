@@ -17,7 +17,6 @@
 #include "IrregularSpline2D3D.h"
 #include "GPUCommonLogger.h"
 
-#include <iostream>
 
 using namespace o2::gpu;
 

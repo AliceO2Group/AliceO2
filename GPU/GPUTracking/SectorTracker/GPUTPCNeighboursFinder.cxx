@@ -17,6 +17,9 @@
 #include "GPUTPCTracker.h"
 // #include "GPUCommonMath.h"
 #include "GPUDefMacros.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <algorithm>
+#endif
 using namespace o2::gpu;
 
 static_assert(o2::gpu::constants::NEIGHBOURS_MAX_N >= GPUCA_PAR_NEIGHBOURS_FINDER_MAX_NNEIGHUP);

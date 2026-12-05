@@ -22,6 +22,8 @@
 #include <unistd.h>
 #endif
 #include <mutex>
+#include <memory>
+#include <string>
 
 #include "GPUReconstruction.h"
 #include "GPUReconstructionAvailableBackends.h"

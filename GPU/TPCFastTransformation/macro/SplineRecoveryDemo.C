@@ -20,6 +20,10 @@
 #include "TLine.h"
 #include "GPU/Spline1D.h"
 #include "GPU/Spline1DHelper.h"
+#include <algorithm>
+#include <iostream>
+#include <ostream>
+#include <string>
 
 #endif
 

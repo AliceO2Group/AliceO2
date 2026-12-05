@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <chrono>
 #include <cstring>
+#include <mutex>
 #include <GL/freeglut.h>
 #include <GL/freeglut_ucall.h>
 #include <unistd.h>

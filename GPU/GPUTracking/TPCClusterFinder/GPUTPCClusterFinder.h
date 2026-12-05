@@ -19,6 +19,10 @@
 #include "GPUProcessor.h"
 #include "GPUDataTypesIO.h"
 #include "CfFragment.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <ostream>
+#include <string_view>
+#endif
 
 namespace o2
 {

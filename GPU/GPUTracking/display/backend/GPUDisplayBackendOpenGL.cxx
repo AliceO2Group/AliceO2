@@ -30,6 +30,11 @@
 #include "GPULogging.h"
 #include "GPUParam.h"
 #include "GPUTPCGeometry.h"
+#include <algorithm>
+#include <array>
+#include <stdexcept>
+#include <tuple>
+#include <vector>
 
 #define OPENGL_EMULATE_MULTI_DRAW 0
 

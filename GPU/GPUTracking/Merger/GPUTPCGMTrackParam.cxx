@@ -56,6 +56,7 @@ static thread_local bool CADEBUG_CONDITION = true;
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <cmath>
 #include <cstdlib>
+#include <array>
 #endif
 
 using namespace o2::gpu;

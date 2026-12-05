@@ -23,6 +23,15 @@
 #include <format>
 #include <fstream>
 #include <sstream>
+#include <chrono>
+#include <functional>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <variant>
+#include <vector>
 
 using namespace o2::gpu;
 

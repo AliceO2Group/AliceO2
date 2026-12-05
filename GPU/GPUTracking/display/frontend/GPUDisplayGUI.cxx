@@ -56,6 +56,9 @@
 #include <string>
 #include <variant>
 #include <vector>
+#include <mutex>
+#include <type_traits>
+#include <utility>
 
 using namespace o2::gpu;
 

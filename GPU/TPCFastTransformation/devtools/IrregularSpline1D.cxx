@@ -20,7 +20,6 @@
 #include <cmath>
 #include <vector>
 
-#include <iostream>
 
 using namespace o2::gpu;
 

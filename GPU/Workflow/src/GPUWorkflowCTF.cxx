@@ -21,17 +21,18 @@
 #include "CommonUtils/IRFrameSelector.h"
 #include "CommonDataFormat/IRFrame.h"
 #include <cmath>
+#include <memory>
 
-namespace o2::gpu
-{
-namespace gpurecoworkflow_internals
+using namespace o2::gpu;
+
+namespace o2::gpu::gpurecoworkflow_internals
 {
 struct GPURecoWorkflowSpec_CTFFilter {
   o2::utils::IRFrameSelector selector;
   GPUTPCClusterInputFilter filter;
   size_t marginBwd = 0, marginFwd = 0;
 };
-} // namespace gpurecoworkflow_internals
+} // namespace o2::gpu::gpurecoworkflow_internals
 
 void GPURecoWorkflowSpec::initFunctionCTFFilter(o2::framework::InitContext& ic)
 {
@@ -52,5 +53,3 @@ void GPURecoWorkflowSpec::setCTFFilterIRFrames(o2::framework::ProcessingContext*
     mCTFFilter->selector.clear();
   }
 }
-
-} // namespace o2::gpu

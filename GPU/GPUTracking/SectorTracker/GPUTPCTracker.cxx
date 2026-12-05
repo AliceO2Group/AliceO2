@@ -26,8 +26,6 @@
 #if !defined(GPUCA_GPUCODE)
 #include <cstring>
 #include <cmath>
-#include <algorithm>
-#include <stdexcept>
 
 #include "GPUChainTracking.h"
 #include "GPUReconstruction.h"

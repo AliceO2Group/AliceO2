@@ -22,6 +22,9 @@
 #include "GPUTPCGMMergedTrack.h"
 #include "GPUTPCGMTrackParam.h"
 #include "GPUTRDDef.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <array>
+#endif
 
 namespace o2::gpu
 {

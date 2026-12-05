@@ -39,6 +39,11 @@
 #include "GPULogging.h"
 #include "GPUTPCGeometry.h"
 #include <string>
+#include <algorithm>
+#include <cmath>
+#include <span>
+#include <utility>
+#include <vector>
 
 using namespace o2::gpu;
 

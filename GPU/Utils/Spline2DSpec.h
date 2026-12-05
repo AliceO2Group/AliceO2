@@ -23,6 +23,7 @@
 #include "SplineUtil.h"
 #if !defined(GPUCA_GPUCODE)
 #include <type_traits>
+#include <functional>
 #endif
 
 #if !defined(__CLING__) && !defined(G__ROOT) && !defined(GPUCA_GPUCODE) && !defined(GPUCA_NO_VC)

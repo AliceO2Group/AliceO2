@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <string>
 #include <type_traits>
+#include <cstddef>
 
 template <class T = uint64_t, std::size_t N>
 constexpr T qStr2Tag(const char (&str)[N])
