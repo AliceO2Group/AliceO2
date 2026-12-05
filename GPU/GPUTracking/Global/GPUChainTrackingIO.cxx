@@ -122,7 +122,7 @@ void GPUChainTracking::DumpData(const char* filename, const GPUTrackingInOutPoin
       }
     }
     std::vector<std::array<char, TPCZSHDR::TPC_ZS_PAGE_SIZE>> pages(total);
-    char* ptr = pages[0].data();
+    char* ptr = pages.empty() ? nullptr : pages[0].data();
     GPUTrackingInOutZS::GPUTrackingInOutZSCounts counts;
     total = 0;
     for (int32_t i = 0; i < NSECTORS; i++) {
