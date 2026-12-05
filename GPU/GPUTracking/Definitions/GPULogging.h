@@ -64,6 +64,7 @@
     #define GPUWarning(...) GPUInfo(__VA_ARGS__)
     #define GPUAlarm(...) GPUInfo(__VA_ARGS__)
     #define GPUError(...) GPUInfo(__VA_ARGS__)
+    #define GPUCritical(...) GPUInfo(__VA_ARGS__)
     #define GPUFatal(...) GPUInfo(__VA_ARGS__)
   #else
     #define GPUWarning(string, ...)                  \
