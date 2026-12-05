@@ -18,6 +18,9 @@ endif()
 message(STATUS "Building GPUTracking with CUDA support ${TMP_TARGET}")
 
 set(SRCS GPUReconstructionCUDA.cu GPUReconstructionCUDAGenRTC.cxx GPUReconstructionCUDAKernels.cu GPUReconstructionCUDARTCCalls.cu)
+if(GPUCA_BUILD_OPT_LEVEL AND NOT CMAKE_BUILD_TYPE_UPPER STREQUAL "DEBUG") # Host code only, contains no kernels
+  set_source_files_properties(GPUReconstructionCUDA.cu PROPERTIES COMPILE_OPTIONS "-${GPUCA_BUILD_OPT_LEVEL};-Xcompiler=-${GPUCA_BUILD_OPT_LEVEL}") # nvcc passes its own level to the host compiler last
+endif()
 set(HDRS GPUReconstructionCUDA.h GPUReconstructionCUDAInternals.h GPUReconstructionCUDAHelpers.inc GPUReconstructionCUDADef.h GPUReconstructionCUDAIncludesSystem.h)
 # -------------------------------- Prepare RTC -------------------------------------------------------
 enable_language(ASM)

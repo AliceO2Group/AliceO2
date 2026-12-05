@@ -40,7 +40,11 @@ if(GPUCA_CPUDEVICE_RTC) # RTC compiles the kernels with the host compiler and th
                        -I${CMAKE_SOURCE_DIR}/Detectors/Base/src
                        -I${CMAKE_SOURCE_DIR}/Detectors/TRD/base/src
   )
-  separate_arguments(GPU_RTC_FLAGS NATIVE_COMMAND "-std=c++${CMAKE_CXX_STANDARD} ${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${TMP_BUILD_TYPE_UPPER}} -w")
+  set(GPU_RTC_FLAGS "-std=c++${CMAKE_CXX_STANDARD} ${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${TMP_BUILD_TYPE_UPPER}} -w")
+  if(NOT TMP_BUILD_TYPE_UPPER STREQUAL "DEBUG")
+    string(APPEND GPU_RTC_FLAGS " -O3")
+  endif()
+  separate_arguments(GPU_RTC_FLAGS NATIVE_COMMAND "${GPU_RTC_FLAGS}")
   set(GPU_RTC_LINK_FLAGS -fPIC -shared -fvisibility=hidden -fvisibility-inlines-hidden -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,-Bsymbolic -Wl,-z,defs) # Self-contained library, only the kernels are exported (version script at runtime)
   set(GPU_RTC_SRC ${GPUDIR}/Base/cpudevice/GPUReconstructionCPUDevicertc.cxx)
   set(GPU_RTC_BIN ${CMAKE_CURRENT_BINARY_DIR}/GPUReconstructionCPUDevicertc)
