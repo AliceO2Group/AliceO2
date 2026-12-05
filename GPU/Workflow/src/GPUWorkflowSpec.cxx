@@ -1331,8 +1331,6 @@ Inputs GPURecoWorkflowSpec::inputs()
     if (mSpecConfig.nnEvalMode.size() < 2) {
       throw std::runtime_error("Too few entries in nnEvalMode");
     }
-    std::vector<o2::framework::CCDBMetadata> ccdb_metadata;
-
     if (mConfParam->printSettings) {
       auto printSettings = [](const std::map<std::string, std::string>& settings) {
         LOG(info) << "(NN CLUS) NN Clusterizer CCDB settings:";
@@ -1345,22 +1343,26 @@ Inputs GPURecoWorkflowSpec::inputs()
 
     if (mSpecConfig.nnEvalMode[0] == "c1") {
       metadata["nnCCDBEvalType"] = "classification_c1";
+      std::vector<o2::framework::CCDBMetadata> ccdb_metadata;
       convert_map_to_metadata(metadata, ccdb_metadata);
       inputs.emplace_back("nn_classification_c1", gDataOriginTPC, "NNCLUSTERIZER_C1", 0, Lifetime::Condition, ccdbParamSpec(nnClusterizerSettings.nnCCDBPath + "/" + metadata["nnCCDBEvalType"], ccdb_metadata, 0));
     } else if (mSpecConfig.nnEvalMode[0] == "c2") {
       metadata["nnCCDBLayerType"] = nnClusterizerSettings.nnCCDBRegressionLayerType;
       metadata["nnCCDBEvalType"] = "classification_c2";
+      std::vector<o2::framework::CCDBMetadata> ccdb_metadata;
       convert_map_to_metadata(metadata, ccdb_metadata);
       inputs.emplace_back("nn_classification_c2", gDataOriginTPC, "NNCLUSTERIZER_C2", 0, Lifetime::Condition, ccdbParamSpec(nnClusterizerSettings.nnCCDBPath + "/" + metadata["nnCCDBEvalType"], ccdb_metadata, 0));
     }
 
     metadata["nnCCDBEvalType"] = "regression_c1";
     metadata["nnCCDBLayerType"] = nnClusterizerSettings.nnCCDBRegressionLayerType;
+    std::vector<o2::framework::CCDBMetadata> ccdb_metadata;
     convert_map_to_metadata(metadata, ccdb_metadata);
     inputs.emplace_back("nn_regression_c1", gDataOriginTPC, "NNCLUSTERIZER_R1", 0, Lifetime::Condition, ccdbParamSpec(nnClusterizerSettings.nnCCDBPath + "/" + metadata["nnCCDBEvalType"], ccdb_metadata, 0));
 
     if (mSpecConfig.nnEvalMode[1] == "r2") {
       metadata["nnCCDBEvalType"] = "regression_c2";
+      std::vector<o2::framework::CCDBMetadata> ccdb_metadata;
       convert_map_to_metadata(metadata, ccdb_metadata);
       inputs.emplace_back("nn_regression_c2", gDataOriginTPC, "NNCLUSTERIZER_R2", 0, Lifetime::Condition, ccdbParamSpec(nnClusterizerSettings.nnCCDBPath + "/" + metadata["nnCCDBEvalType"], ccdb_metadata, 0));
     }
