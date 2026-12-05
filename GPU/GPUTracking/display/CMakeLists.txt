@@ -142,6 +142,7 @@ set(HDRS_INSTALL helpers/GPUDisplayMagneticFieldConstants.h frontend/GPUDisplayF
 
 if(GPUCA_EVENT_DISPLAY_VULKAN)
   set(SRCS ${SRCS} backend/GPUDisplayBackendVulkan.cxx)
+  set(SRCS_NO_H ${SRCS_NO_H} backend/GPUDisplayBackendVulkanInit.cxx)
 endif()
 
 if(GPUCA_EVENT_DISPLAY_OPENGL)
