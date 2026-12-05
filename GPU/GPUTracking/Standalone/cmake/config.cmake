@@ -42,5 +42,6 @@ set(CUDA_COMPUTETARGET "default")             # Set NVIDIA GPU targets to compil
 #set(GPUCA_KERNEL_RESOURCE_USAGE_VERBOSE 1)   # Verbose resource usage output during kernel compilation
 #set(GPUCA_CONFIG_COMPILER gcc)               # Compiler to use for standalone compilation: gcc / clang
 #set(GPUCA_CONFIG_WERROR 1)                   # Enforce Werror
+#set(GPUCA_BUILD_TIMING 1)                    # Log the time of each compile / link / custom build step to build_times.log in the build folder
 #add_definitions(-DGPUCA_GPU_DEBUG_PRINT)     # Enable LOG(...) macros and GPUInfo(...) etc. in GPU code
 #set(GPUCA_OVERRIDE_PARAMETER_FILE "foo.csv") # Override the CSV or JSON file that contains GPU parameters
