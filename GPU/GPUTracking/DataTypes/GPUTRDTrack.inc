@@ -31,39 +31,9 @@ GPUd() GPUTRDTrack_t<T>::GPUTRDTrack_t(const o2::tpc::TrackTPC& t) : T(static_ca
 }
 
 template <typename T>
-GPUd() GPUTRDTrack_t<T>::GPUTRDTrack_t(const GPUTRDTrack_t<T>& t)
-  : T(static_cast<const T&>(t)), mChi2(t.mChi2), mSignal(t.mSignal), mRefGlobalTrackId(t.mRefGlobalTrackId), mCollisionId(t.mCollisionId), mFlags(t.mFlags), mIsCrossingNeighbor(t.mIsCrossingNeighbor)
-{
-  // copy constructor
-  for (int32_t i = 0; i < kNLayers; ++i) {
-    mAttachedTracklets[i] = t.mAttachedTracklets[i];
-  }
-}
-
-template <typename T>
 GPUd() GPUTRDTrack_t<T>::GPUTRDTrack_t(const T& t) : T(t)
 {
   // copy constructor from anything
-}
-
-template <typename T>
-GPUd() GPUTRDTrack_t<T>& GPUTRDTrack_t<T>::operator=(const GPUTRDTrack_t<T>& t)
-{
-  // assignment operator
-  if (&t == this) {
-    return *this;
-  }
-  *(T*)this = t;
-  mChi2 = t.mChi2;
-  mSignal = t.mSignal;
-  mRefGlobalTrackId = t.mRefGlobalTrackId;
-  mCollisionId = t.mCollisionId;
-  mFlags = t.mFlags;
-  mIsCrossingNeighbor = t.mIsCrossingNeighbor;
-  for (int32_t i = 0; i < kNLayers; ++i) {
-    mAttachedTracklets[i] = t.mAttachedTracklets[i];
-  }
-  return *this;
 }
 
 template <typename T>
