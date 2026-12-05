@@ -2952,12 +2952,15 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
         }
       }
       if (ConfigNumInputs == 1) {
-        TH1* e = reinterpret_cast<TH1F*>(mClusters[begin + CL_att_adj]->Clone());
+        TH1* e = static_cast<TH1*>(mClusters[begin + CL_att_adj]->Clone());
         e->Add(mClusters[begin + CL_prot], -1);
         if (qcout && !mConfig.shipToQCAsCanvas) {
           qcout->Add(e);
         }
         if (!mConfig.enableLocalOutput && !mConfig.shipToQCAsCanvas) {
+          if (!qcout) {
+            delete e; // Neither shipped nor drawn
+          }
           continue;
         }
 
@@ -3285,25 +3288,23 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
       if (GetHist(tmp, tin, k, nNewInput) == nullptr) {
         continue;
       }
-      TH1D* proj1 = tmp->ProjectionY(Form("clrejptmp1%d", k)); // TODO: Clean up names
+      std::unique_ptr<TH1D> proj1{tmp->ProjectionY(Form("clrejptmp1%d", k))}; // TODO: Clean up names
       proj1->SetDirectory(nullptr);
       tmp = mClRej[1];
       if (GetHist(tmp, tin, k, nNewInput) == nullptr) {
         continue;
       }
-      TH1D* proj2 = tmp->ProjectionY(Form("clrejptmp2%d", k));
+      std::unique_ptr<TH1D> proj2{tmp->ProjectionY(Form("clrejptmp2%d", k))};
       proj2->SetDirectory(nullptr);
 
       auto* e = mClRejP;
       if (GetHist(e, tin, k, nNewInput) == nullptr) {
         continue;
       }
-      e->Divide(proj2, proj1);
+      e->Divide(proj2.get(), proj1.get());
       if (tout && !mConfig.inputHistogramsOnly && k == 0) {
         e->Write();
       }
-      delete proj1;
-      delete proj2;
       e->SetMinimum(-0.02);
       e->SetMaximum(0.22);
       e->SetTitle(mConfig.plotsNoTitle ? "" : "Rejected Clusters");
