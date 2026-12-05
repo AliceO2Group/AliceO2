@@ -31,6 +31,7 @@ o2_add_library(EMCALReconstruction
         src/ClusterizerTask.cxx
         src/DigitReader.cxx
         src/CTFCoder.cxx
+        src/CTFCoderPipeline.cxx
         src/CTFHelper.cxx
         src/StuDecoder.cxx
         src/TRUDataHandler.cxx

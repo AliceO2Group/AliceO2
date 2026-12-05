@@ -60,60 +60,6 @@ class CTFCoder final : public o2::ctf::CTFCoderBase
 };
 
 ///___________________________________________________________________________________
-/// entropy-encode digits to buffer with CTF
-template <typename VEC>
-o2::ctf::CTFIOSize CTFCoder::encode(VEC& buff, const gsl::span<const ReadoutWindowData>& rofRecVec, const gsl::span<const Digit>& cdigVec, const gsl::span<const uint8_t>& pattVec)
-{
-  using MD = o2::ctf::Metadata::OptStore;
-  // what to do which each field: see o2::ctd::Metadata explanation
-  constexpr MD optField[CTF::getNBlocks()] = {
-    MD::EENCODE_OR_PACK, // BLCbcIncROF
-    MD::EENCODE_OR_PACK, // BLCorbitIncROF
-    MD::EENCODE_OR_PACK, // BLCndigROF
-    MD::EENCODE_OR_PACK, // BLCndiaROF
-    MD::EENCODE_OR_PACK, // BLCndiaCrate
-    MD::EENCODE_OR_PACK, // BLCtimeFrameInc
-    MD::EENCODE_OR_PACK, // BLCtimeTDCInc
-    MD::EENCODE_OR_PACK, // BLCstripID
-    MD::EENCODE_OR_PACK, // BLCchanInStrip
-    MD::EENCODE_OR_PACK, // BLCtot
-    MD::EENCODE_OR_PACK, // BLCpattMap
-  };
-  CompressedInfos cc;
-  compress(cc, rofRecVec, cdigVec, pattVec);
-  // book output size with some margin
-  auto szIni = estimateCompressedSize(cc);
-  buff.resize(szIni);
-
-  auto ec = CTF::create(buff);
-  using ECB = CTF::base;
-
-  ec->setHeader(cc.header);
-  assignDictVersion(static_cast<o2::ctf::CTFDictHeader&>(ec->getHeader()));
-  ec->setANSHeader(mANSVersion);
-  // at every encoding the buffer might be autoexpanded, so we don't work with fixed pointer ec
-  o2::ctf::CTFIOSize iosize;
-#define ENCODETOF(part, slot, bits) CTF::get(buff.data())->encode(part, int(slot), bits, optField[int(slot)], &buff, mCoders[int(slot)], getMemMarginFactor());
-  // clang-format off
-  iosize += ENCODETOF(cc.bcIncROF,     CTF::BLCbcIncROF,     0);
-  iosize += ENCODETOF(cc.orbitIncROF,  CTF::BLCorbitIncROF,  0);
-  iosize += ENCODETOF(cc.ndigROF,      CTF::BLCndigROF,      0);
-  iosize += ENCODETOF(cc.ndiaROF,      CTF::BLCndiaROF,      0);
-  iosize += ENCODETOF(cc.ndiaCrate,    CTF::BLCndiaCrate,    0);
-  iosize += ENCODETOF(cc.timeFrameInc, CTF::BLCtimeFrameInc, 0);
-  iosize += ENCODETOF(cc.timeTDCInc,   CTF::BLCtimeTDCInc,   0);
-  iosize += ENCODETOF(cc.stripID,      CTF::BLCstripID,      0);
-  iosize += ENCODETOF(cc.chanInStrip,  CTF::BLCchanInStrip,  0);
-  iosize += ENCODETOF(cc.tot,          CTF::BLCtot,          0);
-  iosize += ENCODETOF(cc.pattMap,      CTF::BLCpattMap,      0);
-  // clang-format on
-  CTF::get(buff.data())->print(getPrefix(), mVerbosity);
-  finaliseCTFOutput<CTF>(buff);
-  iosize.rawIn = sizeof(ReadoutWindowData) * rofRecVec.size() + sizeof(Digit) * cdigVec.size() + sizeof(uint8_t) * pattVec.size();
-  return iosize;
-}
-
-///___________________________________________________________________________________
 /// decode entropy-encoded digits to standard compact digits
 template <typename VROF, typename VDIG, typename VPAT>
 o2::ctf::CTFIOSize CTFCoder::decode(const CTF::base& ec, VROF& rofRecVec, VDIG& cdigVec, VPAT& pattVec)

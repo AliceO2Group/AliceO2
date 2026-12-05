@@ -61,63 +61,6 @@ class CTFCoder final : public o2::ctf::CTFCoderBase
   void assignDictVersion(o2::ctf::CTFDictHeader& h) const final;
 };
 
-/// entropy-encode clusters to buffer with CTF
-template <typename VEC>
-o2::ctf::CTFIOSize CTFCoder::encode(VEC& buff, const gsl::span<const Digit>& digitVec, const gsl::span<const ChannelData>& channelVec)
-{
-  using MD = o2::ctf::Metadata::OptStore;
-  // what to do which each field: see o2::ctd::Metadata explanation
-  constexpr MD optField[CTF::getNBlocks()] = {
-    MD::EENCODE_OR_PACK, // BLC_bcInc
-    MD::EENCODE_OR_PACK, // BLC_orbitInc
-    MD::EENCODE_OR_PACK, // BLC_nChan
-    MD::EENCODE_OR_PACK, // BLC_idChan
-    MD::EENCODE_OR_PACK, // BLC_cfdTime
-    MD::EENCODE_OR_PACK, // BLC_qtcAmpl
-    // extra slot was added in the end
-    MD::EENCODE_OR_PACK, // BLC_trigger
-    MD::EENCODE_OR_PACK  // BLC_qtcChain
-  };
-  CompressedDigits cd;
-  if (mExtHeader.isValidDictTimeStamp()) {
-    if (mExtHeader.minorVersion == 0 && mExtHeader.majorVersion == 1) {
-      compress<1, 0>(cd, digitVec, channelVec);
-    } else {
-      compress<1, 1>(cd, digitVec, channelVec);
-    }
-  } else {
-    compress<1, 1>(cd, digitVec, channelVec);
-  }
-  // book output size with some margin
-  auto szIni = estimateCompressedSize(cd);
-  buff.resize(szIni);
-
-  auto ec = CTF::create(buff);
-  using ECB = CTF::base;
-
-  ec->setHeader(cd.header);
-  assignDictVersion(static_cast<o2::ctf::CTFDictHeader&>(ec->getHeader()));
-  ec->setANSHeader(mANSVersion);
-  // at every encoding the buffer might be autoexpanded, so we don't work with fixed pointer ec
-  o2::ctf::CTFIOSize iosize;
-#define ENCODEFV0(part, slot, bits) CTF::get(buff.data())->encode(part, int(slot), bits, optField[int(slot)], &buff, mCoders[int(slot)], getMemMarginFactor());
-  // clang-format off
-  iosize += ENCODEFV0(cd.bcInc,     CTF::BLC_bcInc,    0);
-  iosize += ENCODEFV0(cd.orbitInc,  CTF::BLC_orbitInc, 0);
-  iosize += ENCODEFV0(cd.nChan,     CTF::BLC_nChan,    0);
-  iosize += ENCODEFV0(cd.idChan ,   CTF::BLC_idChan,   0);
-  iosize += ENCODEFV0(cd.cfdTime,   CTF::BLC_cfdTime,  0);
-  iosize += ENCODEFV0(cd.qtcAmpl,   CTF::BLC_qtcAmpl,  0);
-  // extra slot was added in the end
-  iosize += ENCODEFV0(cd.trigger,   CTF::BLC_trigger,  0);
-  iosize += ENCODEFV0(cd.qtcChain,  CTF::BLC_qtcChain, 0);
-  // clang-format on
-  CTF::get(buff.data())->print(getPrefix(), mVerbosity);
-  finaliseCTFOutput<CTF>(buff);
-  iosize.rawIn = sizeof(Digit) * digitVec.size() + sizeof(ChannelData) * channelVec.size();
-  return iosize;
-}
-
 /// decode entropy-encoded clusters to standard compact clusters
 template <typename VDIG, typename VCHAN>
 o2::ctf::CTFIOSize CTFCoder::decode(const CTF::base& ec, VDIG& digitVec, VCHAN& channelVec)

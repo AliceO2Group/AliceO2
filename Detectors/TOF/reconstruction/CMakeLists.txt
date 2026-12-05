@@ -15,6 +15,7 @@ o2_add_library(TOFReconstruction
                        src/DecoderBase.cxx
                        src/Decoder.cxx
                        src/CTFCoder.cxx
+                       src/CTFCoderPipeline.cxx
                        src/CosmicProcessor.cxx
                PUBLIC_LINK_LIBRARIES O2::TOFBase O2::DataFormatsTOF
                                      O2::SimulationDataFormat

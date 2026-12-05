@@ -29,6 +29,7 @@ o2_add_library(TPCReconstruction
                        src/DigitalCurrentClusterIntegrator.cxx
                        src/TPCFastTransformHelperO2.cxx
                        src/CTFCoder.cxx
+                       src/CTFCoderPipeline.cxx
                        src/RawProcessingHelpers.cxx
                        src/IonTailCorrection.cxx
                PUBLIC_LINK_LIBRARIES O2::FairRootBase
