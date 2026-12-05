@@ -11,6 +11,7 @@
 
 o2_add_library(GPUWorkflow
                SOURCES src/GPUWorkflowSpec.cxx
+                       src/GPUWorkflowRun.cxx
                        src/GPUWorkflowTPC.cxx
                        src/GPUWorkflowITS.cxx
                        src/GPUWorkflowCTF.cxx
