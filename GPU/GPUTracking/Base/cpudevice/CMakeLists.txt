@@ -11,7 +11,7 @@
 
 set(MODULE GPUTrackingCPUDevice)
 
-set(SRCS GPUReconstructionCPUDevice.cxx GPUReconstructionCPUDeviceGenRTC.cxx)
+set(SRCS GPUReconstructionCPUDevice.cxx GPUReconstructionCPUDeviceGenRTC.cxx GPUReconstructionCPUDeviceKernels.cxx GPUReconstructionCPUDeviceKernelsRTC.cxx)
 set(HDRS GPUReconstructionCPUDevice.h GPUReconstructionCPUDeviceInternals.h GPUReconstructionCPUDeviceIncludesSystem.h)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
