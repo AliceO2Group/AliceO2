@@ -280,42 +280,14 @@ Bool_t Detector::ProcessHits(FairVolume* vol)
   }
 
   // ADD HIT
-  // the first hit of an event starts the grouping afresh
-  if (!mCurrentGroup) {
-    mOldTrackId = trackID;
-    mOldSectorId = sectorID;
-    mGroupCounter = 0;
+  // start a new group for the first hit of an event and whenever the track or the sector changes
+  if (!mCurrentGroup || mCurrentGroup->GetTrackID() != trackID || mCurrentSector != sectorID) {
+    mCurrentGroup = &mHitsPerSectorCollection[sectorID]->emplace_back(trackID);
+    mCurrentSector = sectorID;
   }
-
-  //  a new group is starting -> put it into the container
-  if (mGroupCounter == 0) {
-    mHitsPerSectorCollection[sectorID]->emplace_back(trackID);
-    mCurrentGroup = &(mHitsPerSectorCollection[sectorID]->back());
-  }
-  if (trackID == mOldTrackId && mOldSectorId == sectorID) {
-    mGroupCounter++;
-    mHitCounter++;
-    mElectronCounter += numberOfElectrons;
-    mCurrentGroup->addHit(position.X(), position.Y(), position.Z(), time, numberOfElectrons);
-
-    // add last buffered hit, which was not yet added to the current group
-    if (mHitLast.GetEnergyLoss() >= 0) {
-      mCurrentGroup->addHit(mHitLast.GetX(), mHitLast.GetY(), mHitLast.GetZ(), mHitLast.GetTime(), mHitLast.GetEnergyLoss());
-      mGroupCounter++;
-      mHitCounter++;
-      mElectronCounter += mHitLast.GetEnergyLoss();
-      mHitLast.mELoss = -1;
-    }
-  }
-  // finish group
-  else {
-    mOldTrackId = trackID;
-    mOldSectorId = sectorID;
-    mGroupCounter = 0;
-
-    // buffer this hit, otherwise it wouldnt be stored in the HitGroup
-    mHitLast = ElementalHit(position.X(), position.Y(), position.Z(), time, numberOfElectrons);
-  }
+  mCurrentGroup->addHit(position.X(), position.Y(), position.Z(), time, numberOfElectrons);
+  mHitCounter++;
+  mElectronCounter += numberOfElectrons;
 
   // LOG(info) << "tpc::AddHit" << FairLogger::endl
   //<< "   -- " << trackNumberID <<","  << volumeID << " " << vol->GetName()
@@ -335,7 +307,6 @@ void Detector::EndOfEvent()
 {
   // the hit grouping must not carry over into the next event
   mCurrentGroup = nullptr;
-  mHitLast.mELoss = -1;
   if (!o2::utils::ShmManager::Instance().isOperational()) {
     for (int i = 0; i < Sector::MAXSECTOR; ++i) {
       mHitsPerSectorCollection[i]->clear();
