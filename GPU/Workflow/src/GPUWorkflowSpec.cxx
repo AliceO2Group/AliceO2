@@ -157,6 +157,9 @@ void GPURecoWorkflowSpec::init(InitContext& ic)
       throw std::runtime_error("GPU Event Display frontend could not be created!");
     }
   }
+  if (mSpecConfig.decompressTPC && mSpecConfig.tpcSelIRFrames) {
+    initFunctionCTFFilter(ic);
+  }
   if (mSpecConfig.enableDoublePipeline) {
     mConfig->configProcessing.doublePipeline = 1;
   }
@@ -615,6 +618,9 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
   bool doInputDigits = false, doInputDigitsMC = false;
   if (mSpecConfig.decompressTPC) {
     ptrs.tpcCompressedClusters = pCompClustersFlat;
+    if (mSpecConfig.tpcSelIRFrames) {
+      setCTFFilterIRFrames(&pc);
+    }
   } else if (mSpecConfig.zsOnTheFly) {
     const uint64_t* buffer = reinterpret_cast<const uint64_t*>(inputZS.data());
     o2::gpu::GPUReconstructionConvert::RunZSEncoderCreateMeta(buffer, tpcZSonTheFlySizes.data(), *&ptrEp, &tpcZS);
@@ -841,6 +847,9 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
     debugTFDump = true;
   }
   cleanOldCalibsTPCPtrs(oldCalibObjects);
+  if (mSpecConfig.decompressTPC && mSpecConfig.tpcSelIRFrames) {
+    setCTFFilterIRFrames(nullptr);
+  }
 
   o2::utils::DebugStreamer::instance()->flush(); // flushing debug output to file
 
@@ -1162,6 +1171,12 @@ Options GPURecoWorkflowSpec::options()
   if (mSpecConfig.enableDoublePipeline == 2) {
     return opts;
   }
+  if (mSpecConfig.decompressTPC && mSpecConfig.tpcSelIRFrames) { // Same options as the TPC entropy encoder
+    opts.emplace_back(ConfigParamSpec{"irframe-margin-bwd", VariantType::UInt32, 0u, {"margin in BC to add to the IRFrame lower boundary when selection is requested"}});
+    opts.emplace_back(ConfigParamSpec{"irframe-margin-fwd", VariantType::UInt32, 0u, {"margin in BC to add to the IRFrame upper boundary when selection is requested"}});
+    opts.emplace_back(ConfigParamSpec{"irframe-clusters-maxeta", VariantType::Float, 1.5f, {"Max eta for non-assigned clusters"}});
+    opts.emplace_back(ConfigParamSpec{"irframe-clusters-maxz", VariantType::Float, 25.f, {"Max z for non assigned clusters (combined with maxeta)"}});
+  }
   return opts;
 }
 
@@ -1215,6 +1230,9 @@ Inputs GPURecoWorkflowSpec::inputs()
     if (mSpecConfig.enableCTPLumi) {
       inputs.emplace_back("lumiCTP", o2::header::gDataOriginCTP, "LUMICTP", 0, Lifetime::Timeframe);
     }
+  }
+  if (mSpecConfig.decompressTPC && mSpecConfig.tpcSelIRFrames) {
+    inputs.emplace_back("selIRFrames", "CTF", "SELIRFRAMES", 0, Lifetime::Timeframe);
   }
   if (mSpecConfig.decompressTPC) {
     inputs.emplace_back(InputSpec{"input", ConcreteDataTypeMatcher{gDataOriginTPC, mSpecConfig.decompressTPCFromROOT ? o2::header::DataDescription("COMPCLUSTERS") : o2::header::DataDescription("COMPCLUSTERSFLAT")}, Lifetime::Timeframe});

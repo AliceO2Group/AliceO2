@@ -166,7 +166,7 @@ std::string GPUParamRTC::generateRTCCode(const GPUParam& param, bool useConstexp
          "#include <vector>\n"
          "#include <cstdint>\n"
          "#include <cstddef>\n"
-         "namespace o2::gpu { class GPUDisplayFrontendInterface; }\n" +
+         "namespace o2::gpu { class GPUDisplayFrontendInterface; struct GPUTPCClusterInputFilter; }\n" +
          qConfigPrintRtc(std::make_tuple(&param.rec.tpc, &param.rec.trd, &param.rec, &param.par), useConstexpr, gpuConstexprArrayInConstantMem);
 }
 

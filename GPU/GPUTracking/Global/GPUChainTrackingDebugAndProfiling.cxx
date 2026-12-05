@@ -397,17 +397,34 @@ std::shared_ptr<const o2::tpc::CompressedClusters> GPUChainTracking::RunTPCClust
   if (!chkFunction) {
     return nullptr;
   }
-  std::vector<bool> rejectHits, rejectTracks, rejectTrackHits, rejectTrackHitsReduced;
-  std::vector<std::pair<std::vector<uint32_t>, std::vector<uint16_t>>> tmpBuffer;
-  const float etaFactor = 0, maxZ = 0;
-
-  struct Holder {
+  struct Holder { // Owns the filtered clusters and all arrays they point to
     o2::tpc::CompressedClusters clusters;
+    std::vector<std::pair<std::vector<uint32_t>, std::vector<uint16_t>>> tmpBuffer; // Reencoded padDiffU / timeDiffU
+    std::vector<std::unique_ptr<char[]>> buffers;                                   // All other filtered arrays
   };
   auto holder = std::make_shared<Holder>();
+  const o2::tpc::CompressedClusters c = *input;
+  auto& f = holder->clusters = c;
+  std::vector<bool> rejectHits, rejectTracks, rejectTrackHits, rejectTrackHitsReduced;
+  const auto filter = [&holder](uint32_t n, const std::vector<bool>* reject, auto*&... ptrs) { // Replace the arrays of n entries by copies owned by the holder without the rejected entries
+    const auto filterOne = [&](auto*& ptr) {
+      auto* out = (std::remove_reference_t<decltype(*ptr)>*)holder->buffers.emplace_back(new char[n * sizeof(*ptr)]).get();
+      for (uint32_t i = 0, j = 0; i < n; i++) {
+        if (!reject || !(*reject)[i]) {
+          out[j++] = ptr[i];
+        }
+      }
+      ptr = out;
+    };
+    (filterOne(ptrs), ...);
+  };
+  filter(c.nSliceRows, nullptr, f.nSliceRowClusters); // Modified in place by runFilter
   const auto firstOrbit = mIOPtrs.settingsTF && mIOPtrs.settingsTF->hasTfStartOrbit ? mIOPtrs.settingsTF->tfStartOrbit : 0u;
-  o2::gpu::TPCClusterDecompressionFilter::runFilter(param(), *processors()->calibObjects.fastTransform, *input, holder->clusters, rejectHits, rejectTracks, rejectTrackHits, rejectTrackHitsReduced, tmpBuffer, 1, firstOrbit, chkFunction, etaFactor, maxZ);
-
+  o2::gpu::TPCClusterDecompressionFilter::runFilter(param(), *processors()->calibObjects.fastTransform, c, f, rejectHits, rejectTracks, rejectTrackHits, rejectTrackHitsReduced, holder->tmpBuffer, 1, firstOrbit, chkFunction, GetProcessingSettings().tpcInputFilter->etaFactor, GetProcessingSettings().tpcInputFilter->maxZ);
+  filter(c.nAttachedClusters, &rejectTrackHits, f.qTotA, f.qMaxA, f.flagsA, f.sigmaPadA, f.sigmaTimeA); // Same assignment of the reject vectors as in o2::tpc::CTFCoder::encode
+  filter(c.nAttachedClustersReduced, &rejectTrackHitsReduced, f.rowDiffA, f.sliceLegDiffA, f.padResA, f.timeResA);
+  filter(c.nTracks, &rejectTracks, f.qPtA, f.rowA, f.sliceA, f.timeA, f.padA, f.nTrackClusters);
+  filter(c.nUnattachedClusters, &rejectHits, f.qTotU, f.qMaxU, f.flagsU, f.sigmaPadU, f.sigmaTimeU);
   return {holder, &holder->clusters};
 }
 

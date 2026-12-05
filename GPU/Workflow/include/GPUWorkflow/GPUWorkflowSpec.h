@@ -95,6 +95,7 @@ namespace gpurecoworkflow_internals
 {
 struct GPURecoWorkflowSpec_TPCZSBuffers;
 struct GPURecoWorkflowSpec_PipelineInternals;
+struct GPURecoWorkflowSpec_CTFFilter;
 struct GPURecoWorkflow_QueueObject;
 } // namespace gpurecoworkflow_internals
 
@@ -111,6 +112,7 @@ class GPURecoWorkflowSpec : public o2::framework::Task
     bool tpcUseMCTimeGain = false; // use time gain calibration for MC (true) or from data (false)
     bool decompressTPC = false;
     bool decompressTPCFromROOT = false;
+    bool tpcSelIRFrames = false; // filter the TPC compressed clusters input by the selected IR frames
     bool caClusterer = false;
     bool zsDecoder = false;
     bool zsOnTheFly = false;
@@ -167,6 +169,8 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   /// initialize TPC options from command line
   void initFunctionTPCCalib(o2::framework::InitContext& ic);
   void initFunctionITS(o2::framework::InitContext& ic);
+  void initFunctionCTFFilter(o2::framework::InitContext& ic);
+  void setCTFFilterIRFrames(o2::framework::ProcessingContext* pc); // nullptr to clear
   /// storing new calib objects in buffer
   void finaliseCCDBTPC(o2::framework::ConcreteDataMatcher& matcher, void* obj);
   void finaliseCCDBITS(o2::framework::ConcreteDataMatcher& matcher, void* obj);
@@ -202,6 +206,7 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   std::function<bool(o2::framework::DataProcessingHeader::StartTime)> mPolicyOrder;
   std::unique_ptr<GPUO2Interface> mGPUReco;
   std::unique_ptr<GPUDisplayFrontendInterface> mDisplayFrontend;
+  std::shared_ptr<gpurecoworkflow_internals::GPURecoWorkflowSpec_CTFFilter> mCTFFilter;
 
   calibObjectStruct mCalibObjects;
   std::unique_ptr<o2::tpc::DeadChannelMapCreator> mTPCDeadChannelMapCreator;
