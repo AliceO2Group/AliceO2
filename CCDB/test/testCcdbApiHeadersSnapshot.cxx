@@ -10,13 +10,14 @@
 // or submit itself to any jurisdiction.
 
 /// \file   testCcdbApiHeadersSnapshot.cxx
-/// \brief  Tests without a server: retrieveHeaders serves a valid local snapshot and does not cache a failed call
+/// \brief  Tests without a server: retrieveHeaders serves a valid local snapshot and does not cache a failed call; a redirect keeps the validity of the entry at the path
 
 #define BOOST_TEST_MODULE CCDB
 #define BOOST_TEST_MAIN
 #define BOOST_TEST_DYN_LINK
 
 #include "CCDB/CcdbApi.h"
+#include "CCDB/CCDBDownloader.h"
 #include <boost/test/unit_test.hpp>
 #include <fmt/format.h>
 #include <TFile.h>
@@ -99,4 +100,43 @@ BOOST_AUTO_TEST_CASE(failed_call_not_cached)
   auto headers = api.retrieveHeaders(path, {}, sTimestamp);
   BOOST_CHECK(headers.empty());
   BOOST_CHECK(!fs::exists(cache.dir + "/" + path + "/" + std::to_string(sTimestamp) + "/header.json"));
+}
+
+BOOST_AUTO_TEST_CASE(redirect_keeps_entry_validity)
+{
+  // the entry at the path, a redirect to another entry, then the file download of that entry
+  Headers headers;
+  o2::ccdb::addTransferHeaders(headers, {{"Valid-From", "100"}, {"Valid-Until", "200"}, {"Created", "150"}, {"ETag", "\"a\""}, {"Redirect", "/Other/7/uuid"}, {"Content-Length", "0"}});
+  o2::ccdb::addTransferHeaders(headers, {{"Valid-From", "7"}, {"Valid-Until", "8"}, {"Created", "5"}, {"ETag", "\"b\""}, {"Content-Length", "0"}});
+  o2::ccdb::addTransferHeaders(headers, {{"Valid-From", "7"}, {"Valid-Until", "8"}, {"Created", "5"}, {"ETag", "\"b\""}, {"Content-Length", "1000"}, {"ObjectType", "T"}});
+  BOOST_CHECK_EQUAL(headers["Valid-From"], "100");
+  BOOST_CHECK_EQUAL(headers["Valid-Until"], "200");
+  BOOST_CHECK_EQUAL(headers["Created"], "150");
+  BOOST_CHECK_EQUAL(headers["ETag"], "\"a\"");
+  BOOST_CHECK_EQUAL(headers["Redirect-Valid-From"], "7");
+  BOOST_CHECK_EQUAL(headers["Redirect-Valid-Until"], "8");
+  BOOST_CHECK_EQUAL(headers["Redirect-Created"], "5");
+  BOOST_CHECK_EQUAL(headers["Redirect-ETag"], "\"b\"");
+  BOOST_CHECK_EQUAL(headers["Content-Length"], "1000");
+  BOOST_CHECK_EQUAL(headers["ObjectType"], "T");
+}
+
+BOOST_AUTO_TEST_CASE(plain_entry_unchanged)
+{
+  // the entry, then its file download carrying the same validity
+  Headers headers;
+  o2::ccdb::addTransferHeaders(headers, {{"Valid-From", "100"}, {"Valid-Until", "200"}, {"Created", "150"}, {"Content-Length", "0"}});
+  o2::ccdb::addTransferHeaders(headers, {{"Valid-From", "100"}, {"Valid-Until", "200"}, {"Created", "150"}, {"Content-Length", "1000"}});
+  const Headers expected{{"Valid-From", "100"}, {"Valid-Until", "200"}, {"Created", "150"}, {"Content-Length", "1000"}};
+  BOOST_CHECK(headers == expected);
+}
+
+BOOST_AUTO_TEST_CASE(reused_map_takes_new_entry)
+{
+  // a map filled by an earlier request, cleared at the start of the next one
+  Headers headers{{"Valid-From", "100"}, {"Valid-Until", "200"}, {"Redirect-Valid-From", "7"}, {"Other", "x"}};
+  o2::ccdb::clearTransferHeaders(headers);
+  o2::ccdb::addTransferHeaders(headers, {{"Valid-From", "300"}, {"Valid-Until", "400"}});
+  const Headers expected{{"Valid-From", "300"}, {"Valid-Until", "400"}, {"Other", "x"}};
+  BOOST_CHECK(headers == expected);
 }

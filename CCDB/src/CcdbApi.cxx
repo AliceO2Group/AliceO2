@@ -1147,9 +1147,7 @@ void* CcdbApi::navigateURLsAndRetrieveContent(CurlHandle* curl_handle, std::stri
   bool errorflag = false;
   if (res == CURLE_OK && curl_easy_getinfo(curl_handle, CURLINFO_RESPONSE_CODE, &response_code) == CURLE_OK) {
     if (headers) {
-      for (auto& p : headerData) {
-        (*headers)[p.first] = p.second;
-      }
+      addTransferHeaders(*headers, headerData);
     }
     if (200 <= response_code && response_code < 300) {
       // good response and the content is directly provided and should have been dumped into "chunk"
@@ -1274,6 +1272,9 @@ void* CcdbApi::retrieveFromTFile(std::type_info const& tinfo, std::string const&
 
   curl_slist* option_list = nullptr;
   initCurlHTTPHeaderOptionsForRetrieve(curl_handle, option_list, timestamp, headers, etag, createdNotAfter, createdNotBefore, fullUrl);
+  if (headers) {
+    clearTransferHeaders(*headers);
+  }
   auto content = navigateURLsAndRetrieveContent(curl_handle, fullUrl, tinfo, headers);
 
   for (size_t hostIndex = 1; hostIndex < hostsPool.size() && !(content); hostIndex++) {
@@ -1282,6 +1283,9 @@ void* CcdbApi::retrieveFromTFile(std::type_info const& tinfo, std::string const&
     curl_slist_free_all(option_list);
     option_list = nullptr;
     initCurlHTTPHeaderOptionsForRetrieve(curl_handle, option_list, timestamp, headers, etag, createdNotAfter, createdNotBefore, fullUrl);
+    if (headers) {
+      clearTransferHeaders(*headers);
+    }
     content = navigateURLsAndRetrieveContent(curl_handle, fullUrl, tinfo, headers);
   }
   if (content) {
@@ -1935,6 +1939,7 @@ void CcdbApi::scheduleDownload(RequestContext& requestContext, size_t* requestCo
   std::string fullUrl = getFullUrlForRetrieval(curl_handle, requestContext.path, requestContext.metadata, requestContext.timestamp);
 
   data->headers = &requestContext.headers;
+  clearTransferHeaders(requestContext.headers);
   data->hosts = hostsPool;
   data->path = requestContext.path;
   data->timestamp = requestContext.timestamp;
