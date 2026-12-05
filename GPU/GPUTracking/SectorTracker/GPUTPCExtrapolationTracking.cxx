@@ -88,28 +88,12 @@ GPUd() int32_t GPUTPCExtrapolationTracking::PerformExtrapolationTrackingRun(GPUT
       return 0;
     }
 
-    if (direction == 1) {
-      int32_t i = 0;
-      while (i < nHits) {
-        const calink rowHit = rowHits[rowIndex];
-        if (rowHit != CALINK_INVAL && rowHit != CALINK_DEAD_CHANNEL) {
-          // GPUInfo("New track: entry %d, row %d, hitindex %d", i, rowIndex, mTrackletRowHits[rowIndex * tracker.CommonMemory()->nTracklets]);
-          tracker.TrackHits()[hitId + i].Set(rowIndex, rowHit);
-          // if (i == 0) tParam.TransportToX(Row(rowIndex).X(), Param().bzCLight(), constants::MAX_SIN_PHI); //Use transport with new linearisation, we have changed the track in between - NOT needed, fitting will always start at outer end of the extrapolated track!
-          i++;
-        }
-        rowIndex++;
-      }
-    } else {
-      int32_t i = nHits - 1;
-      while (i >= 0) {
-        const calink rowHit = rowHits[rowIndex];
-        if (rowHit != CALINK_INVAL && rowHit != CALINK_DEAD_CHANNEL) {
-          // GPUInfo("New track: entry %d, row %d, hitindex %d", i, rowIndex, mTrackletRowHits[rowIndex * tracker.CommonMemory()->nTracklets]);
-          tracker.TrackHits()[hitId + i].Set(rowIndex, rowHit);
-          i--;
-        }
-        rowIndex--;
+    for (int32_t i = 0; i < nHits; rowIndex += direction) { // Stored in increasing row order for both directions
+      const calink rowHit = rowHits[rowIndex];
+      if (rowHit != CALINK_INVAL && rowHit != CALINK_DEAD_CHANNEL) {
+        tracker.TrackHits()[hitId + (direction == 1 ? i : nHits - 1 - i)].Set(rowIndex, rowHit);
+        // if (i == 0) tParam.TransportToX(Row(rowIndex).X(), Param().bzCLight(), constants::MAX_SIN_PHI); //Use transport with new linearisation, we have changed the track in between - NOT needed, fitting will always start at outer end of the extrapolated track!
+        i++;
       }
     }
     GPUTPCTrack& GPUrestrict() track = tracker.Tracks()[trackId];
