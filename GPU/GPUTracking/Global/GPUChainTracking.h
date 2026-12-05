@@ -325,6 +325,7 @@ class GPUChainTracking : public GPUChain
   void RunTPCClusterFilter(o2::tpc::ClusterNativeAccess* clusters, std::function<o2::tpc::ClusterNative*(size_t)> allocator, bool applyClusterCuts);
   std::shared_ptr<const o2::tpc::CompressedClusters> RunTPCClusterFilterInput(const o2::tpc::CompressedClustersFlat* input, std::function<bool(const o2::InteractionRecord& chkVal, float chkExt)> chkFunction);
   bool NeedTPCClustersOnGPU();
+  void SetupClustersNativeOnGPU(RecoStep step, const o2::tpc::ClusterNativeAccess& clusters, bool setGPUBuffer, int32_t stream, deviceEvent* ev = nullptr); // Point the GPU ioPtrs to a copy of clusters, setGPUBuffer: point the copy to the cluster buffer mInputsShadow->mPclusterNativeBuffer
   void WriteReducedClusters();
   void SortClusters(bool buildNativeGPU, bool propagateMCLabels, o2::tpc::ClusterNativeAccess* clusterAccess, o2::tpc::ClusterNative* clusters);
   template <int32_t I>

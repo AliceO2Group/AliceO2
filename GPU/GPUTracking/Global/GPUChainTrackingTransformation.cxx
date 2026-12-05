@@ -32,6 +32,18 @@
 using namespace o2::gpu;
 using namespace o2::tpc;
 
+void GPUChainTracking::SetupClustersNativeOnGPU(RecoStep step, const o2::tpc::ClusterNativeAccess& clusters, bool setGPUBuffer, int32_t stream, deviceEvent* ev)
+{
+  processorsShadow()->ioPtrs.clustersNative = mInputsShadow->mPclusterNativeAccess;
+  WriteToConstantMemory(step, &GPUConstantMem::ioPtrs, processorsShadow()->ioPtrs, stream);
+  *mInputsHost->mPclusterNativeAccess = clusters;
+  if (setGPUBuffer) {
+    mInputsHost->mPclusterNativeAccess->clustersLinear = mInputsShadow->mPclusterNativeBuffer;
+    mInputsHost->mPclusterNativeAccess->setOffsetPtrs();
+  }
+  TransferMemoryResourceLinkToGPU(step, mInputsHost->mResourceClusterNativeAccess, stream, ev);
+}
+
 bool GPUChainTracking::NeedTPCClustersOnGPU()
 {
   return (mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCConversion) || (mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCSectorTracking) || (mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCMerging) || (mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCCompression);
@@ -46,13 +58,8 @@ int32_t GPUChainTracking::ConvertNativeToClusterData()
   if (mRec->IsGPU() && !(mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCClusterFinding) && NeedTPCClustersOnGPU()) {
     mInputsHost->mNClusterNative = mInputsShadow->mNClusterNative = mIOPtrs.clustersNative->nClustersTotal;
     AllocateRegisteredMemory(mInputsHost->mResourceClusterNativeBuffer);
-    processorsShadow()->ioPtrs.clustersNative = mInputsShadow->mPclusterNativeAccess;
-    WriteToConstantMemory(RecoStep::TPCConversion, (char*)&processors()->ioPtrs - (char*)processors(), &processorsShadow()->ioPtrs, sizeof(processorsShadow()->ioPtrs), 0);
-    *mInputsHost->mPclusterNativeAccess = *mIOPtrs.clustersNative;
-    mInputsHost->mPclusterNativeAccess->clustersLinear = mInputsShadow->mPclusterNativeBuffer;
-    mInputsHost->mPclusterNativeAccess->setOffsetPtrs();
     GPUMemCpy(RecoStep::TPCConversion, mInputsShadow->mPclusterNativeBuffer, mIOPtrs.clustersNative->clustersLinear, sizeof(mIOPtrs.clustersNative->clustersLinear[0]) * mIOPtrs.clustersNative->nClustersTotal, 0, true);
-    TransferMemoryResourceLinkToGPU(RecoStep::TPCConversion, mInputsHost->mResourceClusterNativeAccess, 0);
+    SetupClustersNativeOnGPU(RecoStep::TPCConversion, *mIOPtrs.clustersNative, true, 0);
     transferClusters = true;
   }
   if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent) {
