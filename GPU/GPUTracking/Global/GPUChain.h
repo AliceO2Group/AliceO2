@@ -252,13 +252,8 @@ class GPUChain
   }
   template <class T, class S, typename... Args>
   bool DoDebugAndDump(RecoStep step, uint64_t mask, bool transfer, T& processor, S T::* func, Args&&... args);
-  template <typename... Args>
-  bool DoDebugDump(uint64_t mask, const std::function<void(Args&...)>& func, Args&... args);
-  template <class S, typename... Args>
-  bool DoDebugDump(uint64_t mask, S* func, Args&&... args)
-  {
-    return DoDebugDump(mask, std::function<void(Args && ...)>([&func](Args&&... args_tmp) { (*func)(args_tmp...); }), args...);
-  }
+  template <class F, typename... Args>
+  bool DoDebugDump(uint64_t mask, F&& func, Args&&... args); // Calls func(args...) if the debug dump is enabled for mask
 
   template <class T, class S, typename... Args>
   int32_t runRecoStep(RecoStep step, S T::* func, Args... args);

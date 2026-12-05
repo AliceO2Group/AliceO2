@@ -105,12 +105,10 @@ struct qConfigSettingsParser { // Parse the additional settings (min, max, set, 
     settings.set = set.v;
   }
 
-  static inline void qAddOptionSettings(qConfigSettings<T>& /*settings*/) {}
-  template <typename Arg1, typename... Args>
-  static inline void qAddOptionSettings(qConfigSettings<T>& settings, Arg1&& arg1, Args&&... args)
+  template <typename... Args>
+  static inline void qAddOptionSettings(qConfigSettings<T>& settings, Args&&... args)
   {
-    qProcessSetting(settings, arg1);
-    qAddOptionSettings(settings, args...);
+    (qProcessSetting(settings, args), ...);
   }
 
   template <typename... Args>

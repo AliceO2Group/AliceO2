@@ -59,21 +59,21 @@ inline bool GPUChain::DoDebugAndDump(GPUChain::RecoStep step, uint64_t mask, boo
     if (transfer) {
       TransferMemoryResourcesToHost(step, &processor, -1, true);
     }
-    std::function<void(Args && ...)> lambda = [&processor, &func](Args&... args_tmp) {
+    auto dump = [&](auto&... args_tmp) {
       if (func) {
         (processor.*func)(args_tmp...);
       }
     };
-    return DoDebugDump(mask, lambda, args...);
+    return DoDebugDump(mask, dump, args...);
   }
   return false;
 }
 
-template <typename... Args>
-inline bool GPUChain::DoDebugDump(uint64_t mask, const std::function<void(Args&...)>& func, Args&... args)
+template <class F, typename... Args>
+inline bool GPUChain::DoDebugDump(uint64_t mask, F&& func, Args&&... args)
 {
   if (GetProcessingSettings().debugLevel >= 6 && (mask == 0 || (GetProcessingSettings().debugMask & mask))) {
-    func(args...);
+    std::invoke(func, args...);
     return true;
   }
   return false;

@@ -185,7 +185,7 @@ void GPUDisplay::StopAnimation()
   mAnimate = mCfgO.animateScreenshot = 0;
   mAnimationMixBase = -1;
   mUpdateDrawCommands = true;
-  SetInfo("Animation stopped", 1);
+  SetInfo("Animation stopped");
 }
 
 void GPUDisplay::setAnimationPointsFromGUI(const GPUDisplayMultiSliderValue& points)
@@ -233,9 +233,9 @@ void GPUDisplay::runAnimation()
       mAnimationExport++;
     }
     startAnimation();
-    SetInfo("Starting Animation", 1);
+    SetInfo("Starting Animation");
   } else {
-    SetInfo("Insufficient Animation points to start Animation", 1);
+    SetInfo("Insufficient Animation points to start Animation");
   }
 }
 
