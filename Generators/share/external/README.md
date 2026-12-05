@@ -30,3 +30,8 @@ For instance, to generate track defined at radius 500 cm, with maximal angle wrt
 
 See GenCosmicsParam class for available options.
 ------------
+
+## External boundary flux: flux/GeneratorFlux.C
+
+This can be used to inject particles from an external FLUKA boundary-flux CSV through
+O2's `extgen` interface. Details in [flux/README.md](flux/README.md).
