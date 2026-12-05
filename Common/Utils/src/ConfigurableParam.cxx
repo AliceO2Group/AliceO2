@@ -28,9 +28,13 @@
 #include <array>
 #include <cctype>
 #include <cstdlib>
-#include <functional>
 #include <iomanip>
 #include <limits>
+#include <memory>
+#include <new>
+#include <optional>
+#include <stdexcept>
+#include <type_traits>
 #include <utility>
 #ifdef NDEBUG
 #undef NDEBUG
@@ -40,21 +44,19 @@
 #include <sstream>
 #include <string>
 #include <fairlogger/Logger.h>
-#include <typeindex>
 #include <typeinfo>
+#include "TClass.h"
+#include "TClassEdit.h"
 #include "TDataMember.h"
 #include "TDataType.h"
 #include "TFile.h"
 #include "TEnum.h"
 #include "TEnumConstant.h"
+#include "TVirtualCollectionProxy.h"
 #include <filesystem>
 #include <map>
 #include <unordered_map>
-#include <set>
-#include <unordered_set>
-#include <deque>
 #include <vector>
-#include <list>
 
 namespace o2
 {
@@ -125,37 +127,136 @@ std::string getLiteralSuffixFromType(const std::type_info& type)
 namespace
 {
 
-struct ContainerHandler {
-  void (*parseAssign)(void*, const std::string&);
-  std::string (*serialize)(const void*);
-  void (*assign)(void*, const void*);
-  bool (*equal)(const void*, const void*);
-};
-
-struct ContainerHandlerRegistry {
-  std::map<std::string, ContainerHandler> byName;
-  std::map<std::type_index, ContainerHandler> byType;
-};
-
-template <typename>
-struct IsUnorderedSet : std::false_type {
-};
-
-template <typename T, typename Hash, typename KeyEqual, typename Allocator>
-struct IsUnorderedSet<std::unordered_set<T, Hash, KeyEqual, Allocator>> : std::true_type {
-};
-
-template <typename>
-struct IsUnorderedMap : std::false_type {
-};
-
-template <typename Key, typename T, typename Hash, typename KeyEqual, typename Allocator>
-struct IsUnorderedMap<std::unordered_map<Key, T, Hash, KeyEqual, Allocator>> : std::true_type {
-};
-
-std::string normalizeContainerTypeName(std::string typeName)
+std::string trim(const std::string& str)
 {
-  typeName = ContainerParser::trim(typeName);
+  auto start = str.find_first_not_of(" \t\n\r\f\v");
+  if (start == std::string::npos) {
+    return "";
+  }
+  auto end = str.find_last_not_of(" \t\n\r\f\v");
+  return str.substr(start, end - start + 1);
+}
+
+// Parses one element of a container; throws on text that is not entirely a value of T in its range.
+template <typename T>
+T parseScalar(const std::string& str)
+{
+  if constexpr (std::is_same_v<T, std::string>) {
+    return str;
+  } else if constexpr (std::is_same_v<T, bool>) {
+    std::string lower = str;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lower == "true" || lower == "1") {
+      return true;
+    }
+    if (lower == "false" || lower == "0") {
+      return false;
+    }
+    throw std::runtime_error("Invalid boolean value: " + str);
+  } else if constexpr (std::is_same_v<T, char> || std::is_same_v<T, signed char>) {
+    size_t pos = 0;
+    long long value = std::stoll(str, &pos);
+    if (pos != str.size()) {
+      throw std::runtime_error("Failed to parse '" + str + "' as char type");
+    }
+    if (value < std::numeric_limits<T>::min() || value > std::numeric_limits<T>::max()) {
+      throw std::runtime_error("Value out of range for char type: " + str);
+    }
+    return static_cast<T>(value);
+  } else if constexpr (std::is_same_v<T, unsigned char>) {
+    size_t pos = 0;
+    unsigned long long value = std::stoull(str, &pos);
+    if (pos != str.size()) {
+      throw std::runtime_error("Failed to parse '" + str + "' as unsigned char type");
+    }
+    if (value > std::numeric_limits<T>::max()) {
+      throw std::runtime_error("Value out of range for unsigned char type: " + str);
+    }
+    return static_cast<T>(value);
+  } else if constexpr (std::is_integral_v<T> && std::is_unsigned_v<T>) {
+    if (!str.empty() && str.front() == '-') {
+      throw std::runtime_error("Value out of range for unsigned integer type: " + str);
+    }
+    size_t pos = 0;
+    unsigned long long value = std::stoull(str, &pos);
+    if (pos != str.size() || value > std::numeric_limits<T>::max()) {
+      throw std::runtime_error("Failed to parse '" + str + "' as unsigned integer type");
+    }
+    return static_cast<T>(value);
+  } else if constexpr (std::is_integral_v<T>) {
+    size_t pos = 0;
+    long long value = std::stoll(str, &pos);
+    if (pos != str.size() || value < std::numeric_limits<T>::min() || value > std::numeric_limits<T>::max()) {
+      throw std::runtime_error("Failed to parse '" + str + "' as signed integer type");
+    }
+    return static_cast<T>(value);
+  } else {
+    static_assert(std::is_floating_point_v<T>);
+    size_t pos = 0;
+    long double value = std::stold(str, &pos);
+    if (pos != str.size()) {
+      throw std::runtime_error("Failed to parse '" + str + "' as floating point type");
+    }
+    return static_cast<T>(value);
+  }
+}
+
+// Split respecting nested brackets and braces
+std::vector<std::string> split(const std::string& str, char delimiter)
+{
+  std::vector<std::string> tokens;
+  std::string current;
+  int bracket_depth = 0;
+  int brace_depth = 0;
+  for (char c : str) {
+    if (c == '[') {
+      bracket_depth++;
+    } else if (c == ']') {
+      bracket_depth--;
+    } else if (c == '{') {
+      brace_depth++;
+    } else if (c == '}') {
+      brace_depth--;
+    } else if (c == delimiter && bracket_depth == 0 && brace_depth == 0) {
+      // Keep empty fields: a stray delimiter (e.g. "[1,,3]" or "key:") must
+      // surface as a parse error downstream rather than silently dropping an
+      // element. The empty-container case ("[]"/"{}") is handled by the
+      // callers before split() is ever reached.
+      tokens.push_back(current);
+      current.clear();
+      continue;
+    }
+    current += c;
+  }
+  tokens.push_back(current);
+  return tokens;
+}
+
+// Container members are read and written through the collection proxy of their ROOT dictionary (which a
+// member needs to be part of a ConfigurableParam at all), so no code is compiled per container type: the
+// elements are parsed and printed by one function per scalar type. Copies and comparisons go through the
+// text form, which prints floating-point values with enough digits to read back exactly.
+enum class ScalarKind {
+  Bool,
+  Char,
+  SignedChar,
+  UnsignedChar,
+  Short,
+  UnsignedShort,
+  Int,
+  UnsignedInt,
+  Long,
+  UnsignedLong,
+  LongLong,
+  UnsignedLongLong,
+  Float,
+  Double,
+  String
+};
+
+std::string normalizeTypeName(std::string typeName)
+{
+  typeName = trim(typeName);
   for (size_t pos = typeName.find("std::"); pos != std::string::npos; pos = typeName.find("std::", pos)) {
     typeName.erase(pos, 5);
   }
@@ -181,32 +282,69 @@ std::string normalizeContainerTypeName(std::string typeName)
   return out;
 }
 
-template <typename T>
-struct TypeName;
+std::optional<ScalarKind> scalarKind(const std::string& typeName)
+{
+  // ROOT spells the 64-bit integers Long64_t and ULong64_t in the names of its collection classes
+  static const std::map<std::string, ScalarKind> kinds{
+    {"bool", ScalarKind::Bool},
+    {"char", ScalarKind::Char},
+    {"signed char", ScalarKind::SignedChar},
+    {"unsigned char", ScalarKind::UnsignedChar},
+    {"short", ScalarKind::Short},
+    {"unsigned short", ScalarKind::UnsignedShort},
+    {"int", ScalarKind::Int},
+    {"unsigned int", ScalarKind::UnsignedInt},
+    {"long", ScalarKind::Long},
+    {"unsigned long", ScalarKind::UnsignedLong},
+    {"long long", ScalarKind::LongLong},
+    {"Long64_t", ScalarKind::LongLong},
+    {"unsigned long long", ScalarKind::UnsignedLongLong},
+    {"ULong64_t", ScalarKind::UnsignedLongLong},
+    {"float", ScalarKind::Float},
+    {"double", ScalarKind::Double},
+    {"string", ScalarKind::String}};
+  auto iter = kinds.find(normalizeTypeName(typeName));
+  return iter == kinds.end() ? std::nullopt : std::optional{iter->second};
+}
 
-#define REGISTER_SCALAR_NAME(TYPE, NAME)       \
-  template <>                                  \
-  struct TypeName<TYPE> {                      \
-    static constexpr const char* value = NAME; \
+// Calls f with std::type_identity<T> for the C++ type T of the kind.
+template <typename F>
+decltype(auto) withScalarType(ScalarKind kind, F&& f)
+{
+  switch (kind) {
+    case ScalarKind::Bool:
+      return f(std::type_identity<bool>{});
+    case ScalarKind::Char:
+      return f(std::type_identity<char>{});
+    case ScalarKind::SignedChar:
+      return f(std::type_identity<signed char>{});
+    case ScalarKind::UnsignedChar:
+      return f(std::type_identity<unsigned char>{});
+    case ScalarKind::Short:
+      return f(std::type_identity<short>{});
+    case ScalarKind::UnsignedShort:
+      return f(std::type_identity<unsigned short>{});
+    case ScalarKind::Int:
+      return f(std::type_identity<int>{});
+    case ScalarKind::UnsignedInt:
+      return f(std::type_identity<unsigned int>{});
+    case ScalarKind::Long:
+      return f(std::type_identity<long>{});
+    case ScalarKind::UnsignedLong:
+      return f(std::type_identity<unsigned long>{});
+    case ScalarKind::LongLong:
+      return f(std::type_identity<long long>{});
+    case ScalarKind::UnsignedLongLong:
+      return f(std::type_identity<unsigned long long>{});
+    case ScalarKind::Float:
+      return f(std::type_identity<float>{});
+    case ScalarKind::Double:
+      return f(std::type_identity<double>{});
+    case ScalarKind::String:
+      return f(std::type_identity<std::string>{});
   }
-
-REGISTER_SCALAR_NAME(bool, "bool");
-REGISTER_SCALAR_NAME(char, "char");
-REGISTER_SCALAR_NAME(signed char, "signed char");
-REGISTER_SCALAR_NAME(unsigned char, "unsigned char");
-REGISTER_SCALAR_NAME(short, "short");
-REGISTER_SCALAR_NAME(unsigned short, "unsigned short");
-REGISTER_SCALAR_NAME(int, "int");
-REGISTER_SCALAR_NAME(unsigned int, "unsigned int");
-REGISTER_SCALAR_NAME(long, "long");
-REGISTER_SCALAR_NAME(unsigned long, "unsigned long");
-REGISTER_SCALAR_NAME(long long, "long long");
-REGISTER_SCALAR_NAME(unsigned long long, "unsigned long long");
-REGISTER_SCALAR_NAME(float, "float");
-REGISTER_SCALAR_NAME(double, "double");
-REGISTER_SCALAR_NAME(std::string, "string");
-
-#undef REGISTER_SCALAR_NAME
+  throw std::logic_error("unknown scalar kind");
+}
 
 template <typename T>
 std::string scalarAsString(const T& value)
@@ -228,211 +366,181 @@ std::string scalarAsString(const T& value)
   }
 }
 
-template <typename ContainerT>
-std::string sequenceAsString(const ContainerT& container)
+std::string scalarAsString(ScalarKind kind, const void* source)
 {
-  using ValueType = typename ContainerT::value_type;
-  std::ostringstream out;
-  out << '[';
-  bool first = true;
-  std::vector<std::string> unorderedValues;
-  if constexpr (IsUnorderedSet<ContainerT>::value) {
-    for (const auto& value : container) {
-      unorderedValues.push_back(scalarAsString(static_cast<ValueType>(value)));
-    }
-    std::sort(unorderedValues.begin(), unorderedValues.end());
+  return withScalarType(kind, [source](auto type) {
+    using T = typename decltype(type)::type;
+    return scalarAsString(*static_cast<const T*>(source));
+  });
+}
+
+void parseScalarInto(ScalarKind kind, const std::string& text, void* target)
+{
+  withScalarType(kind, [&text, target](auto type) {
+    using T = typename decltype(type)::type;
+    *static_cast<T*>(target) = parseScalar<T>(text);
+  });
+}
+
+// What the conversions need to know about a supported container class: its kind and the scalar types of
+// its elements (a map's element is a std::pair of key and value).
+struct ContainerLayout {
+  TClass* containerClass = nullptr;
+  bool isMap = false;
+  bool isUnordered = false;
+  ScalarKind element{};    // the element of a sequence or set, the key of a map
+  ScalarKind mapped{};     // the value of a map
+  size_t mappedOffset = 0; // of the value in a map element
+};
+
+std::optional<ContainerLayout> containerLayout(TClass* containerClass)
+{
+  auto* proxy = containerClass ? containerClass->GetCollectionProxy() : nullptr;
+  // an emulated proxy works on ROOT's own layout of the collection, not on the compiled one of the member
+  if (proxy == nullptr || (proxy->GetProperties() & TVirtualCollectionProxy::kIsEmulated)) {
+    return std::nullopt;
   }
-  const auto emitValue = [&out, &first](const std::string& value) {
-    if (!first) {
-      out << ',';
+  ContainerLayout layout;
+  layout.containerClass = containerClass;
+  switch (proxy->GetCollectionType()) {
+    case ROOT::kSTLvector:
+    case ROOT::kSTLlist:
+    case ROOT::kSTLdeque:
+    case ROOT::kSTLset:
+      break;
+    case ROOT::kSTLunorderedset:
+      layout.isUnordered = true;
+      break;
+    case ROOT::kSTLmap:
+      layout.isMap = true;
+      break;
+    case ROOT::kSTLunorderedmap:
+      layout.isMap = true;
+      layout.isUnordered = true;
+      break;
+    default:
+      return std::nullopt;
+  }
+  // the split name holds the template name, then its arguments
+  TClassEdit::TSplitType splitName(containerClass->GetName());
+  const auto element = splitName.fElements.size() > 1 ? scalarKind(splitName.fElements[1]) : std::nullopt;
+  if (!element) {
+    return std::nullopt;
+  }
+  layout.element = *element;
+  if (layout.isMap) {
+    const auto mapped = splitName.fElements.size() > 2 ? scalarKind(splitName.fElements[2]) : std::nullopt;
+    if (!mapped) {
+      return std::nullopt;
     }
-    out << value;
-    first = false;
+    layout.mapped = *mapped;
+    // std::pair holds first, then second at its natural alignment (ROOT's pair classes may lack member info)
+    const auto keySize = withScalarType(layout.element, [](auto type) { return sizeof(typename decltype(type)::type); });
+    const auto mappedAlignment = withScalarType(layout.mapped, [](auto type) { return alignof(typename decltype(type)::type); });
+    layout.mappedOffset = (keySize + mappedAlignment - 1) / mappedAlignment * mappedAlignment;
+  }
+  return layout;
+}
+
+std::optional<ContainerLayout> containerLayout(const std::string& typeName)
+{
+  // only a template can be a container: scalars and enums need no class lookup
+  if (typeName.find('<') == std::string::npos) {
+    return std::nullopt;
+  }
+  return containerLayout(TClass::GetClass(typeName.c_str()));
+}
+
+std::string containerAsString(const ContainerLayout& layout, const void* container)
+{
+  // a proxy of our own: the class's proxy is shared by every thread
+  std::unique_ptr<TVirtualCollectionProxy> proxy{layout.containerClass->GetCollectionProxy()->Generate()};
+  TVirtualCollectionProxy::TPushPop pushed(proxy.get(), const_cast<void*>(container));
+  // key and value as text; sequences leave the value empty
+  std::vector<std::pair<std::string, std::string>> items;
+  for (UInt_t i = 0, size = proxy->Size(); i < size; ++i) {
+    const auto* item = static_cast<const char*>(proxy->At(i));
+    items.emplace_back(scalarAsString(layout.element, item), layout.isMap ? scalarAsString(layout.mapped, item + layout.mappedOffset) : std::string{});
+  }
+  if (layout.isUnordered) { // the text of equal containers must not depend on their hashing
+    std::sort(items.begin(), items.end());
+  }
+  std::string out(1, layout.isMap ? '{' : '[');
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (i > 0) {
+      out += ',';
+    }
+    out += items[i].first;
+    if (layout.isMap) {
+      out += ':';
+      out += items[i].second;
+    }
+  }
+  out += layout.isMap ? '}' : ']';
+  return out;
+}
+
+// Replaces the content of the container with the elements in the text ("[1,2,3]", "{a:1,b:2}"). Every
+// element is parsed before the container changes, so a malformed text throws and leaves it as it was.
+void containerFromString(const ContainerLayout& layout, void* container, const std::string& text)
+{
+  std::string cleaned = text;
+  const char open = layout.isMap ? '{' : '[';
+  const char close = layout.isMap ? '}' : ']';
+  if (!cleaned.empty() && cleaned.front() == open && cleaned.back() == close) {
+    cleaned = cleaned.substr(1, cleaned.length() - 2);
+  }
+  std::vector<std::string> tokens;
+  if (!cleaned.empty() && (layout.isMap || cleaned != "{}")) {
+    tokens = split(cleaned, ',');
+  }
+
+  std::unique_ptr<TVirtualCollectionProxy> proxy{layout.containerClass->GetCollectionProxy()->Generate()};
+  // the parsed elements, laid out as an array of the container's value_type for Insert
+  const size_t stride = proxy->GetIncrement();
+  const auto elements = std::make_unique<std::byte[]>(tokens.size() * stride);
+  std::vector<std::pair<ScalarKind, size_t>> fields{{layout.element, 0}};
+  if (layout.isMap) {
+    fields.emplace_back(layout.mapped, layout.mappedOffset);
+  }
+  const auto forEachString = [&](auto&& f) {
+    for (size_t i = 0; i < tokens.size(); ++i) {
+      for (const auto& [kind, offset] : fields) {
+        if (kind == ScalarKind::String) {
+          f(elements.get() + i * stride + offset);
+        }
+      }
+    }
   };
-  if constexpr (IsUnorderedSet<ContainerT>::value) {
-    for (const auto& value : unorderedValues) {
-      emitValue(value);
-    }
-  } else {
-    for (const auto& value : container) {
-      emitValue(scalarAsString(static_cast<ValueType>(value)));
-    }
-  }
-  out << ']';
-  return out.str();
-}
-
-template <typename MapT>
-std::string mapAsString(const MapT& container)
-{
-  std::ostringstream out;
-  out << '{';
-  bool first = true;
-  std::vector<std::pair<std::string, std::string>> unorderedValues;
-  if constexpr (IsUnorderedMap<MapT>::value) {
-    for (const auto& [key, value] : container) {
-      unorderedValues.emplace_back(scalarAsString(key), scalarAsString(value));
-    }
-    std::sort(unorderedValues.begin(), unorderedValues.end());
-  }
-  const auto emitValue = [&out, &first](const std::string& key, const std::string& value) {
-    if (!first) {
-      out << ',';
-    }
-    out << key << ':' << value;
-    first = false;
+  forEachString([](std::byte* field) { new (field) std::string; });
+  const auto destroyStrings = [&] {
+    forEachString([](std::byte* field) { std::launder(reinterpret_cast<std::string*>(field))->~basic_string(); });
   };
-  if constexpr (IsUnorderedMap<MapT>::value) {
-    for (const auto& [key, value] : unorderedValues) {
-      emitValue(key, value);
+  try {
+    for (size_t t = 0; t < tokens.size(); ++t) {
+      if (!layout.isMap) {
+        parseScalarInto(layout.element, trim(tokens[t]), elements.get() + t * stride);
+        continue;
+      }
+      const auto keyValue = split(tokens[t], ':');
+      if (keyValue.size() != 2) {
+        throw std::runtime_error("Invalid map syntax: " + tokens[t] + ". Expected 'key:value' format");
+      }
+      // a map keeps the first of equal keys it is given: fill in reverse so that the last one in the text wins
+      auto* element = elements.get() + (tokens.size() - 1 - t) * stride;
+      parseScalarInto(layout.element, trim(keyValue[0]), element);
+      parseScalarInto(layout.mapped, trim(keyValue[1]), element + layout.mappedOffset);
     }
-  } else {
-    for (const auto& [key, value] : container) {
-      emitValue(scalarAsString(key), scalarAsString(value));
+    {
+      TVirtualCollectionProxy::TPushPop pushed(proxy.get(), container);
+      proxy->Clear();
     }
+    proxy->Insert(elements.get(), container, tokens.size());
+  } catch (...) {
+    destroyStrings();
+    throw;
   }
-  out << '}';
-  return out.str();
-}
-
-template <typename ContainerT>
-ContainerHandler makeSequenceHandler()
-{
-  return {
-    [](void* target, const std::string& value) {
-      *static_cast<ContainerT*>(target) = ContainerParser::parse<ContainerT>(value);
-    },
-    [](const void* source) {
-      return sequenceAsString(*static_cast<const ContainerT*>(source));
-    },
-    [](void* target, const void* source) {
-      *static_cast<ContainerT*>(target) = *static_cast<const ContainerT*>(source);
-    },
-    [](const void* lhs, const void* rhs) {
-      return *static_cast<const ContainerT*>(lhs) == *static_cast<const ContainerT*>(rhs);
-    }};
-}
-
-template <typename MapT>
-ContainerHandler makeMapHandler()
-{
-  return {
-    [](void* target, const std::string& value) {
-      *static_cast<MapT*>(target) = ContainerParser::parse<MapT>(value);
-    },
-    [](const void* source) {
-      return mapAsString(*static_cast<const MapT*>(source));
-    },
-    [](void* target, const void* source) {
-      *static_cast<MapT*>(target) = *static_cast<const MapT*>(source);
-    },
-    [](const void* lhs, const void* rhs) {
-      return *static_cast<const MapT*>(lhs) == *static_cast<const MapT*>(rhs);
-    }};
-}
-
-template <typename ContainerT>
-void addHandler(ContainerHandlerRegistry& registry, const std::string& name, ContainerHandler handler)
-{
-  registry.byName.emplace(normalizeContainerTypeName(name), handler);
-  registry.byType.emplace(std::type_index(typeid(ContainerT)), std::move(handler));
-}
-
-template <typename T>
-void addSequenceHandlers(ContainerHandlerRegistry& registry)
-{
-  const std::string tname = TypeName<T>::value;
-  addHandler<std::vector<T>>(registry, "vector<" + tname + ">", makeSequenceHandler<std::vector<T>>());
-  addHandler<std::list<T>>(registry, "list<" + tname + ">", makeSequenceHandler<std::list<T>>());
-  addHandler<std::deque<T>>(registry, "deque<" + tname + ">", makeSequenceHandler<std::deque<T>>());
-  addHandler<std::set<T>>(registry, "set<" + tname + ">", makeSequenceHandler<std::set<T>>());
-  addHandler<std::unordered_set<T>>(registry, "unordered_set<" + tname + ">", makeSequenceHandler<std::unordered_set<T>>());
-}
-
-template <typename K, typename V>
-void addMapHandlers(ContainerHandlerRegistry& registry)
-{
-  const std::string kname = TypeName<K>::value;
-  const std::string vname = TypeName<V>::value;
-  addHandler<std::map<K, V>>(registry, "map<" + kname + "," + vname + ">", makeMapHandler<std::map<K, V>>());
-  addHandler<std::unordered_map<K, V>>(registry, "unordered_map<" + kname + "," + vname + ">", makeMapHandler<std::unordered_map<K, V>>());
-}
-
-template <typename K>
-void addMapHandlersForKey(ContainerHandlerRegistry& registry)
-{
-  addMapHandlers<K, bool>(registry);
-  addMapHandlers<K, char>(registry);
-  addMapHandlers<K, signed char>(registry);
-  addMapHandlers<K, unsigned char>(registry);
-  addMapHandlers<K, short>(registry);
-  addMapHandlers<K, unsigned short>(registry);
-  addMapHandlers<K, int>(registry);
-  addMapHandlers<K, unsigned int>(registry);
-  addMapHandlers<K, long>(registry);
-  addMapHandlers<K, unsigned long>(registry);
-  addMapHandlers<K, long long>(registry);
-  addMapHandlers<K, unsigned long long>(registry);
-  addMapHandlers<K, float>(registry);
-  addMapHandlers<K, double>(registry);
-  addMapHandlers<K, std::string>(registry);
-}
-
-const ContainerHandlerRegistry& containerHandlers()
-{
-  static const ContainerHandlerRegistry handlers = [] {
-    ContainerHandlerRegistry result;
-
-    addSequenceHandlers<bool>(result);
-    addSequenceHandlers<char>(result);
-    addSequenceHandlers<signed char>(result);
-    addSequenceHandlers<unsigned char>(result);
-    addSequenceHandlers<short>(result);
-    addSequenceHandlers<unsigned short>(result);
-    addSequenceHandlers<int>(result);
-    addSequenceHandlers<unsigned int>(result);
-    addSequenceHandlers<long>(result);
-    addSequenceHandlers<unsigned long>(result);
-    addSequenceHandlers<long long>(result);
-    addSequenceHandlers<unsigned long long>(result);
-    addSequenceHandlers<float>(result);
-    addSequenceHandlers<double>(result);
-    addSequenceHandlers<std::string>(result);
-
-    addMapHandlersForKey<bool>(result);
-    addMapHandlersForKey<char>(result);
-    addMapHandlersForKey<signed char>(result);
-    addMapHandlersForKey<unsigned char>(result);
-    addMapHandlersForKey<short>(result);
-    addMapHandlersForKey<unsigned short>(result);
-    addMapHandlersForKey<int>(result);
-    addMapHandlersForKey<unsigned int>(result);
-    addMapHandlersForKey<long>(result);
-    addMapHandlersForKey<unsigned long>(result);
-    addMapHandlersForKey<long long>(result);
-    addMapHandlersForKey<unsigned long long>(result);
-    addMapHandlersForKey<float>(result);
-    addMapHandlersForKey<double>(result);
-    addMapHandlersForKey<std::string>(result);
-
-    return result;
-  }();
-  return handlers;
-}
-
-const ContainerHandler* getContainerHandler(const std::string& typeName)
-{
-  const auto normalized = normalizeContainerTypeName(typeName);
-  const auto& handlers = containerHandlers().byName;
-  auto iter = handlers.find(normalized);
-  return iter == handlers.end() ? nullptr : &iter->second;
-}
-
-const ContainerHandler* getContainerHandler(const std::type_info& type)
-{
-  const auto& handlers = containerHandlers().byType;
-  auto iter = handlers.find(std::type_index(type));
-  return iter == handlers.end() ? nullptr : &iter->second;
+  destroyStrings();
 }
 
 std::pair<std::string_view, std::string_view> splitConfigurableParamKey(std::string_view key)
@@ -584,7 +692,7 @@ int EnumLegalValues::getIntValue(const std::string& value) const
 
 bool ConfigurableParam::isRegisteredContainerType(const std::string& typeName)
 {
-  return getContainerHandler(typeName) != nullptr;
+  return containerLayout(typeName).has_value();
 }
 
 void ConfigurableParam::registerContainerType(const std::string& key, const std::string& typeName)
@@ -600,8 +708,8 @@ std::string ConfigurableParam::getRegisteredContainerType(const std::string& key
 
 bool ConfigurableParam::assignRegisteredContainer(const std::string& typeName, void* target, const void* source)
 {
-  if (const auto* handler = getContainerHandler(typeName)) {
-    handler->assign(target, source);
+  if (const auto layout = containerLayout(typeName)) {
+    containerFromString(*layout, target, containerAsString(*layout, source));
     return true;
   }
   return false;
@@ -609,16 +717,16 @@ bool ConfigurableParam::assignRegisteredContainer(const std::string& typeName, v
 
 bool ConfigurableParam::areRegisteredContainersEqual(const std::string& typeName, const void* lhs, const void* rhs)
 {
-  if (const auto* handler = getContainerHandler(typeName)) {
-    return handler->equal(lhs, rhs);
+  if (const auto layout = containerLayout(typeName)) {
+    return containerAsString(*layout, lhs) == containerAsString(*layout, rhs);
   }
   return false;
 }
 
 std::string ConfigurableParam::registeredContainerAsString(const std::string& typeName, const void* source)
 {
-  if (const auto* handler = getContainerHandler(typeName)) {
-    return handler->serialize(source);
+  if (const auto layout = containerLayout(typeName)) {
+    return containerAsString(*layout, source);
   }
   return {};
 }
@@ -688,7 +796,7 @@ void ConfigurableParam::setValue(std::string const& key, std::string const& valu
     if (sPtree->get_optional<std::string>(key).is_initialized()) {
       auto iter = sKeyToStorageMap->find(key);
       if (iter != sKeyToStorageMap->end()) {
-        if (!getRegisteredContainerType(key).empty() || getContainerHandler(iter->second.first)) {
+        if (!getRegisteredContainerType(key).empty()) {
           setContainerValue(key, valuestring);
           return;
         }
@@ -1095,7 +1203,7 @@ void ConfigurableParam::setValues(std::vector<std::pair<std::string, std::string
 
     auto iter = sKeyToStorageMap->find(key);
     if (iter != sKeyToStorageMap->end()) {
-      if (!getRegisteredContainerType(key).empty() || getContainerHandler(iter->second.first)) {
+      if (!getRegisteredContainerType(key).empty()) {
         setContainerValue(key, value);
         continue;
       }
@@ -1146,14 +1254,14 @@ void ConfigurableParam::setContainerValue(const std::string& key, const std::str
   }
   void* targetAddress = iter->second.second;
   const auto typeName = getRegisteredContainerType(key);
-  const auto* handler = typeName.empty() ? getContainerHandler(iter->second.first) : getContainerHandler(typeName);
-  if (!handler) {
-    LOG(error) << "Unsupported container configuration: " << (typeName.empty() ? iter->second.first.name() : typeName);
+  const auto layout = containerLayout(typeName);
+  if (!layout) {
+    LOG(error) << "Unsupported container configuration: " << typeName;
     return;
   }
   try {
-    handler->parseAssign(targetAddress, value);
-    sPtree->put(key, handler->serialize(targetAddress));
+    containerFromString(*layout, targetAddress, value);
+    sPtree->put(key, containerAsString(*layout, targetAddress));
     if (auto prov = sValueProvenanceMap->find(key); prov != sValueProvenanceMap->end()) {
       prov->second = kRT;
     }

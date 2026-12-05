@@ -73,19 +73,6 @@ bool isString(TDataMember const& dm)
   return strcmp(dm.GetTrueTypeName(), "string") == 0;
 }
 
-std::string getContainerTypeName(TDataMember const& dm)
-{
-  if (auto* cl = dm.GetClass(); cl && ConfigurableParam::isRegisteredContainerType(cl->GetName())) {
-    return cl->GetName();
-  }
-  if (ConfigurableParam::isRegisteredContainerType(dm.GetTrueTypeName())) {
-    return dm.GetTrueTypeName();
-  }
-  return dm.GetFullTypeName();
-}
-
-// ----------------------------------------------------------------------
-
 // a generic looper of data members of a TClass; calling a callback
 // reused in various functions below
 void loopOverMembers(TClass* cl, void* obj,
@@ -109,16 +96,11 @@ void loopOverMembers(TClass* cl, void* obj,
       continue;
     }
     if (isContainer(*dm)) {
-      TClass* c = dm->GetClass();
-      if (!c || !c->HasDictionary()) {
-        LOG(warning) << "Skipping container parameter '" << dm->GetName() << "' of type " << dm->GetTrueTypeName() << " - ROOT dictionary not found.";
-        continue;
-      }
       callback(dm, 0, 1);
       continue;
     }
     if (!dm->IsBasic() && !isValidComplex()) {
-      LOG(warning) << "Generic complex types not supported in ConfigurableParams: " << dm->GetFullTypeName() << " " << dm->GetName();
+      LOG(warning) << "Generic complex types not supported in ConfigurableParams (containers need scalar or string elements and a compiled ROOT dictionary): " << dm->GetFullTypeName() << " " << dm->GetName();
       continue;
     }
 
@@ -211,7 +193,7 @@ std::string asString(TDataMember const& dm, char* pointer)
     return ((std::string*)pointer)->c_str();
   }
   if (isContainer(dm)) {
-    return ConfigurableParam::registeredContainerAsString(getContainerTypeName(dm), pointer);
+    return ConfigurableParam::registeredContainerAsString(dm.GetTrueTypeName(), pointer);
   }
   // potentially other cases to be added here
 
@@ -326,24 +308,16 @@ void _ParamHelper::fillKeyValuesImpl(std::string const& mainkey, TClass* cl, voi
     const auto key = mainkey + "." + name;
 
     if (isContainer(*dm)) {
-      const auto typeName = getContainerTypeName(*dm);
+      const std::string typeName = dm->GetTrueTypeName();
       pointer = ((char*)obj) + dm->GetOffset() + globaloffset;
       localtree.put(name, ConfigurableParam::registeredContainerAsString(typeName, pointer));
-      TClass* containerClass = dm->GetClass();
-      if (!containerClass) {
-        containerClass = TClass::GetClass(dm->GetFullTypeName());
-      }
-      if (!containerClass) {
-        LOG(error) << "Cannot get TClass for container " << typeName;
-        return;
-      }
-      const std::type_info* tinfo = containerClass->GetTypeInfo();
-      ConfigurableParam::registerContainerType(key, typeName);
-      keytostoragemap->insert(std::pair<std::string, mapped_t>(
-        key, mapped_t(tinfo ? *tinfo : typeid(std::string), pointer)));
+      // a supported container has a compiled dictionary, which knows its type_info
+      const std::type_info* tinfo = TClass::GetClass(typeName.c_str())->GetTypeInfo();
       if (!tinfo) {
-        LOG(error) << "Cannot get type_info for container " << typeName;
+        LOG(fatal) << "No type_info for container " << typeName << " of " << key;
       }
+      ConfigurableParam::registerContainerType(key, typeName);
+      keytostoragemap->insert(std::pair<std::string, mapped_t>(key, mapped_t(*tinfo, pointer)));
       return;
     }
 
@@ -451,7 +425,7 @@ void _ParamHelper::assignmentImpl(std::string const& mainkey, TClass* cl, void* 
     // but will be slower
 
     if (isContainer(*dm)) {
-      const auto typeName = getContainerTypeName(*dm);
+      const auto typeName = dm->GetTrueTypeName();
       if (!ConfigurableParam::areRegisteredContainersEqual(typeName, pointerto, pointerfrom)) {
         updateProv();
         ConfigurableParam::assignRegisteredContainer(typeName, pointerto, pointerfrom);
@@ -502,7 +476,7 @@ void _ParamHelper::syncCCDBandRegistry(const std::string& mainkey, TClass* cl, v
     }
 
     if (isContainer(*dm)) {
-      ConfigurableParam::assignRegisteredContainer(getContainerTypeName(*dm), pointerto, pointerfrom);
+      ConfigurableParam::assignRegisteredContainer(dm->GetTrueTypeName(), pointerto, pointerfrom);
       return;
     }
 
