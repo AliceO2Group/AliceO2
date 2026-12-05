@@ -20,8 +20,10 @@
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
+#include <limits>
 #include <list>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -101,6 +103,58 @@ BOOST_AUTO_TEST_CASE(ConfigurableParam_SG_STD)
   BOOST_CHECK(param.map.contains(10));
   BOOST_CHECK_EQUAL(param.map.at(10), 42);
   BOOST_CHECK_THROW(param.map.at(33), std::out_of_range);
+}
+
+BOOST_AUTO_TEST_CASE(ConfigurableParam_SG_STD_Kinds)
+{
+  // every supported kind of container and the element types that need care
+  auto& param = TestParam::Instance();
+  ConfigurableParam::setValue("TestParam.bvec", "[true,0,1]");
+  BOOST_CHECK(param.bvec == (std::vector<bool>{true, false, true}));
+  BOOST_CHECK_EQUAL(ConfigurableParam::getValueAs<std::string>("TestParam.bvec"), "[1,0,1]");
+
+  ConfigurableParam::setValue("TestParam.svec", "[a, b c ,d]");
+  BOOST_CHECK(param.svec == (std::vector<std::string>{"a", "b c", "d"}));
+  BOOST_CHECK_EQUAL(ConfigurableParam::getValueAs<std::string>("TestParam.svec"), "[a,b c,d]");
+
+  // floating-point values print with the digits to read them back exactly
+  ConfigurableParam::setValue("TestParam.dlist", "[0.1,-2.5e-7]");
+  BOOST_CHECK(param.dlist == (std::list<double>{0.1, -2.5e-7}));
+  ConfigurableParam::setValue("TestParam.dlist", ConfigurableParam::getValueAs<std::string>("TestParam.dlist"));
+  BOOST_CHECK(param.dlist == (std::list<double>{0.1, -2.5e-7}));
+
+  ConfigurableParam::setValue("TestParam.lldeque", "[-9223372036854775808,9223372036854775807]");
+  BOOST_CHECK(param.lldeque == (std::deque<long long>{std::numeric_limits<long long>::min(), std::numeric_limits<long long>::max()}));
+
+  // unordered containers print sorted as text
+  ConfigurableParam::setValue("TestParam.uset", "[30,4,200,4]");
+  BOOST_CHECK(param.uset == (std::unordered_set<int>{4, 30, 200}));
+  BOOST_CHECK_EQUAL(ConfigurableParam::getValueAs<std::string>("TestParam.uset"), "[200,30,4]");
+
+  // the last of equal keys wins
+  ConfigurableParam::setValue("TestParam.umap", "{b:1.5,a:2,b:3}");
+  BOOST_CHECK(param.umap == (std::unordered_map<std::string, float>{{"a", 2.f}, {"b", 3.f}}));
+  BOOST_CHECK_EQUAL(ConfigurableParam::getValueAs<std::string>("TestParam.umap"), "{a:2,b:3}");
+
+  // character types are numbers
+  ConfigurableParam::setValue("TestParam.cmap", "{255:-128,1:127}");
+  BOOST_CHECK(param.cmap == (std::map<unsigned char, signed char>{{1, 127}, {255, -128}}));
+  BOOST_CHECK_EQUAL(ConfigurableParam::getValueAs<std::string>("TestParam.cmap"), "{1:127,255:-128}");
+
+  // a malformed value, an empty field included, leaves the container as it was
+  ConfigurableParam::setValue("TestParam.lldeque", "[1,x]");
+  ConfigurableParam::setValue("TestParam.lldeque", "[1,,3]");
+  ConfigurableParam::setValue("TestParam.lldeque", "[1,2,]");
+  BOOST_CHECK_EQUAL(param.lldeque.size(), 2);
+  ConfigurableParam::setValue("TestParam.cmap", "{1:2,3:300}");
+  ConfigurableParam::setValue("TestParam.cmap", "{1:2,,3:4}");
+  ConfigurableParam::setValue("TestParam.cmap", "{1:}");
+  BOOST_CHECK_EQUAL(ConfigurableParam::getValueAs<std::string>("TestParam.cmap"), "{1:127,255:-128}");
+
+  ConfigurableParam::setValue("TestParam.svec", "[]");
+  BOOST_CHECK(param.svec.empty());
+  ConfigurableParam::setValue("TestParam.umap", "{}");
+  BOOST_CHECK(param.umap.empty());
 }
 
 BOOST_AUTO_TEST_CASE(ConfigurableParam_Provenance)
@@ -225,56 +279,6 @@ BOOST_AUTO_TEST_CASE(ConfigurableParam_LiteralSuffix)
   BOOST_CHECK_NE(TestParam::Instance().ullValue, 888);
 }
 
-BOOST_AUTO_TEST_CASE(ConfigurableParam_ContainerParserVector)
-{
-  auto v = ContainerParser::parse<std::vector<int>>("[1,2,3,4,5]");
-  BOOST_CHECK_EQUAL(v.size(), 5);
-  BOOST_CHECK_EQUAL(v[0], 1);
-  BOOST_CHECK_EQUAL(v[4], 5);
-}
-
-BOOST_AUTO_TEST_CASE(ConfigurableParam_ContainerParserMap)
-{
-  auto m = ContainerParser::parse<std::map<std::string, double>>("{alpha:0.5,beta:0.3,gamma:0.2}");
-  BOOST_CHECK_EQUAL(m.size(), 3);
-  BOOST_CHECK_EQUAL(m["alpha"], 0.5);
-  BOOST_CHECK_EQUAL(m["beta"], 0.3);
-}
-
-BOOST_AUTO_TEST_CASE(ConfigurableParam_ContainerParserSetAndSequenceTypes)
-{
-  // All non-map containers go through the single parseSequence path. Verify the
-  // set containers (which previously took a separate, doubly-parsing parseSet
-  // branch) still parse and de-duplicate correctly.
-  auto se = ContainerParser::parse<std::set<int>>("[2,3,2,3,2,5]");
-  BOOST_CHECK_EQUAL(se.size(), 3);
-  BOOST_CHECK(se == (std::set<int>{2, 3, 5}));
-
-  auto us = ContainerParser::parse<std::unordered_set<int>>("[1,2,3,3]");
-  BOOST_CHECK_EQUAL(us.size(), 3);
-  BOOST_CHECK(us.count(1) && us.count(2) && us.count(3));
-
-  auto li = ContainerParser::parse<std::list<int>>("[7,8]");
-  BOOST_CHECK(li == (std::list<int>{7, 8}));
-
-  auto dq = ContainerParser::parse<std::deque<int>>("[9,10]");
-  BOOST_CHECK(dq == (std::deque<int>{9, 10}));
-}
-
-BOOST_AUTO_TEST_CASE(ConfigurableParam_ContainerParserRejectsEmptyToken)
-{
-  // A stray delimiter must be reported, not silently swallowed: "[1,,3]" used to
-  // parse to a 2-element vector with no error, masking malformed configuration.
-  BOOST_CHECK_THROW(ContainerParser::parse<std::vector<int>>("[1,,3]"), std::exception);
-  BOOST_CHECK_THROW(ContainerParser::parse<std::vector<int>>("[1,2,]"), std::exception);
-  // ... and on the map side, an empty value/entry is rejected too.
-  BOOST_CHECK_THROW((ContainerParser::parse<std::map<int, int>>("{1:2,,3:4}")), std::exception);
-  BOOST_CHECK_THROW((ContainerParser::parse<std::map<int, int>>("{1:}")), std::exception);
-  // Well-formed input is unaffected.
-  auto v = ContainerParser::parse<std::vector<int>>("[1,2,3]");
-  BOOST_CHECK_EQUAL(v.size(), 3);
-}
-
 BOOST_AUTO_TEST_CASE(ConfigurableParam_DamerauLevenshteinDistance)
 {
   BOOST_CHECK_EQUAL(damerauLevenshteinDistance("TestParam.iValue", "TestParam.iValue"), 0);
@@ -306,9 +310,13 @@ BOOST_AUTO_TEST_CASE(ConfigurableParam_Container_FileIO_ROOT)
   ConfigurableParam::setValue("TestParam.map", "{1:16,2:9,3:23456}");
   ConfigurableParam::setValue("TestParam.smap", "{a:16,b:9,c:23456}");
   ConfigurableParam::setValue("TestParam.set", "[2,3,2,3,2,5]");
+  ConfigurableParam::setValue("TestParam.bvec", "[0,1]");
+  ConfigurableParam::setValue("TestParam.umap", "{x:0.25,y:-1}");
   TestParam::Instance().serializeTo(testFile);
   testFile->Close();
   ConfigurableParam::setValue("TestParam.vec", "[9]");
+  ConfigurableParam::setValue("TestParam.bvec", "[1]");
+  ConfigurableParam::setValue("TestParam.umap", "{z:1}");
   ConfigurableParam::fromCCDB(testFileName);
   const auto& tp = TestParam::Instance();
   const std::vector<int> v = {1, 2, 3};
@@ -325,6 +333,8 @@ BOOST_AUTO_TEST_CASE(ConfigurableParam_Container_FileIO_ROOT)
   testMapEqual(map, tp.map);
   std::map<std::string, uint32_t> smap{{"a", 16}, {"b", 9}, {"c", 23456}};
   testMapEqual(smap, tp.smap);
+  BOOST_CHECK(tp.bvec == (std::vector<bool>{false, true}));
+  BOOST_CHECK(tp.umap == (std::unordered_map<std::string, float>{{"x", 0.25f}, {"y", -1.f}}));
   std::set<uint16_t> set{2, 3, 5};
   BOOST_CHECK_EQUAL(set.size(), tp.set.size());
   for (const auto& s : set) {
