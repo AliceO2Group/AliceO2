@@ -1596,15 +1596,10 @@ std::map<std::string, std::string> CcdbApi::retrieveHeaders(std::string const& p
     bool answered = false;
     CurlHandle* curl = curl_easy_init();
     CURLcode res = CURL_LAST;
-    std::string fullUrl = getFullUrlForRetrieval(curl, path, metadata, timestamp);
     std::map<std::string, std::string> headers;
 
     if (curl != nullptr) {
       struct curl_slist* list = nullptr;
-      list = curl_slist_append(list, ("If-None-Match: " + std::to_string(timestamp)).c_str());
-      list = appendGateToken(list, fullUrl);
-
-      curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
 
       /* get us the resource without a body! */
       curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
@@ -1619,7 +1614,14 @@ std::map<std::string, std::string> CcdbApi::retrieveHeaders(std::string const& p
       long httpCode = 404;
       CURLcode getCodeRes = CURL_LAST;
       for (size_t hostIndex = 0; hostIndex < hostsPool.size() && (httpCode >= 400 || res > 0 || getCodeRes > 0); hostIndex++) {
+        // the URL and the gate token are per host
+        std::string fullUrl = getFullUrlForRetrieval(curl, path, metadata, timestamp, hostIndex);
+        curl_slist_free_all(list);
+        list = curl_slist_append(nullptr, ("If-None-Match: " + std::to_string(timestamp)).c_str());
+        list = appendGateToken(list, fullUrl);
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
         curl_easy_setopt(curl, CURLOPT_URL, fullUrl.c_str());
+        headers.clear();
         res = static_cast<CURLcode>(CURL_perform(curl));
         if (res != CURLE_OK && res != CURLE_UNSUPPORTED_PROTOCOL) {
           // We take out the unsupported protocol error because we are only querying
@@ -1633,6 +1635,7 @@ std::map<std::string, std::string> CcdbApi::retrieveHeaders(std::string const& p
       if (httpCode == 404) {
         headers.clear();
       }
+      curl_slist_free_all(list);
       curl_easy_cleanup(curl);
     }
     if (!answered) {
