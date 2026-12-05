@@ -34,18 +34,24 @@ inline void GPUReconstructionCPUDevice::runKernelBackend(const krnlSetupTime& _x
 
   // The kernel arguments are captured by value, since the kernel runs asynchronously in the command queue
   EnqueueTask(x.stream, z.evList, z.nEvents, z.ev, [nBlocks, iSector, constantMem, rtc, ... args = args]() {
-    tbb::this_task_arena::isolate([&] { // Do not pick up tasks of other command queues while waiting inside parallel_for
-      tbb::parallel_for(tbb::blocked_range<uint32_t>(0, nBlocks, 1), [&](const tbb::blocked_range<uint32_t>& r) {
-        if (rtc) {
-          rtc(constantMem, iSector, nBlocks, r.begin(), r.end(), args...);
-        } else {
-          for (uint32_t iBlock = r.begin(); iBlock < r.end(); iBlock++) {
-            typename T::GPUSharedMemory smem;
-            T::template Thread<I>(nBlocks, 1, iBlock, 0, smem, T::Processor(*constantMem)[iSector], args...);
-          }
+    const auto run = [&](uint32_t iBegin, uint32_t iEnd) {
+      if (rtc) {
+        rtc(constantMem, iSector, nBlocks, iBegin, iEnd, args...);
+      } else {
+        for (uint32_t iBlock = iBegin; iBlock < iEnd; iBlock++) {
+          typename T::GPUSharedMemory smem;
+          T::template Thread<I>(nBlocks, 1, iBlock, 0, smem, T::Processor(*constantMem)[iSector], args...);
         }
-      });
-    });
+      }
+    };
+    runKernelBlocks(nBlocks, [](const void* ctx, uint32_t iBegin, uint32_t iEnd) { (*static_cast<const decltype(run)*>(ctx))(iBegin, iEnd); }, &run);
+  });
+}
+
+void GPUReconstructionCPUDevice::runKernelBlocks(uint32_t nBlocks, void (*run)(const void* ctx, uint32_t iBegin, uint32_t iEnd), const void* ctx)
+{
+  tbb::this_task_arena::isolate([&] { // Do not pick up tasks of other command queues while waiting inside parallel_for
+    tbb::parallel_for(tbb::blocked_range<uint32_t>(0, nBlocks, 1), [&](const tbb::blocked_range<uint32_t>& r) { run(ctx, r.begin(), r.end()); });
   });
 }
 
