@@ -30,6 +30,7 @@ o2_add_library(ITSMFTReconstruction
                        src/RUDecodeData.cxx
                        src/RawPixelDecoder.cxx
                        src/CTFCoder.cxx
+                       src/CTFCoderPipeline.cxx
                        src/DecodingStat.cxx
                PUBLIC_LINK_LIBRARIES O2::ITSMFTBase
                                      O2::CommonDataFormat

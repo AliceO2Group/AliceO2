@@ -12,6 +12,7 @@
 o2_add_library(FT0Reconstruction
                SOURCES src/CollisionTimeRecoTask.cxx
                        src/CTFCoder.cxx
+                       src/CTFCoderPipeline.cxx
                        src/InteractionTag.cxx
                PUBLIC_LINK_LIBRARIES O2::FT0Base
                                      O2::FT0Simulation
