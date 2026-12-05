@@ -19,6 +19,7 @@ o2_add_library(PHOSReconstruction
                        src/CaloRawFitter.cxx
                        src/CaloRawFitterGS.cxx
                        src/CTFCoder.cxx
+                       src/CTFCoderPipeline.cxx
                        src/CTFHelper.cxx
                PUBLIC_LINK_LIBRARIES O2::PHOSBase
                                      O2::DataFormatsPHOS

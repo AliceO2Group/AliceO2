@@ -10,7 +10,7 @@
 # or submit itself to any jurisdiction.
 
 o2_add_library(MIDCTF
-               SOURCES src/CTFCoder.cxx src/CTFHelper.cxx
+               SOURCES src/CTFCoder.cxx src/CTFCoderPipeline.cxx src/CTFHelper.cxx
                PUBLIC_LINK_LIBRARIES O2::DataFormatsMID
                                      O2::DetectorsBase
                                      O2::CommonDataFormat

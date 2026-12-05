@@ -12,6 +12,7 @@
 o2_add_library(FV0Reconstruction
                SOURCES src/BaseRecoTask.cxx
                        src/CTFCoder.cxx
+                       src/CTFCoderPipeline.cxx
                PUBLIC_LINK_LIBRARIES O2::FV0Base
                                      O2::FV0Simulation
                                      O2::FV0Calibration
