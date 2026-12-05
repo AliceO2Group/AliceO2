@@ -20,6 +20,7 @@
 #include "CommonDataFormat/InteractionRecord.h"
 #include <vector>
 #include <utility>
+#include <functional>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -30,6 +31,11 @@
 
 namespace o2::gpu
 {
+
+struct GPUTPCClusterInputFilter {                                       // Filter for the TPC compressed clusters input, forwarded via GPUSettingsProcessing::tpcInputFilter
+  std::function<bool(const o2::InteractionRecord&, float)> chkFunction; // Returns true if the object at the given time with the given extent (in BC) is to be rejected
+  float etaFactor = 0.f, maxZ = 0.f;                                    // Cut for unattached clusters
+};
 
 struct TPCClusterDecompressionFilter {
   template <class F, class T>

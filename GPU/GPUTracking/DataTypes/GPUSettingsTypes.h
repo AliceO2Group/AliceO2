@@ -26,6 +26,7 @@
 namespace o2::gpu
 {
 class GPUDisplayFrontendInterface;
+struct GPUTPCClusterInputFilter;
 class GPUReconstruction;
 
 class GPUSettings

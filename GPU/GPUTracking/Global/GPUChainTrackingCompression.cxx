@@ -27,6 +27,7 @@
 #include "SimulationDataFormat/ConstMCTruthContainer.h"
 #include "SimulationDataFormat/MCCompLabel.h"
 #include "utils/strtag.h"
+#include "TPCClusterDecompressionFilter.inc"
 
 #include <numeric>
 #include <format>
@@ -254,7 +255,7 @@ int32_t GPUChainTracking::RunTPCDecompression()
     };
     auto& decompressTimer = getTimer<TPCClusterDecompressor>("TPCDecompression", 0);
     auto allocatorUse = runFiltering ? std::function<ClusterNative*(size_t)>{allocatorTmp} : std::function<ClusterNative*(size_t)>{allocatorFinal};
-    const auto& filteredInput = RunTPCClusterFilterInput(mIOPtrs.tpcCompressedClusters, nullptr);
+    const auto& filteredInput = RunTPCClusterFilterInput(mIOPtrs.tpcCompressedClusters, GetProcessingSettings().tpcInputFilter ? GetProcessingSettings().tpcInputFilter->chkFunction : nullptr);
     decompressTimer.Start();
     if (decomp.decompress(filteredInput ? *filteredInput : *mIOPtrs.tpcCompressedClusters, *mClusterNativeAccess, allocatorUse, param(), GetProcessingSettings().deterministicGPUReconstruction || GetProcessingSettings().debugLevel >= 4 || GetProcessingSettings().tpcSortClusters)) {
       GPUError("Error decompressing clusters");
