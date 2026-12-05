@@ -126,10 +126,10 @@ namespace
 {
 
 struct ContainerHandler {
-  std::function<void(void*, const std::string&)> parseAssign;
-  std::function<std::string(const void*)> serialize;
-  std::function<void(void*, const void*)> assign;
-  std::function<bool(const void*, const void*)> equal;
+  void (*parseAssign)(void*, const std::string&);
+  std::string (*serialize)(const void*);
+  void (*assign)(void*, const void*);
+  bool (*equal)(const void*, const void*);
 };
 
 struct ContainerHandlerRegistry {
