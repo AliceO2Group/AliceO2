@@ -188,6 +188,36 @@ class TPCClusterDecompressionCore
       decompressHitsStore(cmprClusters, k, time, pad, args...);
     }
   }
+
+  GPUdi() static void postprocessClusters(o2::tpc::ClusterNative* GPUrestrict() buffer, const uint32_t nClusters, const uint32_t row, const GPUParam& GPUrestrict() param) // Edge flag fix and time shift of the decoded clusters of one row
+  {
+    if (param.rec.tpc.clustersEdgeFixDistance > 0.f) {
+      constexpr GPUTPCGeometry geo;
+      for (uint32_t k = 0; k < nClusters; k++) {
+        auto& cluster = buffer[k];
+        if (cluster.getFlags() & o2::tpc::ClusterNative::flagEdge) {
+          auto padF = cluster.getPad();
+          float distEdge = padF < geo.NPads(row) / 2 ? padF : geo.NPads(row) - 1 - padF;
+          if (distEdge > param.rec.tpc.clustersEdgeFixDistance) {
+            cluster.setFlags(cluster.getFlags() ^ o2::tpc::ClusterNative::flagEdge);
+          }
+        }
+      }
+    }
+    if (param.rec.tpc.clustersShiftTimebins != 0.f) {
+      for (uint32_t k = 0; k < nClusters; k++) {
+        auto& cl = buffer[k];
+        float t = cl.getTime() + param.rec.tpc.clustersShiftTimebins;
+        if (t < 0) {
+          t = 0;
+        }
+        if (param.continuousMaxTimeBin > 0 && t > param.continuousMaxTimeBin) {
+          t = param.continuousMaxTimeBin;
+        }
+        cl.setTime(t);
+      }
+    }
+  }
 };
 } // namespace o2::gpu
 
