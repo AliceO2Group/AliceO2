@@ -213,7 +213,7 @@ FileAtLevel openParent(FileAtLevel const& child, ConfigParamRegistry& registry)
   }
 
   if (parentFilename.starts_with("alien://") && !gGrid) {
-    TGrid::Connect("alien://");
+    connectToGrid();
   }
 
   auto parentFile = openForDiscovery(parentFilename);
@@ -252,7 +252,7 @@ struct DiscoverMetadataInAOD : o2::framework::ConfigDiscoveryPlugin {
           file.close();
         }
         if (filename.rfind("alien://", 0) == 0 && !gGrid) {
-          TGrid::Connect("alien://");
+          connectToGrid();
         }
         LOGP(info, "Loading metadata from file {} in PID {}", filename, getpid());
         auto currentFile = openForDiscovery(filename);
