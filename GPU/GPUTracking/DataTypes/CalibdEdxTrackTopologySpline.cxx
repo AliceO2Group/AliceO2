@@ -53,28 +53,24 @@ void CalibdEdxTrackTopologySpline::recreate(const int32_t nKnots[])
   FlatObject::startConstruction();
 
   int32_t buffSize = 0;
-  int32_t offsets1[FSplines];
-  int32_t offsets2[FSplines];
-  for (uint32_t i = 0; i < FSplines; i++) {
-    mCalibSplinesqMax[i].recreate(nKnots);
-    buffSize = alignSize(buffSize, mCalibSplinesqMax[i].getBufferAlignmentBytes());
-    offsets1[i] = buffSize;
-    buffSize += mCalibSplinesqMax[i].getFlatBufferSize();
-  }
-  for (uint32_t i = 0; i < FSplines; i++) {
-    mCalibSplinesqTot[i].recreate(nKnots);
-    buffSize = alignSize(buffSize, mCalibSplinesqTot[i].getBufferAlignmentBytes());
-    offsets2[i] = buffSize;
-    buffSize += mCalibSplinesqTot[i].getFlatBufferSize();
+  int32_t offsets[2][FSplines];
+  for (int32_t j = 0; j < 2; j++) { // qMax, then qTot
+    auto* splines = j ? mCalibSplinesqTot : mCalibSplinesqMax;
+    for (uint32_t i = 0; i < FSplines; i++) {
+      splines[i].recreate(nKnots);
+      buffSize = alignSize(buffSize, splines[i].getBufferAlignmentBytes());
+      offsets[j][i] = buffSize;
+      buffSize += splines[i].getFlatBufferSize();
+    }
   }
 
   FlatObject::finishConstruction(buffSize);
 
-  for (uint32_t i = 0; i < FSplines; i++) {
-    mCalibSplinesqMax[i].moveBufferTo(mFlatBufferPtr + offsets1[i]);
-  }
-  for (uint32_t i = 0; i < FSplines; i++) {
-    mCalibSplinesqTot[i].moveBufferTo(mFlatBufferPtr + offsets2[i]);
+  for (int32_t j = 0; j < 2; j++) {
+    auto* splines = j ? mCalibSplinesqTot : mCalibSplinesqMax;
+    for (uint32_t i = 0; i < FSplines; i++) {
+      splines[i].moveBufferTo(mFlatBufferPtr + offsets[j][i]);
+    }
   }
 }
 
@@ -85,14 +81,12 @@ void CalibdEdxTrackTopologySpline::cloneFromObject(const CalibdEdxTrackTopologyS
   const char* oldFlatBufferPtr = obj.mFlatBufferPtr;
   FlatObject::cloneFromObject(obj, newFlatBufferPtr);
 
-  for (uint32_t i = 0; i < FSplines; i++) {
-    char* buffer = FlatObject::relocatePointer(oldFlatBufferPtr, mFlatBufferPtr, obj.mCalibSplinesqMax[i].getFlatBufferPtr());
-    mCalibSplinesqMax[i].cloneFromObject(obj.mCalibSplinesqMax[i], buffer);
-  }
-
-  for (uint32_t i = 0; i < FSplines; i++) {
-    char* buffer = FlatObject::relocatePointer(oldFlatBufferPtr, mFlatBufferPtr, obj.mCalibSplinesqTot[i].getFlatBufferPtr());
-    mCalibSplinesqTot[i].cloneFromObject(obj.mCalibSplinesqTot[i], buffer);
+  for (int32_t j = 0; j < 2; j++) { // qMax, then qTot
+    auto* splines = j ? mCalibSplinesqTot : mCalibSplinesqMax;
+    const auto* objSplines = j ? obj.mCalibSplinesqTot : obj.mCalibSplinesqMax;
+    for (uint32_t i = 0; i < FSplines; i++) {
+      splines[i].cloneFromObject(objSplines[i], FlatObject::relocatePointer(oldFlatBufferPtr, mFlatBufferPtr, objSplines[i].getFlatBufferPtr()));
+    }
   }
   mMaxTanTheta = obj.mMaxTanTheta;
   mMaxSinPhi = obj.mMaxSinPhi;
@@ -129,15 +123,13 @@ void CalibdEdxTrackTopologySpline::setActualBufferAddress(char* actualFlatBuffer
 
   FlatObject::setActualBufferAddress(actualFlatBufferPtr);
   int32_t offset = 0;
-  for (uint32_t i = 0; i < FSplines; i++) {
-    offset = alignSize(offset, mCalibSplinesqMax[i].getBufferAlignmentBytes());
-    mCalibSplinesqMax[i].setActualBufferAddress(mFlatBufferPtr + offset);
-    offset += mCalibSplinesqMax[i].getFlatBufferSize();
-  }
-  for (uint32_t i = 0; i < FSplines; i++) {
-    offset = alignSize(offset, mCalibSplinesqTot[i].getBufferAlignmentBytes());
-    mCalibSplinesqTot[i].setActualBufferAddress(mFlatBufferPtr + offset);
-    offset += mCalibSplinesqTot[i].getFlatBufferSize();
+  for (int32_t j = 0; j < 2; j++) { // qMax, then qTot
+    auto* splines = j ? mCalibSplinesqTot : mCalibSplinesqMax;
+    for (uint32_t i = 0; i < FSplines; i++) {
+      offset = alignSize(offset, splines[i].getBufferAlignmentBytes());
+      splines[i].setActualBufferAddress(mFlatBufferPtr + offset);
+      offset += splines[i].getFlatBufferSize();
+    }
   }
 }
 
@@ -145,13 +137,11 @@ void CalibdEdxTrackTopologySpline::setFutureBufferAddress(char* futureFlatBuffer
 {
   /// See FlatObject for description
 
-  for (uint32_t i = 0; i < FSplines; i++) {
-    char* buffer = relocatePointer(mFlatBufferPtr, futureFlatBufferPtr, mCalibSplinesqMax[i].getFlatBufferPtr());
-    mCalibSplinesqMax[i].setFutureBufferAddress(buffer);
-  }
-  for (uint32_t i = 0; i < FSplines; i++) {
-    char* buffer = relocatePointer(mFlatBufferPtr, futureFlatBufferPtr, mCalibSplinesqTot[i].getFlatBufferPtr());
-    mCalibSplinesqTot[i].setFutureBufferAddress(buffer);
+  for (int32_t j = 0; j < 2; j++) { // qMax, then qTot
+    auto* splines = j ? mCalibSplinesqTot : mCalibSplinesqMax;
+    for (uint32_t i = 0; i < FSplines; i++) {
+      splines[i].setFutureBufferAddress(relocatePointer(mFlatBufferPtr, futureFlatBufferPtr, splines[i].getFlatBufferPtr()));
+    }
   }
   FlatObject::setFutureBufferAddress(futureFlatBufferPtr);
 }
@@ -190,8 +180,7 @@ void CalibdEdxTrackTopologySpline::setDefaultSplines()
   FlatObject::startConstruction();
 
   int32_t buffSize = 0;
-  int32_t offsets1[FSplines];
-  int32_t offsets2[FSplines];
+  int32_t offsets[2][FSplines];
 
   auto defaultF = [&](const double x[], double f[]) {
     f[0] = 1.f;
@@ -204,31 +193,25 @@ void CalibdEdxTrackTopologySpline::setDefaultSplines()
     xMax[iDimX] = 1;
   }
 
-  for (uint32_t ireg = 0; ireg < FSplines; ++ireg) {
-    SplineType splineTmpqMax;
-    splineTmpqMax.approximateFunction(xMin, xMax, defaultF);
-    mCalibSplinesqMax[ireg] = splineTmpqMax;
-    buffSize = alignSize(buffSize, mCalibSplinesqMax[ireg].getBufferAlignmentBytes());
-    offsets1[ireg] = buffSize;
-    buffSize += mCalibSplinesqMax[ireg].getFlatBufferSize();
-  }
-
-  for (uint32_t ireg = 0; ireg < FSplines; ++ireg) {
-    SplineType splineTmpqTot;
-    splineTmpqTot.approximateFunction(xMin, xMax, defaultF);
-    mCalibSplinesqTot[ireg] = splineTmpqTot;
-    buffSize = alignSize(buffSize, mCalibSplinesqTot[ireg].getBufferAlignmentBytes());
-    offsets2[ireg] = buffSize;
-    buffSize += mCalibSplinesqTot[ireg].getFlatBufferSize();
+  for (int32_t j = 0; j < 2; j++) { // qMax, then qTot
+    auto* splines = j ? mCalibSplinesqTot : mCalibSplinesqMax;
+    for (uint32_t ireg = 0; ireg < FSplines; ++ireg) {
+      SplineType splineTmp;
+      splineTmp.approximateFunction(xMin, xMax, defaultF);
+      splines[ireg] = splineTmp;
+      buffSize = alignSize(buffSize, splines[ireg].getBufferAlignmentBytes());
+      offsets[j][ireg] = buffSize;
+      buffSize += splines[ireg].getFlatBufferSize();
+    }
   }
 
   FlatObject::finishConstruction(buffSize);
 
-  for (uint32_t i = 0; i < FSplines; i++) {
-    mCalibSplinesqMax[i].moveBufferTo(mFlatBufferPtr + offsets1[i]);
-  }
-  for (uint32_t i = 0; i < FSplines; i++) {
-    mCalibSplinesqTot[i].moveBufferTo(mFlatBufferPtr + offsets2[i]);
+  for (int32_t j = 0; j < 2; j++) {
+    auto* splines = j ? mCalibSplinesqTot : mCalibSplinesqMax;
+    for (uint32_t i = 0; i < FSplines; i++) {
+      splines[i].moveBufferTo(mFlatBufferPtr + offsets[j][i]);
+    }
   }
 }
 
