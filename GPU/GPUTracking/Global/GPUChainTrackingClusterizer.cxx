@@ -169,34 +169,29 @@ void GPUChainTracking::TPCClusterizerEnsureZSOffsets(uint32_t iSector, const CfF
   }
 }
 
+vecpod<PackedCharge> GPUChainTracking::TPCClusterizerDownloadChargeMap(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs)
+{
+  if (clusterer.mPmemory->frag.index != 0 || extraADCs.digitsBySector[clusterer.mISector].empty()) {
+    return {};
+  }
+  vecpod<PackedCharge> chargeMapHostData(TPCMapMemoryLayout<PackedCharge>::items(GetProcessingSettings().overrideClusterizerFragmentLen));
+  GPUMemCpy(RecoStep::TPCClusterFinding, chargeMapHostData.data(), clustererShadow.mPchargeMap, chargeMapHostData.size() * sizeof(PackedCharge), lane, false);
+  SynchronizeStream(lane);
+  return chargeMapHostData;
+}
+
 void GPUChainTracking::TPCClusterizerTransferExtraADC(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs)
 {
-  const int32_t iSector = clusterer.mISector;
+  vecpod<PackedCharge> chargeMapHostData = TPCClusterizerDownloadChargeMap(clusterer, clustererShadow, lane, extraADCs);
+  if (chargeMapHostData.empty()) {
+    return;
+  }
   const auto& frag = clusterer.mPmemory->frag;
-  const auto& digits = extraADCs.digitsBySector[iSector];
-
-  if (frag.index != 0) {
-    return;
-  }
-
-  if (digits.empty()) {
-    return;
-  }
-
-  const size_t chargeMapSize = TPCMapMemoryLayout<PackedCharge>::items(GetProcessingSettings().overrideClusterizerFragmentLen);
-  const size_t chargeMapSizeBytes = chargeMapSize * sizeof(PackedCharge);
-
-  vecpod<uint16_t> chargeMapHostData;
-  chargeMapHostData.resize(chargeMapSize);
-
-  CfArray2D<PackedCharge> chargeMapHost(reinterpret_cast<PackedCharge*>(chargeMapHostData.data()));
+  const auto& digits = extraADCs.digitsBySector[clusterer.mISector];
+  CfArray2D<PackedCharge> chargeMapHost(chargeMapHostData.data());
 
   vecpod<CfChargePos> extraPositions;
   extraPositions.reserve(digits.size());
-
-  GPUMemCpy(RecoStep::TPCClusterFinding, chargeMapHostData.data(), clustererShadow.mPchargeMap, chargeMapSizeBytes, lane, false);
-  SynchronizeStream(lane);
-
   for (const auto& d : digits) {
     if (!frag.contains(d.getTimeStamp())) {
       continue;
@@ -208,7 +203,7 @@ void GPUChainTracking::TPCClusterizerTransferExtraADC(GPUTPCClusterFinder& clust
     extraPositions.push_back(pos);
   }
 
-  GPUMemCpy(RecoStep::TPCClusterFinding, clustererShadow.mPchargeMap, chargeMapHostData.data(), chargeMapSizeBytes, lane, true);
+  GPUMemCpy(RecoStep::TPCClusterFinding, clustererShadow.mPchargeMap, chargeMapHostData.data(), chargeMapHostData.size() * sizeof(PackedCharge), lane, true);
 
   const size_t nPositions = clusterer.mPmemory->counters.nPositions;
   const size_t extraPositionsOffset = nPositions - extraPositions.size();
@@ -217,32 +212,15 @@ void GPUChainTracking::TPCClusterizerTransferExtraADC(GPUTPCClusterFinder& clust
 
 void GPUChainTracking::TPCClusterizerCheckExtraADCZeros(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs)
 {
-  const int32_t iSector = clusterer.mISector;
+  vecpod<PackedCharge> chargeMapHostData = TPCClusterizerDownloadChargeMap(clusterer, clustererShadow, lane, extraADCs);
+  if (chargeMapHostData.empty()) {
+    return;
+  }
   const auto& frag = clusterer.mPmemory->frag;
-  const auto& digits = extraADCs.digitsBySector[iSector];
-
-  if (frag.index != 0) {
-    return;
-  }
-
-  if (digits.empty()) {
-    return;
-  }
-
-  const size_t chargeMapSize = TPCMapMemoryLayout<PackedCharge>::items(GetProcessingSettings().overrideClusterizerFragmentLen);
-  const size_t chargeMapSizeBytes = chargeMapSize * sizeof(PackedCharge);
-
-  vecpod<uint16_t> chargeMapHostData;
-  chargeMapHostData.resize(chargeMapSize);
-
-  CfArray2D<PackedCharge> chargeMapHost(reinterpret_cast<PackedCharge*>(chargeMapHostData.data()));
-
-  GPUMemCpy(RecoStep::TPCClusterFinding, chargeMapHostData.data(), clustererShadow.mPchargeMap, chargeMapSizeBytes, lane, false);
-  SynchronizeStream(lane);
+  CfArray2D<PackedCharge> chargeMapHost(chargeMapHostData.data());
 
   size_t nNonZeroADCs = 0;
-
-  for (const auto& d : digits) {
+  for (const auto& d : extraADCs.digitsBySector[clusterer.mISector]) {
     if (!frag.contains(d.getTimeStamp())) {
       continue;
     }

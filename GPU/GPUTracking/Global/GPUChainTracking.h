@@ -20,6 +20,7 @@
 #include "GPUDataTypesConfig.h"
 #include "GPUCommonAlignedAlloc.h"
 #include "utils/HashStreamBuf.h"
+#include "utils/vecpod.h"
 #include <mutex>
 #include <functional>
 #include <memory>
@@ -81,6 +82,7 @@ class GPUTPCClusterFinder;
 struct GPUSettingsProcessing;
 struct GPUSettingsRec;
 struct GPUTPCExtraADC;
+class PackedCharge;
 
 class GPUChainTracking : public GPUChain
 {
@@ -317,6 +319,7 @@ class GPUChainTracking : public GPUChain
   std::pair<uint32_t, uint32_t> TPCClusterizerDecodeZSCount(uint32_t iSector, const CfFragment& frag);
   std::pair<uint32_t, uint32_t> TPCClusterizerDecodeZSCountUpdate(uint32_t iSector, const CfFragment& frag);
   void TPCClusterizerEnsureZSOffsets(uint32_t iSector, const CfFragment& frag);
+  vecpod<PackedCharge> TPCClusterizerDownloadChargeMap(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs); // Host copy of the charge map if there are extra ADCs for the first fragment of the sector, else empty
   void TPCClusterizerTransferExtraADC(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs);
   void TPCClusterizerCheckExtraADCZeros(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs);
 #endif
