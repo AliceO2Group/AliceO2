@@ -14,85 +14,37 @@
 
 #include "GPUWorkflow/GPUWorkflowSpec.h"
 #include "Headers/DataHeader.h"
-#include "Framework/WorkflowSpec.h" // o2::framework::mergeInputs
-#include "Framework/DataRefUtils.h"
-#include "Framework/DataSpecUtils.h"
-#include "Framework/DeviceSpec.h"
-#include "Framework/ControlService.h"
-#include "Framework/ConfigParamRegistry.h"
-#include "Framework/InputRecordWalker.h"
-#include "Framework/SerializationMethods.h"
 #include "Framework/Logger.h"
-#include "Framework/CallbackService.h"
-#include "Framework/CCDBParamSpec.h"
-#include "DataFormatsTPC/TPCSectorHeader.h"
-#include "DataFormatsTPC/ClusterNative.h"
-#include "DataFormatsTPC/CompressedClusters.h"
-#include "DataFormatsTPC/Helpers.h"
-#include "DataFormatsTPC/ZeroSuppression.h"
-#include "DataFormatsTPC/RawDataTypes.h"
-#include "DataFormatsTPC/WorkflowHelper.h"
 #include "DataFormatsGlobalTracking/TrackTuneParams.h"
-#include "TPCReconstruction/TPCTrackingDigitsPreCheck.h"
 #include "TPCReconstruction/TPCFastTransformHelperO2.h"
-#include "DataFormatsTPC/Digit.h"
-#include "DetectorsBase/MatLayerCylSet.h"
-#include "DetectorsBase/Propagator.h"
-#include "DetectorsBase/GeometryManager.h"
-#include "DetectorsRaw/HBFUtils.h"
-#include "DetectorsBase/GRPGeomHelper.h"
-#include "CommonUtils/NameConf.h"
-#include "TPCBase/RDHUtils.h"
 #include "GPUO2InterfaceConfiguration.h"
-#include "GPUO2InterfaceQA.h"
-#include "GPUO2Interface.h"
 #include "GPUO2InterfaceUtils.h"
-#include "CalibdEdxContainer.h"
 #include "ORTRootSerializer.h"
-#include "GPUNewCalibValues.h"
-#include "TPCPadGainCalib.h"
-#include "TPCZSLinkMapping.h"
-#include "display/GPUDisplayInterface.h"
-#include "TPCBase/Sector.h"
 #include "TPCBase/Utils.h"
-#include "TPCBaseRecSim/CDBInterface.h"
 #include "TPCCalibration/VDriftHelper.h"
-#include "TPCCalibration/IDCContainer.h"
 #include "TPCBaseRecSim/DeadChannelMapCreator.h"
-#include "SimulationDataFormat/ConstMCTruthContainer.h"
-#include "SimulationDataFormat/MCCompLabel.h"
-#include "DataFormatsGlobalTracking/RecoContainer.h"
 #include "DataFormatsTPC/AltroSyncSignal.h"
-#include "CommonUtils/VerbosityConfig.h"
-#include "CommonUtils/DebugStreamer.h"
+#include "DataFormatsTPC/TrackTPC.h"
+#include "TPCBase/FEEConfig.h"
+
+#include "TPCPadGainCalib.h"
+#include "CalibdEdxContainer.h"
+#include "TPCZSLinkMapping.h"
+
 #include <filesystem>
-#include <memory> // for make_shared
+#include <memory>
 #include <stdexcept>
 #include <cstring>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include "GPUReconstructionConvert.h"
-#include "DetectorsRaw/RDHUtils.h"
-#include <TStopwatch.h>
-#include <TObjArray.h>
-#include <TH1F.h>
-#include <TH2F.h>
-#include <TH1D.h>
-#include <TGraphAsymmErrors.h>
 
 using namespace o2::framework;
 using namespace o2::header;
 using namespace o2::gpu;
 using namespace o2::base;
 using namespace o2::dataformats;
-
-namespace o2::gpu
-{
 
 void GPURecoWorkflowSpec::initFunctionTPCCalib(InitContext& ic)
 {
@@ -296,7 +248,7 @@ void GPURecoWorkflowSpec::finaliseCCDBTPC(ConcreteDataMatcher& matcher, void* ob
 }
 
 template <>
-bool GPURecoWorkflowSpec::fetchCalibsCCDBTPC<GPUCalibObjectsConst>(ProcessingContext& pc, GPUCalibObjectsConst& newCalibObjects, calibObjectStruct& oldCalibObjects)
+bool GPURecoWorkflowSpec::fetchCalibsCCDBTPC<GPUCalibObjectsConst>(ProcessingContext& pc, GPUCalibObjectsConst& newCalibObjects, calibObjectStructTPC& oldCalibObjects)
 {
   // update calibrations for clustering and tracking
   mCreationForCalib = pc.services().get<o2::framework::TimingInfo>().creation;
@@ -430,5 +382,3 @@ void GPURecoWorkflowSpec::doTrackTuneTPC(GPUTrackingInOutPointers& ptrs, char* b
     }
   }
 }
-
-} // namespace o2::gpu

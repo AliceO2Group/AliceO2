@@ -14,25 +14,14 @@
 
 #include "GPUWorkflow/GPUWorkflowSpec.h"
 #include "GPUO2Interface.h"
-#include "Framework/WorkflowSpec.h" // o2::framework::mergeInputs
-#include "Framework/ControlService.h"
-#include "Framework/ConfigParamRegistry.h"
-#include "Framework/CCDBParamSpec.h"
-#include "Framework/DeviceSpec.h"
-#include "CommonUtils/ConfigurableParam.h"
-#include "CommonUtils/NameConf.h"
 #include "ITStracking/TrackingInterface.h"
-#include "ITSMFTTracking/ITSTrackingConfigParam.h"
-#include <TMap.h>
-#include <TObjString.h>
 
 #ifdef ENABLE_UPGRADES
 #include "ITS3Reconstruction/TrackingInterface.h"
 #include <memory>
 #endif
 
-namespace o2::gpu
-{
+using namespace o2::gpu;
 
 int32_t GPURecoWorkflowSpec::runITSTracking(o2::framework::ProcessingContext& pc)
 {
@@ -78,4 +67,3 @@ bool GPURecoWorkflowSpec::fetchCalibsCCDBITS(o2::framework::ProcessingContext& p
   mITSTrackingInterface->updateTimeDependentParams(pc);
   return false;
 }
-} // namespace o2::gpu
