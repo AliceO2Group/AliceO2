@@ -72,6 +72,17 @@ using namespace o2::gpu;
 using namespace o2::tpc;
 using namespace o2::trd;
 
+static void CopyNonNullCalibPointers(GPUCalibObjectsConst& dst, const GPUCalibObjectsConst& src) // Overwrite the pointers in dst with the non-null pointers of src
+{
+  void* const* pSrc = (void* const*)&src; // TODO: Improve once we have C++26 and reflection
+  void** pDst = (void**)&dst;
+  for (uint32_t i = 0; i < sizeof(dst) / sizeof(void*); i++) {
+    if (pSrc[i]) {
+      pDst[i] = pSrc[i];
+    }
+  }
+}
+
 GPUChainTracking::GPUChainTracking(GPUReconstruction* rec, uint32_t maxTPCHits, uint32_t maxTRDTracklets) : GPUChain(rec), mIOPtrs(processors()->ioPtrs), mInputsHost(new GPUTrackingInputProvider), mInputsShadow(new GPUTrackingInputProvider), mClusterNativeAccess(new ClusterNativeAccess), mTriggerBuffer(new GPUTriggerOutputs), mMaxTPCHits(maxTPCHits), mMaxTRDTracklets(maxTRDTracklets), mDebugFile(new std::ostream(nullptr))
 {
   ClearIOPointers();
@@ -657,13 +668,7 @@ int32_t GPUChainTracking::DoQueuedUpdates(int32_t stream, bool updateSlave)
     if (mNewCalibObjects->o2Propagator && ((mNewCalibObjects->o2Propagator->getGPUField() != nullptr) ^ GetProcessingSettings().o2PropagatorUseGPUField)) {
       GPUFatal("GPU magnetic field for propagator requested, but received an O2 propagator without GPU field");
     }
-    void* const* pSrc = (void* const*)mNewCalibObjects.get();
-    void** pDst = (void**)&processors()->calibObjects;
-    for (uint32_t i = 0; i < sizeof(processors()->calibObjects) / sizeof(void*); i++) {
-      if (pSrc[i]) {
-        pDst[i] = pSrc[i];
-      }
-    }
+    CopyNonNullCalibPointers(processors()->calibObjects, *mNewCalibObjects);
     if (mNewCalibObjects->trdGeometry && (GetRecoSteps() & gpudatatypes::RecoStep::TRDTracking)) {
       if (GetProcessingSettings().trdTrackModelO2) {
         processors()->trdTrackerO2.UpdateGeometry();
@@ -1016,13 +1021,7 @@ void GPUChainTracking::SetUpdateCalibObjects(const GPUCalibObjectsConst& obj, co
 {
   std::lock_guard lk(mMutexUpdateCalib);
   if (mNewCalibObjects) {
-    void* const* pSrc = (void* const*)&obj;
-    void** pDst = (void**)mNewCalibObjects.get();
-    for (uint32_t i = 0; i < sizeof(*mNewCalibObjects) / sizeof(void*); i++) {
-      if (pSrc[i]) {
-        pDst[i] = pSrc[i];
-      }
-    }
+    CopyNonNullCalibPointers(*mNewCalibObjects, obj);
   } else {
     mNewCalibObjects.reset(new GPUCalibObjectsConst(obj));
   }
