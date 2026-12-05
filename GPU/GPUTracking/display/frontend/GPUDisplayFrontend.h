@@ -177,9 +177,9 @@ class GPUDisplayFrontend : public GPUDisplayFrontendInterface, public GPUDisplay
   void requestMaximized(bool set);
 
  private:
-  struct GPUDisplayConfiguration;
+  struct GPUDisplayFrontendConfig;
   struct configRTTIExt;
-  std::unique_ptr<GPUDisplayConfiguration, void (*)(GPUDisplayConfiguration*)> mConfiguration{nullptr, nullptr}; // Deleter set in GPUDisplayFrontendConfig.cxx, the only place where GPUDisplayConfiguration is defined
+  std::unique_ptr<GPUDisplayFrontendConfig, void (*)(GPUDisplayFrontendConfig*)> mConfiguration{nullptr, nullptr}; // Deleter set in GPUDisplayFrontendConfig.cxx, the only place where GPUDisplayFrontendConfig is defined
 
   void HandleExternalGUIKeys();
   static int32_t translateExternalKey(uint32_t translationMode, uint64_t extendedKey); // Key code of an encoded key of sendExternalGUIKey (+ SPECIAL_KEYS_SHIFTED with SHIFT), -1 if unknown

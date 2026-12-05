@@ -9,11 +9,30 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file GPUDisplayFrontendConfigConsole.inc
+/// \file GPUDisplayFrontendConfigConsole.cxx
 /// \author David Rohr
 
-#ifndef GPUDISPLAYFRONTENDCONFIGCONSOLE_INC
-#define GPUDISPLAYFRONTENDCONFIGCONSOLE_INC
+#include "GPUDisplayFrontendConfig.h"
+#include "frontend/GPUDisplayInfo.inc"
+#include "GPUCommonMath.h"
+
+#include <fstream>
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <format>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <variant>
+#include <vector>
+
+using namespace o2::gpu;
 
 void GPUDisplayFrontend::buildConsoleCommands()
 {
@@ -113,8 +132,8 @@ void GPUDisplayFrontend::buildConsoleCommands()
                                 "s", "Take a screenshot to the given file, a script continues after it is taken"};
   auto unbind = [this](int32_t key) { // Removes the binding of the key, returns the name of the previous binding, empty if none
     const int32_t binding = mConfiguration->removeKeyBinding(key);
-    if (GPUDisplayConfiguration::isKeyMap(binding)) {
-      mKeyDownMap[binding - GPUDisplayConfiguration::KEY_MAP_INDEX] = 0;
+    if (GPUDisplayFrontendConfig::isKeyMap(binding)) {
+      mKeyDownMap[binding - GPUDisplayFrontendConfig::KEY_MAP_INDEX] = 0;
     }
     return mConfiguration->bindingName(binding);
   };
@@ -141,7 +160,7 @@ void GPUDisplayFrontend::buildConsoleCommands()
                              if (const int32_t previousKey = rtti.currentMappedKeys[mapId]; previousKey >= 0) { // The previous key of this mapping
                                rtti.removeKeyBinding(previousKey);
                              }
-                             rtti.setKeyBinding(key, GPUDisplayConfiguration::KEY_MAP_INDEX + mapId);
+                             rtti.setKeyBinding(key, GPUDisplayFrontendConfig::KEY_MAP_INDEX + mapId);
                              mKeyDownMap[mapId] = key >= 'a' && key <= 'z' ? key + 'A' - 'a' : key; // mKeys stores letters in upper case, as add_key_binding
                            } else {
                              rtti.setKeyBinding(key, action->second);
@@ -210,7 +229,7 @@ void GPUDisplayFrontend::buildConsoleCommands()
                           }
                         },
                         "ddd", "Turn the camera to the point x y z, keeping its position"};
-  static constexpr std::string_view groups = "lhroc"; // Order of GPUDisplayConfiguration::configStructs
+  static constexpr std::string_view groups = "lhroc"; // Order of GPUDisplayFrontendConfig::configStructs
   auto optionName = [this](uint32_t i) { return std::string(1, groups[mConfiguration->rttiEntries[i].configStructIndex]) + "." + mConfiguration->rttiEntries[i].name; };
   auto findOptions = [this](const std::string& name, bool allowGroups) -> std::vector<uint32_t> { // Indices of the option l.name, with allowGroups also of the group l / h / r / o / c or all; empty if not found
     const size_t group = name.size() && (name.size() == 1 ? allowGroups : name[1] == '.') ? groups.find(name[0]) : std::string_view::npos;
@@ -223,7 +242,7 @@ void GPUDisplayFrontend::buildConsoleCommands()
     }
     return retVal;
   };
-  auto controlState = [this](uint32_t i) { return mConfiguration->rttiEntries[i].configStructIndex == GPUDisplayConfiguration::configStructIndex<GPUDisplayControl>(); }; // Control state and actions (mCfgC): not saved, not reset with a group
+  auto controlState = [this](uint32_t i) { return mConfiguration->rttiEntries[i].configStructIndex == GPUDisplayFrontendConfig::configStructIndex<GPUDisplayControl>(); }; // Control state and actions (mCfgC): not saved, not reset with a group
 
   auto defaultValue = [this](uint32_t i) -> std::optional<GPUDisplayConsole::consoleArg> { // Default from the RTTI, as setValue expects it, nullopt if it is not a number (e.g. GPUDisplayMultiSliderValue)
     const auto& e = mConfiguration->rttiEntries[i];
@@ -381,7 +400,7 @@ void GPUDisplayFrontend::buildConsoleCommands()
                              if (key < 0) {
                                mConsole->consolePrint("unbindKey: invalid key, expected a key code, a character, or a key name");
                                return;
-                             } else if (mConfiguration->configKeys[key] == GPUDisplayConfiguration::KEY_UNBOUND) {
+                             } else if (mConfiguration->configKeys[key] == GPUDisplayFrontendConfig::KEY_UNBOUND) {
                                mConsole->consolePrint("unbindKey: key [%s] is not bound", mConfiguration->getKeyName(key).c_str());
                                return;
                              }
@@ -404,7 +423,7 @@ void GPUDisplayFrontend::buildConsoleCommands()
                                    writeFile("saveKeyBindings", std::get<std::string>(a[0]), "Key bindings saved to", [&](std::ostream& out) {
                                      out << "unbindAll\n";
                                      for (uint32_t k = 1; k < mConfiguration->configKeys.size(); k++) {
-                                       if (const int32_t binding = mConfiguration->configKeys[k]; binding != GPUDisplayConfiguration::KEY_UNBOUND) {
+                                       if (const int32_t binding = mConfiguration->configKeys[k]; binding != GPUDisplayFrontendConfig::KEY_UNBOUND) {
                                          const std::string key = mConfiguration->getKeyName(k);
                                          out << "bindKey " << (key.size() == 1 ? "\\" : "") << key << " " << mConfiguration->bindingName(binding) << "\n"; // Characters escaped: plain text, also digits, space, quotes
                                        }
@@ -426,5 +445,3 @@ void GPUDisplayFrontend::buildConsoleCommands()
                          },
                          "s", "Save the console history (commands and output) to a file"};
 }
-
-#endif // GPUDISPLAYFRONTENDCONFIGCONSOLE_INC

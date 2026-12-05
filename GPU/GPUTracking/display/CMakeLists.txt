@@ -117,6 +117,7 @@ set(SRCS ../utils/qsem.cxx
          GPUDisplay.cxx
          helpers/GPUDisplayMagneticField.cxx
          frontend/GPUDisplayFrontend.cxx
+         frontend/GPUDisplayFrontendConfig.cxx
          frontend/GPUDisplayConsole.cxx
          frontend/GPUDisplayFrontendNone.cxx
          backend/GPUDisplayBackend.cxx
@@ -131,7 +132,10 @@ set(SRCS_NO_H helpers/GPUDisplayLoader.cxx
               helpers/GPUDisplayInterpolation.cxx
               helpers/GPUDisplayROOT.cxx
               frontend/GPUDisplayHelp.cxx
-              frontend/GPUDisplayFrontendConfig.cxx
+              frontend/GPUDisplayFrontendConfigKeys.cxx
+              frontend/GPUDisplayFrontendConfigInfo.cxx
+              frontend/GPUDisplayFrontendConfigGUI.cxx
+              frontend/GPUDisplayFrontendConfigConsole.cxx
               frontend/GPUDisplayFrontendKeyTranslation.cxx)
 
 set(HDRS_INSTALL helpers/GPUDisplayMagneticFieldConstants.h frontend/GPUDisplayFrontendKeys.h frontend/GPUDisplayFrontendKeyVars.h GPUDisplayControl.h GPUDisplayTypes.h)
