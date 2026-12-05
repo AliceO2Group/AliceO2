@@ -169,6 +169,10 @@ void CalibdEdxTrackTopologySpline::setFromFile(TFile& inpf, const char* name)
 {
   LOGP(info, "Warnings when reading from file can be ignored");
   o2::tpc::CalibdEdxTrackTopologySpline* cont = readFromFile(inpf, name);
+  if (!cont) {
+    LOGP(error, "couldnt load object {} from input file", name);
+    return;
+  }
   *this = *cont;
   delete cont;
   LOGP(info, "CalibdEdxTrackTopologySpline sucessfully loaded from file");

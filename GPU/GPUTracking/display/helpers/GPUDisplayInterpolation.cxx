@@ -34,15 +34,12 @@ void GPUDisplay::opengl_spline::create(const vecpod<float>& x, const vecpod<floa
       GPUInfo("Point %u: %f --> %f", i, x[i], y[i]);
     }
   }
-  ma.resize(k + 1);
+  ma = y;
+  mx = x;
   mb.resize(k + 1);
   mc.resize(k + 1);
   md.resize(k + 1);
-  mx.resize(k + 1);
   vecpod<float> h(k + 1), alpha(k + 1), l(k + 1), mu(k + 1), z(k + 1);
-  for (int32_t i = 0; i <= k; i++) {
-    ma[i] = y[i];
-  }
   for (int32_t i = 0; i < k; i++) {
     h[i] = x[i + 1] - x[i];
   }
@@ -60,9 +57,6 @@ void GPUDisplay::opengl_spline::create(const vecpod<float>& x, const vecpod<floa
     mc[i] = z[i] - mu[i] * mc[i + 1];
     mb[i] = (ma[i + 1] - ma[i]) / h[i] - h[i] / 3.f * (mc[i + 1] + 2.f * mc[i]);
     md[i] = (mc[i + 1] - mc[i]) / (3.f * h[i]);
-  }
-  for (int32_t i = 0; i <= k; i++) {
-    mx[i] = x[i];
   }
 }
 

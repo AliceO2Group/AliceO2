@@ -65,7 +65,7 @@ class GPUTPCGMMerger : public GPUProcessor
   GPUTPCGMMerger();
   ~GPUTPCGMMerger() = default;
   GPUTPCGMMerger(const GPUTPCGMMerger&) = delete;
-  const GPUTPCGMMerger& operator=(const GPUTPCGMMerger&) const = delete;
+  GPUTPCGMMerger& operator=(const GPUTPCGMMerger&) = delete;
   static GPUglobalconstexpr() const int32_t NSECTORS = GPUTPCGeometry::NSECTORS;
 
   struct memory {

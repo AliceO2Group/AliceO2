@@ -20,10 +20,13 @@
 namespace o2::tpc
 {
 struct ClusterNative;
+struct ClusterNativeAccess;
 } // namespace o2::tpc
 
 namespace o2::gpu
 {
+class GPUTPCCompression;
+
 class GPUTPCCompressionKernels : public GPUKernelTemplate
 {
  public:

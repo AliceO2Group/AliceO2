@@ -154,8 +154,8 @@ void GPUDisplayFrontend::listConfig()
       availableKeys.emplace_back(k);
     }
   }
-  std::sort(boundKeys.begin(), boundKeys.end(), [&](uint16_t a, uint16_t b) { return GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(a) < GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(b); });
-  std::sort(availableKeys.begin(), availableKeys.end(), [&](uint16_t a, uint16_t b) { return GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(a) < GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(b); });
+  std::ranges::sort(boundKeys, {}, &GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder);
+  std::ranges::sort(availableKeys, {}, &GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder);
 
   GPUInfo("");
   GPUInfo("Display config options with RTTI (struct, option, type, default, in Qt GUI, keys):");

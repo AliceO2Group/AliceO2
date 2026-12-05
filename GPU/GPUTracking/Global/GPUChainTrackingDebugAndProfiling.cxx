@@ -142,8 +142,7 @@ struct GPUChainTrackingMemUsage {
 
 void addToMap(std::string name, std::map<std::string, GPUChainTrackingMemUsage>& map, uint64_t n, uint64_t bound)
 {
-  GPUChainTrackingMemUsage& obj = map.insert({name, {}}).first->second;
-  obj.add(n, bound);
+  map[name].add(n, bound);
 }
 } // namespace
 

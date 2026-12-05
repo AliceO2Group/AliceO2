@@ -41,121 +41,85 @@ void GPUTPCClusterFinder::DumpDigits(std::ostream& out)
   out << std::dec;
 }
 
-void GPUTPCClusterFinder::DumpChargeMap(std::ostream& out, std::string_view title)
+template <class T>
+static void DumpMap(std::ostream& out, const CfArray2D<T>& map, TPCFragmentTime end, char prefix, bool printTime) // Non-zero entries of each time bin, zeros as run lengths
 {
-  out << "\nClusterer - " << title << " - Sector " << mISector << " - Fragment " << mPmemory->frag.index << "\n";
-  CfArray2D<uint16_t> map(mPchargeMap);
-
   out << std::hex;
-
-  TPCFragmentTime start = 0;
-  TPCFragmentTime end = TPC_MAX_FRAGMENT_LEN_PADDED(mRec->GetProcessingSettings().overrideClusterizerFragmentLen);
-
-  for (TPCFragmentTime i = start; i < end; i++) {
+  for (TPCFragmentTime i = 0; i < end; i++) {
+    if (printTime) {
+      out << i << ":";
+    }
     int32_t zeros = 0;
     for (GlobalPad j = 0; j < (int32_t)TPC_CLUSTERER_STRIDED_PAD_COUNT; j++) {
-      uint16_t q = map[{j, i}];
-      zeros += (q == 0);
-      if (q != 0) {
-        if (zeros > 0) {
-          out << " z" << zeros;
-          zeros = 0;
-        }
-
-        out << " q" << q;
+      const T q = map[{j, i}];
+      if (q == 0) {
+        zeros++;
+        continue;
       }
+      if (zeros > 0) {
+        out << " z" << zeros;
+        zeros = 0;
+      }
+      out << " " << prefix << int32_t{q};
     }
     if (zeros > 0) {
       out << " z" << zeros;
     }
     out << '\n';
   }
-
   out << std::dec;
+}
+
+static void DumpPeakFlags(std::ostream& out, const uint8_t* isPeak, uint32_t n)
+{
+  for (uint32_t i = 0; i < n; i++) {
+    out << int32_t{isPeak[i]};
+    if ((i + 1) % 100 == 0) {
+      out << "\n";
+    }
+  }
+}
+
+static void DumpPositions(std::ostream& out, const CfChargePos* pos, size_t n)
+{
+  for (size_t i = 0; i < n; i++) {
+    out << pos[i].time() << " " << int32_t{pos[i].pad()} << " " << int32_t{pos[i].row()} << "\n";
+  }
+}
+void GPUTPCClusterFinder::DumpChargeMap(std::ostream& out, std::string_view title)
+{
+  out << "\nClusterer - " << title << " - Sector " << mISector << " - Fragment " << mPmemory->frag.index << "\n";
+  DumpMap(out, CfArray2D<uint16_t>(mPchargeMap), TPC_MAX_FRAGMENT_LEN_PADDED(mRec->GetProcessingSettings().overrideClusterizerFragmentLen), 'q', false);
 }
 
 void GPUTPCClusterFinder::DumpPeakMap(std::ostream& out, std::string_view title)
 {
   out << "\nClusterer - " << title << " - Sector " << mISector << " - Fragment " << mPmemory->frag.index << "\n";
-
-  CfArray2D<uint8_t> map(mPpeakMap);
-
-  out << std::hex;
-
-  TPCFragmentTime start = 0;
-  TPCFragmentTime end = TPC_MAX_FRAGMENT_LEN_PADDED(mRec->GetProcessingSettings().overrideClusterizerFragmentLen);
-
-  for (TPCFragmentTime i = start; i < end; i++) {
-    int32_t zeros = 0;
-
-    out << i << ":";
-    for (GlobalPad j = 0; j < (int32_t)TPC_CLUSTERER_STRIDED_PAD_COUNT; j++) {
-      uint8_t q = map[{j, i}];
-      zeros += (q == 0);
-      if (q != 0) {
-        if (zeros > 0) {
-          out << " z" << zeros;
-          zeros = 0;
-        }
-
-        out << " p" << int32_t{q};
-      }
-    }
-    if (zeros > 0) {
-      out << " z" << zeros;
-    }
-    out << '\n';
-  }
-
-  out << std::dec;
+  DumpMap(out, CfArray2D<uint8_t>(mPpeakMap), TPC_MAX_FRAGMENT_LEN_PADDED(mRec->GetProcessingSettings().overrideClusterizerFragmentLen), 'p', true);
 }
 
 void GPUTPCClusterFinder::DumpPeaks(std::ostream& out)
 {
   out << "\nClusterer - Peaks - Sector " << mISector << " - Fragment " << mPmemory->frag.index << "\n";
-  for (uint32_t i = 0; i < mPmemory->counters.nPositions; i++) {
-    out << int32_t{mPisPeak[i]};
-    if ((i + 1) % 100 == 0) {
-      out << "\n";
-    }
-  }
+  DumpPeakFlags(out, mPisPeak, mPmemory->counters.nPositions);
 }
 
 void GPUTPCClusterFinder::DumpPeaksCompacted(std::ostream& out)
 {
-  const auto nPeaks = mPmemory->counters.nPeaks;
-
-  out << "\nClusterer - Compacted Peaks - Sector " << mISector << " - Fragment " << mPmemory->frag.index << ": " << nPeaks << "\n";
-  for (size_t i = 0; i < nPeaks; i++) {
-    const auto& pos = mPpeakPositions[i];
-    out << pos.time() << " " << int32_t{pos.pad()} << " " << int32_t{pos.row()} << "\n";
-  }
+  out << "\nClusterer - Compacted Peaks - Sector " << mISector << " - Fragment " << mPmemory->frag.index << ": " << mPmemory->counters.nPeaks << "\n";
+  DumpPositions(out, mPpeakPositions, mPmemory->counters.nPeaks);
 }
 
 void GPUTPCClusterFinder::DumpSuppressedPeaks(std::ostream& out)
 {
-  const auto& frag = mPmemory->frag;
-  const auto nPeaks = mPmemory->counters.nPeaks;
-
-  out << "\nClusterer - NoiseSuppression - Sector " << mISector << " - Fragment " << frag.index << mISector << "\n";
-  for (uint32_t i = 0; i < nPeaks; i++) {
-    out << int32_t{mPisPeak[i]};
-    if ((i + 1) % 100 == 0) {
-      out << "\n";
-    }
-  }
+  out << "\nClusterer - NoiseSuppression - Sector " << mISector << " - Fragment " << mPmemory->frag.index << "\n";
+  DumpPeakFlags(out, mPisPeak, mPmemory->counters.nPeaks);
 }
 
 void GPUTPCClusterFinder::DumpSuppressedPeaksCompacted(std::ostream& out)
 {
-  const auto& frag = mPmemory->frag;
-  const auto nPeaks = mPmemory->counters.nClusters;
-
-  out << "\nClusterer - Noise Suppression Peaks Compacted - Sector " << mISector << " - Fragment " << frag.index << ": " << nPeaks << "\n";
-  for (size_t i = 0; i < nPeaks; i++) {
-    const auto& peak = mPfilteredPeakPositions[i];
-    out << peak.time() << " " << int32_t{peak.pad()} << " " << int32_t{peak.row()} << "\n";
-  }
+  out << "\nClusterer - Noise Suppression Peaks Compacted - Sector " << mISector << " - Fragment " << mPmemory->frag.index << ": " << mPmemory->counters.nClusters << "\n";
+  DumpPositions(out, mPfilteredPeakPositions, mPmemory->counters.nClusters);
 }
 
 void GPUTPCClusterFinder::DumpClusters(std::ostream& out)

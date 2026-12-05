@@ -639,7 +639,7 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
           if (fabsf(trkParam.Z() + ZOffset) > mMaxClusterZ) {
             break;
           }
-          if (fabsf(trkParam.Z() - z0) > (iMC ? GPUTPCGeometry::TPCLength() : GPUTPCGeometry::TPCLength())) {
+          if (fabsf(trkParam.Z() - z0) > GPUTPCGeometry::TPCLength()) {
             break;
           }
           if (inFlyDirection) {
@@ -823,9 +823,7 @@ size_t GPUDisplay::DrawGLScene_updateVertexList()
     for (int32_t i = 0; i < N_POINTS_TYPE; i++) {
       mGlDLPoints[iSector][i].resize(mNCollissions);
     }
-    for (int32_t i = 0; i < N_FINAL_TYPE; i++) {
-      mGlDLFinal[iSector].resize(mNCollissions);
-    }
+    mGlDLFinal[iSector].resize(mNCollissions);
   }
   if (timer.IsRunning()) {
     GPUInfo("Display Time: Vertex Init:\t\t\t%6.0f us", timer.GetCurrentElapsedTime(true) * 1e6);

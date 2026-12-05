@@ -126,6 +126,30 @@ class GPUTPCGMSectorTrack
   struct sectorTrackParam {
     float mX, mY, mZ, mSinPhi, mDzDs, mQPt, mCosPhi, mSecPhi; // parameters
     float mC0, mC2, mC3, mC5, mC7, mC9, mC10, mC12, mC14;     // covariances
+    template <class T>
+    GPUd() void SetPar(const T& trk) // Parameters of a track (GetX(), ...), cos / sec phi from sin phi
+    {
+      mX = trk.GetX();
+      mY = trk.GetY();
+      mZ = trk.GetZ();
+      mDzDs = trk.GetDzDs();
+      mSinPhi = trk.GetSinPhi();
+      mQPt = trk.GetQPt();
+      mCosPhi = CAMath::Sqrt(1.f - mSinPhi * mSinPhi);
+      mSecPhi = 1.f / mCosPhi;
+    }
+    GPUd() void SetCov(const float* GPUrestrict() c) // From the 15 element covariance matrix
+    {
+      mC0 = c[0];
+      mC2 = c[2];
+      mC3 = c[3];
+      mC5 = c[5];
+      mC7 = c[7];
+      mC9 = c[9];
+      mC10 = c[10];
+      mC12 = c[12];
+      mC14 = c[14];
+    }
   };
 
  private:

@@ -158,28 +158,10 @@ int32_t GPUDisplayMagneticField::initializeUniforms()
   }
 
   try {
-    const auto [SolSegDim1, SolSegDim2, SolSegDim3] = loadSegments(file, *mSolenoidSegments);
-    const auto [DipSegDim1, DipSegDim2, DipSegDim3] = loadSegments(file, *mDipoleSegments);
-    const auto [SParams, SRows, SCols, SCoeffs] = loadParams<DIMENSIONS>(file, *mSolenoidParameterization);
-    const auto [DParams, DRows, DCols, DCoeffs] = loadParams<DIMENSIONS>(file, *mDipoleParameterization);
-
-    mSolSegDim1 = SolSegDim1;
-    mSolSegDim2 = SolSegDim2;
-    mSolSegDim3 = SolSegDim3;
-
-    mSolParametrizations = SParams;
-    mSolRows = SRows;
-    mSolColumns = SCols;
-    mSolCoefficients = SCoeffs;
-
-    mDipSegDim1 = DipSegDim1;
-    mDipSegDim2 = DipSegDim2;
-    mDipSegDim3 = DipSegDim3;
-
-    mDipParametrizations = DParams;
-    mDipRows = DRows;
-    mDipColumns = DCols;
-    mDipCoefficients = DCoeffs;
+    std::tie(mSolSegDim1, mSolSegDim2, mSolSegDim3) = loadSegments(file, *mSolenoidSegments);
+    std::tie(mDipSegDim1, mDipSegDim2, mDipSegDim3) = loadSegments(file, *mDipoleSegments);
+    std::tie(mSolParametrizations, mSolRows, mSolColumns, mSolCoefficients) = loadParams<DIMENSIONS>(file, *mSolenoidParameterization);
+    std::tie(mDipParametrizations, mDipRows, mDipColumns, mDipCoefficients) = loadParams<DIMENSIONS>(file, *mDipoleParameterization);
 
     mRenderConstantsUniform = std::make_unique<RenderConstantsUniform>();
 
@@ -475,23 +457,10 @@ int32_t GPUDisplayMagneticField::initializeUniformsFromField(o2::field::Magnetic
   mDipoleSegments->MultiplicativeFactor = field->getFactorDipole();
   mDipoleSegments->ZSegments = dipoleTableInfo.numberOfDistinctDim1Segments;
 
-  mSolSegDim1 = solenoidTableInfo.numberOfDistinctDim1Segments;
-  mSolSegDim2 = solenoidTableInfo.numberOfDistinctDim2Segments;
-  mSolSegDim3 = solenoidTableInfo.numberOfDistinctDim3Segments;
-
-  mSolParametrizations = numberOfParameterizationSolenoid;
-  mSolRows = TotalRowsSolenoid;
-  mSolColumns = TotalColumnsSolenoid;
-  mSolCoefficients = TotalCoefficientsSolenoid;
-
-  mDipSegDim1 = dipoleTableInfo.numberOfDistinctDim1Segments;
-  mDipSegDim2 = dipoleTableInfo.numberOfDistinctDim2Segments;
-  mDipSegDim3 = dipoleTableInfo.numberOfDistinctDim3Segments;
-
-  mDipParametrizations = numberOfParameterizationDipole;
-  mDipRows = TotalRowsDipole;
-  mDipColumns = TotalColumnsDipole;
-  mDipCoefficients = TotalCoefficientsDipole;
+  std::tie(mSolSegDim1, mSolSegDim2, mSolSegDim3) = std::tuple{solenoidTableInfo.numberOfDistinctDim1Segments, solenoidTableInfo.numberOfDistinctDim2Segments, solenoidTableInfo.numberOfDistinctDim3Segments};
+  std::tie(mSolParametrizations, mSolRows, mSolColumns, mSolCoefficients) = std::tuple{numberOfParameterizationSolenoid, TotalRowsSolenoid, TotalColumnsSolenoid, TotalCoefficientsSolenoid};
+  std::tie(mDipSegDim1, mDipSegDim2, mDipSegDim3) = std::tuple{dipoleTableInfo.numberOfDistinctDim1Segments, dipoleTableInfo.numberOfDistinctDim2Segments, dipoleTableInfo.numberOfDistinctDim3Segments};
+  std::tie(mDipParametrizations, mDipRows, mDipColumns, mDipCoefficients) = std::tuple{numberOfParameterizationDipole, TotalRowsDipole, TotalColumnsDipole, TotalCoefficientsDipole};
 
   return 0;
 }

@@ -802,9 +802,7 @@ void GPUDisplay::UnblockDisplay()
 void GPUDisplay::WaitTillEventShown()
 {
   std::unique_lock<std::mutex> lock(mMutexLoadAndShowEvent);
-  while (mLoadAndShowEvent) {
-    mCVLoadAndShowEvent.wait(lock);
-  }
+  mCVLoadAndShowEvent.wait(lock, [this] { return !mLoadAndShowEvent; });
 }
 
 int32_t GPUDisplay::StartDisplay()
