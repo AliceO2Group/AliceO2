@@ -169,6 +169,7 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   };
 
   void storeConfigs(o2::framework::ProcessingContext& pc);
+  o2::header::DataDescription filteredDesc(const std::string& name) const; // Output data description, with "F" appended for the filtered output specs
 
   /// initialize TPC options from command line
   void initFunctionTPCCalib(o2::framework::InitContext& ic);

@@ -373,25 +373,30 @@ void GPURecoWorkflowSpec::cleanOldCalibsTPCPtrs(calibObjectStructTPC& oldCalibOb
 
 void GPURecoWorkflowSpec::storeConfigs(ProcessingContext& pc)
 {
+  const auto& deviceName = pc.services().get<const o2::framework::DeviceSpec>().name;
   // TPC ConfigurableCarams are somewhat special, need to construct by hand
-  o2::conf::ConfigurableParam::write(o2::base::NameConf::getConfigOutputFileName(pc.services().get<const o2::framework::DeviceSpec>().name, "rec_tpc"), "GPU_rec_tpc,GPU_rec,GPU_proc_param,GPU_proc,GPU_global,trackTuneParams");
+  o2::conf::ConfigurableParam::write(o2::base::NameConf::getConfigOutputFileName(deviceName, "rec_tpc"), "GPU_rec_tpc,GPU_rec,GPU_proc_param,GPU_proc,GPU_global,trackTuneParams");
   TMap md;
   md.SetOwnerKeyValue();
-  md.Add(new TObjString(o2::gpu::internal::GPUConfigurableParamGPUSettingsRecTPC::Instance().getName().c_str()), new TObjString(o2::conf::ConfigurableParam::asJSON(o2::gpu::internal::GPUConfigurableParamGPUSettingsRecTPC::Instance().getName()).c_str()));
-  md.Add(new TObjString(o2::gpu::internal::GPUConfigurableParamGPUSettingsRec::Instance().getName().c_str()), new TObjString(o2::conf::ConfigurableParam::asJSON(o2::gpu::internal::GPUConfigurableParamGPUSettingsRec::Instance().getName()).c_str()));
-  md.Add(new TObjString(o2::gpu::internal::GPUConfigurableParamGPUSettingsProcessingParam::Instance().getName().c_str()), new TObjString(o2::conf::ConfigurableParam::asJSON(o2::gpu::internal::GPUConfigurableParamGPUSettingsProcessingParam::Instance().getName()).c_str()));
-  md.Add(new TObjString(o2::gpu::internal::GPUConfigurableParamGPUSettingsProcessing::Instance().getName().c_str()), new TObjString(o2::conf::ConfigurableParam::asJSON(o2::gpu::internal::GPUConfigurableParamGPUSettingsProcessing::Instance().getName()).c_str()));
-  md.Add(new TObjString(o2::gpu::internal::GPUConfigurableParamGPUSettingsO2::Instance().getName().c_str()), new TObjString(o2::conf::ConfigurableParam::asJSON(o2::gpu::internal::GPUConfigurableParamGPUSettingsO2::Instance().getName()).c_str()));
-  md.Add(new TObjString(o2::globaltracking::TrackTuneParams::Instance().getName().c_str()), new TObjString(o2::conf::ConfigurableParam::asJSON(o2::globaltracking::TrackTuneParams::Instance().getName()).c_str()));
+  auto addJSON = [&md](const std::string& name) { md.Add(new TObjString(name.c_str()), new TObjString(o2::conf::ConfigurableParam::asJSON(name).c_str())); };
+  for (const std::string& name : {o2::gpu::internal::GPUConfigurableParamGPUSettingsRecTPC::Instance().getName(), o2::gpu::internal::GPUConfigurableParamGPUSettingsRec::Instance().getName(), o2::gpu::internal::GPUConfigurableParamGPUSettingsProcessingParam::Instance().getName(),
+                                  o2::gpu::internal::GPUConfigurableParamGPUSettingsProcessing::Instance().getName(), o2::gpu::internal::GPUConfigurableParamGPUSettingsO2::Instance().getName(), o2::globaltracking::TrackTuneParams::Instance().getName()}) {
+    addJSON(name);
+  }
   if (mSpecConfig.runITSTracking) {
-    const auto& vtconf = o2::its::VertexerParamConfig::Instance();
-    const auto& trconf = o2::its::TrackerParamConfig::Instance();
-    o2::conf::ConfigurableParam::write(o2::base::NameConf::getConfigOutputFileName(pc.services().get<const o2::framework::DeviceSpec>().name, vtconf.getName()), vtconf.getName());
-    o2::conf::ConfigurableParam::write(o2::base::NameConf::getConfigOutputFileName(pc.services().get<const o2::framework::DeviceSpec>().name, trconf.getName()), trconf.getName());
-    md.Add(new TObjString(vtconf.getName().c_str()), new TObjString(o2::conf::ConfigurableParam::asJSON(vtconf.getName()).c_str()));
-    md.Add(new TObjString(trconf.getName().c_str()), new TObjString(o2::conf::ConfigurableParam::asJSON(trconf.getName()).c_str()));
+    for (const std::string& name : {o2::its::VertexerParamConfig::Instance().getName(), o2::its::TrackerParamConfig::Instance().getName()}) {
+      o2::conf::ConfigurableParam::write(o2::base::NameConf::getConfigOutputFileName(deviceName, name), name);
+      addJSON(name);
+    }
   }
   pc.outputs().snapshot(Output{"META", "GPUTRACKER", 0}, md);
+}
+
+o2::header::DataDescription GPURecoWorkflowSpec::filteredDesc(const std::string& name) const
+{
+  o2::header::DataDescription desc;
+  desc.runtimeInit((name + (mSpecConfig.useFilteredOutputSpecs ? "F" : "")).c_str());
+  return desc;
 }
 
 void GPURecoWorkflowSpec::doCalibUpdates(o2::framework::ProcessingContext& pc, calibObjectStructTPC& oldCalibObjects)
@@ -644,7 +649,7 @@ Inputs GPURecoWorkflowSpec::inputs()
     metadata["inputDType"] = nnClusterizerSettings.nnInferenceInputDType;              // FP16 or FP32
     metadata["outputDType"] = nnClusterizerSettings.nnInferenceOutputDType;            // FP16 or FP32
     metadata["nnCCDBWithMomentum"] = nnClusterizerSettings.nnCCDBWithMomentum;         // 0, 1 -> Only for regression model
-    metadata["nnCCDBLayerType"] = nnClusterizerSettings.nnCCDBClassificationLayerType; // FC, CNN
+    metadata["nnCCDBLayerType"] = nnClusterizerSettings.nnCCDBClassificationLayerType; // FC, CNN -> For the classification models, replaced by nnCCDBRegressionLayerType for the regression models below
     metadata["nnCCDBInteractionRate"] = nnClusterizerSettings.nnCCDBInteractionRate;   // in kHz
     metadata["nnCCDBBeamType"] = nnClusterizerSettings.nnCCDBBeamType;                 // pp, pPb, PbPb
     metadata["nnCCDBExtraMetadata"] = nnClusterizerSettings.nnCCDBExtraMetadata;       // Extra metadata for CCDB
@@ -676,8 +681,7 @@ Inputs GPURecoWorkflowSpec::inputs()
       std::vector<o2::framework::CCDBMetadata> ccdb_metadata;
       convert_map_to_metadata(metadata, ccdb_metadata);
       inputs.emplace_back("nn_classification_c1", gDataOriginTPC, "NNCLUSTERIZER_C1", 0, Lifetime::Condition, ccdbParamSpec(nnClusterizerSettings.nnCCDBPath + "/" + metadata["nnCCDBEvalType"], ccdb_metadata, 0));
-    } else if (mSpecConfig.nnEvalMode[0] == "c2") {
-      metadata["nnCCDBLayerType"] = nnClusterizerSettings.nnCCDBRegressionLayerType;
+    } else if (mSpecConfig.nnEvalMode[0] == "c2") { // Assumes the classification_c2 objects are tagged in the CCDB with the nnCCDBLayerType (set below), like classification_c1 (was queried with nnCCDBRegressionLayerType before)
       metadata["nnCCDBEvalType"] = "classification_c2";
       std::vector<o2::framework::CCDBMetadata> ccdb_metadata;
       convert_map_to_metadata(metadata, ccdb_metadata);
@@ -685,7 +689,7 @@ Inputs GPURecoWorkflowSpec::inputs()
     }
 
     metadata["nnCCDBEvalType"] = "regression_c1";
-    metadata["nnCCDBLayerType"] = nnClusterizerSettings.nnCCDBRegressionLayerType;
+    metadata["nnCCDBLayerType"] = nnClusterizerSettings.nnCCDBRegressionLayerType; // From here on only regression models: regression_c1 (always) and regression_c2 share the regression layer type
     std::vector<o2::framework::CCDBMetadata> ccdb_metadata;
     convert_map_to_metadata(metadata, ccdb_metadata);
     inputs.emplace_back("nn_regression_c1", gDataOriginTPC, "NNCLUSTERIZER_R1", 0, Lifetime::Condition, ccdbParamSpec(nnClusterizerSettings.nnCCDBPath + "/" + metadata["nnCCDBEvalType"], ccdb_metadata, 0));
@@ -710,11 +714,11 @@ Outputs GPURecoWorkflowSpec::outputs()
     return outputSpecs;
   }
   if (mSpecConfig.outputTracks) {
-    outputSpecs.emplace_back(gDataOriginTPC, mSpecConfig.useFilteredOutputSpecs ? (DataDescription) "TRACKSF" : (DataDescription) "TRACKS", 0, Lifetime::Timeframe);
-    outputSpecs.emplace_back(gDataOriginTPC, mSpecConfig.useFilteredOutputSpecs ? (DataDescription) "CLUSREFSF" : (DataDescription) "CLUSREFS", 0, Lifetime::Timeframe);
+    outputSpecs.emplace_back(gDataOriginTPC, filteredDesc("TRACKS"), 0, Lifetime::Timeframe);
+    outputSpecs.emplace_back(gDataOriginTPC, filteredDesc("CLUSREFS"), 0, Lifetime::Timeframe);
   }
   if (mSpecConfig.processMC && mSpecConfig.outputTracks) {
-    outputSpecs.emplace_back(gDataOriginTPC, mSpecConfig.useFilteredOutputSpecs ? (DataDescription) "TRACKSMCLBLF" : (DataDescription) "TRACKSMCLBL", 0, Lifetime::Timeframe);
+    outputSpecs.emplace_back(gDataOriginTPC, filteredDesc("TRACKSMCLBL"), 0, Lifetime::Timeframe);
   }
   if (mSpecConfig.outputCompClustersRoot) {
     outputSpecs.emplace_back(gDataOriginTPC, "COMPCLUSTERS", 0, Lifetime::Timeframe);
@@ -729,18 +733,18 @@ Outputs GPURecoWorkflowSpec::outputs()
     if (mSpecConfig.sendClustersPerSector) {
       outputSpecs.emplace_back(gDataOriginTPC, "CLUSTERNATIVETMP", NSectors, Lifetime::Timeframe); // Dummy buffer the TPC tracker writes the inital linear clusters to
       for (const auto sector : mTPCSectors) {
-        outputSpecs.emplace_back(gDataOriginTPC, mSpecConfig.useFilteredOutputSpecs ? (DataDescription) "CLUSTERNATIVEF" : (DataDescription) "CLUSTERNATIVE", sector, Lifetime::Timeframe);
+        outputSpecs.emplace_back(gDataOriginTPC, filteredDesc("CLUSTERNATIVE"), sector, Lifetime::Timeframe);
       }
     } else {
-      outputSpecs.emplace_back(gDataOriginTPC, mSpecConfig.useFilteredOutputSpecs ? (DataDescription) "CLUSTERNATIVEF" : (DataDescription) "CLUSTERNATIVE", NSectors, Lifetime::Timeframe);
+      outputSpecs.emplace_back(gDataOriginTPC, filteredDesc("CLUSTERNATIVE"), NSectors, Lifetime::Timeframe);
     }
     if (mSpecConfig.processMC) {
       if (mSpecConfig.sendClustersPerSector) {
         for (const auto sector : mTPCSectors) {
-          outputSpecs.emplace_back(gDataOriginTPC, mSpecConfig.useFilteredOutputSpecs ? DataDescription("CLNATIVEMCLBLF") : DataDescription("CLNATIVEMCLBL"), sector, Lifetime::Timeframe);
+          outputSpecs.emplace_back(gDataOriginTPC, filteredDesc("CLNATIVEMCLBL"), sector, Lifetime::Timeframe);
         }
       } else {
-        outputSpecs.emplace_back(gDataOriginTPC, mSpecConfig.useFilteredOutputSpecs ? DataDescription("CLNATIVEMCLBLF") : DataDescription("CLNATIVEMCLBL"), NSectors, Lifetime::Timeframe);
+        outputSpecs.emplace_back(gDataOriginTPC, filteredDesc("CLNATIVEMCLBL"), NSectors, Lifetime::Timeframe);
       }
     }
   }
