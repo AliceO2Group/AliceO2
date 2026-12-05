@@ -130,12 +130,7 @@ GPUdii() void GPUTPCGMO2Output::Thread<GPUTPCGMO2Output::output>(int32_t nBlocks
                                                                                 << "iTrk=" << i
                                                                                 << "\n";
     })
-    auto snpIn = track.GetParam().GetSinPhi();
-    if (snpIn > SNPThresh) {
-      snpIn = SNPThresh;
-    } else if (snpIn < -SNPThresh) {
-      snpIn = -SNPThresh;
-    }
+    const auto snpIn = CAMath::Clamp<float>(track.GetParam().GetSinPhi(), -SNPThresh, SNPThresh);
     oTrack.set(track.GetParam().GetX(), track.GetAlpha(),
                {track.GetParam().GetY(), track.GetParam().GetZ(), snpIn, track.GetParam().GetDzDs(), track.GetParam().GetQPt()},
                {track.GetParam().GetCov(0),
@@ -157,12 +152,7 @@ GPUdii() void GPUTPCGMO2Output::Thread<GPUTPCGMO2Output::output>(int32_t nBlocks
       }
     }
 
-    auto snpOut = outerPar.P[2];
-    if (snpOut > SNPThresh) {
-      snpOut = SNPThresh;
-    } else if (snpOut < -SNPThresh) {
-      snpOut = -SNPThresh;
-    }
+    const auto snpOut = CAMath::Clamp<float>(outerPar.P[2], -SNPThresh, SNPThresh);
     oTrack.setOuterParam(o2::track::TrackParCov(
       outerPar.X, outerPar.alpha,
       {outerPar.P[0], outerPar.P[1], snpOut, outerPar.P[3], outerPar.P[4]},

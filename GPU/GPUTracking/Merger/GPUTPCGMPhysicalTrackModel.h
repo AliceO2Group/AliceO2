@@ -165,23 +165,14 @@ GPUdi() GPUTPCGMPhysicalTrackModel::GPUTPCGMPhysicalTrackModel(const GPUTPCGMTra
 
 GPUdi() void GPUTPCGMPhysicalTrackModel::Set(const GPUTPCGMTrackParam& GPUrestrict() t)
 {
-  float pti = CAMath::Abs(t.GetQPt());
-  if (pti < 1.e-4f) {
-    pti = 1.e-4f; // set 10000 GeV momentum for straight track
-  }
-  mQ = (t.GetQPt() >= 0) ? 1.f : -1.f; // only charged tracks are considered
+  const float pti = CAMath::Max(CAMath::Abs(t.GetQPt()), 1.e-4f); // at most 10000 GeV momentum for straight track
+  mQ = (t.GetQPt() >= 0) ? 1.f : -1.f;                            // only charged tracks are considered
   mX = t.GetX();
   mY = t.GetY();
   mZ = t.GetZ();
 
   mPt = 1.f / pti;
-  mSinPhi = t.GetSinPhi();
-  if (mSinPhi > constants::MAX_SIN_PHI) {
-    mSinPhi = constants::MAX_SIN_PHI;
-  }
-  if (mSinPhi < -constants::MAX_SIN_PHI) {
-    mSinPhi = -constants::MAX_SIN_PHI;
-  }
+  mSinPhi = CAMath::Clamp(t.GetSinPhi(), -constants::MAX_SIN_PHI, constants::MAX_SIN_PHI);
   mCosPhi = CAMath::Sqrt((1.f - mSinPhi) * (1.f + mSinPhi));
   mSecPhi = 1.f / mCosPhi;
   mDzDs = t.GetDzDs();

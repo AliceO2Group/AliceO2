@@ -114,7 +114,7 @@ GPUd() bool GPUTPCGMTrackParam::Fit(GPUTPCGMMerger& GPUrestrict() merger, GPUTPC
     float sumInvSqrtCharge = 0.f;                                                 // TODO: Compute in first iteration and store!
     int16_t nAvgCharge = 0;
 
-    int16_t resetT0 = CAMath::Max(10, CAMath::Min<int32_t>(40, 150.f / CAMath::Abs(mP[4])));
+    int16_t resetT0 = (int16_t)CAMath::Clamp(150.f / CAMath::Abs(mP[4]), 10.f, 40.f);
     const bool refit = (nWays == 1 || iWay >= 1);
     const bool finalOutInFit = iWay >= nWays - 2;
     const bool finalFit = iWay == nWays - 1;
@@ -1063,18 +1063,12 @@ GPUd() void GPUTPCGMTrackParam::MirrorTo(GPUTPCGMPropagator& GPUrestrict() prop,
   prop.GetErr2(err2Y, err2Z, param, toZ, row, clusterState, sector, -1.f, 0.f, 0.f); // Use correct time / avgCharge
   prop.Model().Y() = mP[0] = toY;
   prop.Model().Z() = mP[1] = toZ;
-  if (mC[0] < err2Y) {
-    mC[0] = err2Y;
-  }
-  if (mC[2] < err2Z) {
-    mC[2] = err2Z;
-  }
+  mC[0] = CAMath::Max(mC[0], err2Y);
+  mC[2] = CAMath::Max(mC[2], err2Z);
   if (CAMath::Abs(mC[5]) < 0.1f) {
     mC[5] = mC[5] > 0 ? 0.1f : -0.1f;
   }
-  if (mC[9] < 1.f) {
-    mC[9] = 1.f;
-  }
+  mC[9] = CAMath::Max(mC[9], 1.f);
   mC[1] = mC[4] = mC[6] = mC[8] = mC[11] = mC[13] = 0;
   prop.SetTrack(this, prop.GetAlpha());
   mNDF = -3;
@@ -1226,8 +1220,8 @@ GPUd() void GPUTPCGMTrackParam::FindAdjacentClustersUncorrectedPos(const GPUTPCG
       param.GetUnscaledMult(time) / GPUTPCGeometry::Row2X(iRow) > param.rec.tpc.tubeExtraProtectMinOccupancy) {
     tubeSigma2 *= protect ? 2 : 0.5;
   }
-  const float sy2 = CAMath::Max(tubeMinSize2, CAMath::Min(tubeMaxSize2, tubeSigma2 * err2Y));
-  const float sz2 = CAMath::Max(tubeMinSize2, CAMath::Min(tubeMaxSize2, tubeSigma2 * err2Z));
+  const float sy2 = CAMath::Clamp(tubeSigma2 * err2Y, tubeMinSize2, tubeMaxSize2);
+  const float sz2 = CAMath::Clamp(tubeSigma2 * err2Z, tubeMinSize2, tubeMaxSize2);
   const float tubeY = CAMath::Sqrt(sy2);
   const float tubeZ = CAMath::Sqrt(sz2);
   const float sy21 = 1.f / sy2;

@@ -39,14 +39,7 @@ GPUd() GPUTRDTrack_t<T>::GPUTRDTrack_t(const T& t) : T(t)
 template <typename T>
 GPUd() int32_t GPUTRDTrack_t<T>::getNlayersFindable() const
 {
-  // returns number of layers in which the track is in active area of TRD
-  int32_t retVal = 0;
-  for (int32_t iLy = 0; iLy < kNLayers; iLy++) {
-    if ((mFlags >> iLy) & 0x1) {
-      ++retVal;
-    }
-  }
-  return retVal;
+  return CAMath::Popcount(mFlags & ((1u << kNLayers) - 1)); // number of layers in which the track is in active area of TRD (bits 0 to 5)
 }
 
 template <typename T>

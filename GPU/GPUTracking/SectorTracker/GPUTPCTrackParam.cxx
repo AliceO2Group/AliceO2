@@ -157,13 +157,7 @@ GPUd() bool GPUTPCTrackParam::TransportToX(float x, GPUTPCTrackLinearisation& GP
   if (cc < 0) {
     dl = -dl;
   }
-  float dSin = dl * k / 2;
-  if (dSin > 1) {
-    dSin = 1;
-  }
-  if (dSin < -1) {
-    dSin = -1;
-  }
+  const float dSin = CAMath::Clamp(dl * k / 2, -1.f, 1.f);
   float dS = (CAMath::Abs(k) > 1.e-4f) ? (2 * CAMath::ASin(dSin) / k) : dl;
   float dz = dS * t0.DzDs();
 

@@ -127,9 +127,7 @@ void GPUTPCCompression::SetMaxData(const GPUTrackingInOutPointers& io)
   mMaxClustersInCache = mMaxClusters * mMaxClusterFactorBase1024 / 1024;
   mMaxTrackClusters = io.nMergedTrackHits;
   mMaxTracks = io.nMergedTracks;
-  if (mMaxClusters % 16) {
-    mMaxClusters += 16 - (mMaxClusters % 16);
-  }
+  mMaxClusters = CAMath::nextMultipleOf<16>(mMaxClusters);
 }
 
 void GPUTPCCompression::DumpCompressedClusters(std::ostream& out)

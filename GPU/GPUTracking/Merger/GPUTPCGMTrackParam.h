@@ -234,11 +234,7 @@ class GPUTPCGMTrackParam
 
   GPUdi() void ConstrainSinPhi(float limit = constants::MAX_SIN_PHI)
   {
-    if (mP[2] > limit) {
-      mP[2] = limit;
-    } else if (mP[2] < -limit) {
-      mP[2] = -limit;
-    }
+    mP[2] = CAMath::Clamp(mP[2], -limit, limit);
   }
 
  private:
