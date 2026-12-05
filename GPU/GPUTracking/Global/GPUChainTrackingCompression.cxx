@@ -272,13 +272,8 @@ int32_t GPUChainTracking::RunTPCDecompression()
     mIOPtrs.clustersNative = mClusterNativeAccess.get();
     if (mRec->IsGPU()) {
       AllocateRegisteredMemory(mInputsHost->mResourceClusterNativeBuffer);
-      processorsShadow()->ioPtrs.clustersNative = mInputsShadow->mPclusterNativeAccess;
-      WriteToConstantMemory(RecoStep::TPCDecompression, (char*)&processors()->ioPtrs - (char*)processors(), &processorsShadow()->ioPtrs, sizeof(processorsShadow()->ioPtrs), 0);
-      *mInputsHost->mPclusterNativeAccess = *mIOPtrs.clustersNative;
-      mInputsHost->mPclusterNativeAccess->clustersLinear = mInputsShadow->mPclusterNativeBuffer;
-      mInputsHost->mPclusterNativeAccess->setOffsetPtrs();
       GPUMemCpy(RecoStep::TPCDecompression, mInputsShadow->mPclusterNativeBuffer, mIOPtrs.clustersNative->clustersLinear, sizeof(mIOPtrs.clustersNative->clustersLinear[0]) * mIOPtrs.clustersNative->nClustersTotal, 0, true);
-      TransferMemoryResourceLinkToGPU(RecoStep::TPCDecompression, mInputsHost->mResourceClusterNativeAccess, 0);
+      SetupClustersNativeOnGPU(RecoStep::TPCDecompression, *mIOPtrs.clustersNative, true, 0);
       SynchronizeStream(0);
     }
   } else {
@@ -384,10 +379,7 @@ int32_t GPUChainTracking::RunTPCDecompression()
       if (doGPU) {
         mClusterNativeAccess->clustersLinear = mInputsShadow->mPclusterNativeBuffer;
         mClusterNativeAccess->setOffsetPtrs();
-        *mInputsHost->mPclusterNativeAccess = *mClusterNativeAccess;
-        processorsShadow()->ioPtrs.clustersNative = mInputsShadow->mPclusterNativeAccess;
-        WriteToConstantMemory(RecoStep::TPCDecompression, (char*)&processors()->ioPtrs - (char*)processors(), &processorsShadow()->ioPtrs, sizeof(processorsShadow()->ioPtrs), inputStream);
-        TransferMemoryResourceLinkToGPU(RecoStep::TPCDecompression, mInputsHost->mResourceClusterNativeAccess, inputStream, &mEvents->single);
+        SetupClustersNativeOnGPU(RecoStep::TPCDecompression, *mClusterNativeAccess, false, inputStream, &mEvents->single);
       }
       mIOPtrs.clustersNative = mClusterNativeAccess.get();
       mClusterNativeAccess->clustersLinear = mInputsHost->mPclusterNativeOutput;
@@ -428,10 +420,7 @@ int32_t GPUChainTracking::RunTPCDecompression()
       if (doGPU) {
         mClusterNativeAccess->clustersLinear = mInputsShadow->mPclusterNativeBuffer;
         mClusterNativeAccess->setOffsetPtrs();
-        *mInputsHost->mPclusterNativeAccess = *mClusterNativeAccess;
-        processorsShadow()->ioPtrs.clustersNative = mInputsShadow->mPclusterNativeAccess;
-        WriteToConstantMemory(RecoStep::TPCDecompression, (char*)&processors()->ioPtrs - (char*)processors(), &processorsShadow()->ioPtrs, sizeof(processorsShadow()->ioPtrs), unattachedStream);
-        TransferMemoryResourceLinkToGPU(RecoStep::TPCDecompression, mInputsHost->mResourceClusterNativeAccess, unattachedStream);
+        SetupClustersNativeOnGPU(RecoStep::TPCDecompression, *mClusterNativeAccess, false, unattachedStream);
       }
       mIOPtrs.clustersNative = mClusterNativeAccess.get();
       mClusterNativeAccess->clustersLinear = mInputsHost->mPclusterNativeOutput;
