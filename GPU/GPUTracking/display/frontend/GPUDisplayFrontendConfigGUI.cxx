@@ -381,8 +381,8 @@ void GPUDisplay::buildConfigQtGUI()
     GUI_LAMBDA("Animation Delay", mCfgO, animationDelay, GUI_SLIDER_DYNAMIC_STEP(0.05, []() { return guiRange(0.05f, 20.f); })),
     guiVertical{false},
     GUI_ACTION("Add Point", setAnimationPoint(); SetInfo("Added Animation point (%d points, %6.2f seconds)", (int32_t)mAnimationVectors.size(), mCfgC.animationPoints.values.back());),
-    GUI_ACTION("Remove Point", removeAnimationPoint(); SetInfo("Removed Animation point", 1);),
-    GUI_ACTION("Reset Animation", resetAnimation(); SetInfo("Reset Animation points", 1);),
+    GUI_ACTION("Remove Point", removeAnimationPoint(); SetInfo("Removed Animation point");),
+    GUI_ACTION("Reset Animation", resetAnimation(); SetInfo("Reset Animation points");),
     GUI_LAMBDA("Animation Mode", mCfgL, animationMode, GUI_DROPDOWN_NAMES(ANIMATION_MODE_NAMES_SHORT), guiAssign(val, guiVal); if (!mCfgO.guiPrintInfo) { SetInfo("Animation mode set to %s", ANIMATION_MODE_NAMES_LONG[val].c_str()); }), // clang-format off
     GUI_LAMBDA("Apply to all", mCfgO, applyToAllPoints, GUI_CHECKBOX),
     guiVertical{true},

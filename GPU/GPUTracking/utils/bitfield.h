@@ -57,8 +57,7 @@ class bitfield
   template <typename... Args>
   void set(T v, Args... args)
   {
-    this->set(args...);
-    bits |= static_cast<S>(v);
+    bits = (static_cast<S>(v) | ... | static_cast<S>(args));
   }
   S get() const { return bits; }
   operator bool() const { return bits; }
@@ -83,9 +82,7 @@ class bitfield
   template <typename... Args>
   static bitfield lor(const Args&... args)
   {
-    bitfield retVal;
-    retVal.set(args...);
-    return retVal;
+    return bitfield((static_cast<S>(args) | ...));
   }
 
 #if !defined(GPUCA_GPUCODE_DEVICE)
