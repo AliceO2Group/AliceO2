@@ -406,7 +406,7 @@ int32_t GPUChainTracking::Init()
     UpdateGPUCalibObjects(-1);
     UpdateGPUCalibObjectsPtrs(-1); // First initialization, for users not using RunChain
     processorsShadow()->errorCodes.setMemory(mInputsShadow->mErrorCodes);
-    WriteToConstantMemory(RecoStep::NoRecoStep, (char*)&processors()->errorCodes - (char*)processors(), &processorsShadow()->errorCodes, sizeof(processorsShadow()->errorCodes), -1);
+    WriteToConstantMemory(RecoStep::NoRecoStep, &GPUConstantMem::errorCodes, processorsShadow()->errorCodes, -1);
     TransferMemoryResourceLinkToGPU(RecoStep::NoRecoStep, mInputsHost->mResourceErrorCodes);
   }
 
@@ -1007,7 +1007,7 @@ void GPUChainTracking::ClearErrorCodes(bool cpuOnly)
   processors()->errorCodes.clear();
   if (mRec->IsGPU() && !cpuOnly) {
     const auto& holdContext = GetThreadContext();
-    WriteToConstantMemory(RecoStep::NoRecoStep, (char*)&processors()->errorCodes - (char*)processors(), &processorsShadow()->errorCodes, sizeof(processorsShadow()->errorCodes), 0);
+    WriteToConstantMemory(RecoStep::NoRecoStep, &GPUConstantMem::errorCodes, processorsShadow()->errorCodes, 0);
     TransferMemoryResourceLinkToGPU(RecoStep::NoRecoStep, mInputsHost->mResourceErrorCodes, 0);
   }
 }
