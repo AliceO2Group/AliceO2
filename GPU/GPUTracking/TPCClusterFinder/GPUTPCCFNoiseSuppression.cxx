@@ -195,165 +195,28 @@ GPUd() void GPUTPCCFNoiseSuppression::findMinimaAndPeaks(
    * Look for minima
    **************************************/
 
-  CfUtils::blockLoad(
-    chargeMap,
-    SCRATCH_PAD_WORK_GROUP_SIZE,
-    SCRATCH_PAD_WORK_GROUP_SIZE,
-    ll,
-    16,
-    2,
-    cfconsts::NoiseSuppressionNeighbors,
-    posBcast,
-    buf);
-
-  findMinima(
-    buf,
-    ll,
-    2,
-    16,
-    q,
-    calibration.tpc.cfNoiseSuppressionEpsilon,
-    calibration.tpc.cfNoiseSuppressionEpsilonRelative / 255.f,
-    minimas,
-    bigger);
-
-  CfUtils::blockLoad(
-    chargeMap,
-    wgSizeHalf,
-    SCRATCH_PAD_WORK_GROUP_SIZE,
-    ll,
-    0,
-    16,
-    cfconsts::NoiseSuppressionNeighbors,
-    posBcast,
-    buf);
-
-  if (inGroup1) {
-    findMinima(
-      buf,
-      llhalf,
-      16,
-      0,
-      q,
-      calibration.tpc.cfNoiseSuppressionEpsilon,
-      calibration.tpc.cfNoiseSuppressionEpsilonRelative / 255.f,
-      minimas,
-      bigger);
-  }
-
-  CfUtils::blockLoad(
-    chargeMap,
-    wgSizeHalf,
-    SCRATCH_PAD_WORK_GROUP_SIZE,
-    ll,
-    18,
-    16,
-    cfconsts::NoiseSuppressionNeighbors,
-    posBcast,
-    buf);
-
-  if (inGroup1) {
-    findMinima(
-      buf,
-      llhalf,
-      16,
-      18,
-      q,
-      calibration.tpc.cfNoiseSuppressionEpsilon,
-      calibration.tpc.cfNoiseSuppressionEpsilonRelative / 255.f,
-      minimas,
-      bigger);
-  }
-
+  const float epsilon = calibration.tpc.cfNoiseSuppressionEpsilon, epsilonRelative = calibration.tpc.cfNoiseSuppressionEpsilonRelative / 255.f;
+  auto findMinimaBlock = [&](uint32_t wgSize, uint16_t llUse, uint32_t offset, uint32_t N, const CfChargePos* posBcastUse, bool active) { // Load N neighbours starting at offset for wgSize positions, look for minima for the active threads
+    CfUtils::blockLoad(chargeMap, wgSize, SCRATCH_PAD_WORK_GROUP_SIZE, ll, offset, N, cfconsts::NoiseSuppressionNeighbors, posBcastUse, buf);
+    if (active) {
+      findMinima(buf, llUse, N, offset, q, epsilon, epsilonRelative, minimas, bigger);
+    }
+  };
+  findMinimaBlock(SCRATCH_PAD_WORK_GROUP_SIZE, ll, 16, 2, posBcast, true);
+  findMinimaBlock(wgSizeHalf, llhalf, 0, 16, posBcast, inGroup1);
+  findMinimaBlock(wgSizeHalf, llhalf, 18, 16, posBcast, inGroup1);
 #if defined(GPUCA_GPUCODE) && !defined(GPUCA_DEVICE_SINGLE_THREAD)
-  CfUtils::blockLoad(
-    chargeMap,
-    wgSizeHalf,
-    SCRATCH_PAD_WORK_GROUP_SIZE,
-    ll,
-    0,
-    16,
-    cfconsts::NoiseSuppressionNeighbors,
-    posBcast + wgSizeHalf,
-    buf);
-
-  if (!inGroup1) {
-    findMinima(
-      buf,
-      llhalf,
-      16,
-      0,
-      q,
-      calibration.tpc.cfNoiseSuppressionEpsilon,
-      calibration.tpc.cfNoiseSuppressionEpsilonRelative / 255.f,
-      minimas,
-      bigger);
-  }
-
-  CfUtils::blockLoad(
-    chargeMap,
-    wgSizeHalf,
-    SCRATCH_PAD_WORK_GROUP_SIZE,
-    ll,
-    18,
-    16,
-    cfconsts::NoiseSuppressionNeighbors,
-    posBcast + wgSizeHalf,
-    buf);
-
-  if (!inGroup1) {
-    findMinima(
-      buf,
-      llhalf,
-      16,
-      18,
-      q,
-      calibration.tpc.cfNoiseSuppressionEpsilon,
-      calibration.tpc.cfNoiseSuppressionEpsilonRelative / 255.f,
-      minimas,
-      bigger);
-  }
+  findMinimaBlock(wgSizeHalf, llhalf, 0, 16, posBcast + wgSizeHalf, !inGroup1);
+  findMinimaBlock(wgSizeHalf, llhalf, 18, 16, posBcast + wgSizeHalf, !inGroup1);
 #endif
-
-  uint8_t* bufp = (uint8_t*)buf;
 
   /**************************************
    * Look for peaks
    **************************************/
 
-  CfUtils::blockLoad(
-    peakMap,
-    SCRATCH_PAD_WORK_GROUP_SIZE,
-    SCRATCH_PAD_WORK_GROUP_SIZE,
-    ll,
-    0,
-    16,
-    cfconsts::NoiseSuppressionNeighbors,
-    posBcast,
-    bufp);
-
-  findPeaks(
-    bufp,
-    ll,
-    16,
-    0,
-    peaks);
-
-  CfUtils::blockLoad(
-    peakMap,
-    SCRATCH_PAD_WORK_GROUP_SIZE,
-    SCRATCH_PAD_WORK_GROUP_SIZE,
-    ll,
-    18,
-    16,
-    cfconsts::NoiseSuppressionNeighbors,
-    posBcast,
-    bufp);
-
-  findPeaks(
-    bufp,
-    ll,
-    16,
-    18,
-    peaks);
+  uint8_t* bufp = (uint8_t*)buf;
+  for (uint32_t offset = 0; offset <= 18; offset += 18) {
+    CfUtils::blockLoad(peakMap, SCRATCH_PAD_WORK_GROUP_SIZE, SCRATCH_PAD_WORK_GROUP_SIZE, ll, offset, 16, cfconsts::NoiseSuppressionNeighbors, posBcast, bufp);
+    findPeaks(bufp, ll, 16, offset, peaks);
+  }
 }
