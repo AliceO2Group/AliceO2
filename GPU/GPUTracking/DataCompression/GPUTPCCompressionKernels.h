@@ -124,6 +124,13 @@ class GPUTPCCompressionGatherKernels : public GPUKernelTemplate
   template <typename T>
   GPUdi() static uint32_t calculateWarpOffsets(GPUSharedMemory& smem, T* nums, uint32_t start, uint32_t end, int32_t nWarps, int32_t iWarp, int32_t nLanes, int32_t iLane);
 
+  GPUdi() static void warpRange(uint32_t n, uint32_t nWarps, uint32_t iWarp, uint32_t& start, uint32_t& end);   // Range [start, end) of the n entries for warp iWarp of nWarps, empty beyond n
+  GPUdi() static void gatherTrackArraysBasic(GPUTPCCompression& compressor, int32_t nThreads, int32_t iThread); // Row cluster counts and per-track arrays
+  template <typename V>
+  GPUdi() static void gatherUnattachedBuffered(V* buf, GPUTPCCompression& compressor, const o2::tpc::ClusterNativeAccess* clusters, uint32_t rowStart, uint32_t rowEnd, uint32_t rowsOffset, int32_t nLanes, int32_t iLane);
+  template <typename V>
+  GPUdi() static void gatherAttachedBuffered(V* buf, GPUTPCCompression& compressor, uint32_t trackStart, uint32_t trackEnd, uint32_t tracksOffset, int32_t nLanes, int32_t iLane);
+
   template <typename V>
   GPUdii() static void gatherBuffered(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors);
 
