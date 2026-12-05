@@ -19,17 +19,7 @@
 #include "GPUSettings.h"
 #include "GPUWorkflowInternal.h"
 
-#include "Framework/WorkflowSpec.h" // o2::framework::mergeInputs
-#include "Framework/DataRefUtils.h"
-#include "Framework/DataSpecUtils.h"
-#include "Framework/DeviceSpec.h"
-#include "Framework/ControlService.h"
-#include "Framework/ConfigParamRegistry.h"
-#include "Framework/InputRecordWalker.h"
-#include "Framework/SerializationMethods.h"
 #include "Framework/Logger.h"
-#include "Framework/CallbackService.h"
-#include "Framework/DataProcessingContext.h"
 #include "Framework/RawDeviceService.h"
 
 #include <fairmq/Device.h>

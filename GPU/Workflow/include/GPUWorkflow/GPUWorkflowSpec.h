@@ -21,7 +21,6 @@
 #include "Framework/Task.h"
 #include "Framework/ConcreteDataMatcher.h"
 #include "Framework/InitContext.h"
-#include "Framework/CompletionPolicy.h"
 #include "GPUCommonAlignedAlloc.h"
 #include <string>
 #include <array>
@@ -157,7 +156,11 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   void deinitialize();
 
  private:
-  struct calibObjectStruct {
+  struct calibObjectStructTPC {
+    calibObjectStructTPC() = default;
+    calibObjectStructTPC(calibObjectStructTPC&&);
+    ~calibObjectStructTPC();
+
     std::vector<char> mUpdatedTransformBuffer;
     std::unique_ptr<TPCPadGainCalib> mTPCPadGainCalib;
     std::unique_ptr<o2::tpc::CalibdEdxContainer> mdEdxCalibContainer;
@@ -177,12 +180,12 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   void finaliseCCDBITS(o2::framework::ConcreteDataMatcher& matcher, void* obj);
   /// asking for newer calib objects
   template <class T>
-  bool fetchCalibsCCDBTPC(o2::framework::ProcessingContext& pc, T& newCalibObjects, calibObjectStruct& oldCalibObjects);
+  bool fetchCalibsCCDBTPC(o2::framework::ProcessingContext& pc, T& newCalibObjects, calibObjectStructTPC& oldCalibObjects);
   bool fetchCalibsCCDBITS(o2::framework::ProcessingContext& pc);
   /// delete old calib objects no longer needed
-  void cleanOldCalibsTPCPtrs(calibObjectStruct& oldCalibObjects);
+  void cleanOldCalibsTPCPtrs(calibObjectStructTPC& oldCalibObjects);
 
-  void doCalibUpdates(o2::framework::ProcessingContext& pc, calibObjectStruct& oldCalibObjects);
+  void doCalibUpdates(o2::framework::ProcessingContext& pc, calibObjectStructTPC& oldCalibObjects);
 
   void doTrackTuneTPC(GPUTrackingInOutPointers& ptrs, char* buffout);
 
@@ -209,11 +212,11 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   std::unique_ptr<GPUDisplayFrontendInterface> mDisplayFrontend;
   std::shared_ptr<gpurecoworkflow_internals::GPURecoWorkflowSpec_CTFFilter> mCTFFilter;
 
-  calibObjectStruct mCalibObjects;
+  calibObjectStructTPC mCalibObjects;
   std::unique_ptr<o2::tpc::DeadChannelMapCreator> mTPCDeadChannelMapCreator;
   std::unique_ptr<o2::tpc::CalibdEdxContainer> mdEdxCalibContainerBufferNew;
   std::unique_ptr<TPCPadGainCalib> mTPCPadGainCalibBufferNew;
-  std::queue<calibObjectStruct> mOldCalibObjects;
+  std::queue<calibObjectStructTPC> mOldCalibObjects;
   std::unique_ptr<TPCZSLinkMapping> mTPCZSLinkMapping;
   std::unique_ptr<o2::tpc::VDriftHelper> mTPCVDriftHelper;
   std::unique_ptr<o2::trd::GeometryFlat> mTRDGeometry;

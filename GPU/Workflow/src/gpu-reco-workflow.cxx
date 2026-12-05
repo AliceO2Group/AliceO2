@@ -14,9 +14,7 @@
 
 #include "Framework/WorkflowSpec.h"
 #include "Framework/ConfigParamSpec.h"
-#include "Framework/CompletionPolicyHelpers.h"
 #include "Framework/DispatchPolicy.h"
-#include "Framework/ConcreteDataMatcher.h"
 #include "TPCReaderWorkflow/TPCSectorCompletionPolicy.h"
 #include "Framework/CustomWorkflowTerminationHook.h"
 #include "GPUWorkflow/GPUWorkflowSpec.h"
@@ -26,8 +24,6 @@
 #include "Framework/CallbacksPolicy.h"
 #include "TPCBase/Sector.h"
 #include "Algorithm/RangeTokenizer.h"
-#include "GlobalTrackingWorkflowHelpers/InputHelper.h"
-#include "ReconstructionDataFormats/GlobalTrackID.h"
 #include "DataFormatsITSMFT/DPLAlpideParamInitializer.h"
 
 #include <unordered_map>

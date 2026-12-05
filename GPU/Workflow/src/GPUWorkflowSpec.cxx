@@ -14,39 +14,27 @@
 /// @since  2018-04-18
 /// @brief  Processor spec for running TPC CA tracking
 
-#include <TMap.h>
-#include <TObjString.h>
 #include "GPUO2ConfigurableParam.h"
 #include "GPUWorkflow/GPUWorkflowSpec.h"
 #include "Headers/DataHeader.h"
-#include "Framework/WorkflowSpec.h" // o2::framework::mergeInputs
-#include "Framework/DataRefUtils.h"
-#include "Framework/DataSpecUtils.h"
 #include "Framework/DeviceSpec.h"
-#include "Framework/ControlService.h"
 #include "Framework/ConfigParamRegistry.h"
 #include "Framework/InputRecordWalker.h"
 #include "Framework/SerializationMethods.h"
 #include "Framework/Logger.h"
 #include "Framework/CallbackService.h"
 #include "Framework/CCDBParamSpec.h"
-#include "Framework/RawDeviceService.h"
 #include "DataFormatsTPC/TPCSectorHeader.h"
 #include "DataFormatsTPC/ClusterNative.h"
 #include "DataFormatsTPC/CompressedClusters.h"
 #include "DataFormatsTPC/Helpers.h"
-#include "DataFormatsTPC/ZeroSuppression.h"
 #include "DataFormatsTPC/RawDataTypes.h"
 #include "DataFormatsTPC/WorkflowHelper.h"
 #include "DataFormatsGlobalTracking/TrackTuneParams.h"
 #include "TPCReconstruction/TPCTrackingDigitsPreCheck.h"
-#include "TPCReconstruction/TPCFastTransformHelperO2.h"
-#include "DataFormatsTPC/Digit.h"
-#include "DPLUtils/DPLRawParser.h"
 #include "DPLUtils/DPLRawPageSequencer.h"
 #include "DetectorsBase/MatLayerCylSet.h"
 #include "DetectorsBase/Propagator.h"
-#include "DetectorsBase/GeometryManager.h"
 #include "DetectorsRaw/HBFUtils.h"
 #include "DetectorsBase/GRPGeomHelper.h"
 #include "CommonUtils/NameConf.h"
@@ -57,15 +45,11 @@
 #include "GPUO2InterfaceQA.h"
 #include "GPUO2Interface.h"
 #include "GPUO2InterfaceUtils.h"
-#include "CalibdEdxContainer.h"
 #include "ORTRootSerializer.h"
 #include "GPUNewCalibValues.h"
-#include "TPCPadGainCalib.h"
-#include "TPCZSLinkMapping.h"
 #include "display/GPUDisplayInterface.h"
 #include "TPCBase/Sector.h"
 #include "TPCBase/Utils.h"
-#include "TPCBaseRecSim/CDBInterface.h"
 #include "TPCCalibration/VDriftHelper.h"
 #include "TPCBaseRecSim/DeadChannelMapCreator.h"
 #include "SimulationDataFormat/ConstMCTruthContainer.h"
@@ -83,7 +67,14 @@
 #include "ITSMFTTracking/ITSTrackingConfigParam.h"
 #include "GPUWorkflowInternal.h"
 #include "GPUDataTypesQA.h"
-// #include "Framework/ThreadPool.h"
+#include "TPCBaseRecSim/CDBTypes.h"
+#include "TPCBase/FEEConfig.h"
+
+// For calibObjectStructTPC, ideally should be done in a better way, but have no idea how
+#include "TPCFastTransformPOD.h"
+#include "TPCPadGainCalib.h"
+#include "CalibdEdxContainer.h"
+#include "TPCZSLinkMapping.h"
 
 #include <TStopwatch.h>
 #include <TObjArray.h>
@@ -91,6 +82,8 @@
 #include <TH2F.h>
 #include <TH1D.h>
 #include <TGraphAsymmErrors.h>
+#include <TMap.h>
+#include <TObjString.h>
 
 #include <memory>
 #include <vector>
@@ -144,6 +137,8 @@ GPURecoWorkflowSpec::GPURecoWorkflowSpec(GPURecoWorkflowSpec::CompletionPolicyDa
 }
 
 GPURecoWorkflowSpec::~GPURecoWorkflowSpec() = default;
+GPURecoWorkflowSpec::calibObjectStructTPC::calibObjectStructTPC(calibObjectStructTPC&&) = default;
+GPURecoWorkflowSpec::calibObjectStructTPC::~calibObjectStructTPC() = default;
 
 void GPURecoWorkflowSpec::init(InitContext& ic)
 {
@@ -527,7 +522,7 @@ int32_t GPURecoWorkflowSpec::runMain(o2::framework::ProcessingContext* pc, GPUTr
   return retVal;
 }
 
-void GPURecoWorkflowSpec::cleanOldCalibsTPCPtrs(calibObjectStruct& oldCalibObjects)
+void GPURecoWorkflowSpec::cleanOldCalibsTPCPtrs(calibObjectStructTPC& oldCalibObjects)
 {
   if (mOldCalibObjects.size() > 0) {
     mOldCalibObjects.pop();
@@ -789,7 +784,7 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
 
   const auto& holdData = o2::tpc::TPCTrackingDigitsPreCheck::runPrecheck(&ptrs, mConfig.get());
 
-  calibObjectStruct oldCalibObjects;
+  calibObjectStructTPC oldCalibObjects;
   doCalibUpdates(pc, oldCalibObjects);
 
   lockDecodeInput.reset();
@@ -1070,7 +1065,7 @@ void GPURecoWorkflowSpec::storeConfigs(ProcessingContext& pc)
   pc.outputs().snapshot(Output{"META", "GPUTRACKER", 0}, md);
 }
 
-void GPURecoWorkflowSpec::doCalibUpdates(o2::framework::ProcessingContext& pc, calibObjectStruct& oldCalibObjects)
+void GPURecoWorkflowSpec::doCalibUpdates(o2::framework::ProcessingContext& pc, calibObjectStructTPC& oldCalibObjects)
 {
   GPUCalibObjectsConst newCalibObjects;
   GPUNewCalibValues newCalibValues;
