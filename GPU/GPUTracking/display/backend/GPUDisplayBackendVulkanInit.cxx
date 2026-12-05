@@ -24,6 +24,7 @@
 #include <mutex>
 #include <iostream>
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cmath>
 #include <initializer_list>
@@ -59,43 +60,22 @@ GPUDisplayBackendVulkan::~GPUDisplayBackendVulkan() = default;
 
 // ---------------------------- VULKAN HELPERS ----------------------------
 
+template <class T, class N>
+static bool nameInList(const char* name, const std::vector<T>& list, N T::* member)
+{
+  return std::any_of(list.begin(), list.end(), [&](const T& e) { return strcmp(name, e.*member) == 0; });
+}
+
 static int32_t checkVulkanLayersSupported(const std::vector<const char*>& validationLayers)
 {
-  std::vector<vk::LayerProperties> availableLayers = vk::enumerateInstanceLayerProperties();
-  for (const char* layerName : validationLayers) {
-    bool layerFound = false;
-
-    for (const auto& layerProperties : availableLayers) {
-      if (strcmp(layerName, layerProperties.layerName) == 0) {
-        layerFound = true;
-        break;
-      }
-    }
-
-    if (!layerFound) {
-      return 1;
-    }
-  }
-  return 0;
+  const std::vector<vk::LayerProperties> availableLayers = vk::enumerateInstanceLayerProperties();
+  return !std::all_of(validationLayers.begin(), validationLayers.end(), [&](const char* layerName) { return nameInList(layerName, availableLayers, &vk::LayerProperties::layerName); });
 }
 
 static uint32_t getMaxUsableSampleCount(vk::PhysicalDeviceProperties& physicalDeviceProperties)
 {
-  vk::SampleCountFlags counts = physicalDeviceProperties.limits.framebufferColorSampleCounts & physicalDeviceProperties.limits.framebufferDepthSampleCounts;
-  if (counts & vk::SampleCountFlagBits::e64) {
-    return 64;
-  } else if (counts & vk::SampleCountFlagBits::e32) {
-    return 32;
-  } else if (counts & vk::SampleCountFlagBits::e16) {
-    return 16;
-  } else if (counts & vk::SampleCountFlagBits::e8) {
-    return 8;
-  } else if (counts & vk::SampleCountFlagBits::e4) {
-    return 4;
-  } else if (counts & vk::SampleCountFlagBits::e2) {
-    return 2;
-  }
-  return 1;
+  const vk::SampleCountFlags counts = physicalDeviceProperties.limits.framebufferColorSampleCounts & physicalDeviceProperties.limits.framebufferDepthSampleCounts;
+  return std::max(1u, std::bit_floor(static_cast<VkSampleCountFlags>(counts) & 127u)); // The flag bits equal the sample counts 1 to 64
 }
 
 // ---------------------------- VULKAN DEVICE MANAGEMENT ----------------------------
@@ -129,7 +109,7 @@ template <class T> // Enable the first available of the extensions (aliases) if 
 static bool enableOptionalFeature(vk::PhysicalDevice device, const std::vector<vk::ExtensionProperties>& available, std::initializer_list<const char*> extensions, vk::Bool32 T::* feature, T& featureStruct, std::vector<const char*>& enabledExtensions, void*& chain)
 {
   for (const char* ext : extensions) {
-    if (std::none_of(available.begin(), available.end(), [ext](const auto& e) { return strcmp(ext, e.extensionName) == 0; })) {
+    if (!nameInList(ext, available, &vk::ExtensionProperties::extensionName)) {
       continue;
     }
     if (!(device.getFeatures2<vk::PhysicalDeviceFeatures2, T>().template get<T>().*feature)) {
@@ -163,16 +143,7 @@ double GPUDisplayBackendVulkan::checkDevice(vk::PhysicalDevice device, const std
   }
 
   std::vector<vk::ExtensionProperties> availableExtensions = device.enumerateDeviceExtensionProperties(nullptr);
-  uint32_t extensionsFound = 0;
-  for (uint32_t i = 0; i < reqDeviceExtensions.size(); i++) {
-    for (uint32_t j = 0; j < availableExtensions.size(); j++) {
-      if (strcmp(reqDeviceExtensions[i], availableExtensions[j].extensionName) == 0) {
-        extensionsFound++;
-        break;
-      }
-    }
-  }
-  if (extensionsFound < reqDeviceExtensions.size()) {
+  if (!std::all_of(reqDeviceExtensions.begin(), reqDeviceExtensions.end(), [&](const char* ext) { return nameInList(ext, availableExtensions, &vk::ExtensionProperties::extensionName); })) {
     if (!silent) {
       GPUInfo("%s ignored due to missing extensions", &deviceProperties.deviceName[0]);
     }
@@ -256,7 +227,7 @@ void GPUDisplayBackendVulkan::createDevice()
     }
   }
   for (const char* ext : reqInstanceExtensions) {
-    if (std::none_of(availableInstanceExtensions.begin(), availableInstanceExtensions.end(), [ext](const auto& e) { return strcmp(ext, e.extensionName) == 0; })) {
+    if (!nameInList(ext, availableInstanceExtensions, &vk::ExtensionProperties::extensionName)) {
       throw std::runtime_error(std::string("Required Vulkan instance extension not available: ") + ext);
     }
   }

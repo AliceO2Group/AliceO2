@@ -26,6 +26,7 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 #include <mutex>
 #include <iostream>
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cmath>
 #include <initializer_list>
@@ -225,22 +226,9 @@ static void createImageI(vk::Device device, vk::PhysicalDevice physicalDevice, v
   device.bindImageMemory(image, imageMemory, 0);
 }
 
-static vk::SampleCountFlagBits getMSAASamplesFlag(uint32_t msaa)
+static vk::SampleCountFlagBits getMSAASamplesFlag(uint32_t msaa) // The flag bits equal the sample counts 1 to 64
 {
-  if (msaa == 2) {
-    return vk::SampleCountFlagBits::e2;
-  } else if (msaa == 4) {
-    return vk::SampleCountFlagBits::e4;
-  } else if (msaa == 8) {
-    return vk::SampleCountFlagBits::e8;
-  } else if (msaa == 16) {
-    return vk::SampleCountFlagBits::e16;
-  } else if (msaa == 32) {
-    return vk::SampleCountFlagBits::e32;
-  } else if (msaa == 64) {
-    return vk::SampleCountFlagBits::e64;
-  }
-  return vk::SampleCountFlagBits::e1;
+  return msaa <= 64 && std::has_single_bit(msaa) ? (vk::SampleCountFlagBits)msaa : vk::SampleCountFlagBits::e1;
 }
 
 template <class T, class S>
