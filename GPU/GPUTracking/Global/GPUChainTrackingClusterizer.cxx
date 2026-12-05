@@ -1397,6 +1397,7 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
           }
           if (doGPU && propagateMCLabels) {
             TransferMemoryResourceLinkToHost(RecoStep::TPCClusterFinding, clusterer.mScratchClustersId, lane);
+            GPUMemCpy(RecoStep::TPCClusterFinding, clusterer.mPhipClusterPosInRow, clustererShadow.mPhipClusterPosInRow, GPUTPCGeometry::NROWS * GPUTPCCFHIPClusterizer::MaxHIPTailsPerRow * sizeof(*clusterer.mPhipClusterPosInRow), lane, false); // Written by the kernel above, part of the scratch memory
             SynchronizeStream(lane);
             runKernel<GPUTPCCFHIPClusterizer>({GetGrid(GPUTPCGeometry::NROWS, lane, GPUReconstruction::krnlDeviceType::CPU), {iSector}}, 1); // Computes MC labels
           }
