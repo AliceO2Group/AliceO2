@@ -835,57 +835,33 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
 
     mRec->runParallelOuterLoop(doGPU, numLanes, [&](uint32_t lane) {
       nnApplications[lane].init(nn_settings, GetProcessingSettings().deterministicGPUReconstruction);
-      if (nnApplications[lane].mModelsUsed[0]) {
-        SetONNXGPUStream(*(nnApplications[lane].mModelClass).getSessionOptions(), lane, &deviceId);
-        (nnApplications[lane].mModelClass).setDeviceId(deviceId);
-        if (nnApplications[lane].mModelClass.getIntraOpNumThreads() > maxThreads) {
-          nnApplications[lane].mModelClass.setIntraOpNumThreads(maxThreads);
+      auto initModel = [&](auto& model, int32_t iModel) {
+        if (!nnApplications[lane].mModelsUsed[iModel]) {
+          return;
         }
-        (nnApplications[lane].mModelClass).initEnvironment();
+        SetONNXGPUStream(*model.getSessionOptions(), lane, &deviceId);
+        model.setDeviceId(deviceId);
+        if (model.getIntraOpNumThreads() > maxThreads) {
+          model.setIntraOpNumThreads(maxThreads);
+        }
+        model.initEnvironment();
         // Registering this once seems to be enough, even with different environmnents / models. ONNX apparently uses this per device and stores the OrtAllocator internally. All models will then use the volatile allocation.
         // But environment must be valid, so we init the model environment first and use it here afterwards.
         // Either this is done in one environment with lane == 0 or by recreating the allocator using recreateMemoryAllocator.
         // TODO: Volatile allocation works for reserving, but not yet for allocations when binding the input tensor
         // if (lane == 0) {
-        //   nnApplications[lane].directOrtAllocator((nnApplications[lane].mModelClass).getEnv(), (nnApplications[lane].mModelClass).getMemoryInfo(), mRec, recreateMemoryAllocator);
+        //   nnApplications[lane].directOrtAllocator(model.getEnv(), model.getMemoryInfo(), mRec, recreateMemoryAllocator);
         // }
         // recreateMemoryAllocator = true;
         if (!nn_settings.nnLoadFromCCDB) {
-          (nnApplications[lane].mModelClass).initSession(); // loads from file
+          model.initSession(); // loads from file
         } else {
-          (nnApplications[lane].mModelClass).initSessionFromBuffer((processors()->calibObjects.nnClusterizerNetworks[0])->getONNXModel(), (processors()->calibObjects.nnClusterizerNetworks[0])->getONNXModelSize()); // loads from CCDB
+          model.initSessionFromBuffer(processors()->calibObjects.nnClusterizerNetworks[iModel]->getONNXModel(), processors()->calibObjects.nnClusterizerNetworks[iModel]->getONNXModelSize()); // loads from CCDB
         }
-      }
-      if (nnApplications[lane].mModelsUsed[1]) {
-        SetONNXGPUStream(*(nnApplications[lane].mModelReg1).getSessionOptions(), lane, &deviceId);
-        (nnApplications[lane].mModelReg1).setDeviceId(deviceId);
-        if (nnApplications[lane].mModelReg1.getIntraOpNumThreads() > maxThreads) {
-          nnApplications[lane].mModelReg1.setIntraOpNumThreads(maxThreads);
-        }
-        // (nnApplications[lane].mModelReg1).setEnv((nnApplications[lane].mModelClass).getEnv());
-        (nnApplications[lane].mModelReg1).initEnvironment();
-        // nnApplications[lane].directOrtAllocator((nnApplications[lane].mModelReg1).getEnv(), (nnApplications[lane].mModelReg1).getMemoryInfo(), mRec, recreateMemoryAllocator);
-        if (!nn_settings.nnLoadFromCCDB) {
-          (nnApplications[lane].mModelReg1).initSession(); // loads from file
-        } else {
-          (nnApplications[lane].mModelReg1).initSessionFromBuffer((processors()->calibObjects.nnClusterizerNetworks[1])->getONNXModel(), (processors()->calibObjects.nnClusterizerNetworks[1])->getONNXModelSize()); // loads from CCDB
-        }
-      }
-      if (nnApplications[lane].mModelsUsed[2]) {
-        SetONNXGPUStream(*(nnApplications[lane].mModelReg2).getSessionOptions(), lane, &deviceId);
-        (nnApplications[lane].mModelReg2).setDeviceId(deviceId);
-        if (nnApplications[lane].mModelReg2.getIntraOpNumThreads() > maxThreads) {
-          nnApplications[lane].mModelReg2.setIntraOpNumThreads(maxThreads);
-        }
-        // (nnApplications[lane].mModelReg2).setEnv((nnApplications[lane].mModelClass).getEnv());
-        (nnApplications[lane].mModelReg2).initEnvironment();
-        // nnApplications[lane].directOrtAllocator((nnApplications[lane].mModelClass).getEnv(), (nnApplications[lane].mModelClass).getMemoryInfo(), mRec, recreateMemoryAllocator);
-        if (!nn_settings.nnLoadFromCCDB) {
-          (nnApplications[lane].mModelReg2).initSession(); // loads from file
-        } else {
-          (nnApplications[lane].mModelReg2).initSessionFromBuffer((processors()->calibObjects.nnClusterizerNetworks[2])->getONNXModel(), (processors()->calibObjects.nnClusterizerNetworks[2])->getONNXModelSize()); // loads from CCDB
-        }
-      }
+      };
+      initModel(nnApplications[lane].mModelClass, 0);
+      initModel(nnApplications[lane].mModelReg1, 1);
+      initModel(nnApplications[lane].mModelReg2, 2);
       if (nn_settings.nnClusterizerVerbosity > 0) {
         LOG(info) << "(ORT) Allocated ONNX stream for lane " << lane << " and device " << deviceId;
       }
@@ -1257,58 +1233,34 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
               }
 
               // NN evaluations
-              if(clustererNNShadow.mNnClusterizerUseClassification) {
-                if(GetProcessingSettings().debugLevel >= 1 && lane < 4) { nnTimers[3*lane]->Start(); }
-                if (clustererNNShadow.mNnInferenceInputDType == 0) {
-                  if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                    (nnApplication.mModelClass).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mModelProbabilities_32);
-                  } else {
-                    (nnApplication.mModelClass).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mModelProbabilities_16);
-                  }
-                } else if (clustererNNShadow.mNnInferenceInputDType == 1) {
-                  if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                    (nnApplication.mModelClass).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mModelProbabilities_32);
-                  } else {
-                    (nnApplication.mModelClass).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mModelProbabilities_16);
-                  }
+              auto runInference = [&](auto& model, auto* output32, auto* output16, int32_t iTimer) { // Inference with the input / output data types of the settings (0 = float32, 1 = float16)
+                const bool timer = GetProcessingSettings().debugLevel >= 1 && lane < 4; // Only for the first 4 lanes (nnTimers has 3 timers each, and to limit the number of concurrent timers). At least gives some statistics for CPU time...
+                if (timer) {
+                  nnTimers[3 * lane + iTimer]->Start();
                 }
-                if(GetProcessingSettings().debugLevel >= 1 && lane < 4) { nnTimers[3*lane]->Stop(); } // lane<4 -> only for the first 4 lanes (nnTimers has 3 timers each, and to limit number of concurrent timers). At least gives some statistics for CPU time...
+                if (clustererNNShadow.mNnInferenceInputDType == 0 && clustererNNShadow.mNnInferenceOutputDType == 0) {
+                  model.inference(clustererNNShadow.mInputData_32, iSize, output32);
+                } else if (clustererNNShadow.mNnInferenceInputDType == 0) {
+                  model.inference(clustererNNShadow.mInputData_32, iSize, output16);
+                } else if (clustererNNShadow.mNnInferenceOutputDType == 0) {
+                  model.inference(clustererNNShadow.mInputData_16, iSize, output32);
+                } else {
+                  model.inference(clustererNNShadow.mInputData_16, iSize, output16);
+                }
+                if (timer) {
+                  nnTimers[3 * lane + iTimer]->Stop();
+                }
+              };
+              if (clustererNNShadow.mNnClusterizerUseClassification) {
+                runInference(nnApplication.mModelClass, clustererNNShadow.mModelProbabilities_32, clustererNNShadow.mModelProbabilities_16, 0);
                 if (nn_settings.nnClusterizerVerbosity > 3) {
                   LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Done with NN classification inference. Loop=" << batch << ". (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
                 }
               }
               if (!clustererNNShadow.mNnClusterizerUseCfRegression) {
-                if(GetProcessingSettings().debugLevel >= 1 && lane < 4) { nnTimers[3*lane + 1]->Start(); }
-                if (clustererNNShadow.mNnInferenceInputDType == 0) {
-                  if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                    (nnApplication.mModelReg1).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mOutputDataReg1_32);
-                  } else {
-                    (nnApplication.mModelReg1).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mOutputDataReg1_16);
-                  }
-                } else {
-                  if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                    (nnApplication.mModelReg1).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mOutputDataReg1_32);
-                  } else {
-                    (nnApplication.mModelReg1).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mOutputDataReg1_16);
-                  }
-                }
-                if(GetProcessingSettings().debugLevel >= 1 && lane < 4) { nnTimers[3*lane + 1]->Stop(); }
+                runInference(nnApplication.mModelReg1, clustererNNShadow.mOutputDataReg1_32, clustererNNShadow.mOutputDataReg1_16, 1);
                 if (nnApplication.mModelClass.getNumOutputNodes()[0][1] > 1 && nnApplication.mModelReg2.isInitialized()) {
-                  if(GetProcessingSettings().debugLevel >= 1 && lane < 4) { nnTimers[3*lane + 2]->Start(); }
-                  if (clustererNNShadow.mNnInferenceInputDType == 0) {
-                    if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                      (nnApplication.mModelReg2).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mOutputDataReg2_32);
-                    } else {
-                      (nnApplication.mModelReg2).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mOutputDataReg2_16);
-                    }
-                  } else if (clustererNNShadow.mNnInferenceInputDType == 1) {
-                    if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                      (nnApplication.mModelReg2).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mOutputDataReg2_32);
-                    } else {
-                      (nnApplication.mModelReg2).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mOutputDataReg2_16);
-                    }
-                  }
-                  if(GetProcessingSettings().debugLevel >= 1 && lane < 4) { nnTimers[3*lane + 2]->Stop(); }
+                  runInference(nnApplication.mModelReg2, clustererNNShadow.mOutputDataReg2_32, clustererNNShadow.mOutputDataReg2_16, 2);
                 }
                 if (nn_settings.nnClusterizerVerbosity > 3) {
                   LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Done with NN regression inference. Loop=" << batch << ". (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
