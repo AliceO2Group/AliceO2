@@ -9,15 +9,116 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file GPUDisplayFrontendConfigKeys.inc
+/// \file GPUDisplayFrontendConfigKeys.cxx
 /// \author David Rohr
 
-#ifndef GPUDISPLAYFRONTENDCONFIGKEYS_INC
-#define GPUDISPLAYFRONTENDCONFIGKEYS_INC
+#include "GPUDisplayFrontendConfig.h"
+#include "frontend/GPUDisplayInfo.inc"
+#include <algorithm>
+#include <format>
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
-#define KEY_DOWN_MAP(character, id) GPUDisplayFrontend::GPUDisplayConfiguration::keyDownMapEntry(character, GPUDisplayFrontend::KEY_MAP_##id) // Key queried as held key: GPUDisplay uses mKeys[mKeyDownMap[KEY_MAP_...]]
-#define KEY_LAMBDA(character, actionName, obj, value, ...) GPUDisplayFrontend::GPUDisplayConfiguration::keyLambdaEntry(character, actionName, mFrontend->mConfiguration->getRTTIIndex(*this, &std::remove_cvref_t<decltype(obj)>::value), configKeyCallback([this]() { [[maybe_unused]] auto& val = obj.value; __VA_ARGS__ }))
-#define KEY_ACTION(character, actionName, ...) GPUDisplayFrontend::GPUDisplayConfiguration::keyLambdaEntry(character, actionName, GPUDisplayFrontend::GPUDisplayConfiguration::INVALID_INDEX, configKeyCallback([this]() { __VA_ARGS__ })) // Key function without config option
+using namespace o2::gpu;
+
+template <typename... Args>
+void GPUDisplayFrontend::add_key_binding(Args&&... args)
+{
+  constexpr size_t nKeys = (0 + ... + (std::is_same_v<std::remove_cvref_t<Args>, GPUDisplayFrontendConfig::keyLambdaEntry> || std::is_same_v<std::remove_cvref_t<Args>, GPUDisplayFrontendConfig::keyDownMapEntry>));
+  static_assert(nKeys >= 1 && (sizeof...(Args) == nKeys + 1 || sizeof...(Args) == nKeys + 2), "add_key_binding needs at least one key, the help text, and optionally the keys to show in the help text");
+  auto argTuple = std::forward_as_tuple(args...);
+  std::string keys;
+  std::vector<int32_t> bindings;
+  auto addKey = [&](auto& key) {
+    const uint16_t character = std::get<0>(key);
+    const std::string name = mConfiguration->getKeyName(character);
+    int32_t binding;
+    if (mConfiguration->configKeys[character] != GPUDisplayFrontendConfig::KEY_UNBOUND) {
+      throw std::runtime_error("Key [" + name + "] assigned twice in display frontend");
+    }
+    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(key)>, GPUDisplayFrontendConfig::keyDownMapEntry>) {
+      const uint8_t id = std::get<1>(key);
+      if (mKeyDownMap[id]) {
+        throw std::runtime_error("Key down mapping " + mConfiguration->keyMapNames[id] + " assigned twice in display frontend");
+      }
+      mKeyDownMap[id] = character >= 'a' && character <= 'z' ? character + 'A' - 'a' : character; // mKeys stores letters in upper case
+      binding = GPUDisplayFrontendConfig::KEY_MAP_INDEX + id;
+    } else if constexpr (std::is_same_v<std::remove_cvref_t<decltype(key)>, GPUDisplayFrontendConfig::keyLambdaEntry>) {
+      const std::string& actionName = std::get<1>(key);
+      const auto& mapNames = mConfiguration->keyMapNames;
+      if (mConfiguration->keyActionsNames.contains(actionName) || std::find(mapNames.begin(), mapNames.end(), actionName) != mapNames.end()) {
+        throw std::runtime_error("Key action " + actionName + " defined twice in display frontend, or name of a key down mapping");
+      }
+      binding = mConfiguration->keyActions.size();
+      mConfiguration->keyActionsNames.emplace(actionName, binding);
+      mConfiguration->keyActions.push_back({actionName, std::get<2>(key), std::move(std::get<3>(key))});
+      mConfiguration->currentActionKeys.emplace_back();
+    } else {
+      static_assert(false, "invalid code path");
+    }
+    mConfiguration->setKeyBinding(character, binding);
+    bindings.emplace_back(binding);
+    keys += (keys.empty() ? "[" : " [") + name + "]";
+  };
+  [&]<size_t... I>(std::index_sequence<I...>) { (addKey(std::get<I>(argTuple)), ...); }(std::make_index_sequence<nKeys>());
+  if constexpr (sizeof...(Args) == nKeys + 2) {
+    keys = std::get<nKeys + 1>(argTuple);
+  }
+  mConfiguration->helpTextEntries.emplace_back(std::move(keys), std::get<nKeys>(argTuple), std::move(bindings));
+}
+
+void GPUDisplayFrontend::listKeys(const std::function<void(const std::string&)>& print)
+{
+  const auto& rtti = *mConfiguration;
+  std::vector<uint16_t> boundKeys;
+  for (uint32_t k = 1; k < rtti.configKeys.size(); k++) {
+    if (rtti.configKeys[k] != GPUDisplayFrontendConfig::KEY_UNBOUND) {
+      boundKeys.emplace_back(k);
+    }
+  }
+  std::sort(boundKeys.begin(), boundKeys.end(), [](uint16_t a, uint16_t b) { return GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(a) < GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(b); });
+  std::vector<std::pair<std::string, int32_t>> rows; // Key, binding
+  for (uint16_t k : boundKeys) {
+    rows.emplace_back("[" + rtti.getKeyName(k) + "]", rtti.configKeys[k]);
+  }
+  auto addUnbound = [&](int32_t binding) {
+    if (rtti.boundKeys(binding).empty()) {
+      rows.emplace_back("[N/A]", binding);
+    }
+  };
+  for (uint32_t i = 0; i < rtti.keyActions.size(); i++) {
+    addUnbound(i);
+  }
+  for (uint32_t i = 0; i < KEY_MAP_MAX; i++) {
+    addUnbound(GPUDisplayFrontendConfig::KEY_MAP_INDEX + i);
+  }
+  size_t keyWidth = 0, nameWidth = 0;
+  for (const auto& [key, binding] : rows) {
+    keyWidth = std::max(keyWidth, key.size());
+    nameWidth = std::max(nameWidth, rtti.bindingName(binding).size());
+  }
+  print("Key bindings (key, action or key down mapping, option):");
+  for (const auto& [key, binding] : rows) {
+    const std::string name = rtti.bindingName(binding);
+    const uint32_t index = GPUDisplayFrontendConfig::isKeyMap(binding) ? GPUDisplayFrontendConfig::INVALID_INDEX : rtti.keyActions[binding].rttiIndex;
+    const std::string option = GPUDisplayFrontendConfig::isKeyMap(binding) ? "(key down map)" : (index == GPUDisplayFrontendConfig::INVALID_INDEX ? "(no config option)" : rtti.rttiEntries[index].configStruct + " " + rtti.rttiEntries[index].name);
+    print("  " + key + std::string(keyWidth - key.size() + 1, ' ') + name + std::string(nameWidth - name.size() + 1, ' ') + option);
+  }
+  print("");
+  print("Key down mappings (id, name, key):");
+  for (uint32_t i = 0; i < KEY_MAP_MAX; i++) {
+    print(std::format("  {:2} {:<28} {}", i, rtti.keyMapNames[i], rtti.currentMappedKeys[i] < 0 ? "[N/A]" : "[" + rtti.getKeyName(rtti.currentMappedKeys[i]) + "]"));
+  }
+}
+
+#define KEY_DOWN_MAP(character, id) GPUDisplayFrontend::GPUDisplayFrontendConfig::keyDownMapEntry(character, GPUDisplayFrontend::KEY_MAP_##id) // Key queried as held key: GPUDisplay uses mKeys[mKeyDownMap[KEY_MAP_...]]
+#define KEY_LAMBDA(character, actionName, obj, value, ...) GPUDisplayFrontend::GPUDisplayFrontendConfig::keyLambdaEntry(character, actionName, mFrontend->mConfiguration->getRTTIIndex(*this, &std::remove_cvref_t<decltype(obj)>::value), GPUDisplayFrontend::GPUDisplayFrontendConfig::configKeyCallback([this]() { [[maybe_unused]] auto& val = obj.value; __VA_ARGS__ }))
+#define KEY_ACTION(character, actionName, ...) GPUDisplayFrontend::GPUDisplayFrontendConfig::keyLambdaEntry(character, actionName, GPUDisplayFrontend::GPUDisplayFrontendConfig::INVALID_INDEX, GPUDisplayFrontend::GPUDisplayFrontendConfig::configKeyCallback([this]() { __VA_ARGS__ })) // Key function without config option
 
 void GPUDisplay::buildConfigKeys()
 {
@@ -311,5 +412,3 @@ void GPUDisplay::buildConfigKeys()
     KEY_LAMBDA('^', "SHOW_CONSOLE", mCfgC, showConsole, val ^= 1;), //
     "Show / hide the console");
 }
-
-#endif // GPUDISPLAYFRONTENDCONFIGKEYS_INC
