@@ -24,6 +24,12 @@
 
 #ifdef GPUCA_HAS_ONNX
 #include <onnxruntime_cxx_api.h>
+#include <atomic>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 #endif
 
 using namespace o2::gpu;

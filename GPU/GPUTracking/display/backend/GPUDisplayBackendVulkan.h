@@ -21,6 +21,9 @@
 #include <vector>
 #include <unordered_map>
 #include <mutex>
+#include <array>
+#include <memory>
+#include <string>
 #include <utils/vecpod.h>
 
 namespace o2::gpu

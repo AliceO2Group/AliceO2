@@ -31,6 +31,10 @@
 
 #include <numeric>
 #include <format>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <utility>
 
 using namespace o2::gpu;
 using namespace o2::tpc;

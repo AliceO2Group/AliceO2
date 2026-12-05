@@ -19,6 +19,9 @@
 #include "GPUSettings.h"
 #include "utils/unique_file.h"
 #include <type_traits>
+#include <memory>
+#include <new>
+#include <stdexcept>
 
 namespace o2::gpu
 {

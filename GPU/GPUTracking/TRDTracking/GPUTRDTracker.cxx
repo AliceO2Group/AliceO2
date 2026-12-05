@@ -24,6 +24,10 @@
 #include "GPUCommonAlgorithm.h"
 #include "GPUConstantMem.h"
 #include "GPUTRDRecoParam.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <algorithm>
+#include <type_traits>
+#endif
 
 using namespace o2::gpu;
 
@@ -32,8 +36,6 @@ class GPUTPCGMPolynomialField;
 #ifndef GPUCA_GPUCODE
 #include "GPUMemoryResource.h"
 #include "GPUReconstruction.h"
-#include <chrono>
-#include <vector>
 
 #include "GPUChainTracking.h"
 

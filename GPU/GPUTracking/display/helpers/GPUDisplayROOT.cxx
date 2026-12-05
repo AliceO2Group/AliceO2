@@ -31,6 +31,9 @@ using namespace o2::gpu;
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <string>
+#include <utility>
+#include <vector>
 #include <unistd.h>
 
 int32_t GPUDisplay::buildTrackFilter()

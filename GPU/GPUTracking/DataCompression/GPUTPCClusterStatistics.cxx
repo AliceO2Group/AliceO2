@@ -20,6 +20,7 @@
 #include <map>
 #include <queue>
 #include <fstream>
+#include <vector>
 
 using namespace o2::gpu;
 

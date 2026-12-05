@@ -31,6 +31,7 @@
 
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <type_traits>
+#include <array>
 #endif
 
 using namespace o2::gpu;

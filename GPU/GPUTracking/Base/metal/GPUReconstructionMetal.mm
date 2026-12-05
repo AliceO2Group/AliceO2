@@ -17,8 +17,12 @@
 
 #include <chrono>
 #include <cstddef>
-#include <map>
 #include <span>
+#include <algorithm>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
 
 #include <IOKit/IOKitLib.h>
 #include <mach-o/dyld.h>

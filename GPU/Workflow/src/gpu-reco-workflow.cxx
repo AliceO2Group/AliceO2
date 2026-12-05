@@ -32,6 +32,14 @@
 
 #include <unordered_map>
 #include <numeric>
+#include <algorithm>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace o2::framework;
 using namespace o2::dataformats;

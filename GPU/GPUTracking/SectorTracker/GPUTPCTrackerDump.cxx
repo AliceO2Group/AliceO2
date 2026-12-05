@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <numeric>
 #include <format>
+#include <vector>
 
 using namespace o2::gpu;
 

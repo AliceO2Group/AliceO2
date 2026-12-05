@@ -13,6 +13,7 @@
 #define GPURECONSTRUCTIONMETAL_H
 
 #include "GPUReconstructionDeviceBase.h"
+#include <memory>
 
 extern "C" o2::gpu::GPUReconstruction* GPUReconstruction_Create_METAL(const o2::gpu::GPUSettingsDeviceBackend& cfg);
 

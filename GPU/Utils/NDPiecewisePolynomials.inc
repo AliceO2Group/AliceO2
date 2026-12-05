@@ -19,6 +19,13 @@
 #include <TFile.h>
 #include "CommonUtils/TreeStreamRedirector.h"
 #include "NDPiecewisePolynomials.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <algorithm>
+#include <array>
+#include <functional>
+#include <unordered_map>
+#include <vector>
+#endif
 
 namespace o2::gpu
 {

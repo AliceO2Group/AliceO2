@@ -18,6 +18,7 @@
 
 #include "GPUReconstructionCUDA.h"
 #include "GPUReconstructionCUDAInternals.h"
+#include <stdexcept>
 
 using namespace o2::gpu;
 

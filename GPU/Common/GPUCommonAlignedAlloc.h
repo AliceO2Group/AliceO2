@@ -16,6 +16,9 @@
 #define GPUCOMMONALIGNEDALLOC_H
 
 #include <memory>
+#include <algorithm>
+#include <cstddef>
+#include <new>
 
 namespace o2::gpu
 {

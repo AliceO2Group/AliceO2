@@ -22,7 +22,8 @@
 
 #if !defined(GPUCA_GPUCODE)
 #include <algorithm>
-#include <type_traits>
+#include <cstddef>
+#include <vector>
 #if !defined(GPUCA_STANDALONE)
 #include <TFile.h>
 #endif

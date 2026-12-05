@@ -15,6 +15,8 @@
 #include "GPUCommonLogger.h"
 #include "GPUTPCClusterFilter.h"
 #include "DataFormatsTPC/ClusterNative.h"
+#include <memory>
+#include <vector>
 
 using namespace o2::gpu;
 

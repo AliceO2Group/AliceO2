@@ -26,9 +26,6 @@
 #include "GPULogging.h"
 #include "GPUTRDInterfaces.h"
 
-#ifndef GPUCA_GPUCODE_DEVICE
-#include <vector>
-#endif
 
 namespace o2::gpu
 {

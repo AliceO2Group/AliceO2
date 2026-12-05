@@ -20,7 +20,6 @@
 
 #ifndef GPUCA_GPUCODE
 #include <cstddef>
-#include <algorithm>
 #endif
 
 namespace o2::gpu

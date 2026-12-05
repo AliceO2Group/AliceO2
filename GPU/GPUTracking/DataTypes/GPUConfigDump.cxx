@@ -25,6 +25,7 @@
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <vector>
 #include <format>
 
 #include "utils/qconfig_helpers.h"

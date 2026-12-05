@@ -29,6 +29,10 @@
 #include <functional>
 #include <optional>
 #include <exception>
+#include <memory>
+#include <new>
+#include <stdexcept>
+#include <vector>
 
 #include "GPUReconstruction.h"
 #include "GPUReconstructionIncludes.h"

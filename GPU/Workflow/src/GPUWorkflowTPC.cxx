@@ -67,14 +67,15 @@
 #include "CommonUtils/DebugStreamer.h"
 #include <filesystem>
 #include <memory> // for make_shared
-#include <vector>
-#include <iomanip>
 #include <stdexcept>
-#include <regex>
+#include <cstring>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
-#include <chrono>
 #include "GPUReconstructionConvert.h"
 #include "DetectorsRaw/RDHUtils.h"
 #include <TStopwatch.h>

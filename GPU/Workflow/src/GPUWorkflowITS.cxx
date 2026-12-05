@@ -28,6 +28,7 @@
 
 #ifdef ENABLE_UPGRADES
 #include "ITS3Reconstruction/TrackingInterface.h"
+#include <memory>
 #endif
 
 namespace o2::gpu

@@ -19,6 +19,13 @@
 #include "GPUSettings.h"
 #include "GPULogging.h"
 #include "utils/stdspinlock.h"
+#include <algorithm>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace o2::gpu;
 

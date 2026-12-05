@@ -20,6 +20,14 @@
 #include "utils/timer.h"
 #include <functional>
 #include <atomic>
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <vector>
 
 namespace Ort
 {

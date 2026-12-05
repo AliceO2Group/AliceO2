@@ -18,6 +18,8 @@
 #include "TFile.h"
 #endif
 #include "CalibdEdxTrackTopologySpline.h"
+#include <string>
+#include <vector>
 
 using namespace o2::gpu;
 using namespace o2::tpc;

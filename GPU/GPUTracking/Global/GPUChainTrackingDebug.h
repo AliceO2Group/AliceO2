@@ -17,7 +17,6 @@
 
 #include <cstdint>
 #include <functional>
-#include <fstream>
 
 namespace o2::gpu
 {

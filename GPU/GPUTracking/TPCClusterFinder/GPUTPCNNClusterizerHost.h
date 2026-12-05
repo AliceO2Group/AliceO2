@@ -18,6 +18,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <memory>
 #include "ML/OrtInterface.h"
 
 class OrtMemoryInfo;

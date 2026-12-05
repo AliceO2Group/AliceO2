@@ -22,6 +22,9 @@
 #include <span>
 #include <string>
 #include <type_traits>
+#include <algorithm>
+#include <memory>
+#include <vector>
 
 static_assert(std::is_convertible_v<cl_event, void*>, "OpenCL event type incompatible to deviceEvent");
 

@@ -61,6 +61,13 @@
 #include "SimulationDataFormat/ConstMCTruthContainer.h"
 #include "SimulationDataFormat/MCCompLabel.h"
 #include <format>
+#include <algorithm>
+#include <array>
+#include <new>
+#include <ostream>
+#include <stdexcept>
+#include <type_traits>
+#include <vector>
 #endif
 
 using namespace o2::gpu;

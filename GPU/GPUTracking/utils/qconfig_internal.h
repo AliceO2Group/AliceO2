@@ -14,9 +14,7 @@
 
 // For internal use by qconfig.cxx
 // External usage is possible, but not fully supported
-
-#include "qconfig_general.h"
-#include "qconfig_helpers.h"
+// Users must alco include qconfig_general.h and qconfig_helpers.h, which cannot included here, since cconfig_internal.h can be included in a namespace
 
 #ifdef QCONFIG_CHECK // qcheck(expression) as additional setting of an option: expression is evaluated by qConfigCheck if the option has not the default value (qconfig_check.inc), can use val (value of the option) and get<T>() (object of type T passed to qConfigCheck)
 #define qcheck(...) \

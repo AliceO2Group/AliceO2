@@ -18,6 +18,7 @@
 #include <format>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #ifdef GPUCA_CPUDEVICE_RTC
 

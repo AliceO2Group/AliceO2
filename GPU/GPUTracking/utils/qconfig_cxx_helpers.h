@@ -15,6 +15,12 @@
 #ifndef QCONFIG_CXX_HELPERS_H
 #define QCONFIG_CXX_HELPERS_H
 
+#include <iostream>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
 namespace qConfig
 {
 static inline const char* getOptName(const char** argv, int32_t i)

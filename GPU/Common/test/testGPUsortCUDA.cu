@@ -18,6 +18,10 @@
 
 #include <iostream>
 #include <cstring>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <vector>
 #include <cuda.h>
 #include <boost/test/unit_test.hpp>
 #include "GPUCommonAlgorithm.h"

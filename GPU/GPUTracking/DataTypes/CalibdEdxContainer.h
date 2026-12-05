@@ -28,6 +28,7 @@
 
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <string_view>
+#include <cstddef>
 #endif
 
 namespace o2::tpc

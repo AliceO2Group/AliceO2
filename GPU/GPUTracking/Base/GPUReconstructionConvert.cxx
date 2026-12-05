@@ -35,6 +35,14 @@
 #include <iterator>
 #include <tuple>
 #include <bit>
+#include <array>
+#include <bitset>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
 
 #include "clusterFinderDefs.h"
 #include "DataFormatsTPC/ZeroSuppression.h"

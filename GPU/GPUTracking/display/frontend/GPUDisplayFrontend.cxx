@@ -46,6 +46,12 @@ GPUDisplayFrontend* createGPUDisplayFrontendWayland();
 #include <algorithm>
 #include <iterator>
 #include <utility>
+#include <chrono>
+#include <cmath>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
 
 #ifdef GPUCA_BUILD_EVENT_DISPLAY_QT
 #include "GPUDisplayGUIWrapper.h"

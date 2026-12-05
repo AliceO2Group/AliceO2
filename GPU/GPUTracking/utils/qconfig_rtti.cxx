@@ -23,21 +23,16 @@
 /// \file qconfig_rtti.cxx
 /// \author David Rohr
 
-#include <cstdio>
-#include <cstdlib>
-#include <memory.h>
 #include <utility>
 #include <vector>
 #include <algorithm>
 #include <concepts>
-#include <functional>
-#include <iostream>
 #include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
-#include <unordered_map>
+#include <type_traits>
 #define QCONFIG_INTERNAL
 #include "qconfig.h"
 #undef QCONFIG_INTERNAL

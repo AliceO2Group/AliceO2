@@ -19,6 +19,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <memory>
 
 #ifdef _WIN32
 extern "C" __declspec(dllexport) o2::gpu::GPUReconstruction* GPUReconstruction_Create_CPUDEVICE(const o2::gpu::GPUSettingsDeviceBackend& cfg);

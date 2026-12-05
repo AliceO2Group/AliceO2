@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <memory>
 #include <vector>
+#include <tuple>
 
 union hmm_mat4;
 

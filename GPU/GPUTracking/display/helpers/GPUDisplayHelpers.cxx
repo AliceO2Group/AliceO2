@@ -26,6 +26,9 @@
 
 #include "oneapi/tbb.h"
 #include <format>
+#include <algorithm>
+#include <string>
+#include <vector>
 
 using namespace o2::gpu;
 

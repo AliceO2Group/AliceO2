@@ -17,6 +17,7 @@
 #include "GPUO2DataTypes.h"
 #include "GPUMemorySizeScalers.h"
 #include "GPUDefParametersRuntime.h"
+#include <ostream>
 
 using namespace o2::gpu;
 

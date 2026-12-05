@@ -37,6 +37,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <functional>
+#include <system_error>
+#include <type_traits>
+#include <utility>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>

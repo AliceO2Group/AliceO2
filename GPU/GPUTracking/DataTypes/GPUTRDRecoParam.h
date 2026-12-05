@@ -20,6 +20,9 @@
 #include "GPUCommonRtypes.h"
 #include "GPUCommonArray.h"
 #include "GPUCommonMath.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <array>
+#endif
 
 namespace o2
 {

@@ -11,6 +11,7 @@
 
 #include "GPUO2Interface.h"
 #include "GPUTPCGMMergedTrack.h"
+#include <vector>
 
 namespace o2::gpu
 {

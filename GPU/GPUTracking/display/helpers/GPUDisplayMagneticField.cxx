@@ -19,6 +19,12 @@
 #include <random>
 #include <cassert>
 #include <stdexcept>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <tuple>
 
 #ifndef GPUCA_NO_ROOT
 #include <TGeoGlobalMagField.h>

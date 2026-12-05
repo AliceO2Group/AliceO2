@@ -21,6 +21,9 @@
 #include <cstring>
 #include <atomic>
 #include <format>
+#include <functional>
+#include <stdexcept>
+#include <vector>
 #include "TPCClusterDecompressionCore.inc"
 
 #include <oneapi/tbb.h>

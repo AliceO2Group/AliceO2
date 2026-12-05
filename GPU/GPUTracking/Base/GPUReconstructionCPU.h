@@ -17,9 +17,9 @@
 
 #include "GPUReconstructionProcessing.h"
 #include <fstream>
-#include <stdexcept>
 #include <string>
-#include <vector>
+#include <cstddef>
+#include <memory>
 
 namespace Ort
 {

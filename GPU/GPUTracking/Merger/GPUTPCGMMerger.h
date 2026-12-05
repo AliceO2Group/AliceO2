@@ -30,6 +30,7 @@
 #if !defined(GPUCA_GPUCODE)
 #include <cmath>
 #include <iostream>
+#include <vector>
 #endif // GPUCA_GPUCODE
 
 namespace o2::base

@@ -30,6 +30,11 @@
 #include "GPUChainTracking.h"
 
 #include <type_traits>
+#include <algorithm>
+#include <array>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "DataFormatsITS/TrackITS.h"
 #include "SimulationDataFormat/MCCompLabel.h"

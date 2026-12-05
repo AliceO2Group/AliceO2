@@ -28,6 +28,12 @@
 #include "DataFormatsTPC/ZeroSuppression.h"
 #include "GPUTPCClusterOccupancyMap.h"
 #include <span>
+#include <array>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 using namespace o2::gpu;
 

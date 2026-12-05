@@ -30,6 +30,9 @@
 #include "TCanvas.h"
 #include "TGraph2D.h"
 #include "TStyle.h"
+#include <algorithm>
+#include <iostream>
+#include <ostream>
 
 #endif
 

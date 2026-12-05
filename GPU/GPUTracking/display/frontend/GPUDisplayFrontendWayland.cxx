@@ -25,6 +25,8 @@
 #include <chrono>
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+#include <vector>
 
 #include <vulkan/vulkan.h>
 #include <vulkan/vulkan_wayland.h>
