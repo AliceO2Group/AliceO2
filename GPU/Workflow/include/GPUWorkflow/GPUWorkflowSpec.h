@@ -157,7 +157,7 @@ class GPURecoWorkflowSpec : public o2::framework::Task
 
  private:
   struct calibObjectStructTPC {
-    calibObjectStructTPC() = default;
+    calibObjectStructTPC();
     calibObjectStructTPC(calibObjectStructTPC&&);
     ~calibObjectStructTPC();
 
