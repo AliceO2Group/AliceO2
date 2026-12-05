@@ -56,7 +56,6 @@ static thread_local bool CADEBUG_CONDITION = true;
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <cmath>
 #include <cstdlib>
-#include <array>
 #endif
 
 using namespace o2::gpu;
@@ -66,6 +65,7 @@ struct GPUTPCGMTrackParam::ExtrapolationState {
   float segmentStartChi2, lastFoundX, lastFoundAlpha;
   uint8_t lastGoodRow, lastExtrapolateRow, lastFoundRow, consecGoodRows, segmentRows;
   bool revert;
+  GPUd() ExtrapolationState(uint8_t row, uint8_t consecGood, float chi2) : segmentStartChi2(chi2), lastFoundX(0.f), lastFoundAlpha(0.f), lastGoodRow(row), lastExtrapolateRow(row), lastFoundRow(row), consecGoodRows(consecGood), segmentRows(0), revert(false) {}
 };
 
 template <bool rebuiltKernel, bool retryAttempt>
@@ -354,13 +354,7 @@ GPUd() bool GPUTPCGMTrackParam::Fit(GPUTPCGMMerger& GPUrestrict() merger, GPUTPC
       const int8_t up = upwards ? 1 : -1;
       int8_t sector = lastSector;
       CADEBUG(if (merger.MergedTrackMC()) printf("Extrapolate Start Track %d - sector %2d row %3d %s - fake %d\n", iTrk, sector, (int32_t)lastPropagateRow, upwards ? "upwards" : "downwards", (int)merger.MergedTrackMC()[iTrk].isFake()));
-      ExtrapolationState es;
-      es.lastGoodRow = es.lastExtrapolateRow = es.lastFoundRow = lastPropagateRow;
-      es.consecGoodRows = ihitStart == ((iWay & 1) ? 0 : maxN - 1) ? param.rec.tpc.rebuildTrackExtrMinConsecGoodRows : 0; // Continue the track directly only if its last hit was accepted in the fit
-      es.segmentRows = 0;
-      es.segmentStartChi2 = mChi2;
-      es.lastFoundX = es.lastFoundAlpha = 0.f;
-      es.revert = false;
+      ExtrapolationState es(lastPropagateRow, ihitStart == ((iWay & 1) ? 0 : maxN - 1) ? param.rec.tpc.rebuildTrackExtrMinConsecGoodRows : 0, mChi2); // Continue the track directly only if its last hit was accepted in the fit
       const float qPtStart = mP[4], alphaStart = prop.GetAlpha();
       const GPUTPCGMTrackParam paramStart = *this;
       prop.SetTrack(this, prop.GetAlpha());
@@ -572,6 +566,20 @@ GPUdii() int32_t GPUTPCGMTrackParam::FitHit(GPUTPCGMMerger& GPUrestrict() merger
   }
 }
 
+GPUdi() GPUAlwaysInline() void GPUTPCGMTrackParam::InterpolateInProjections(const gputpcgmmergertypes::InterpolationErrorHit& GPUrestrict() inter, const float deltaZ, float& GPUrestrict() ImP0, float& GPUrestrict() ImP1, float& GPUrestrict() ImC0, float& GPUrestrict() ImC2) const
+{
+  const float Iz0 = inter.posY - mP[0];
+  const float Iz1 = inter.posZ + deltaZ - mP[1];
+  const float Iw0 = 1.f / (mC[0] + (float)inter.errorY);
+  const float Iw2 = 1.f / (mC[2] + (float)inter.errorZ);
+  const float Ik00 = mC[0] * Iw0;
+  const float Ik11 = mC[2] * Iw2;
+  ImP0 = mP[0] + Ik00 * Iz0;
+  ImP1 = mP[1] + Ik11 * Iz1;
+  ImC0 = mC[0] - Ik00 * mC[0];
+  ImC2 = mC[2] - Ik11 * mC[2];
+}
+
 GPUd() int32_t GPUTPCGMTrackParam::InterpolateReject(const GPUTPCGMMerger& GPUrestrict() merger, const GPUTPCGMPropagator& GPUrestrict() prop, const float posY, const float posZ, const int16_t clusterState, const gputpcgmmergertypes::InterpolationErrorHit* GPUrestrict() inter, const float err2Y, const float err2Z, const float deltaZ, const uint8_t sector, const uint8_t row, const int32_t iTrk, const int8_t doAttach)
 {
   const GPUParam& GPUrestrict() param = merger.Param();
@@ -584,16 +592,7 @@ GPUd() int32_t GPUTPCGMTrackParam::InterpolateReject(const GPUTPCGMMerger& GPUre
     chi2Y = CAMath::Square((float)inter->posY - posY) / ((float)inter->errorY + err2Y);
     chi2Z = CAMath::Square((float)inter->posZ + deltaZ - posZ) / ((float)inter->errorZ + err2Z);
   } else if (prop.GetFitInProjections()) {
-    const float Iz0 = inter->posY - mP[0];
-    const float Iz1 = inter->posZ + deltaZ - mP[1];
-    const float Iw0 = 1.f / (mC[0] + (float)inter->errorY);
-    const float Iw2 = 1.f / (mC[2] + (float)inter->errorZ);
-    const float Ik00 = mC[0] * Iw0;
-    const float Ik11 = mC[2] * Iw2;
-    ImP0 = mP[0] + Ik00 * Iz0;
-    ImP1 = mP[1] + Ik11 * Iz1;
-    ImC0 = mC[0] - Ik00 * mC[0];
-    ImC2 = mC[2] - Ik11 * mC[2];
+    InterpolateInProjections(*inter, deltaZ, ImP0, ImP1, ImC0, ImC2);
     // printf("\t%21sInterpo ----- abde artaf%16s Y %8.3f, Z %8.3f (Errors %f <-- (%f, %f) %f <-- (%f, %f))\n", "", "", ImP0, ImP1, sqrtf(ImC0), sqrtf(mC[0]), sqrtf(inter->errorY), sqrtf(ImC2), sqrtf(mC[2]), sqrtf(inter->errorZ));
     const float Jz0 = posY - ImP0;
     const float Jz1 = posZ - ImP1;
@@ -847,16 +846,7 @@ GPUdii() float GPUTPCGMTrackParam::FindBestInterpolatedHit(GPUTPCGMMerger& GPUre
       ImC0 = (float)inter.errorY;
       ImC2 = (float)inter.errorZ;
     } else if (useInter) {
-      const float Iz0 = (float)inter.posY - mP[0];
-      const float Iz1 = (float)inter.posZ + deltaZ - mP[1];
-      const float Iw0 = 1.f / (mC[0] + (float)inter.errorY);
-      const float Iw2 = 1.f / (mC[2] + (float)inter.errorZ);
-      const float Ik00 = mC[0] * Iw0;
-      const float Ik11 = mC[2] * Iw2;
-      ImP0 = mP[0] + Ik00 * Iz0;
-      ImP1 = mP[1] + Ik11 * Iz1;
-      ImC0 = mC[0] - Ik00 * mC[0];
-      ImC2 = mC[2] - Ik11 * mC[2];
+      InterpolateInProjections(inter, deltaZ, ImP0, ImP1, ImC0, ImC2);
     } else {
       ImP0 = mP[0];
       ImP1 = mP[1];
@@ -1315,14 +1305,7 @@ GPUdic(0, 1) int32_t GPUTPCGMTrackParam::StoreLoopPropagation(const GPUTPCGMMerg
     CAMath::AtomicExch(&merger.Memory()->nLoopData, merger.NMaxLoopExtrData());
     return 0;
   }
-  GPUTPCGMLoopAndExtData data;
-  data.param = *this;
-  data.track = iTrack;
-  data.alpha = alpha;
-  data.sector = sector;
-  data.row = iRow;
-  data.outwards = (uint8_t)outwards | ((uint8_t)inFlyDirection << 1);
-  merger.LoopAndExtData()[n] = data;
+  merger.LoopAndExtData()[n] = {*this, (uint32_t)iTrack, alpha, (uint8_t)sector, (uint8_t)iRow, (uint8_t)(outwards | (inFlyDirection << 1))};
   return 1;
 }
 
@@ -1334,13 +1317,7 @@ GPUd() void GPUTPCGMTrackParam::StoreFollowExtrapolation(const GPUTPCGMMerger& G
     CAMath::AtomicExch(&merger.Memory()->nFollowExtrapolationData, merger.NMaxLoopExtrData());
     return;
   }
-  GPUTPCGMLoopAndExtData& GPUrestrict() data = merger.LoopAndExtData()[merger.NMaxLoopExtrData() - 1 - n];
-  data.param = *this;
-  data.track = iTrack;
-  data.alpha = alpha;
-  data.sector = sector;
-  data.row = iRow;
-  data.outwards = (uint8_t)outwards | ((uint8_t)inFlyDirection << 1);
+  merger.LoopAndExtData()[merger.NMaxLoopExtrData() - 1 - n] = {*this, (uint32_t)iTrack, alpha, (uint8_t)sector, (uint8_t)iRow, (uint8_t)(outwards | (inFlyDirection << 1))};
 }
 
 GPUdii() void GPUTPCGMTrackParam::FollowExtrapolation(GPUTPCGMMerger& GPUrestrict() merger, const int32_t idx)
@@ -1361,13 +1338,7 @@ GPUdii() void GPUTPCGMTrackParam::FollowExtrapolation(GPUTPCGMMerger& GPUrestric
   prop.SetMatLUT(nullptr);
   GPUTPCGMTrackParam t = data.param;
   prop.SetTrack(&t, data.alpha);
-  ExtrapolationState es;
-  es.lastGoodRow = es.lastExtrapolateRow = es.lastFoundRow = data.row;
-  es.consecGoodRows = param.rec.tpc.rebuildTrackExtrMinConsecGoodRows; // Assume the last hit was accepted in the fit
-  es.segmentRows = 0;
-  es.segmentStartChi2 = t.mChi2;
-  es.lastFoundX = es.lastFoundAlpha = 0.f;
-  es.revert = false;
+  ExtrapolationState es(data.row, param.rec.tpc.rebuildTrackExtrMinConsecGoodRows, t.mChi2); // Assume the last hit was accepted in the fit
   int8_t sector = data.sector;
   int16_t nAvgCharge = 0;
   float sumInvSqrtCharge = 0.f; // Not used by ExtrapolateRows<true>
@@ -1529,8 +1500,7 @@ GPUd() float GPUTPCGMTrackParam::ShiftZ(const GPUTPCGMMergedTrackHit* GPUrestric
   }
   const auto& GPUrestrict() cls = merger.GetConstantMem()->ioPtrs.clustersNative->clustersLinear;
   const float z0 = cls[clusters[0].num].getTime(), zn = cls[clusters[N - 1].num].getTime();
-  const auto tmp = zn > z0 ? std::array<float, 3>{zn, z0, GPUTPCGeometry::Row2X(clusters[N - 1].row)} : std::array<float, 3>{z0, zn, GPUTPCGeometry::Row2X(clusters[0].row)};
-  return ShiftZ(merger, clusters[0].sector, tmp[0], tmp[1], tmp[2]);
+  return ShiftZ(merger, clusters[0].sector, CAMath::Max(z0, zn), CAMath::Min(z0, zn), GPUTPCGeometry::Row2X(zn > z0 ? clusters[N - 1].row : clusters[0].row));
 }
 
 GPUd() float GPUTPCGMTrackParam::ShiftZ(const GPUTPCGMMerger& GPUrestrict() merger, const uint32_t sector, const float cltmax, const float cltmin, const float clx)

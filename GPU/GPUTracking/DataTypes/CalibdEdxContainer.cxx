@@ -22,6 +22,7 @@
 #include "CalibdEdxContainer.h"
 #include <algorithm>
 #include <cstddef>
+#include <string>
 #include <string_view>
 
 using namespace o2::gpu;
@@ -209,9 +210,13 @@ void CalibdEdxContainer::setTopologyCorrection(const Type& calibTrackTopologyTmp
 
 void CalibdEdxContainer::loadZeroSupresssionThresholdFromFile(std::string_view fileName, std::string_view objName, const float minCorrectionFactor, const float maxCorrectionFactor)
 {
-  TFile fInp(fileName.data(), "READ");
+  TFile fInp(std::string(fileName).c_str(), "READ");
   CalDet<float>* threshold = nullptr;
-  fInp.GetObject(objName.data(), threshold);
+  fInp.GetObject(std::string(objName).c_str(), threshold);
+  if (!threshold) {
+    LOGP(error, "couldnt load object {} from input file {}", objName, fileName);
+    return;
+  }
   setZeroSupresssionThreshold(*threshold, minCorrectionFactor, maxCorrectionFactor);
   delete threshold;
 }
@@ -306,8 +311,12 @@ template <class Type>
 void CalibdEdxContainer::loadTopologyCorrectionFromFile(std::string_view fileName, Type*& obj)
 {
   // load and set-up container
-  Type calibTrackTopologyTmp(fileName.data());
-  setTopologyCorrection(calibTrackTopologyTmp, obj);
+  Type calibTrackTopologyTmp(std::string(fileName).c_str());
+  if (calibTrackTopologyTmp.isConstructed()) {
+    setTopologyCorrection(calibTrackTopologyTmp, obj);
+  } else {
+    LOGP(error, "Could not load topology correction from file {}, keeping the current one", fileName);
+  }
 }
 
 #endif // GPUCA_STANDALONE

@@ -81,7 +81,7 @@ void GPUDisplayFrontend::listKeys(const std::function<void(const std::string&)>&
       boundKeys.emplace_back(k);
     }
   }
-  std::sort(boundKeys.begin(), boundKeys.end(), [](uint16_t a, uint16_t b) { return GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(a) < GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(b); });
+  std::ranges::sort(boundKeys, {}, &GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder);
   std::vector<std::pair<std::string, int32_t>> rows; // Key, binding
   for (uint16_t k : boundKeys) {
     rows.emplace_back("[" + rtti.getKeyName(k) + "]", rtti.configKeys[k]);

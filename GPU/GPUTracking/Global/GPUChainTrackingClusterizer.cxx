@@ -839,7 +839,7 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
 
 #ifdef GPUCA_HAS_ONNX
   const GPUSettingsProcessingNNclusterizer& nn_settings = GetProcessingSettings().nn;
-  GPUTPCNNClusterizerHost nnApplications[GetProcessingSettings().nTPCClustererLanes];
+  std::vector<GPUTPCNNClusterizerHost> nnApplications(GetProcessingSettings().nTPCClustererLanes);
 
   // Maximum of 4 lanes supported
   HighResTimer* nnTimers[12];

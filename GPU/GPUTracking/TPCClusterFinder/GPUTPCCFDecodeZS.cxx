@@ -254,8 +254,8 @@ GPUd() size_t GPUTPCCFDecodeZSLink::DecodePage(GPUSharedMemory& smem, DecodeCtx&
   } // for (uint32_t t = 0; t < decHdr->nTimebinHeaders; t++)
 
 #ifdef GPUCA_CHECK_TPCZS_CORRUPTION
-  if (iThread == 0 && nDecoded != decHdr->nADCsamples) {
-    clusterer.raiseError(GPUErrors::ERROR_TPCZS_INVALID_NADC, clusterer.mISector * 1000 + decHdr->cruID, decHdr->nADCsamples, nDecoded);
+  if (ctx.iThread == 0 && nDecoded != decHdr->nADCsamples) {
+    ctx.clusterer.raiseError(GPUErrors::ERROR_TPCZS_INVALID_NADC, ctx.clusterer.mISector * 1000 + decHdr->cruID, decHdr->nADCsamples, nDecoded);
     /*#ifndef GPUCA_GPUCODE
             FILE* foo = fopen("dump.bin", "w+b");
             fwrite(pageSrc, 1, o2::raw::RDHUtils::getMemorySize(*rdHdr), foo);

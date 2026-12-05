@@ -23,6 +23,8 @@
 #include <algorithm>
 #include <numeric>
 #include <format>
+#include <functional>
+#include <tuple>
 #include <vector>
 
 using namespace o2::gpu;
@@ -129,17 +131,9 @@ void GPUTPCTracker::DumpTrackletHits(std::ostream& out)
   std::vector<int32_t> Ids(nTracklets);
   std::iota(Ids.begin(), Ids.end(), 0);
   if (mRec->GetProcessingSettings().deterministicGPUReconstruction) {
-    std::sort(Ids.begin(), Ids.end(), [this](const int32_t& a, const int32_t& b) {
-      if (this->Tracklets()[a].FirstRow() != this->Tracklets()[b].FirstRow()) {
-        return this->Tracklets()[a].FirstRow() > this->Tracklets()[b].FirstRow();
-      }
-      if (this->Tracklets()[a].LastRow() != this->Tracklets()[b].LastRow()) {
-        return this->Tracklets()[a].LastRow() > this->Tracklets()[b].LastRow();
-      }
-      if (this->Tracklets()[a].Param().Y() != this->Tracklets()[b].Param().Y()) {
-        return this->Tracklets()[a].Param().Y() > this->Tracklets()[b].Param().Y();
-      }
-      return this->Tracklets()[a].Param().Z() > this->Tracklets()[b].Param().Z();
+    std::ranges::sort(Ids, std::greater{}, [this](int32_t i) { // Descending by first row, last row, Y, Z
+      const auto& t = Tracklets()[i];
+      return std::tuple(t.FirstRow(), t.LastRow(), t.Param().Y(), t.Param().Z());
     });
   }
   for (int32_t jj = 0; jj < nTracklets; jj++) {

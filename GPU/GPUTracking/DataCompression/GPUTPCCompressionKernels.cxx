@@ -127,14 +127,7 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step0at
       }
       uint16_t qtot = orgCl.qTotPacked, qmax = orgCl.qMax;
       uint8_t sigmapad = orgCl.sigmaPadPacked, sigmatime = orgCl.sigmaTimePacked;
-      if (param.rec.tpc.compressionTypeMask & GPUSettings::CompressionTruncate) {
-        compressor.truncateSignificantBitsChargeMax(qmax, param);
-        compressor.truncateSignificantBitsWidth(sigmapad, param);
-        if (!orgCl.isSaturated()) [[likely]] {
-          compressor.truncateSignificantBitsCharge(qtot, param);
-          compressor.truncateSignificantBitsWidth(sigmatime, param);
-        }
-      }
+      compressor.truncateCluster(qtot, qmax, sigmapad, sigmatime, orgCl.isSaturated(), param);
       c.qTotA[cidx] = qtot;
       c.qMaxA[cidx] = qmax;
       c.sigmaPadA[cidx] = sigmapad;
@@ -287,14 +280,7 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step1un
 
         uint16_t qtot = orgCl.qTotPacked, qmax = orgCl.qMax;
         uint8_t sigmapad = orgCl.sigmaPadPacked, sigmatime = orgCl.sigmaTimePacked;
-        if (param.rec.tpc.compressionTypeMask & GPUSettings::CompressionTruncate) {
-          compressor.truncateSignificantBitsChargeMax(qmax, param);
-          compressor.truncateSignificantBitsWidth(sigmapad, param);
-          if (!orgCl.isSaturated()) [[likely]] {
-            compressor.truncateSignificantBitsCharge(qtot, param);
-            compressor.truncateSignificantBitsWidth(sigmatime, param);
-          }
-        }
+        compressor.truncateCluster(qtot, qmax, sigmapad, sigmatime, orgCl.isSaturated(), param);
         c.qTotU[outidx] = qtot;
         c.qMaxU[outidx] = qmax;
         c.sigmaPadU[outidx] = sigmapad;

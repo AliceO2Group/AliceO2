@@ -309,7 +309,7 @@ inline int32_t GPUChain::runRecoStep(RecoStep step, S T::* func, Args... args)
       timer->timerTotal.Start();
       c = std::clock();
     }
-    int32_t retVal = (reinterpret_cast<T*>(this)->*func)(args...);
+    int32_t retVal = (static_cast<T*>(this)->*func)(args...);
     if (timer) {
       SynchronizeGPU();
       timer->timerTotal.Stop();

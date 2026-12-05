@@ -116,63 +116,39 @@ int32_t GPUTPCGMPolynomialFieldManager::GetPolynomialField(StoredField_t fieldTy
 
   // check which field map is in use
 
-  const float *cTpcBx, *cTpcBy, *cTpcBz, *cTrdBx, *cTrdBy, *cTrdBz, *cItsBx, *cItsBy, *cItsBz;
+  const float* const fieldMaps[3][9] = {{kSolUBx, kSolUBy, kSolUBz, kSolUBx, kSolUBy, kSolUBz, kSolUBx, kSolUBy, kSolUBz}, // TPC, TRD, ITS Bx, By, Bz for kUniform, k2kG, k5kG
+                                        {kTpcSol2Bx, kTpcSol2By, kTpcSol2Bz, kTrdSol2Bx, kTrdSol2By, kTrdSol2Bz, kItsSol2Bx, kItsSol2By, kItsSol2Bz},
+                                        {kTpcSol5Bx, kTpcSol5By, kTpcSol5Bz, kTrdSol5Bx, kTrdSol5By, kTrdSol5Bz, kItsSol5Bx, kItsSol5By, kItsSol5Bz}};
+  const int32_t iField = fieldType == GPUTPCGMPolynomialFieldManager::kUniform ? 0
+                         : fieldType == GPUTPCGMPolynomialFieldManager::k2kG   ? 1
+                         : fieldType == GPUTPCGMPolynomialFieldManager::k5kG   ? 2
+                                                                               : -1;
+  if (iField < 0) { // field is not known
+    return -1;
+  }
+  const float* const* c = fieldMaps[iField];
 
   double nominalBz = nominalFieldkG * gpu_common_constants::kCLight;
 
-  if (fieldType == GPUTPCGMPolynomialFieldManager::kUniform) {
-    cTpcBx = kSolUBx;
-    cTpcBy = kSolUBy;
-    cTpcBz = kSolUBz;
-    cTrdBx = kSolUBx;
-    cTrdBy = kSolUBy;
-    cTrdBz = kSolUBz;
-    cItsBx = kSolUBx;
-    cItsBy = kSolUBy;
-    cItsBz = kSolUBz;
-  } else if (fieldType == GPUTPCGMPolynomialFieldManager::k2kG) {
-    cTpcBx = kTpcSol2Bx;
-    cTpcBy = kTpcSol2By;
-    cTpcBz = kTpcSol2Bz;
-    cTrdBx = kTrdSol2Bx;
-    cTrdBy = kTrdSol2By;
-    cTrdBz = kTrdSol2Bz;
-    cItsBx = kItsSol2Bx;
-    cItsBy = kItsSol2By;
-    cItsBz = kItsSol2Bz;
-  } else if (fieldType == GPUTPCGMPolynomialFieldManager::k5kG) {
-    cTpcBx = kTpcSol5Bx;
-    cTpcBy = kTpcSol5By;
-    cTpcBz = kTpcSol5Bz;
-    cTrdBx = kTrdSol5Bx;
-    cTrdBy = kTrdSol5By;
-    cTrdBz = kTrdSol5Bz;
-    cItsBx = kItsSol5Bx;
-    cItsBy = kItsSol5By;
-    cItsBz = kItsSol5Bz;
-  } else { // field is not known
-    return -1;
-  }
-
   float TpcBx[kTpcM], TpcBy[kTpcM], TpcBz[kTpcM];
   for (int32_t i = 0; i < kTpcM; i++) {
-    TpcBx[i] = nominalBz * cTpcBx[i];
-    TpcBy[i] = nominalBz * cTpcBy[i];
-    TpcBz[i] = nominalBz * cTpcBz[i];
+    TpcBx[i] = nominalBz * c[0][i];
+    TpcBy[i] = nominalBz * c[1][i];
+    TpcBz[i] = nominalBz * c[2][i];
   }
 
   float TrdBx[kTrdM], TrdBy[kTrdM], TrdBz[kTrdM];
   for (int32_t i = 0; i < kTrdM; i++) {
-    TrdBx[i] = nominalBz * cTrdBx[i];
-    TrdBy[i] = nominalBz * cTrdBy[i];
-    TrdBz[i] = nominalBz * cTrdBz[i];
+    TrdBx[i] = nominalBz * c[3][i];
+    TrdBy[i] = nominalBz * c[4][i];
+    TrdBz[i] = nominalBz * c[5][i];
   }
 
   float ItsBx[kItsM], ItsBy[kItsM], ItsBz[kItsM];
   for (int32_t i = 0; i < kItsM; i++) {
-    ItsBx[i] = nominalBz * cItsBx[i];
-    ItsBy[i] = nominalBz * cItsBy[i];
-    ItsBz[i] = nominalBz * cItsBz[i];
+    ItsBx[i] = nominalBz * c[6][i];
+    ItsBy[i] = nominalBz * c[7][i];
+    ItsBz[i] = nominalBz * c[8][i];
   }
 
   field.SetFieldNominal(nominalBz);

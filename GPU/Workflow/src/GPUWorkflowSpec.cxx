@@ -63,7 +63,6 @@
 #include "CommonUtils/DebugStreamer.h"
 #include "GPUReconstructionConvert.h"
 #include "DetectorsRaw/RDHUtils.h"
-#include "ITStracking/TrackingInterface.h"
 #include "ITSMFTTracking/ITSTrackingConfigParam.h"
 #include "GPUWorkflowInternal.h"
 #include "GPUDataTypesQA.h"
@@ -371,8 +370,8 @@ void GPURecoWorkflowSpec::stop()
 
 void GPURecoWorkflowSpec::endOfStream(EndOfStreamContext& ec)
 {
-  if (mSpecConfig.runITSTracking && mITSTrackingInterface != nullptr) {
-    mITSTrackingInterface->printSummary();
+  if (mSpecConfig.runITSTracking) {
+    endOfStreamITS();
   }
   handlePipelineEndOfStream(ec);
 }

@@ -38,6 +38,8 @@ class GPUTPCCompression : public GPUProcessor
   friend class GPUChainTracking;
 
  public:
+  template <class T>
+  static void SetPointersCompressedClusters(void*& mem, T& c, uint32_t nClA, uint32_t nTr, uint32_t nClU, bool reducedClA, bool trackModel); // Also used by GPUTPCDecompression, trackModel: the arrays of the track model are allocated
 #ifndef GPUCA_GPUCODE
   void InitializeProcessor();
   void RegisterMemoryAllocation();
@@ -60,9 +62,20 @@ class GPUTPCCompression : public GPUProcessor
   static GPUglobalconstexpr() uint32_t P_MAX_FLAGS = 1 << 8;
   static GPUglobalconstexpr() uint32_t P_MAX_QPT = 1 << 8;
 
-  GPUd() static void truncateSignificantBitsCharge(uint16_t& charge, const GPUParam& param) { truncateSignificantBits(charge, param.rec.tpc.sigBitsCharge, P_MAX_REGULAR_QTOT); }
-  GPUd() static void truncateSignificantBitsChargeMax(uint16_t& charge, const GPUParam& param) { truncateSignificantBits(charge, param.rec.tpc.sigBitsCharge, P_MAX_QMAX); }
-  GPUd() static void truncateSignificantBitsWidth(uint8_t& width, const GPUParam& param) { truncateSignificantBits(width, param.rec.tpc.sigBitsWidth, P_MAX_SIGMA); }
+  GPUd() GPUAlwaysInline() static void truncateSignificantBitsCharge(uint16_t& charge, const GPUParam& param) { truncateSignificantBits(charge, param.rec.tpc.sigBitsCharge, P_MAX_REGULAR_QTOT); }
+  GPUd() GPUAlwaysInline() static void truncateSignificantBitsChargeMax(uint16_t& charge, const GPUParam& param) { truncateSignificantBits(charge, param.rec.tpc.sigBitsCharge, P_MAX_QMAX); }
+  GPUd() GPUAlwaysInline() static void truncateSignificantBitsWidth(uint8_t& width, const GPUParam& param) { truncateSignificantBits(width, param.rec.tpc.sigBitsWidth, P_MAX_SIGMA); }
+  GPUd() GPUAlwaysInline() static void truncateCluster(uint16_t& qtot, uint16_t& qmax, uint8_t& sigmapad, uint8_t& sigmatime, bool saturated, const GPUParam& param) // Truncate the cluster properties if enabled, charge and time width only for unsaturated clusters
+  {
+    if (param.rec.tpc.compressionTypeMask & GPUSettings::CompressionTruncate) {
+      truncateSignificantBitsChargeMax(qmax, param);
+      truncateSignificantBitsWidth(sigmapad, param);
+      if (!saturated) [[likely]] {
+        truncateSignificantBitsCharge(qtot, param);
+        truncateSignificantBitsWidth(sigmatime, param);
+      }
+    }
+  }
 
 #ifndef GPUCA_GPUCODE
   void DumpCompressedClusters(std::ostream& out);
@@ -94,8 +107,6 @@ class GPUTPCCompression : public GPUProcessor
   uint32_t mMaxClustersInCache = 0;
   size_t mMaxClusterFactorBase1024 = 0;
 
-  template <class T>
-  void SetPointersCompressedClusters(void*& mem, T& c, uint32_t nClA, uint32_t nTr, uint32_t nClU, bool reducedClA);
   template <class T>
   GPUd() static void truncateSignificantBits(T& val, uint32_t nBits, uint32_t max);
 

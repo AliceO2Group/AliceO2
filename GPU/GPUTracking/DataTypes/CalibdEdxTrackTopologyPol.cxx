@@ -160,9 +160,8 @@ void CalibdEdxTrackTopologyPol::setFromContainer(const CalibdEdxTrackTopologyPol
     return;
   }
 
-  const auto nFacCont = container.mScalingFactorsqMax.size() + container.mScalingFactorsqTot.size();
-  if (2 * FFits != nFacCont) {
-    LOGP(warning, "wrong number of scaling factors stored! this {} container {}", 2 * FFits, nFacCont);
+  if (FFits != container.mScalingFactorsqMax.size() || FFits != container.mScalingFactorsqTot.size()) {
+    LOGP(warning, "wrong number of scaling factors stored! this {} container {} / {}", FFits, container.mScalingFactorsqTot.size(), container.mScalingFactorsqMax.size());
     return;
   }
 
@@ -193,7 +192,7 @@ std::string CalibdEdxTrackTopologyPol::getPolyName(const int32_t region, const C
 void CalibdEdxTrackTopologyPol::writeToFile(TFile& outf, const char* name) const
 {
   CalibdEdxTrackTopologyPolContainer cont;
-  cont.mCalibPols.reserve(FFits);
+  cont.mCalibPols.reserve(2 * FFits);
 
   for (const auto& par : mCalibPolsqTot) {
     cont.mCalibPols.emplace_back(par.getContainer());

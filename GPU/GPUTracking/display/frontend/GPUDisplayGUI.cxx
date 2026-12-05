@@ -392,7 +392,7 @@ class MultiSlider : public QWidget // Handles on one range [0, value.max] with t
     changed();
     std::vector<uint32_t> order(value.values.size());
     std::iota(order.begin(), order.end(), 0);
-    std::stable_sort(order.begin(), order.end(), [this](uint32_t a, uint32_t b) { return value.values[a] < value.values[b]; });
+    std::ranges::stable_sort(order, {}, [this](uint32_t i) { return value.values[i]; });
     GPUDisplayMultiSliderValue sorted = value;
     int32_t newFocused = -1;
     for (uint32_t i = 0; i < order.size(); i++) {

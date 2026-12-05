@@ -332,7 +332,7 @@ bool GPUChainTracking::ValidateSettings()
       return false;
     }
   }
-  if ((GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCCompression) && !(GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCCompression) && (gatherMode == 1 || gatherMode == 3)) {
+  if ((GetRecoSteps() & gpudatatypes::RecoStep::TPCCompression) && !(GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCCompression) && (gatherMode == 1 || gatherMode == 3)) {
     GPUError("Invalid tpcCompressionGatherMode for compression on CPU");
     return false;
   }
@@ -362,7 +362,7 @@ int32_t GPUChainTracking::Init()
   const auto& holdContext = GetThreadContext();
   if (GetProcessingSettings().debugLevel >= 1) {
     printf("Enabled Reconstruction Steps: 0x%x (on GPU: 0x%x)", (int32_t)GetRecoSteps().get(), (int32_t)GetRecoStepsGPU().get());
-    for (uint32_t i = 0; i < sizeof(gpudatatypes::RECO_STEP_NAMES) / sizeof(gpudatatypes::RECO_STEP_NAMES[0]); i++) {
+    for (int32_t i = 0; i < gpudatatypes::N_RECO_STEPS; i++) {
       if (GetRecoSteps().isSet(1u << i)) {
         printf(" - %s", gpudatatypes::RECO_STEP_NAMES[i]);
         if (GetRecoStepsGPU().isSet(1u << i)) {
@@ -570,8 +570,7 @@ void* GPUChainTracking::GPUTrackingFlatObjects::SetPointersFlatObjects(void* mem
 void GPUChainTracking::ClearIOPointers()
 {
   std::memset((void*)&mIOPtrs, 0, sizeof(mIOPtrs));
-  mIOMem.~InOutMemory();
-  new (&mIOMem) InOutMemory;
+  mIOMem = {};
   mClusterNativeAccessReduced.reset(nullptr);
   if (mClusterNativeAccess.get()) {
     memset((void*)mClusterNativeAccess.get(), 0, sizeof(*mClusterNativeAccess));
@@ -1057,22 +1056,17 @@ void GPUChainTracking::ApplySyncSettings(GPUSettingsProcessing& proc, GPUSetting
     rec.useMatLUT = false;
     // rec.tpc.followExtrapolationChi2Factor = 2; // TODO: might want to retest with future tracking versions
     rec.tpc.rebuildTrackMaxNonIntCov = 0.f; // TODO: Need to check before data taking the performacne with and without (extrapolation tracking v.s. only track following and attaching adjacent)
+    proc.tpcDownscaledEdx = 127;
   } else if (asyncMode) {
     rec.useMatLUT = true;
+    proc.tpcDownscaledEdx = 0;
+    rec.tpc.disableMarkAdjacent = 0xFF;
+    rec.maxTrackQPtB5 = CAMath::Min(rec.maxTrackQPtB5, rec.tpc.rejectQPtB5 * 2.f); // Factor 2 since seeds Pt can be wrong
   }
   if (proc.rtc.optSpecialCode == -1) {
     proc.rtc.optSpecialCode = syncMode;
   }
   if (dEdxMode != -2) {
     steps.setBits(gpudatatypes::RecoStep::TPCdEdx, dEdxMode == -1 ? 1 : (dEdxMode > 0));
-  }
-  if (syncMode) {
-    proc.tpcDownscaledEdx = 127;
-  } else if (asyncMode) {
-    proc.tpcDownscaledEdx = 0;
-  }
-  if (asyncMode) {
-    rec.tpc.disableMarkAdjacent = 0xFF;
-    rec.maxTrackQPtB5 = CAMath::Min(rec.maxTrackQPtB5, rec.tpc.rejectQPtB5 * 2.f); // Factor 2 since seeds Pt can be wrong
   }
 }

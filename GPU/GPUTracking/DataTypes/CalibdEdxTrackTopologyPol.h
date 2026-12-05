@@ -52,7 +52,7 @@ class CalibdEdxTrackTopologyPol : public o2::gpu::FlatObject
   /// constructor constructs an object Initialized from file
   /// \param fileName name of the input file containing the object
   /// \parma name name of the object
-  CalibdEdxTrackTopologyPol(std::string_view fileName, std::string_view name = "CalibdEdxTrackTopologyPol") { loadFromFile(fileName.data(), name.data()); };
+  CalibdEdxTrackTopologyPol(std::string_view fileName, std::string_view name = "CalibdEdxTrackTopologyPol") { loadFromFile(std::string(fileName).c_str(), std::string(name).c_str()); };
   /// Default constructor: creates an empty uninitialized object
   CalibdEdxTrackTopologyPol() = default;
 
