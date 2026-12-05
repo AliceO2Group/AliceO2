@@ -26,9 +26,10 @@
 #include <string>
 #include <array>
 #include <vector>
-#include <mutex>
 #include <functional>
 #include <queue>
+#include <map>
+#include <memory>
 
 class TStopwatch;
 namespace fair::mq

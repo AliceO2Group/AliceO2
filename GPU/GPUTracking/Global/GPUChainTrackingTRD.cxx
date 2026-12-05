@@ -23,6 +23,8 @@
 #include "GPUTRDTrackerKernels.h"
 #include "GPUConstantMem.h"
 #include "utils/strtag.h"
+#include <stdexcept>
+#include <type_traits>
 
 using namespace o2::gpu;
 using namespace o2::trd;

@@ -26,6 +26,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <atomic>
+#include <array>
+#include <utility>
 
 #include "GPUDataTypesIO.h"
 #include "GPUMemoryResource.h"

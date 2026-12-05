@@ -16,6 +16,7 @@
 #include "Interface/GPUO2InterfaceConfiguration.h"
 #include "GPUDataTypesIO.h"
 #include "GPUConfigDump.h"
+#include <utility>
 
 using namespace o2::gpu;
 #define BeginNamespace(name)

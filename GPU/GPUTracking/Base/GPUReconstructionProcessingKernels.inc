@@ -17,6 +17,7 @@
 
 #include "GPUReconstructionProcessing.h"
 #include "GPUReconstructionKernelIncludes.h"
+#include <tuple>
 
 namespace o2::gpu
 {

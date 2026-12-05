@@ -38,6 +38,8 @@
 #include "TPCBase/ParameterElectronics.h"
 #include "TPCBase/ParameterDetector.h"
 #include "TPCBase/ParameterGas.h"
+#include <string>
+#include <vector>
 
 #endif
 

@@ -34,11 +34,15 @@
 #include "GPUTPCClusterOccupancyMap.h"
 
 #include <array>
-#include <atomic>
 #include <ctime>
 #include <format>
 #include <span>
 #include <string>
+#include <algorithm>
+#include <memory>
+#include <random>
+#include <stdexcept>
+#include <type_traits>
 
 #ifndef _WIN32
 #include <unistd.h>

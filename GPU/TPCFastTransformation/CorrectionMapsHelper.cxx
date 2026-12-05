@@ -11,6 +11,8 @@
 
 #include "CorrectionMapsHelper.h"
 #include "GPUCommonLogger.h"
+#include <memory>
+#include <utility>
 
 using namespace o2::gpu;
 using namespace o2::tpc;

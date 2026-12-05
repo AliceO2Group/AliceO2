@@ -16,7 +16,6 @@
 #define TPCCLUSTERDECOMPRESSOR_H
 
 #include "GPUTPCCompression.h"
-#include <vector>
 #include <functional>
 
 namespace o2::tpc

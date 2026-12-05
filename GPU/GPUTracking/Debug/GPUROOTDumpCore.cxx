@@ -17,6 +17,8 @@
 #if (!defined(GPUCA_STANDALONE) || defined(GPUCA_BUILD_QA))
 #include <atomic>
 #include <memory>
+#include <algorithm>
+#include <stdexcept>
 #include <TFile.h>
 
 using namespace o2::gpu;

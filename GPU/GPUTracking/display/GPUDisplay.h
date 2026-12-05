@@ -28,6 +28,10 @@
 #include <tuple>
 #include <mutex>
 #include <condition_variable>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 union hmm_mat4; // From HandMadeMath
 

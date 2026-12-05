@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <mutex>
 
 #include <unistd.h>
 #include <X11/Xatom.h>

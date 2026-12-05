@@ -5,6 +5,8 @@
 #include "TSystem.h"
 #include "TH1.h"
 #include "TCanvas.h"
+#include <iostream>
+#include <ostream>
 
 int32_t fastTransformQA()
 {

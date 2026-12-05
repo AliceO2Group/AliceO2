@@ -26,6 +26,8 @@
 #include "DataFormatsTPC/ZeroSuppression.h"
 #include "CommonDataFormat/InteractionRecord.h"
 #include "utils/strtag.h"
+#include <stdexcept>
+#include <vector>
 
 using namespace o2::gpu;
 using namespace o2::tpc;

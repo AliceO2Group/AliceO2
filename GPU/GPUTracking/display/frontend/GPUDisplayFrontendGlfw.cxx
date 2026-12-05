@@ -24,6 +24,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <unistd.h>
 
 using namespace o2::gpu;

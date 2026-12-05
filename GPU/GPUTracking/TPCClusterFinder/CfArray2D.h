@@ -18,6 +18,9 @@
 #include "clusterFinderDefs.h"
 #include "CfChargePos.h"
 #include "GPUCommonTypeTraits.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <type_traits>
+#endif
 
 namespace o2::gpu
 {

@@ -28,6 +28,10 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <vector>
 
 #ifndef _WIN32
 #include <dlfcn.h>

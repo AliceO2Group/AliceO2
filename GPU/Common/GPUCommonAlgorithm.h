@@ -20,6 +20,7 @@
 #if !defined(GPUCA_GPUCODE) || defined(__CPUDEVICE__) // Could also enable custom search on the CPU, but it is not always faster, so we stick to std::sort
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <algorithm>
+#include <utility>
 #endif
 #define GPUCA_ALGORITHM_STD
 #endif

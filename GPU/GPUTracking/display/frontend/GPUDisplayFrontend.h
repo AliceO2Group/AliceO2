@@ -26,8 +26,8 @@
 #include <condition_variable>
 #include <functional>
 #include <string>
-#include <utility>
 #include <vector>
+#include <array>
 
 namespace o2::gpu
 {

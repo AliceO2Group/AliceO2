@@ -35,6 +35,8 @@
 #endif
 
 #include <oneapi/tbb.h>
+#include <algorithm>
+#include <stdexcept>
 
 using namespace o2::gpu;
 

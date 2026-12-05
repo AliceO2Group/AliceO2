@@ -37,6 +37,7 @@ GPUd() void GPUErrors::raiseError(uint32_t code, uint32_t param1, uint32_t param
 
 #include <cstring>
 #include <unordered_map>
+#include <algorithm>
 
 uint32_t GPUErrors::getMaxErrors()
 {

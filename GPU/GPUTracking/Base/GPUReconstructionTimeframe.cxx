@@ -30,8 +30,8 @@
 
 #include <cstdio>
 #include <exception>
-#include <memory>
 #include <cstring>
+#include <utility>
 
 using namespace o2::gpu;
 

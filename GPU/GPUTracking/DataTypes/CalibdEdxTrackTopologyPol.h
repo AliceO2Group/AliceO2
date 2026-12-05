@@ -22,6 +22,8 @@
 #include "DataFormatsTPC/Defs.h"
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <string_view>
+#include <string>
+#include <vector>
 #endif
 
 namespace o2::tpc

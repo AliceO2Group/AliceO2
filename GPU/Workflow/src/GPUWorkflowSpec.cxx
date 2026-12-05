@@ -92,7 +92,6 @@
 #include <TH1D.h>
 #include <TGraphAsymmErrors.h>
 
-#include <filesystem>
 #include <memory>
 #include <vector>
 #include <iomanip>
@@ -105,6 +104,17 @@
 #include <unordered_set>
 #include <span>
 #include <format>
+#include <array>
+#include <cstddef>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 
 using namespace o2::framework;
 using namespace o2::header;

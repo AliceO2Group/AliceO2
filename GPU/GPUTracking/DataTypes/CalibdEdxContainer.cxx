@@ -20,6 +20,9 @@
 #include "GPUCommonLogger.h"
 #include "clusterFinderDefs.h"
 #include "CalibdEdxContainer.h"
+#include <algorithm>
+#include <cstddef>
+#include <string_view>
 
 using namespace o2::gpu;
 using namespace o2::tpc;

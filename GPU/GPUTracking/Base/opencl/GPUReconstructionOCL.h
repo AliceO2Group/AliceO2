@@ -16,6 +16,7 @@
 #define GPURECONSTRUCTIONOCL_H
 
 #include "GPUReconstructionDeviceBase.h"
+#include <memory>
 
 #ifdef _WIN32
 extern "C" __declspec(dllexport) o2::gpu::GPUReconstruction* GPUReconstruction_Create_OCL(const o2::gpu::GPUSettingsDeviceBackend& cfg);

@@ -18,6 +18,7 @@
 #include "GPUO2InterfaceConfiguration.h"
 #include "GPUO2InterfaceDisplay.h"
 #include <unistd.h>
+#include <memory>
 
 using namespace o2::gpu;
 using namespace o2::tpc;

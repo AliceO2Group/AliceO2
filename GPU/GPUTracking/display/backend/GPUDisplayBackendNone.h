@@ -16,6 +16,7 @@
 #define GPUDISPLAYBACKENDNONE_H
 
 #include "GPUDisplayBackend.h"
+#include <array>
 
 namespace o2::gpu
 {

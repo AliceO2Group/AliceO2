@@ -71,6 +71,7 @@ class GPUQA
 #include <memory>
 #ifndef GPUCA_RUN2
 #include <span>
+#include <string>
 #endif
 
 namespace o2

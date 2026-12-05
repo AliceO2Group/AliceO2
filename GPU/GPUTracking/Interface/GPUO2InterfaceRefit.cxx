@@ -21,6 +21,10 @@
 #include "GPUTrackingRefit.h"
 #include "TPCFastTransformPOD.h"
 #include "GPUTPCClusterOccupancyMap.h"
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <vector>
 
 using namespace o2::gpu;
 using namespace o2::tpc;

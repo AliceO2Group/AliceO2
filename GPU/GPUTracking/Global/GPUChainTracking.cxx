@@ -18,6 +18,15 @@
 #include <chrono>
 #include <mutex>
 #include <format>
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <memory>
+#include <new>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "GPUChainTracking.h"
 #include "GPUChainTrackingGetters.inc"

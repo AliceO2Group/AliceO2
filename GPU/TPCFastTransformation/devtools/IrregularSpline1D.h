@@ -23,7 +23,6 @@
 
 #ifndef __OPENCL__
 #include <cstddef>
-#include <memory>
 #include <cstring>
 #endif
 

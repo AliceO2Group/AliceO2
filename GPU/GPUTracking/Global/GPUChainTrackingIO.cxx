@@ -49,6 +49,12 @@
 #include "GPUO2DataTypes.h"
 
 #include <span>
+#include <array>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace o2::gpu;
 using namespace o2::tpc;

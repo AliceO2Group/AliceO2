@@ -21,6 +21,7 @@
 #include "CommonUtils/IRFrameSelector.h"
 #include "CommonDataFormat/IRFrame.h"
 #include <cmath>
+#include <memory>
 
 namespace o2::gpu
 {

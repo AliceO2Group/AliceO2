@@ -21,6 +21,7 @@
 #include "fractional-scale-client-protocol.h"
 #include <vector>
 #include <string>
+#include <chrono>
 
 struct zxdg_decoration_manager_v1;
 struct wp_viewporter;

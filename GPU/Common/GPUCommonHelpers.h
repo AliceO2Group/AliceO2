@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <functional>
 #include <stdexcept>
+#include <cstddef>
 
 namespace o2::gpu::internal
 {

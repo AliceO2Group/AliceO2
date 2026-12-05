@@ -35,6 +35,12 @@
 #include <fairmq/Device.h>
 #include <fairmq/Channel.h>
 #include <fairmq/States.h>
+#include <exception>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
 
 using namespace o2::framework;
 using namespace o2::header;

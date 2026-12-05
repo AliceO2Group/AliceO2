@@ -21,6 +21,11 @@
 
 #include <ctime>
 #include <functional>
+#include <array>
+#include <memory>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 namespace o2::gpu
 {

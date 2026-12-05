@@ -17,6 +17,7 @@
 
 #include "GPUCommonHelpers.h"
 #include "GPUReconstruction.h"
+#include <cstddef>
 
 namespace o2::gpu::internal
 {

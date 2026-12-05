@@ -23,6 +23,7 @@
 #include <memory>
 #include <list>
 #include <functional>
+#include <vector>
 
 namespace o2
 {

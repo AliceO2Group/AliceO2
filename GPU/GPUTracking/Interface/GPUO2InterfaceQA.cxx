@@ -17,6 +17,7 @@
 #include "GPUQA.h"
 #include "GPUO2InterfaceConfiguration.h"
 #include "GPUO2InterfaceQA.h"
+#include <vector>
 
 using namespace o2::gpu;
 using namespace o2::tpc;

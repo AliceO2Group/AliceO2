@@ -23,6 +23,8 @@
 #include <array>
 #include <atomic>
 #include <exception>
+#include <memory>
+#include <vector>
 #include <fairmq/States.h>
 
 namespace o2::gpu

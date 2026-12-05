@@ -16,7 +16,7 @@
 #include "CalibdEdxTrackTopologyPol.h"
 
 #include <cstddef>
-#include <string_view>
+#include <string>
 
 using namespace o2::tpc;
 

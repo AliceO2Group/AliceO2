@@ -28,6 +28,7 @@ using namespace o2::gpu;
 
 #include <cstring>
 #include <tuple>
+#include <string>
 
 #include "utils/qconfig_rtc.h"
 

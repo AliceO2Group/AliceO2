@@ -20,13 +20,14 @@
 #include "GPUDataTypesConfig.h"
 #include "GPUCommonAlignedAlloc.h"
 #include "utils/HashStreamBuf.h"
-#include <atomic>
 #include <mutex>
 #include <functional>
 #include <memory>
 #include <array>
 #include <vector>
 #include <utility>
+#include <fstream>
+#include <ostream>
 
 namespace o2
 {

@@ -28,6 +28,10 @@
 #include <vector>
 #include <regex>
 #include <array>
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <memory>
 #include "TFile.h"
 #include "TSystem.h"
 #include "TTree.h"

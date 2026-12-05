@@ -21,6 +21,9 @@
 #include "NDPiecewisePolynomials.inc"
 #include <vector>
 #include <random>
+#include <algorithm>
+#include <cmath>
+#include <functional>
 
 namespace o2::gpu
 {
