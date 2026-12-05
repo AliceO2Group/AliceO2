@@ -30,9 +30,9 @@ import subprocess
 import sys
 import tempfile
 
-RUNS = [("pipelined", ["--PROCdoublePipeline", "--runs", "10", "-e", "reference_50kHz"]),
-        ("taskTimes", ["--runs", "5", "-e", "reference_50kHz", "--PROCrecoTaskTiming", "1"]),
-        ("kernelTimes", ["--runs", "5", "-e", "reference_50kHz", "--debug", "1"]),
+RUNS = [("pipelined", ["--PROCdoublePipeline", "--runs", "30", "-e", "reference_50kHz"]),
+        ("taskTimes", ["--runs", "30", "-e", "reference_50kHz", "--PROCrecoTaskTiming", "1"]),
+        ("kernelTimes", ["--runs", "30", "-e", "reference_50kHz", "--debug", "1"]),
         ("qa", ["-e", "sim-pbpb-50", "--qa"])]
 RUNNING_FILE = "running.tmp"
 RE_COMPILED = re.compile(rb"^\[ *\d+%\] (?!Built target )", re.MULTILINE)  # Progress line of a rule that make executed (Building / Linking / Generating / ...), up-to-date targets print only "Built target"
