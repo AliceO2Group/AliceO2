@@ -179,7 +179,11 @@ void qConfigPrint(const T& qconfig_tmp_object, const std::string& blockName); //
 #define AddOptionVec(name, type, optname, optnameshort, help, ...)
 #define AddOptionArray(name, type, count, default, optname, optnameshort, help, ...)
 #define AddSubConfig(name, instance)
+#if QCONFIG_INSTANCE > 1
+#define BeginConfig(name, instance) extern name instance;
+#else
 #define BeginConfig(name, instance) name instance;
+#endif
 #define BeginSubConfig(name, instance, parent, preoptname, preoptnameshort, descr, ...)
 #define EndConfig()
 
