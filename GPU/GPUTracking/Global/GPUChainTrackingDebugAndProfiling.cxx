@@ -207,7 +207,7 @@ void GPUChainTracking::PrepareKernelDebugOutput()
   const auto& holdContext = GetThreadContext();
   if (mRec->IsGPU()) {
     SetupGPUProcessor(&processors()->debugOutput, false);
-    WriteToConstantMemory(RecoStep::NoRecoStep, (char*)&processors()->debugOutput - (char*)processors(), &processorsShadow()->debugOutput, sizeof(processors()->debugOutput), -1);
+    WriteToConstantMemory(RecoStep::NoRecoStep, &GPUConstantMem::debugOutput, processorsShadow()->debugOutput, -1);
     memset(processors()->debugOutput.memory(), 0, processors()->debugOutput.memorySize() * sizeof(processors()->debugOutput.memory()[0]));
   }
   runKernel<GPUMemClean16>({{BlockCount(), ThreadCount(), 0, RecoStep::TPCSectorTracking}}, (mRec->IsGPU() ? processorsShadow() : processors())->debugOutput.memory(), processorsShadow()->debugOutput.memorySize() * sizeof(processors()->debugOutput.memory()[0]));

@@ -173,7 +173,7 @@ int32_t GPUChainTracking::DoTRDGPUTracking(T* externalInstance)
     } else {
       processorsShadow()->ioPtrs.trdTrigRecMask = nullptr;
     }
-    WriteToConstantMemory(RecoStep::TRDTracking, (char*)&processors()->ioPtrs - (char*)processors(), &processorsShadow()->ioPtrs, sizeof(processorsShadow()->ioPtrs), useStream);
+    WriteToConstantMemory(RecoStep::TRDTracking, &GPUConstantMem::ioPtrs, processorsShadow()->ioPtrs, useStream);
     WriteToConstantMemory(RecoStep::TRDTracking, (char*)&processors()->getTRDTracker<I>() - (char*)processors(), TrackerShadow, sizeof(*TrackerShadow), useStream);
   }
 

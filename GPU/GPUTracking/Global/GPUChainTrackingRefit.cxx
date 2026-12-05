@@ -50,7 +50,7 @@ int32_t GPUChainTracking::RunRefit()
     RefitShadow.mNTracksO2 = Merger.NOutputTracksTPCO2();
     RefitShadow.SetTrackHitReferences(MergerShadow.OutputClusRefsTPCO2());
   }
-  WriteToConstantMemory(RecoStep::Refit, (char*)&processors()->trackingRefit - (char*)processors(), &RefitShadow, sizeof(RefitShadow), 0);
+  WriteToConstantMemory(RecoStep::Refit, &GPUConstantMem::trackingRefit, RefitShadow, 0);
   if (o2Tracks) {
     if (param().rec.trackingRefitGPUModel) {
       runKernel<GPUTrackingRefitKernel, GPUTrackingRefitKernel::mode2O2asGPU>(GetGrid(Merger.NOutputTracksTPCO2(), 0));
