@@ -20,9 +20,10 @@
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <type_traits>
 #include <array>
-#ifndef GPUCA_NO_FMT
 #include <sstream>
 #include <string>
+#include <iostream>
+#ifndef GPUCA_NO_FMT
 #include <fmt/format.h>
 #endif
 #endif
