@@ -92,6 +92,28 @@ GPUd() void GPUTPCTrackParam::GetDCAPoint(float x, float y, float z, float& GPUr
 //* Transport routines
 //*
 
+GPUdi() void GPUTPCTrackParam::TransportCovariance(float h2, float h4, float dS, float dxBz, bool noPosErrDecrease)
+{
+  // Jacobian: H0 = {1, 0, h2, 0, h4}, H1 = {0, 1, 0, dS, 0}, H2 = {0, 0, 1, 0, dxBz}, H3 = {0, 0, 0, 1, 0}, H4 = {0, 0, 0, 0, 1}
+  const float c00 = mParam.mC[0], c10 = mParam.mC[1], c11 = mParam.mC[2], c20 = mParam.mC[3], c21 = mParam.mC[4], c22 = mParam.mC[5], c30 = mParam.mC[6], c31 = mParam.mC[7], c32 = mParam.mC[8], c33 = mParam.mC[9], c40 = mParam.mC[10], c41 = mParam.mC[11], c42 = mParam.mC[12], c43 = mParam.mC[13], c44 = mParam.mC[14]; // No structured binding: OpenCL deduces the address space of mParam for it
+  const float n00 = c00 + h2 * h2 * c22 + h4 * h4 * c44 + 2 * (h2 * c20 + h4 * c40 + h2 * h4 * c42), n11 = c11 + 2 * dS * c31 + dS * dS * c33;
+  mParam.mC[0] = noPosErrDecrease ? CAMath::Max(c00, n00) : n00;
+  mParam.mC[1] = c10 + h2 * c21 + h4 * c41 + dS * (c30 + h2 * c32 + h4 * c43);
+  mParam.mC[2] = noPosErrDecrease ? CAMath::Max(c11, n11) : n11;
+  mParam.mC[3] = c20 + h2 * c22 + h4 * c42 + dxBz * (c40 + h2 * c42 + h4 * c44);
+  mParam.mC[4] = c21 + dS * c32 + dxBz * (c41 + dS * c43);
+  mParam.mC[5] = c22 + 2 * dxBz * c42 + dxBz * dxBz * c44;
+  mParam.mC[6] = c30 + h2 * c32 + h4 * c43;
+  mParam.mC[7] = c31 + dS * c33;
+  mParam.mC[8] = c32 + dxBz * c43;
+  mParam.mC[9] = c33;
+  mParam.mC[10] = c40 + h2 * c42 + h4 * c44;
+  mParam.mC[11] = c41 + dS * c43;
+  mParam.mC[12] = c42 + dxBz * c44;
+  mParam.mC[13] = c43;
+  mParam.mC[14] = c44;
+}
+
 GPUd() bool GPUTPCTrackParam::TransportToX(float x, GPUTPCTrackLinearisation& GPUrestrict() t0, float Bz, float maxSinPhi, float* GPUrestrict() DL)
 {
   //* Transport the track parameters to X=x, using linearization at t0, and the field value Bz
@@ -155,12 +177,6 @@ GPUd() bool GPUTPCTrackParam::TransportToX(float x, GPUTPCTrackLinearisation& GP
 
   float d[5] = {0, 0, GetPar(2) - t0.SinPhi(), GetPar(3) - t0.DzDs(), GetPar(4) - t0.QPt()};
 
-  // float H0[5] = { 1,0, h2,  0, h4 };
-  // float H1[5] = { 0, 1, 0, dS,  0 };
-  // float H2[5] = { 0, 0, 1,  0, dxBz };
-  // float H3[5] = { 0, 0, 0,  1,  0 };
-  // float H4[5] = { 0, 0, 0,  0,  1 };
-
   float h2 = dx * (1 + ey * ey1 + ex * ex1) * exi * ex1i * cci;
   float h4 = dx2 * (cc + ss * ey1 * ex1i) * cci * cci * (-Bz);
   float dxBz = dx * (-Bz);
@@ -173,41 +189,7 @@ GPUd() bool GPUTPCTrackParam::TransportToX(float x, GPUTPCTrackLinearisation& GP
   SetPar(1, Z() + dz + dS * d[3]);
   SetPar(2, t0.SinPhi() + d[2] + dxBz * d[4]);
 
-  float c00 = mParam.mC[0];
-  float c10 = mParam.mC[1];
-  float c11 = mParam.mC[2];
-  float c20 = mParam.mC[3];
-  float c21 = mParam.mC[4];
-  float c22 = mParam.mC[5];
-  float c30 = mParam.mC[6];
-  float c31 = mParam.mC[7];
-  float c32 = mParam.mC[8];
-  float c33 = mParam.mC[9];
-  float c40 = mParam.mC[10];
-  float c41 = mParam.mC[11];
-  float c42 = mParam.mC[12];
-  float c43 = mParam.mC[13];
-  float c44 = mParam.mC[14];
-
-  mParam.mC[0] = c00 + h2 * h2 * c22 + h4 * h4 * c44 + 2 * (h2 * c20 + h4 * c40 + h2 * h4 * c42);
-
-  mParam.mC[1] = c10 + h2 * c21 + h4 * c41 + dS * (c30 + h2 * c32 + h4 * c43);
-  mParam.mC[2] = c11 + 2 * dS * c31 + dS * dS * c33;
-
-  mParam.mC[3] = c20 + h2 * c22 + h4 * c42 + dxBz * (c40 + h2 * c42 + h4 * c44);
-  mParam.mC[4] = c21 + dS * c32 + dxBz * (c41 + dS * c43);
-  mParam.mC[5] = c22 + 2 * dxBz * c42 + dxBz * dxBz * c44;
-
-  mParam.mC[6] = c30 + h2 * c32 + h4 * c43;
-  mParam.mC[7] = c31 + dS * c33;
-  mParam.mC[8] = c32 + dxBz * c43;
-  mParam.mC[9] = c33;
-
-  mParam.mC[10] = c40 + h2 * c42 + h4 * c44;
-  mParam.mC[11] = c41 + dS * c43;
-  mParam.mC[12] = c42 + dxBz * c44;
-  mParam.mC[13] = c43;
-  mParam.mC[14] = c44;
+  TransportCovariance(h2, h4, dS, dxBz, false);
 
   return 1;
 }
@@ -235,12 +217,6 @@ GPUd() bool GPUTPCTrackParam::TransportToX(float x, float sinPhi0, float cosPhi0
   float h2 = dS * exi * exi;
   float h4 = .5f * h2 * dxBz;
 
-  // float H0[5] = { 1,0, h2,  0, h4 };
-  // float H1[5] = { 0, 1, 0, dS,  0 };
-  // float H2[5] = { 0, 0, 1,  0, dxBz };
-  // float H3[5] = { 0, 0, 0,  1,  0 };
-  // float H4[5] = { 0, 0, 0,  0,  1 };
-
   float sinPhi = SinPhi() + dxBz * QPt();
   if (maxSinPhi > 0 && CAMath::Abs(sinPhi) > maxSinPhi) {
     return 0;
@@ -251,43 +227,7 @@ GPUd() bool GPUTPCTrackParam::TransportToX(float x, float sinPhi0, float cosPhi0
   SetPar(1, GetPar(1) + dS * DzDs());
   SetPar(2, sinPhi);
 
-  float c00 = mParam.mC[0];
-  float c10 = mParam.mC[1];
-  float c11 = mParam.mC[2];
-  float c20 = mParam.mC[3];
-  float c21 = mParam.mC[4];
-  float c22 = mParam.mC[5];
-  float c30 = mParam.mC[6];
-  float c31 = mParam.mC[7];
-  float c32 = mParam.mC[8];
-  float c33 = mParam.mC[9];
-  float c40 = mParam.mC[10];
-  float c41 = mParam.mC[11];
-  float c42 = mParam.mC[12];
-  float c43 = mParam.mC[13];
-  float c44 = mParam.mC[14];
-
-  // This is not the correct propagation!!! The max ensures the positional error does not decrease during track finding.
-  // A different propagation method is used for the fit.
-  mParam.mC[0] = CAMath::Max(c00, c00 + h2 * h2 * c22 + h4 * h4 * c44 + 2 * (h2 * c20 + h4 * c40 + h2 * h4 * c42));
-
-  mParam.mC[1] = c10 + h2 * c21 + h4 * c41 + dS * (c30 + h2 * c32 + h4 * c43);
-  mParam.mC[2] = CAMath::Max(c11, c11 + 2 * dS * c31 + dS * dS * c33);
-
-  mParam.mC[3] = c20 + h2 * c22 + h4 * c42 + dxBz * (c40 + h2 * c42 + h4 * c44);
-  mParam.mC[4] = c21 + dS * c32 + dxBz * (c41 + dS * c43);
-  mParam.mC[5] = c22 + 2 * dxBz * c42 + dxBz * dxBz * c44;
-
-  mParam.mC[6] = c30 + h2 * c32 + h4 * c43;
-  mParam.mC[7] = c31 + dS * c33;
-  mParam.mC[8] = c32 + dxBz * c43;
-  mParam.mC[9] = c33;
-
-  mParam.mC[10] = c40 + h2 * c42 + h4 * c44;
-  mParam.mC[11] = c41 + dS * c43;
-  mParam.mC[12] = c42 + dxBz * c44;
-  mParam.mC[13] = c43;
-  mParam.mC[14] = c44;
+  TransportCovariance(h2, h4, dS, dxBz, true); // This is not the correct propagation!!! The max ensures the positional error does not decrease during track finding, a different propagation method is used for the fit.
 
   return 1;
 }
@@ -506,6 +446,22 @@ GPUd() bool GPUTPCTrackParam::CorrectForMeanMaterial(float xOverX0, float xTimes
 //*
 //* Rotation
 //*
+GPUdi() void GPUTPCTrackParam::RotateCovariance(float j0, float j2)
+{
+  // Jacobian: diagonal {j0, 1, j2, 1, 1} for Y, Z, SinPhi, DzDs, Kappa
+  mParam.mC[0] *= j0 * j0;
+  mParam.mC[1] *= j0;
+  mParam.mC[3] *= j0;
+  mParam.mC[6] *= j0;
+  mParam.mC[10] *= j0;
+
+  mParam.mC[3] *= j2;
+  mParam.mC[4] *= j2;
+  mParam.mC[5] *= j2 * j2;
+  mParam.mC[8] *= j2;
+  mParam.mC[12] *= j2;
+}
+
 GPUd() bool GPUTPCTrackParam::Rotate(float alpha, float maxSinPhi)
 {
   //* Rotate the coordinate system in XY on the angle alpha
@@ -528,24 +484,9 @@ GPUd() bool GPUTPCTrackParam::Rotate(float alpha, float maxSinPhi)
   SetSignCosPhi(cosPhi);
   SetSinPhi(sinPhi);
 
-  // float J[5][5] = { { j0, 0, 0,  0,  0 }, // Y
-  //                      {  0, 1, 0,  0,  0 }, // Z
-  //                      {  0, 0, j2, 0,  0 }, // SinPhi
-  //                    {  0, 0, 0,  1,  0 }, // DzDs
-  //                    {  0, 0, 0,  0,  1 } }; // Kappa
   // cout<<"alpha="<<alpha<<" "<<x<<" "<<y<<" "<<sP<<" "<<cP<<" "<<j0<<" "<<j2<<endl;
   // cout<<"      "<<mParam.mC[0]<<" "<<mParam.mC[1]<<" "<<mParam.mC[6]<<" "<<mParam.mC[10]<<" "<<mParam.mC[4]<<" "<<mParam.mC[5]<<" "<<mParam.mC[8]<<" "<<mParam.mC[12]<<endl;
-  mParam.mC[0] *= j0 * j0;
-  mParam.mC[1] *= j0;
-  mParam.mC[3] *= j0;
-  mParam.mC[6] *= j0;
-  mParam.mC[10] *= j0;
-
-  mParam.mC[3] *= j2;
-  mParam.mC[4] *= j2;
-  mParam.mC[5] *= j2 * j2;
-  mParam.mC[8] *= j2;
-  mParam.mC[12] *= j2;
+  RotateCovariance(j0, j2);
 
   if (cosPhi < 0) {
     SetSinPhi(-SinPhi());
@@ -577,12 +518,6 @@ GPUd() bool GPUTPCTrackParam::Rotate(float alpha, GPUTPCTrackLinearisation& t0, 
     return 0;
   }
 
-  // float J[5][5] = { { j0, 0, 0,  0,  0 }, // Y
-  //                    {  0, 1, 0,  0,  0 }, // Z
-  //                    {  0, 0, j2, 0,  0 }, // SinPhi
-  //                  {  0, 0, 0,  1,  0 }, // DzDs
-  //                  {  0, 0, 0,  0,  1 } }; // Kappa
-
   float j0 = cP / cosPhi;
   float j2 = cosPhi / cP;
   float d[2] = {Y() - y0, SinPhi() - sP};
@@ -594,17 +529,7 @@ GPUd() bool GPUTPCTrackParam::Rotate(float alpha, GPUTPCTrackLinearisation& t0, 
 
   SetSinPhi(sinPhi + j2 * d[1]);
 
-  mParam.mC[0] *= j0 * j0;
-  mParam.mC[1] *= j0;
-  mParam.mC[3] *= j0;
-  mParam.mC[6] *= j0;
-  mParam.mC[10] *= j0;
-
-  mParam.mC[3] *= j2;
-  mParam.mC[4] *= j2;
-  mParam.mC[5] *= j2 * j2;
-  mParam.mC[8] *= j2;
-  mParam.mC[12] *= j2;
+  RotateCovariance(j0, j2);
 
   return 1;
 }
@@ -708,36 +633,16 @@ GPUd() bool GPUTPCTrackParam::CheckNumericalQuality() const
 
 GPUd() void GPUTPCTrackParam::ConstrainZ(float& z, uint32_t sector, float& z0, float& lastZ)
 {
-  if (sector < GPUTPCGeometry::NSECTORS / 2) {
-    if (z < 0) {
-      mParam.mZOffset += z;
-      mParam.mP[1] -= z;
-      z0 -= z;
-      lastZ -= z;
-      z = 0;
-    } else if (z > GPUTPCGeometry::TPCLength()) {
-      float shift = z - GPUTPCGeometry::TPCLength();
-      mParam.mZOffset += shift;
-      mParam.mP[1] -= shift;
-      z0 -= shift;
-      lastZ -= shift;
-      z = GPUTPCGeometry::TPCLength();
-    }
-  } else {
-    if (z > 0) {
-      mParam.mZOffset += z;
-      mParam.mP[1] -= z;
-      z0 -= z;
-      lastZ -= z;
-      z = 0;
-    } else if (z < -GPUTPCGeometry::TPCLength()) {
-      float shift = -GPUTPCGeometry::TPCLength() - z;
-      mParam.mZOffset -= shift;
-      mParam.mP[1] += shift;
-      z0 += shift;
-      lastZ += shift;
-      z = -GPUTPCGeometry::TPCLength();
-    }
+  const bool aSide = sector < GPUTPCGeometry::NSECTORS / 2;
+  const float zMin = aSide ? 0.f : -GPUTPCGeometry::TPCLength(), zMax = aSide ? GPUTPCGeometry::TPCLength() : 0.f;
+  if (z < zMin || z > zMax) { // Move z into the drift volume of the side, shifting the z offset
+    const float zNew = z < zMin ? zMin : zMax;
+    const float shift = z - zNew;
+    mParam.mZOffset += shift;
+    mParam.mP[1] -= shift;
+    z0 -= shift;
+    lastZ -= shift;
+    z = zNew;
   }
 }
 
