@@ -72,14 +72,3 @@ void GPUTRDRecoParam::init(float bz, const GPUSettingsRec* rec)
   LOGP(info, "Loaded parameterizations for Bz={}: PhiRes:[{},{},{},{}] DyRes:[{},{},{}]",
        bz, mRPhiA, mRPhiATgp, mLorentzAngle, mRPhiC2, mDyA2, mLorentzAngle, mDyC2);
 }
-
-void GPUTRDRecoParam::recalcTrkltCov(const float tilt, const float snp, const float rowSize, float* cov, const float pull, const int occupancy) const
-{
-  float t2 = tilt * tilt;      // tan^2 (tilt)
-  float c2 = 1.f / (1.f + t2); // cos^2 (tilt)
-  float sy2 = getRPhiRes(snp, CAMath::Abs(pull), occupancy);
-  float sz2 = rowSize * rowSize / 12.f;
-  cov[0] = c2 * (sy2 + t2 * sz2);
-  cov[1] = c2 * tilt * (sz2 - sy2);
-  cov[2] = c2 * (t2 * sy2 + sz2);
-}

@@ -425,6 +425,42 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::CalculateSpacePoints(int32_t iCollisi
 }
 
 template <class TRDTRK, class PROP>
+GPUd() typename GPUTRDTracker_t<TRDTRK, PROP>::PileUpCorrection GPUTRDTracker_t<TRDTRK, PROP>::GetPileUpCorrection(const GPUTRDTrackletWord& trklt, int32_t nIdxBCMin, int32_t nIdxBCMax, int32_t collisionId, int32_t iTrk) const
+{
+  // If the track comes from a pile-up event, it should not be extrapolated to the anode plane at t=0,
+  // contrary to the assumption when tracklet is reconstructed, so we cancel this extrapolation.
+  // The correction is extracted from the most probable trigger. There is also an additional error depending on all the compatible triggers
+  PileUpCorrection c;
+  if (nIdxBCMax - nIdxBCMin >= 2) {
+    float maxProb = 0.f;
+    // The uncertainty is the RMS wrt the default correction of all possible corrections weighted by their probability
+    float sumCorr = 0.f;
+    float sumCorr2 = 0.f;
+    float sumProb = 0.f;
+    // conversion from slope in pad per time bin to slope in cm per BC = tracklets[trkltIdx].getSlopeFloat() * padWidth / BCperTimeBin
+    float slopeFactor = trklt.GetSlopeFloat() * mGeo->GetPadPlaneWidthIPad(trklt.GetDetector()) / 4.f;
+    for (int32_t iBC = nIdxBCMin; iBC < nIdxBCMax; iBC++) {
+      int32_t deltaBC = CAMath::Round(mFT0TriggeredBC[iBC] - GetConstantMem()->ioPtrs.trdTriggerTimes[collisionId] / o2::constants::lhc::LHCBunchSpacingMUS);
+      float probBC = mRecoParam->getPileUpProbTracklet(deltaBC, true, (trklt.GetQ0() != 0), (trklt.GetQ1() != 0));
+      sumCorr += probBC * slopeFactor * deltaBC;
+      sumCorr2 += probBC * slopeFactor * deltaBC * slopeFactor * deltaBC;
+      sumProb += probBC;
+      c.yCorrWeightedMean -= slopeFactor * deltaBC * probBC;
+      if (probBC > maxProb) {
+        maxProb = probBC;
+        c.yCorr = -slopeFactor * deltaBC;
+        c.zShiftTrk = -deltaBC * o2::constants::lhc::LHCBunchSpacingMUS * mTPCVdrift * mTrackAttribs[iTrk].mSide;
+      }
+    }
+    if (sumProb > 1e-6f) {
+      c.yAddErr2 = sumCorr2 / sumProb - 2 * c.yCorr * sumCorr / sumProb + c.yCorr * c.yCorr;
+      c.yCorrWeightedMean /= sumProb;
+    }
+  }
+  return c;
+}
+
+template <class TRDTRK, class PROP>
 GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK* t, int32_t iTrk, int32_t threadId, int32_t collisionId)
 {
   //--------------------------------------------------------------------
@@ -613,40 +649,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
             dyTiltCorr = 0.f;
           }
 
-          // Correction for pile-up: if the track comes from a pile-up event, it should not be extrapolated to the anode plane at t=0,
-          // contrary to the assumption when tracklet is reconstructed, so we cancel this extrapolation.
-          // The correction is extracted from the most probable trigger. There is also an additional error depending on all the compatible triggers
-          float yCorrPileUp = 0.f;
-          float yCorrPileUp_weightedMean = 0.f;
-          float yAddErrPileUp2 = 0.f;
-          // additional zshiftTrk for TPC only tracks due to pile-up
-          float zShiftTrkPileUp = 0.f;
-          if (nIdxBCMax - nIdxBCMin >= 2) {
-            float maxProb = 0.f;
-            // The uncertainty is the RMS wrt the default correction of all possible corrections weighted by their probability
-            float sumCorr = 0.f;
-            float sumCorr2 = 0.f;
-            float sumProb = 0.f;
-            // conversion from slope in pad per time bin to slope in cm per BC = tracklets[trkltIdx].getSlopeFloat() * padWidth / BCperTimeBin
-            float slopeFactor = tracklets[trkltIdx].GetSlopeFloat() * mGeo->GetPadPlaneWidthIPad(tracklets[trkltIdx].GetDetector()) / 4.f;
-            for (int32_t iBC = nIdxBCMin; iBC < nIdxBCMax; iBC++) {
-              int32_t deltaBC = CAMath::Round(mFT0TriggeredBC[iBC] - GetConstantMem()->ioPtrs.trdTriggerTimes[collisionId] / o2::constants::lhc::LHCBunchSpacingMUS);
-              float probBC = mRecoParam->getPileUpProbTracklet(deltaBC, true, (tracklets[trkltIdx].GetQ0() != 0), (tracklets[trkltIdx].GetQ1() != 0));
-              sumCorr += probBC * slopeFactor * deltaBC;
-              sumCorr2 += probBC * slopeFactor * deltaBC * slopeFactor * deltaBC;
-              sumProb += probBC;
-              yCorrPileUp_weightedMean -= slopeFactor * deltaBC * probBC;
-              if (probBC > maxProb) {
-                maxProb = probBC;
-                yCorrPileUp = -slopeFactor * deltaBC;
-                zShiftTrkPileUp = -deltaBC * o2::constants::lhc::LHCBunchSpacingMUS * mTPCVdrift * mTrackAttribs[iTrk].mSide;
-              }
-            }
-            if (sumProb > 1e-6f) {
-              yAddErrPileUp2 = sumCorr2 / sumProb - 2 * yCorrPileUp * sumCorr / sumProb + yCorrPileUp * yCorrPileUp;
-              yCorrPileUp_weightedMean /= sumProb;
-            }
-          }
+          const auto pileUp = GetPileUpCorrection(tracklets[trkltIdx], nIdxBCMin, nIdxBCMax, collisionId, iTrk); // Correction for pile-up
 
           // number of tracklets within the chamber is the current TRD occupancy estimator
           int nTrackletsChamber = mTrackletIndexArray[trkltIdxOffset + currDet + 1] - mTrackletIndexArray[trkltIdxOffset + currDet];
@@ -654,9 +657,9 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
 
           // correction for mean z position of tracklet (is not the center of the pad if track eta != 0)
           float zPosCorr = spacePoints[trkltIdx].getZ() + mRecoParam->getZCorrCoeffNRC() * trkWork->getTgl();
-          // float yPosCorr = spacePoints[trkltIdx].getY() - tiltCorr + yCorrPileUp;
-          float yPosCorr = spacePoints[trkltIdx].getY() - tiltCorr + yCorrPileUp_weightedMean;
-          zPosCorr -= zShiftTrk + zShiftTrkPileUp; // shift tracklet instead of track in order to avoid having to do a re-fit for each collision
+          // float yPosCorr = spacePoints[trkltIdx].getY() - tiltCorr + pileUp.yCorr;
+          float yPosCorr = spacePoints[trkltIdx].getY() - tiltCorr + pileUp.yCorrWeightedMean;
+          zPosCorr -= zShiftTrk + pileUp.zShiftTrk; // shift tracklet instead of track in order to avoid having to do a re-fit for each collision
 
           // Correction of y position based on angular pull
           if (Param().rec.trd.useAngularPull == 3 || Param().rec.trd.useAngularPull == 4) {
@@ -671,8 +674,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
           float trkltCovTmp[3] = {0.f};
           if ((CAMath::Abs(deltaY) < roadY) && (CAMath::Abs(deltaZ) < roadZ)) { // TODO: check if this is still necessary after the cut before propagation of track
             // tracklet is in window: get predicted chi2 for update and store tracklet index if best guess
-            RecalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[trkltIdx].GetZbin()), (Param().rec.trd.useAngularPull == 2 || Param().rec.trd.useAngularPull == 4 ? angularPull : 0.f), nTrackletsChamber, trkltCovTmp);
-            trkltCovTmp[0] += yAddErrPileUp2;
+            mRecoParam->recalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[trkltIdx].GetZbin()), trkltCovTmp, (Param().rec.trd.useAngularPull == 2 || Param().rec.trd.useAngularPull == 4 ? angularPull : 0.f), nTrackletsChamber);
+            trkltCovTmp[0] += pileUp.yAddErr2;
             float chi2 = prop->getPredictedChi2(trkltPosTmpYZ, trkltCovTmp);
 
             if (Param().rec.trd.addDeflectionInChi2 >= 1 && (trkWork->getSnp() < 1.f - 1e-6f) && (trkWork->getSnp() > -1.f + 1e-6f)) {
@@ -810,43 +813,10 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         dyTiltCorr = 0.f;
       }
 
-      // Correction for pile-up: if the track comes from a pile-up event, it should not be extrapolated to the anode plane at t=0,
-      // contrary to the assumption when tracklet is reconstructed, so we cancel this extrapolation.
-      // The correction is extracted from the most probable trigger. There is also an additional error depending on all the compatible triggers
-      float yCorrPileUp = 0.f;
-      float yCorrPileUp_weightedMean = 0.f;
-      float yAddErrPileUp2 = 0.f;
-      float zShiftTrkPileUp = 0.f;
-      if (nIdxBCMax - nIdxBCMin >= 2) {
-        float maxProb = 0.f;
-        // The uncertainty is the RMS wrt the default correction of all possible corrections weighted by their probability
-        float sumCorr = 0.f;
-        float sumCorr2 = 0.f;
-        float sumProb = 0.f;
-        // conversion from slope in pad per time bin to slope in cm per BC = tracklets[trkltIdx].getSlopeFloat() * padWidth / BCperTimeBin
-        float slopeFactor = tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetSlopeFloat() * mGeo->GetPadPlaneWidthIPad(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetDetector()) / 4.f;
-        for (int32_t iBC = nIdxBCMin; iBC < nIdxBCMax; iBC++) {
-          int32_t deltaBC = CAMath::Round(mFT0TriggeredBC[iBC] - GetConstantMem()->ioPtrs.trdTriggerTimes[collisionId] / o2::constants::lhc::LHCBunchSpacingMUS);
-          float probBC = mRecoParam->getPileUpProbTracklet(deltaBC, true, (tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ0() != 0), (tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ1() != 0));
-          sumCorr += probBC * slopeFactor * deltaBC;
-          sumCorr2 += probBC * slopeFactor * deltaBC * slopeFactor * deltaBC;
-          sumProb += probBC;
-          yCorrPileUp_weightedMean -= slopeFactor * deltaBC * probBC;
-          if (probBC > maxProb) {
-            maxProb = probBC;
-            yCorrPileUp = -slopeFactor * deltaBC;
-            zShiftTrkPileUp = -deltaBC * o2::constants::lhc::LHCBunchSpacingMUS * mTPCVdrift * mTrackAttribs[iTrk].mSide;
-          }
-        }
-        if (sumProb > 1e-6f) {
-          yAddErrPileUp2 = sumCorr2 / sumProb - 2 * yCorrPileUp * sumCorr / sumProb + yCorrPileUp * yCorrPileUp;
-          yCorrPileUp_weightedMean /= sumProb;
-        }
-      }
-
-      zPosCorrUp -= zShiftTrkPileUp;
-      // yPosCorrUp += yCorrPileUp;
-      yPosCorrUp += yCorrPileUp_weightedMean;
+      const auto pileUp = GetPileUpCorrection(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId], nIdxBCMin, nIdxBCMax, collisionId, iTrk); // Correction for pile-up
+      zPosCorrUp -= pileUp.zShiftTrk;
+      // yPosCorrUp += pileUp.yCorr;
+      yPosCorrUp += pileUp.yCorrWeightedMean;
 
       const auto currDet = tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetDetector();
       int nTrackletsChamber = mTrackletIndexArray[trkltIdxOffset + currDet + 1] - mTrackletIndexArray[trkltIdxOffset + currDet];
@@ -860,8 +830,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
 
       float trkltPosUp[2] = {yPosCorrUp, zPosCorrUp};
       float trkltCovUp[3] = {0.f};
-      RecalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetZbin()), ((Param().rec.trd.useAngularPull != 0) ? angularPull : 0.f), nTrackletsChamber, trkltCovUp);
-      trkltCovUp[0] += yAddErrPileUp2;
+      mRecoParam->recalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetZbin()), trkltCovUp, ((Param().rec.trd.useAngularPull != 0) ? angularPull : 0.f), nTrackletsChamber);
+      trkltCovUp[0] += pileUp.yAddErr2;
 
 #ifdef ENABLE_GPUTRDDEBUG
       prop->setTrack(&trackNoUp);
@@ -917,8 +887,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       // properly handling Tracklets that hit a different Pad but still get
       // attached to the Track. It is estimated that the probability for
       // this is low.
-      const auto padrowEntry = pad->GetPadRowNumber(projZEntry + zShiftTrk + zShiftTrkPileUp);
-      const auto padrowExit = pad->GetPadRowNumber(trkWork->getZ() + zShiftTrk + zShiftTrkPileUp);
+      const auto padrowEntry = pad->GetPadRowNumber(projZEntry + zShiftTrk + pileUp.zShiftTrk);
+      const auto padrowExit = pad->GetPadRowNumber(trkWork->getZ() + zShiftTrk + pileUp.zShiftTrk);
       if (padrowEntry != padrowExit) {
         trkWork->setIsCrossingNeighbor(iLayer);
         trkWork->setHasPadrowCrossing();
@@ -1101,22 +1071,6 @@ GPUd() float GPUTRDTracker_t<TRDTRK, PROP>::GetAlphaOfSector(const int32_t sec) 
     alpha -= 2 * CAMath::Pi();
   }
   return alpha;
-}
-
-template <class TRDTRK, class PROP>
-GPUd() void GPUTRDTracker_t<TRDTRK, PROP>::RecalcTrkltCov(const float tilt, const float snp, const float rowSize, const float pull, const int occupancy, float (&cov)[3])
-{
-  //--------------------------------------------------------------------
-  // recalculate tracklet covariance taking track phi angle into account
-  // store the new values in cov
-  //--------------------------------------------------------------------
-  float t2 = tilt * tilt;      // tan^2 (tilt)
-  float c2 = 1.f / (1.f + t2); // cos^2 (tilt)
-  float sy2 = mRecoParam->getRPhiRes(snp, CAMath::Abs(pull), occupancy);
-  float sz2 = rowSize * rowSize / 12.f;
-  cov[0] = c2 * (sy2 + t2 * sz2);
-  cov[1] = c2 * tilt * (sz2 - sy2);
-  cov[2] = c2 * (t2 * sy2 + sz2);
 }
 
 template <class TRDTRK, class PROP>
