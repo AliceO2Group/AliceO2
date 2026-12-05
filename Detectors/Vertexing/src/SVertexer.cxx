@@ -1090,7 +1090,12 @@ int SVertexer::checkCascades(const V0Index& v0Idx, const V0& v0, float rv0, std:
         mV0sIdxTmp[ithread].emplace_back(cascVtxID, v0Idx.getProngs());
         if (mSVParams->createFullV0s) {
           mV0sTmp[ithread].push_back(v0);
-          float dx = v0.getX() - pv.getX(), dy = v0.getY() - pv.getY(), dz = v0.getZ() - pv.getZ(), prodXYZ = dx * pV0[0] + dy * pV0[1] + dz * pV0[2];
+          // cosPA to the cascade's vertex: the V0 position in global coordinates (getX/getY are in the V0's sector frame)
+          const auto v0XYZ = v0.getXYZGlo();
+          float dx = v0XYZ.X() - pv.getX();
+          float dy = v0XYZ.Y() - pv.getY();
+          float dz = v0XYZ.Z() - pv.getZ();
+          float prodXYZ = dx * pV0[0] + dy * pV0[1] + dz * pV0[2];
           mV0sTmp[ithread].back().setCosPA(prodXYZ / std::sqrt((dx * dx + dy * dy + dz * dz) * p2V0));
         }
       }
