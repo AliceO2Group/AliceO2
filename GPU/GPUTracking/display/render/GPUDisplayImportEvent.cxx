@@ -54,15 +54,15 @@ void GPUDisplay::DrawGLScene_updateEventData()
   }
   if (mNMaxClusters < mCurrentClusters) {
     mNMaxClusters = mCurrentClusters;
-    mGlobalPosPtr.reset(new float4[mNMaxClusters]);
+    mGlobalPosPtr = std::make_unique_for_overwrite<float4[]>(mNMaxClusters);
     mGlobalPos = mGlobalPosPtr.get();
   }
 
   mCurrentSpacePointsTRD = mIOPtrs->trdSpacePoints ? mIOPtrs->nTRDTracklets : 0;
   if (mCurrentSpacePointsTRD > mNMaxSpacePointsTRD) {
     mNMaxSpacePointsTRD = mCurrentSpacePointsTRD;
-    mGlobalPosPtrTRD.reset(new float4[mNMaxSpacePointsTRD]);
-    mGlobalPosPtrTRD2.reset(new float4[mNMaxSpacePointsTRD]);
+    mGlobalPosPtrTRD = std::make_unique_for_overwrite<float4[]>(mNMaxSpacePointsTRD);
+    mGlobalPosPtrTRD2 = std::make_unique_for_overwrite<float4[]>(mNMaxSpacePointsTRD);
     mGlobalPosTRD = mGlobalPosPtrTRD.get();
     mGlobalPosTRD2 = mGlobalPosPtrTRD2.get();
   }
@@ -70,14 +70,14 @@ void GPUDisplay::DrawGLScene_updateEventData()
   mCurrentClustersITS = mIOPtrs->itsClusters ? mIOPtrs->nItsClusters : 0;
   if (mNMaxClustersITS < mCurrentClustersITS) {
     mNMaxClustersITS = mCurrentClustersITS;
-    mGlobalPosPtrITS.reset(new float4[mNMaxClustersITS]);
+    mGlobalPosPtrITS = std::make_unique_for_overwrite<float4[]>(mNMaxClustersITS);
     mGlobalPosITS = mGlobalPosPtrITS.get();
   }
 
   mCurrentClustersTOF = mIOPtrs->nTOFClusters;
   if (mNMaxClustersTOF < mCurrentClustersTOF) {
     mNMaxClustersTOF = mCurrentClustersTOF;
-    mGlobalPosPtrTOF.reset(new float4[mNMaxClustersTOF]);
+    mGlobalPosPtrTOF = std::make_unique_for_overwrite<float4[]>(mNMaxClustersTOF);
     mGlobalPosTOF = mGlobalPosPtrTOF.get();
   }
 

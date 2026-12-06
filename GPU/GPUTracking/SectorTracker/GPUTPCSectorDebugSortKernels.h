@@ -31,7 +31,7 @@ class GPUTPCSectorDebugSortKernels : public GPUKernelTemplate
            startHits = 1,
            sectorTracks = 2 };
   GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::TPCSectorTracking; }
-  typedef GPUTPCTracker processorType;
+  using processorType = GPUTPCTracker;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors) { return processors.tpcTrackers; }
 
   template <int32_t iKernel = defaultKernel>

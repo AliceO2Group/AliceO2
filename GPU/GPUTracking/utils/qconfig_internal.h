@@ -76,7 +76,7 @@
 #define AddShortcut(cmd, cmdshort, forward, help, ...) /* Parses the listed options, then the parser continues with the forward option, which takes the arguments */ \
   add(preopt, preoptshort, cmd, "", cmdshort, 0, forward, [](int32_t&, const char**, const int) -> int32_t {                                                         \
     const char* options[] = {"", __VA_ARGS__, nullptr};                                                                                                              \
-    const int32_t nOptions = sizeof(options) / sizeof(options[0]) - 1;                                                                                               \
+    const int32_t nOptions = std::size(options) - 1;                                                                                                                 \
     qConfigParse(nOptions, options, nullptr);                                                                                                                        \
     return 0;                                                                                                                                                        \
   });

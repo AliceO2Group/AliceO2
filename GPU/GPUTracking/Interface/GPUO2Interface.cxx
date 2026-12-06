@@ -58,9 +58,9 @@ int32_t GPUO2Interface::Initialize(const GPUO2InterfaceConfiguration& config)
   if (mNContexts) {
     return (1);
   }
-  mConfig.reset(new GPUO2InterfaceConfiguration(config));
+  mConfig = std::make_unique<GPUO2InterfaceConfiguration>(config);
   mNContexts = mConfig->configProcessing.doublePipeline ? 2 : 1;
-  mCtx.reset(new GPUO2Interface_processingContext[mNContexts]);
+  mCtx = std::make_unique_for_overwrite<GPUO2Interface_processingContext[]>(mNContexts);
   if (mConfig->configWorkflow.inputs.isSet(gpudatatypes::InOutType::TPCRaw)) {
     mConfig->configGRP.needsClusterer = 1;
   }
@@ -94,7 +94,7 @@ int32_t GPUO2Interface::Initialize(const GPUO2InterfaceConfiguration& config)
       mChainITS = mCtx[i].mRec->AddChain<GPUChainITS>();
     }
 
-    mCtx[i].mOutputRegions.reset(new GPUTrackingOutputs);
+    mCtx[i].mOutputRegions = std::make_unique<GPUTrackingOutputs>();
     if (mConfig->configInterface.outputToExternalBuffers) {
       for (uint32_t j = 0; j < mCtx[i].mOutputRegions->count(); j++) {
         mCtx[i].mChain->SetSubOutputControl(j, &mCtx[i].mOutputRegions->asArray()[j]);
@@ -115,7 +115,7 @@ int32_t GPUO2Interface::Initialize(const GPUO2InterfaceConfiguration& config)
     }
   }
   if (mConfig->configProcessing.doublePipeline) {
-    mInternals->pipelineThread.reset(new std::thread([this]() { mCtx[0].mRec->RunPipelineWorker(); }));
+    mInternals->pipelineThread = std::make_unique<std::thread>([this]() { mCtx[0].mRec->RunPipelineWorker(); });
   }
   return (0);
 }

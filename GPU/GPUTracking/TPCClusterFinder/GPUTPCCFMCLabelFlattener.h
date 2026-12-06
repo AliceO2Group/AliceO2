@@ -38,7 +38,7 @@ class GPUTPCCFMCLabelFlattener : public GPUKernelTemplate
     flatten,
   };
 
-  typedef GPUTPCClusterFinder processorType;
+  using processorType = GPUTPCClusterFinder;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
     return processors.tpcClusterer;

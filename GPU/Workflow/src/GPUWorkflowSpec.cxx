@@ -96,11 +96,11 @@ GPURecoWorkflowSpec::GPURecoWorkflowSpec(GPURecoWorkflowSpec::CompletionPolicyDa
     throw std::runtime_error("inconsistent configuration: cluster output is only possible if CA clusterer or CompCluster decompression is activated");
   }
 
-  mConfig.reset(new GPUO2InterfaceConfiguration);
-  mConfParam.reset(new GPUSettingsO2);
-  mTFSettings.reset(new GPUSettingsTF);
-  mTimer.reset(new TStopwatch);
-  mPipeline.reset(new GPURecoWorkflowSpec_PipelineInternals);
+  mConfig = std::make_unique<GPUO2InterfaceConfiguration>();
+  mConfParam = std::make_unique<GPUSettingsO2>();
+  mTFSettings = std::make_unique<GPUSettingsTF>();
+  mTimer = std::make_unique<TStopwatch>();
+  mPipeline = std::make_unique<GPURecoWorkflowSpec_PipelineInternals>();
 
   if (mSpecConfig.enableDoublePipeline == 1 && gPolicyOrder) {
     *gPolicyOrder = &mPolicyOrder;

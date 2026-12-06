@@ -24,7 +24,7 @@
 using namespace o2::gpu;
 
 std::weak_ptr<GPUROOTDumpCore> GPUROOTDumpCore::sInstance;
-std::atomic_flag GPUROOTDumpBase::mMutex = ATOMIC_FLAG_INIT;
+std::atomic_flag GPUROOTDumpBase::mMutex;
 
 GPUROOTDumpCore::GPUROOTDumpCore(GPUROOTDumpCore::GPUROOTDumpCorePrivate)
 {
@@ -43,7 +43,7 @@ GPUROOTDumpCore::~GPUROOTDumpCore()
 
 std::shared_ptr<GPUROOTDumpCore> GPUROOTDumpCore::getAndCreate(const char* filename)
 {
-  static std::atomic_flag lock = ATOMIC_FLAG_INIT;
+  static std::atomic_flag lock;
   while (lock.test_and_set(std::memory_order_acquire)) {
   }
   std::shared_ptr<GPUROOTDumpCore> retVal = sInstance.lock();
@@ -74,7 +74,7 @@ GPUROOTDumpBase::GPUROOTDumpBase()
       throw std::runtime_error("GPUROOTDump output file name not set");
     }
     std::remove(p->mFileName.c_str());
-    p->mFile.reset(new TFile(p->mFileName.c_str(), "recreate"));
+    p->mFile = std::make_unique<TFile>(p->mFileName.c_str(), "recreate");
   }
   p->mFile->cd();
 }

@@ -45,7 +45,7 @@ struct GPUTPCClusterMCInterim {
 
 struct GPUTPCClusterMCInterimArray {
   std::vector<GPUTPCClusterMCInterim> data;
-  std::atomic_flag lock = ATOMIC_FLAG_INIT;
+  std::atomic_flag lock;
 };
 
 struct GPUTPCLinearLabels {

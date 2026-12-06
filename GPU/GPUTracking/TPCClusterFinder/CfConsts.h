@@ -100,7 +100,7 @@ GPUconstexpr() uint8_t OuterToInnerInv[16] =
     7,
     4};
 
-#define NOISE_SUPPRESSION_NEIGHBOR_NUM 34
+enum : int32_t { NOISE_SUPPRESSION_NEIGHBOR_NUM = 34 }; // FIXME: Metal allows program-scope variables only in the constant address space
 
 GPUconstexpr() tpccf::Delta2 NoiseSuppressionNeighbors[NOISE_SUPPRESSION_NEIGHBOR_NUM] =
   {

@@ -61,9 +61,9 @@ void customize(std::vector<ConfigParamSpec>& workflowOptions)
 void O2GPUDPLDisplaySpec::init(InitContext& ic)
 {
   GRPGeomHelper::instance().setRequest(mGGR);
-  mConfig.reset(new GPUO2InterfaceConfiguration);
+  mConfig = std::make_unique<GPUO2InterfaceConfiguration>();
   mConfig->configGRP.solenoidBzNominalGPU = 0;
-  mConfParam.reset(new GPUSettingsO2(mConfig->ReadConfigurableParam()));
+  mConfParam = std::make_unique<GPUSettingsO2>(mConfig->ReadConfigurableParam());
 
   aligned_unique_buffer_ptr<TPCFastTransformPOD> buffer;
   gpu::TPCFastTransformPOD::create(buffer, *TPCFastTransformHelperO2::instance()->create(0));
@@ -71,7 +71,7 @@ void O2GPUDPLDisplaySpec::init(InitContext& ic)
   mFastTransform = mBufferFastTransform.get();
   mConfig->configCalib.fastTransform = mFastTransform;
 
-  mTrdGeo.reset(new o2::trd::GeometryFlat());
+  mTrdGeo = std::make_unique<o2::trd::GeometryFlat>();
   mConfig->configCalib.trdGeometry = mTrdGeo.get();
 
   mITSDict = std::make_unique<o2::itsmft::TopologyDictionary>();
@@ -79,13 +79,13 @@ void O2GPUDPLDisplaySpec::init(InitContext& ic)
 
   mConfig->configProcessing.runMC = mUseMC;
 
-  mTFSettings.reset(new o2::gpu::GPUSettingsTF);
+  mTFSettings = std::make_unique<o2::gpu::GPUSettingsTF>();
   mTFSettings->hasSimStartOrbit = 1;
   auto& hbfu = o2::raw::HBFUtils::Instance();
   mTFSettings->simStartOrbit = hbfu.getFirstIRofTF(o2::InteractionRecord(0, hbfu.orbitFirstSampled)).orbit;
   mAutoContinuousMaxTimeBin = mConfig->configGRP.grpContinuousMaxTimeBin < 0;
 
-  mDisplay.reset(new GPUO2InterfaceDisplay(mConfig.get()));
+  mDisplay = std::make_unique<GPUO2InterfaceDisplay>(mConfig.get());
 }
 
 void O2GPUDPLDisplaySpec::run(ProcessingContext& pc)
@@ -115,7 +115,7 @@ void O2GPUDPLDisplaySpec::run(ProcessingContext& pc)
       auto gm = o2::trd::Geometry::instance();
       gm->createPadPlaneArray();
       gm->createClusterMatrixArray();
-      mTrdGeo.reset(new o2::trd::GeometryFlat(*gm));
+      mTrdGeo = std::make_unique<o2::trd::GeometryFlat>(*gm);
       mConfig->configCalib.trdGeometry = mTrdGeo.get();
       mGeometryCreated = true;
       mUpdateCalib = true;

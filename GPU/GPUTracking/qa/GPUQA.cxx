@@ -12,9 +12,6 @@
 /// \file GPUQA.cxx
 /// \author David Rohr
 
-#define QA_DEBUG 0
-#define QA_TIMING 0
-
 #include "Rtypes.h" // Include ROOT header first, to use ROOT and disable replacements
 
 #include "TH1F.h"
@@ -90,6 +87,9 @@
 #include <oneapi/tbb.h>
 
 using namespace o2::gpu;
+
+static constexpr int32_t QA_DEBUG = 0; // Debug output level
+static constexpr bool QA_TIMING = false;
 
 namespace o2::gpu
 {
@@ -2557,7 +2557,7 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
               proj->ClearUnderflowAndOverflow();
               if (proj->GetEntries()) {
                 uint32_t rebin = 1;
-                while (proj->GetMaximum() < 50 && rebin < sizeof(RES_AXIS_BINS) / sizeof(RES_AXIS_BINS[0])) {
+                while (proj->GetMaximum() < 50 && rebin < std::size(RES_AXIS_BINS)) {
                   proj->Rebin(RES_AXIS_BINS[rebin - 1] / RES_AXIS_BINS[rebin]);
                   rebin++;
                 }
@@ -2614,7 +2614,7 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
             if (ii == 0) {
               dstIntegral = src->ProjectionX(mConfig.nativeFitResolutions ? PARAMETER_NAMES_NATIVE[j] : PARAMETER_NAMES[j], 0, nBins + 1);
               uint32_t rebin = 1;
-              while (dstIntegral->GetMaximum() < 50 && rebin < sizeof(RES_AXIS_BINS) / sizeof(RES_AXIS_BINS[0])) {
+              while (dstIntegral->GetMaximum() < 50 && rebin < std::size(RES_AXIS_BINS)) {
                 dstIntegral->Rebin(RES_AXIS_BINS[rebin - 1] / RES_AXIS_BINS[rebin]);
                 rebin++;
               }

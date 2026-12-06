@@ -155,7 +155,7 @@ GPUdi() bool GPUTPCCFNoiseSuppression::keepPeak(
   bool keepMe = true;
 
   GPUCA_UNROLL(U(), U())
-  for (int32_t i = 0; i < NOISE_SUPPRESSION_NEIGHBOR_NUM; i++) {
+  for (int32_t i = 0; i < cfconsts::NOISE_SUPPRESSION_NEIGHBOR_NUM; i++) {
     bool otherPeak = (peaks & (uint64_t(1) << i));
     bool minimaBetween = (minima & cfconsts::NoiseSuppressionMinima[i]);
 

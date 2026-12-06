@@ -49,6 +49,7 @@
 #include "DataFormatsTPC/CompressedClusters.h"
 
 #include <fstream>
+#include <filesystem>
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -979,19 +980,13 @@ int32_t main(int argc, char** argv)
 
   nEventsInDirectory = 0;
   if (!configStandalone.noEvents) {
-    while (true) {
-      std::ifstream in;
-      in.open(std::format("{}" GPUCA_EVDUMP_FILE ".{}.dump", eventsDir, nEventsInDirectory), std::ifstream::binary);
-      if (in.fail()) {
-        break;
-      }
-      in.close();
+    while (std::filesystem::exists(std::format("{}" GPUCA_EVDUMP_FILE ".{}.dump", eventsDir, nEventsInDirectory))) {
       nEventsInDirectory++;
     }
   }
 
   if (configStandalone.TF.bunchSim || configStandalone.TF.nMerge) {
-    tf.reset(new GPUReconstructionTimeframe(chainTracking, ReadEvent, nEventsInDirectory));
+    tf = std::make_unique<GPUReconstructionTimeframe>(chainTracking, ReadEvent, nEventsInDirectory);
   }
 
   if (configStandalone.eventGenerator) {
@@ -1041,7 +1036,7 @@ int32_t main(int argc, char** argv)
 
   std::unique_ptr<std::thread> pipelineThread;
   if (configStandalone.proc.doublePipeline) {
-    pipelineThread.reset(new std::thread([]() { rec->RunPipelineWorker(); }));
+    pipelineThread = std::make_unique<std::thread>([]() { rec->RunPipelineWorker(); });
   }
 
   int32_t retVal = 1;

@@ -26,7 +26,6 @@
 #include "GPULogging.h"
 #include "GPUTRDInterfaces.h"
 
-
 namespace o2::gpu
 {
 

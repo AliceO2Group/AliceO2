@@ -1237,7 +1237,7 @@ void GPUDisplayBackendVulkan::addFontSymbol(int32_t symbol, int32_t sizex, int32
   mFontSymbols.emplace_back(FontSymbolVulkan{{{sizex, sizey}, {offsetx, offsety}, advance}, nullptr, 0.f, 0.f, 0.f, 0.f});
   auto& buffer = mFontSymbols.back().data;
   if (sizex && sizey) {
-    buffer.reset(new char[sizex * sizey]);
+    buffer = std::make_unique_for_overwrite<char[]>(sizex * sizey);
     memcpy(buffer.get(), data, sizex * sizey);
   }
 }
@@ -1254,8 +1254,7 @@ void GPUDisplayBackendVulkan::initializeTextDrawing()
   uint32_t nn = ceil(std::sqrt(mFontSymbols.size()));
   int32_t sizex = nn * maxSizeX;
   int32_t sizey = nn * maxSizeY;
-  std::unique_ptr<char[]> bigImage{new char[sizex * sizey]};
-  memset(bigImage.get(), 0, sizex * sizey);
+  std::vector<char> bigImage(sizex * sizey);
   int32_t rowy = 0, colx = 0;
   for (uint32_t i = 0; i < mFontSymbols.size(); i++) {
     auto& s = mFontSymbols[i];
@@ -1270,7 +1269,7 @@ void GPUDisplayBackendVulkan::initializeTextDrawing()
         if (!smooth) {
           val = val < 0 ? 0xFF : 0;
         }
-        bigImage.get()[(colx + j) + (rowy + k) * sizex] = val;
+        bigImage[(colx + j) + (rowy + k) * sizex] = val;
       }
     }
     s.data.reset();
@@ -1285,7 +1284,7 @@ void GPUDisplayBackendVulkan::initializeTextDrawing()
   }
   if (maxBigX != sizex) {
     for (int32_t y = 1; y < maxBigY; y++) {
-      memmove(bigImage.get() + y * maxBigX, bigImage.get() + y * sizex, maxBigX);
+      memmove(bigImage.data() + y * maxBigX, bigImage.data() + y * sizex, maxBigX);
     }
   }
   sizex = maxBigX;
@@ -1298,7 +1297,7 @@ void GPUDisplayBackendVulkan::initializeTextDrawing()
     s.y1 /= sizey;
   }
 
-  mFontImage = createImage(sizex, sizey, bigImage.get(), sizex * sizey, vk::Format::eR8Unorm);
+  mFontImage = createImage(sizex, sizey, bigImage.data(), sizex * sizey, vk::Format::eR8Unorm);
 }
 
 void GPUDisplayBackendVulkan::clearFontSymbols()

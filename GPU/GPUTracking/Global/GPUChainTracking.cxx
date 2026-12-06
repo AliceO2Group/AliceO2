@@ -400,7 +400,7 @@ int32_t GPUChainTracking::Init()
   if (GPUQA::QAAvailable() && (GetProcessingSettings().runQA || GetProcessingSettings().eventDisplay)) {
     auto& qa = mQAFromForeignChain ? mQAFromForeignChain->mQA : mQA;
     if (!qa) {
-      qa.reset(new GPUQA(this));
+      qa = std::make_unique<GPUQA>(this);
     }
   }
   if (GetProcessingSettings().eventDisplay) {
@@ -506,7 +506,7 @@ int32_t GPUChainTracking::ForceInitQA()
 {
   auto& qa = mQAFromForeignChain ? mQAFromForeignChain->mQA : mQA;
   if (!qa) {
-    qa.reset(new GPUQA(this));
+    qa = std::make_unique<GPUQA>(this);
   }
   if (!GetQA()->IsInitialized()) {
     return GetQA()->InitQA(GetProcessingSettings().runQA <= 0 ? -GetProcessingSettings().runQA : gpudatatypes::gpuqa::tasksAutomatic);
@@ -596,7 +596,7 @@ void GPUChainTracking::AllocateIOMemory()
     AllocateIOMemoryHelper(mIOPtrs.nSectorTracks[i], mIOPtrs.sectorTracks[i], mIOMem.sectorTracks[i]);
     AllocateIOMemoryHelper(mIOPtrs.nSectorClusters[i], mIOPtrs.sectorClusters[i], mIOMem.sectorClusters[i]);
   }
-  mIOMem.clusterNativeAccess.reset(new ClusterNativeAccess);
+  mIOMem.clusterNativeAccess = std::make_unique<ClusterNativeAccess>();
   std::memset(mIOMem.clusterNativeAccess.get(), 0, sizeof(ClusterNativeAccess)); // ClusterNativeAccess has no its own constructor
   AllocateIOMemoryHelper(mIOMem.clusterNativeAccess->nClustersTotal, mIOMem.clusterNativeAccess->clustersLinear, mIOMem.clustersNative);
   mIOPtrs.clustersNative = mIOMem.clusterNativeAccess->nClustersTotal ? mIOMem.clusterNativeAccess.get() : nullptr;
@@ -715,7 +715,7 @@ int32_t GPUChainTracking::RunChain()
   }
   const auto holdContext = GetThreadContext();
   if (GetProcessingSettings().runCompressionStatistics && mCompressionStatistics == nullptr) {
-    mCompressionStatistics.reset(new GPUTPCClusterStatistics);
+    mCompressionStatistics = std::make_unique<GPUTPCClusterStatistics>();
   }
   const bool needQA = GPUQA::QAAvailable() && (GetProcessingSettings().runQA || (GetProcessingSettings().eventDisplay && (mIOPtrs.nMCInfosTPC || GetProcessingSettings().runMC)));
   if (needQA && GetQA()->IsInitialized() == false) {
@@ -1023,12 +1023,12 @@ void GPUChainTracking::SetUpdateCalibObjects(const GPUCalibObjectsConst& obj, co
   if (mNewCalibObjects) {
     CopyNonNullCalibPointers(*mNewCalibObjects, obj);
   } else {
-    mNewCalibObjects.reset(new GPUCalibObjectsConst(obj));
+    mNewCalibObjects = std::make_unique<GPUCalibObjectsConst>(obj);
   }
   if (mNewCalibValues) {
     mNewCalibValues->updateFrom(&vals);
   } else {
-    mNewCalibValues.reset(new GPUNewCalibValues(vals));
+    mNewCalibValues = std::make_unique<GPUNewCalibValues>(vals);
   }
   mUpdateNewCalibObjects = true;
 }

@@ -34,7 +34,7 @@ class GPUTPCGlobalDebugSortKernels : public GPUKernelTemplate
            mergedTracks2 = 4,
            borderTracks = 5 };
   GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::TPCMerging; }
-  typedef GPUTPCGMMerger processorType;
+  using processorType = GPUTPCGMMerger;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors) { return &processors.tpcMerger; }
 
   template <int32_t iKernel = defaultKernel>

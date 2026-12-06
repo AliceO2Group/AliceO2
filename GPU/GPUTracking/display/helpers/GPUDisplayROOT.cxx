@@ -77,14 +77,10 @@ int32_t GPUDisplay::buildTrackFilter()
   }
   TMethodCall call;
   call.InitWithPrototype("gpuDisplayTrackFilter", "std::vector<bool>*, const o2::gpu::GPUTrackingInOutPointers*, const o2::gpu::GPUConstantMem*");
-  const void* args[3];
   std::vector<bool>* arg0 = &mTrackFilter;
-  args[0] = &arg0;
-  args[1] = &mIOPtrs;
   const GPUConstantMem* arg2 = mChain ? mChain->GetProcessors() : nullptr;
-  args[2] = &arg2;
-
-  call.Execute(nullptr, args, sizeof(args) / sizeof(args[0]), nullptr);
+  const void* args[] = {&arg0, &mIOPtrs, &arg2};
+  call.Execute(nullptr, args, std::size(args), nullptr);
   return 0;
 }
 

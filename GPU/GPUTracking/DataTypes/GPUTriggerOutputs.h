@@ -20,6 +20,7 @@
 
 #include <unordered_set>
 #include <array>
+#include <bit>
 #include <functional>
 
 namespace o2::gpu
@@ -29,8 +30,7 @@ struct GPUTriggerOutputs {
   struct hasher {
     size_t operator()(const o2::tpc::TriggerInfoDLBZS& key) const
     {
-      std::array<uint32_t, sizeof(key) / sizeof(uint32_t)> tmp;
-      memcpy((void*)tmp.data(), (const void*)&key, sizeof(key));
+      const auto tmp = std::bit_cast<std::array<uint32_t, sizeof(key) / sizeof(uint32_t)>>(key);
       std::hash<uint32_t> std_hasher;
       size_t result = 0;
       for (size_t i = 0; i < tmp.size(); ++i) {
