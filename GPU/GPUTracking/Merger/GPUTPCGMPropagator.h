@@ -61,10 +61,9 @@ class GPUTPCGMPropagator
   GPUdDefault() GPUTPCGMPropagator() = default;
 
   struct MaterialCorrection {
-    GPUhd() MaterialCorrection() : radLen(28811.7f), rho(1.025e-3f), radLenInv(1.f / radLen), DLMax(0.f), EP2(0.f), sigmadE2(0.f), k22(0.f), k33(0.f), k43(0.f), k44(0.f) {}
-    float radLen;                                              // [cm]
-    float rho;                                                 // [g/cm^3]
-    float radLenInv, DLMax, EP2, sigmadE2, k22, k33, k43, k44; // precalculated values for MS and EnergyLoss correction
+    float radLen = 28811.7f;                                                                                              // [cm]
+    float rho = 1.025e-3f;                                                                                                // [g/cm^3]
+    float radLenInv = 1.f / 28811.7f, DLMax = 0.f, EP2 = 0.f, sigmadE2 = 0.f, k22 = 0.f, k33 = 0.f, k43 = 0.f, k44 = 0.f; // precalculated values for MS and EnergyLoss correction
   };
 
   GPUd() void SetMaterial(float radLen, float rho);
