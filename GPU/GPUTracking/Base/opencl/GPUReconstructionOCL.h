@@ -63,13 +63,13 @@ class GPUReconstructionOCL : public GPUReconstructionProcessing::KernelInterface
   std::unique_ptr<GPUReconstructionOCLInternals> mInternalsOwner;
   GPUReconstructionOCLInternals* mInternals;
   float mOclVersion;
-  bool mOclPoCL = false;
+  int32_t mOclBackendType = 0; // OpenCL runtime: 0 = other, 1 = PoCL, 2 = rusticl
 
   template <class S, class T, int32_t I>
   S& getKernelObject();
 
   int32_t GetOCLPrograms();
-  void PrintPoCLHint();
+  void PrintOCLBackendHint();
 
  private:
   static const char* convertErrorToString(int32_t errorCode);
