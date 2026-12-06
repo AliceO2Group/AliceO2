@@ -18,7 +18,7 @@
 #define GPUCA_GPUTYPE_OPENCL
 #define __OPENCL_HOST__
 
-#define CL_TARGET_OPENCL_VERSION 220
+#define CL_TARGET_OPENCL_VERSION 300
 #include <CL/opencl.h>
 #include <CL/cl_ext.h>
 #include <vector>
