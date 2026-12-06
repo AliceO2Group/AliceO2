@@ -47,7 +47,7 @@ class GPUTPCCFDecodeZS : public GPUKernelTemplate
 
   static GPUd() void decode(GPUTPCClusterFinder& clusterer, GPUsharedref() GPUSharedMemory& s, int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int32_t firstHBF, int32_t tpcTimeBinCut);
 
-  typedef GPUTPCClusterFinder processorType;
+  using processorType = GPUTPCClusterFinder;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
     return processors.tpcClusterer;
@@ -66,7 +66,7 @@ class GPUTPCCFDecodeZSLinkBase : public GPUKernelTemplate
 {
 
  public:
-  typedef GPUTPCClusterFinder processorType;
+  using processorType = GPUTPCClusterFinder;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
     return processors.tpcClusterer;
@@ -173,8 +173,6 @@ class GPUTPCCFDecodeZSDenseLink : public GPUTPCCFDecodeZSLinkBase
   GPUd() static void Thread(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUSharedMemory& smem, processorType& clusterer, Args... args);
 
   GPUd() static uint32_t DecodePage(GPUSharedMemory& smem, DecodeCtx& ctx);
-
-  GPUd() static bool ChannelIsActive(const uint8_t* chan, uint16_t chanIndex);
 
   // Decode a single timebin within an 8kb page.
   // Returns the number of samples decoded from the page

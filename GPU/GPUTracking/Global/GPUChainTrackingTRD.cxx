@@ -152,7 +152,7 @@ int32_t GPUChainTracking::DoTRDGPUTracking(T* externalInstance)
     mInputsHost->mDoSpacepoints = mInputsShadow->mDoSpacepoints = !Tracker->GenerateSpacepoints();
     AllocateRegisteredMemory(mInputsHost->mResourceTRD);
     processorsShadow()->ioPtrs.trdTracklets = mInputsShadow->mTRDTracklets;
-    processorsShadow()->ioPtrs.trdSpacePoints = Tracker->GenerateSpacepoints() ? Tracker->SpacePoints() : mInputsShadow->mTRDSpacePoints;
+    processorsShadow()->ioPtrs.trdSpacePoints = Tracker->GenerateSpacepoints() ? TrackerShadow->SpacePoints() : mInputsShadow->mTRDSpacePoints;
     if constexpr (std::is_same_v<decltype(processorsShadow()->ioPtrs.trdTracks), decltype(TrackerShadow->Tracks())>) {
       processorsShadow()->ioPtrs.trdTracks = TrackerShadow->Tracks();
     } else {
@@ -173,7 +173,7 @@ int32_t GPUChainTracking::DoTRDGPUTracking(T* externalInstance)
     } else {
       processorsShadow()->ioPtrs.trdTrigRecMask = nullptr;
     }
-    WriteToConstantMemory(RecoStep::TRDTracking, (char*)&processors()->ioPtrs - (char*)processors(), &processorsShadow()->ioPtrs, sizeof(processorsShadow()->ioPtrs), useStream);
+    WriteToConstantMemory(RecoStep::TRDTracking, &GPUConstantMem::ioPtrs, processorsShadow()->ioPtrs, useStream);
     WriteToConstantMemory(RecoStep::TRDTracking, (char*)&processors()->getTRDTracker<I>() - (char*)processors(), TrackerShadow, sizeof(*TrackerShadow), useStream);
   }
 

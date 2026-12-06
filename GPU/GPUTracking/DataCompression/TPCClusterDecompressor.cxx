@@ -41,9 +41,6 @@ int32_t TPCClusterDecompressor::decompress(const CompressedClusters& clustersCom
   }
   std::vector<ClusterNative> clusters[NSECTORS][GPUTPCGeometry::NROWS];
   std::atomic_flag locks[NSECTORS][GPUTPCGeometry::NROWS];
-  for (uint32_t i = 0; i < NSECTORS * GPUTPCGeometry::NROWS; i++) {
-    (&locks[0][0])[i].clear();
-  }
   const uint32_t maxTime = param.continuousMaxTimeBin > 0 ? ((param.continuousMaxTimeBin + 1) * ClusterNative::scaleTimePacked - 1) : constants::TPC_MAX_TIME_BIN_TRIGGERED;
   tbb::parallel_for(tbb::blocked_range<uint32_t>(0, clustersCompressed.nTracks), [&](const tbb::blocked_range<uint32_t>& range) {
     uint32_t offset = 0, lasti = 0;
@@ -85,32 +82,7 @@ int32_t TPCClusterDecompressor::decompress(const CompressedClusters& clustersCom
       ClusterNative* clout = buffer + clusters[i][j].size();
       uint32_t end = offsets[i][j] + ((i * GPUTPCGeometry::NROWS + j >= clustersCompressed.nSliceRows) ? 0 : clustersCompressed.nSliceRowClusters[i * GPUTPCGeometry::NROWS + j]);
       TPCClusterDecompressionCore::decompressHits(clustersCompressed, offsets[i][j], end, clout);
-      if (param.rec.tpc.clustersEdgeFixDistance > 0.f) {
-        constexpr GPUTPCGeometry geo;
-        for (uint32_t k = 0; k < clustersNative.nClusters[i][j]; k++) {
-          auto& cluster = buffer[k];
-          if (cluster.getFlags() & ClusterNative::flagEdge) {
-            auto padF = cluster.getPad();
-            float distEdge = padF < geo.NPads(j) / 2 ? padF : geo.NPads(j) - 1 - padF;
-            if (distEdge > param.rec.tpc.clustersEdgeFixDistance) {
-              cluster.setFlags(cluster.getFlags() ^ ClusterNative::flagEdge);
-            }
-          }
-        }
-      }
-      if (param.rec.tpc.clustersShiftTimebins != 0.f) {
-        for (uint32_t k = 0; k < clustersNative.nClusters[i][j]; k++) {
-          auto& cl = buffer[k];
-          float t = cl.getTime() + param.rec.tpc.clustersShiftTimebins;
-          if (t < 0) {
-            t = 0;
-          }
-          if (param.continuousMaxTimeBin > 0 && t > param.continuousMaxTimeBin) {
-            t = param.continuousMaxTimeBin;
-          }
-          cl.setTime(t);
-        }
-      }
+      TPCClusterDecompressionCore::postprocessClusters(buffer, clustersNative.nClusters[i][j], j, param);
       if (deterministicRec) {
         std::sort(buffer, buffer + clustersNative.nClusters[i][j]);
       }

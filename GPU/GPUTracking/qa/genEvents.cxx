@@ -159,7 +159,6 @@ int32_t genEvents::GenerateEvent(const GPUParam& param, const char* filename)
   int32_t nTracks = configStandalone.EG.numberOfTracks; // Number of MC tracks, must be at least as large as the largest fMCID assigned above
   cout << "NTracks " << nTracks << endl;
   std::vector<GPUTPCMCInfo> mcInfo(nTracks);
-  memset(mcInfo.data(), 0, nTracks * sizeof(mcInfo[0]));
 
   // double Bz = param.ConstBz();
   // std::cout<<"Bz[kG] = "<<param.BzkG()<<std::endl;

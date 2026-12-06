@@ -25,14 +25,14 @@ void GPUTPCCompression::InitializeProcessor() {}
 
 void* GPUTPCCompression::SetPointersOutputGPU(void* mem)
 {
-  SetPointersCompressedClusters(mem, *mOutputA, mOutputA->nAttachedClusters, mOutputA->nTracks, mOutputA->nUnattachedClusters, true);
+  SetPointersCompressedClusters(mem, *mOutputA, mOutputA->nAttachedClusters, mOutputA->nTracks, mOutputA->nUnattachedClusters, true, mRec->GetParam().rec.tpc.compressionTypeMask & GPUSettings::CompressionTrackModel);
   return mem;
 }
 
 void* GPUTPCCompression::SetPointersOutputHost(void* mem)
 {
   computePointerWithoutAlignment(mem, mOutputFlat);
-  SetPointersCompressedClusters(mem, *mOutput, mOutput->nAttachedClusters, mOutput->nTracks, mOutput->nUnattachedClusters, true);
+  SetPointersCompressedClusters(mem, *mOutput, mOutput->nAttachedClusters, mOutput->nTracks, mOutput->nUnattachedClusters, true, mRec->GetParam().rec.tpc.compressionTypeMask & GPUSettings::CompressionTrackModel);
   return mem;
 }
 
@@ -44,7 +44,7 @@ void* GPUTPCCompression::SetPointersScratch(void* mem)
     computePointerWithAlignment(mem, mAttachedClusterFirstIndex, mMaxTracks);
   }
   if (gatherMode != 1) {
-    SetPointersCompressedClusters(mem, mPtrs, mMaxTrackClusters, mMaxTracks, mMaxClustersInCache, false);
+    SetPointersCompressedClusters(mem, mPtrs, mMaxTrackClusters, mMaxTracks, mMaxClustersInCache, false, mRec->GetParam().rec.tpc.compressionTypeMask & GPUSettings::CompressionTrackModel);
   }
   return mem;
 }
@@ -54,13 +54,13 @@ void* GPUTPCCompression::SetPointersOutput(void* mem)
   int32_t gatherMode = mRec->GetTPCCompressionGatherMode();
   computePointerWithAlignment(mem, mAttachedClusterFirstIndex, mMaxTrackClusters);
   if (gatherMode == 1) {
-    SetPointersCompressedClusters(mem, mPtrs, mMaxTrackClusters, mMaxTracks, mMaxClustersInCache, false);
+    SetPointersCompressedClusters(mem, mPtrs, mMaxTrackClusters, mMaxTracks, mMaxClustersInCache, false, mRec->GetParam().rec.tpc.compressionTypeMask & GPUSettings::CompressionTrackModel);
   }
   return mem;
 }
 
 template <class T>
-void GPUTPCCompression::SetPointersCompressedClusters(void*& mem, T& c, uint32_t nClA, uint32_t nTr, uint32_t nClU, bool reducedClA)
+void GPUTPCCompression::SetPointersCompressedClusters(void*& mem, T& c, uint32_t nClA, uint32_t nTr, uint32_t nClU, bool reducedClA, bool trackModel)
 {
   computePointerWithAlignment(mem, c.qTotU, nClU); // Do not reorder, qTotU ist used as first address in GPUChainTracking::RunTPCCompression
   computePointerWithAlignment(mem, c.qMaxU, nClU);
@@ -73,7 +73,7 @@ void GPUTPCCompression::SetPointersCompressedClusters(void*& mem, T& c, uint32_t
 
   uint32_t nClAreduced = reducedClA ? nClA - nTr : nClA;
 
-  if (!(mRec->GetParam().rec.tpc.compressionTypeMask & GPUSettings::CompressionTrackModel)) {
+  if (!trackModel) {
     return; // Track model disabled, do not allocate memory
   }
   computePointerWithAlignment(mem, c.qTotA, nClA);
@@ -94,6 +94,7 @@ void GPUTPCCompression::SetPointersCompressedClusters(void*& mem, T& c, uint32_t
 
   computePointerWithAlignment(mem, c.nTrackClusters, nTr);
 }
+template void GPUTPCCompression::SetPointersCompressedClusters<o2::tpc::CompressedClusters>(void*&, o2::tpc::CompressedClusters&, uint32_t, uint32_t, uint32_t, bool, bool); // For GPUTPCDecompression
 
 void* GPUTPCCompression::SetPointersMemory(void* mem)
 {
@@ -126,9 +127,7 @@ void GPUTPCCompression::SetMaxData(const GPUTrackingInOutPointers& io)
   mMaxClustersInCache = mMaxClusters * mMaxClusterFactorBase1024 / 1024;
   mMaxTrackClusters = io.nMergedTrackHits;
   mMaxTracks = io.nMergedTracks;
-  if (mMaxClusters % 16) {
-    mMaxClusters += 16 - (mMaxClusters % 16);
-  }
+  mMaxClusters = CAMath::nextMultipleOf<16>(mMaxClusters);
 }
 
 void GPUTPCCompression::DumpCompressedClusters(std::ostream& out)

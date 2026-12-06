@@ -96,7 +96,7 @@ void GPUDisplay::checkAndApplyConfigChanges()
     mConsoleTimer.Start();
     if (mCfgC.showConsole) {
       const bool shift = mFrontend->mKeys[mFrontend->KEY_SHIFT]; // Kept while the console is shown (scrolling, shifted keys), frontends still update it
-      std::fill(std::begin(mFrontend->mKeys), std::end(mFrontend->mKeys), false);
+      std::ranges::fill(mFrontend->mKeys, false);
       mFrontend->mKeys[mFrontend->KEY_SHIFT] = shift;
     }
   }
@@ -154,8 +154,8 @@ void GPUDisplayFrontend::listConfig()
       availableKeys.emplace_back(k);
     }
   }
-  std::sort(boundKeys.begin(), boundKeys.end(), [&](uint16_t a, uint16_t b) { return GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(a) < GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(b); });
-  std::sort(availableKeys.begin(), availableKeys.end(), [&](uint16_t a, uint16_t b) { return GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(a) < GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(b); });
+  std::ranges::sort(boundKeys, {}, &GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder);
+  std::ranges::sort(availableKeys, {}, &GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder);
 
   GPUInfo("");
   GPUInfo("Display config options with RTTI (struct, option, type, default, in Qt GUI, keys):");

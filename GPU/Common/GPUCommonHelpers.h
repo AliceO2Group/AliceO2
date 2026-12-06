@@ -57,7 +57,7 @@ static inline int32_t GPUReconstructionChkErr(const int64_t error, const char* f
   if (retVal && failOnError) {
     throw std::runtime_error("GPU API Call Failure");
   }
-  return error;
+  return retVal;
 }
 #undef GPUCOMMON_INTERNAL_CAT_A
 #undef GPUCOMMON_INTERNAL_CAT

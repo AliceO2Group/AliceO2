@@ -25,6 +25,7 @@
 #include <fairmq/Device.h>
 #include <fairmq/Channel.h>
 #include <fairmq/States.h>
+#include <algorithm>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -223,13 +224,9 @@ int32_t GPURecoWorkflowSpec::handlePipeline(ProcessingContext& pc, GPUTrackingIn
           const void* curPtr = ptrs.tpcZS->sector[i].zsPtr[j][k];
           bool regionFound = lastRegion != -1 && (size_t)curPtr >= (size_t)mRegionInfos[lastRegion].ptr && (size_t)curPtr < (size_t)mRegionInfos[lastRegion].ptr + mRegionInfos[lastRegion].size;
           if (!regionFound) {
-            for (uint32_t l = 0; l < mRegionInfos.size(); l++) {
-              if ((size_t)curPtr >= (size_t)mRegionInfos[l].ptr && (size_t)curPtr < (size_t)mRegionInfos[l].ptr + mRegionInfos[l].size) {
-                lastRegion = l;
-                regionFound = true;
-                break;
-              }
-            }
+            const auto it = std::ranges::find_if(mRegionInfos, [&](const auto& r) { return (size_t)curPtr >= (size_t)r.ptr && (size_t)curPtr < (size_t)r.ptr + r.size; });
+            regionFound = it != mRegionInfos.end();
+            lastRegion = it - mRegionInfos.begin();
           }
           if (!regionFound) {
             LOG(fatal) << "Found a TPC ZS pointer outside of shared memory";
@@ -429,13 +426,9 @@ void GPURecoWorkflowSpec::RunReceiveThread()
           size_t regionId = ptrBuffer[3 * m->pointersTotal + ptrsCopied + k];
           bool regionFound = lastRegion != -1 && mRegionInfos[lastRegion].managed == regionManaged && mRegionInfos[lastRegion].id == regionId;
           if (!regionFound) {
-            for (uint32_t l = 0; l < mRegionInfos.size(); l++) {
-              if (mRegionInfos[l].managed == regionManaged && mRegionInfos[l].id == regionId) {
-                lastRegion = l;
-                regionFound = true;
-                break;
-              }
-            }
+            const auto it = std::ranges::find_if(mRegionInfos, [&](const auto& r) { return r.managed == regionManaged && r.id == regionId; });
+            regionFound = it != mRegionInfos.end();
+            lastRegion = it - mRegionInfos.begin();
           }
           if (!regionFound) {
             LOG(fatal) << "Received ZS Ptr for SHM region (managed " << (int32_t)regionManaged << ", id " << regionId << "), which was not registered for us";

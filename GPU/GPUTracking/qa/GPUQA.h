@@ -100,7 +100,6 @@ struct GPUQAGarbageCollection;
 class GPUQA
 {
  public:
-  GPUQA();
   GPUQA(GPUChainTracking* chain, const GPUSettingsQA* config = nullptr, const GPUParam* param = nullptr);
   ~GPUQA();
 
@@ -291,8 +290,8 @@ class GPUQA
 
   struct counts_t {
     int64_t nRejected = 0, nTube = 0, nTube200 = 0, nLoopers = 0, nLowPt = 0, n200MeV = 0, nPhysics = 0, nProt = 0, nUnattached = 0, nTotal = 0, nHighIncl = 0, nAbove400 = 0, nFakeRemove400 = 0, nFullFakeRemove400 = 0, nBelow40 = 0, nFakeProtect40 = 0;
-    int64_t nMergedLooperConnected = 0, nMergedLooperUnconnected = 0, nCorrectlyAttachedNormalized = 0, nCorrectlyAttachedNormalizedNonFake = 0;
-    double nUnaccessible = 0;
+    int64_t nMergedLooperConnected = 0, nMergedLooperUnconnected = 0;
+    double nUnaccessible = 0, nCorrectlyAttachedNormalized = 0, nCorrectlyAttachedNormalizedNonFake = 0;
   } mClusterCounts;
 
   TH1F* mTrackPt;

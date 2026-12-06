@@ -92,7 +92,7 @@ struct TPCClusterDecompressionFilter {
           rejectTrackHitsReduced[k] = true;
         }
         rejectTracks[i] = true;
-        static std::atomic_flag lock = ATOMIC_FLAG_INIT;
+        static std::atomic_flag lock;
         while (lock.test_and_set(std::memory_order_acquire)) {
         }
         clustersFiltered.nTracks--;
@@ -138,7 +138,7 @@ struct TPCClusterDecompressionFilter {
         if (reject) {
           rejectHits[k] = true;
           clustersFiltered.nSliceRowClusters[i * GPUTPCGeometry::NROWS + j]--;
-          static std::atomic_flag lock = ATOMIC_FLAG_INIT;
+          static std::atomic_flag lock;
           while (lock.test_and_set(std::memory_order_acquire)) {
           }
           clustersFiltered.nUnattachedClusters--;

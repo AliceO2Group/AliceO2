@@ -50,18 +50,17 @@ using namespace o2::gpu;
 const GPUTRDGeometry* GPUDisplay::trdGeometry() { return (GPUTRDGeometry*)mCalib->trdGeometry; }
 const GPUTPCTracker& GPUDisplay::sectorTracker(int32_t iSector) { return mChain->GetProcessors()->tpcTrackers[iSector]; }
 
-inline void GPUDisplay::insertVertexList(std::pair<vecpod<int32_t>*, vecpod<uint32_t>*>& vBuf, size_t first, size_t last)
+inline void GPUDisplay::insertVertexList(vecpod<int32_t>& start, vecpod<uint32_t>& count, size_t first, size_t last)
 {
   if (first == last) {
     return;
   }
-  vBuf.first->emplace_back(first);
-  vBuf.second->emplace_back(last - first);
+  start.emplace_back(first);
+  count.emplace_back(last - first);
 }
 inline void GPUDisplay::insertVertexList(int32_t iSector, size_t first, size_t last)
 {
-  std::pair<vecpod<int32_t>*, vecpod<uint32_t>*> vBuf(mVertexBufferStart + iSector, mVertexBufferCount + iSector);
-  insertVertexList(vBuf, first, last);
+  insertVertexList(mVertexBufferStart[iSector], mVertexBufferCount[iSector], first, last);
 }
 
 inline void GPUDisplay::drawPointLinestrip(int32_t iSector, int32_t cid, int32_t id, int32_t id_limit)
@@ -347,7 +346,6 @@ GPUDisplay::vboList GPUDisplay::DrawFinalITS()
 template <class T>
 void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMPropagator* prop, std::array<vecpod<int32_t>, 2>& trackList, threadVertexBuffer& threadBuffer)
 {
-  auto& vBuf = threadBuffer.vBuf;
   auto& buffer = threadBuffer.buffer;
   uint32_t nTracks = std::max(trackList[0].size(), trackList[1].size());
   if (mCfgH.clustersOnly) {
@@ -453,24 +451,26 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
         }
       }
 
+      auto clusterId = [&](int32_t k) -> int32_t { // Index of the k-th cluster of the track in the global cluster arrays
+        if constexpr (std::is_same_v<T, GPUTPCGMMergedTrack>) {
+          return mIOPtrs->mergedTrackHits[track->FirstClusterRef() + k].num;
+        } else if constexpr (std::is_same_v<T, o2::tpc::TrackTPC>) {
+          return &track->getCluster(mIOPtrs->outputClusRefsTPCO2, k, *mIOPtrs->clustersNative) - mIOPtrs->clustersNative->clustersLinear;
+        } else {
+          static_assert(sizeof(T) == 0, "Invalid template");
+        }
+      };
       for (int32_t k = 0; k < nClusters; k++) {
         if constexpr (std::is_same_v<T, GPUTPCGMMergedTrack>) {
           if (mCfgH.hideRejectedClusters && (mIOPtrs->mergedTrackHits[track->FirstClusterRef() + k].state & GPUTPCGMMergedTrackHit::flagReject)) {
             continue;
           }
         }
-        int32_t cid;
-        if constexpr (std::is_same_v<T, GPUTPCGMMergedTrack>) {
-          cid = mIOPtrs->mergedTrackHits[track->FirstClusterRef() + k].num;
-        } else if constexpr (std::is_same_v<T, o2::tpc::TrackTPC>) {
-          cid = &track->getCluster(mIOPtrs->outputClusRefsTPCO2, k, *mIOPtrs->clustersNative) - mIOPtrs->clustersNative->clustersLinear;
-        } else {
-          static_assert(sizeof(T) == 0, "Invalid template");
-        }
+        const int32_t cid = clusterId(k);
         int32_t w = mGlobalPos[cid].w;
         if (drawing) {
           if (mCfgH.splitCETracks && lastSide != (mGlobalPos[cid].z < 0)) {
-            insertVertexList(vBuf[0], startCountInner, mVertexBuffer[iSector].size());
+            insertVertexList(threadBuffer.start[0], threadBuffer.count[0], startCountInner, mVertexBuffer[iSector].size());
             drawing = false;
             lastCluster = -1;
           } else {
@@ -479,22 +479,14 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
         }
         if (w == separateExtrapolatedTracksLimit) {
           if (drawing) {
-            insertVertexList(vBuf[0], startCountInner, mVertexBuffer[iSector].size());
+            insertVertexList(threadBuffer.start[0], threadBuffer.count[0], startCountInner, mVertexBuffer[iSector].size());
           }
           drawing = false;
         } else {
           if (!drawing) {
             startCountInner = mVertexBuffer[iSector].size();
             if (lastCluster != -1 && (!mCfgH.splitCETracks || lastSide == (mGlobalPos[cid].z < 0))) {
-              int32_t lastcid;
-              if constexpr (std::is_same_v<T, GPUTPCGMMergedTrack>) {
-                lastcid = mIOPtrs->mergedTrackHits[track->FirstClusterRef() + lastCluster].num;
-              } else if constexpr (std::is_same_v<T, o2::tpc::TrackTPC>) {
-                lastcid = &track->getCluster(mIOPtrs->outputClusRefsTPCO2, lastCluster, *mIOPtrs->clustersNative) - mIOPtrs->clustersNative->clustersLinear;
-              } else {
-                static_assert(sizeof(T) == 0, "Invalid template");
-              }
-              drawPointLinestrip(iSector, lastcid, tFINALTRACK, separateExtrapolatedTracksLimit);
+              drawPointLinestrip(iSector, clusterId(lastCluster), tFINALTRACK, separateExtrapolatedTracksLimit);
             }
             drawPointLinestrip(iSector, cid, tFINALTRACK, separateExtrapolatedTracksLimit);
           }
@@ -510,7 +502,7 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
           DrawTrackITS(mIOPtrs->tpcLinkITS[i], iSector);
         }
       }
-      insertVertexList(vBuf[0], startCountInner, mVertexBuffer[iSector].size());
+      insertVertexList(threadBuffer.start[0], threadBuffer.count[0], startCountInner, mVertexBuffer[iSector].size());
       break;
     }
 
@@ -639,7 +631,7 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
           if (fabsf(trkParam.Z() + ZOffset) > mMaxClusterZ) {
             break;
           }
-          if (fabsf(trkParam.Z() - z0) > (iMC ? GPUTPCGeometry::TPCLength() : GPUTPCGeometry::TPCLength())) {
+          if (fabsf(trkParam.Z() - z0) > GPUTPCGeometry::TPCLength()) {
             break;
           }
           if (inFlyDirection) {
@@ -674,16 +666,14 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
 
         if (inFlyDirection == 0) {
           if (iMC) {
-            for (int32_t k = (int32_t)buffer.size() - 1; k >= 0; k--) {
-              mVertexBuffer[iSector].emplace_back(buffer[k]);
-            }
+            mVertexBuffer[iSector].insert(mVertexBuffer[iSector].end(), buffer.rbegin(), buffer.rend());
           } else {
-            insertVertexList(vBuf[1], startCountInner, mVertexBuffer[iSector].size());
+            insertVertexList(threadBuffer.start[1], threadBuffer.count[1], startCountInner, mVertexBuffer[iSector].size());
             startCountInner = mVertexBuffer[iSector].size();
           }
         }
       }
-      insertVertexList(vBuf[iMC ? 3 : 2], startCountInner, mVertexBuffer[iSector].size());
+      insertVertexList(threadBuffer.start[iMC ? 3 : 2], threadBuffer.count[iMC ? 3 : 2], startCountInner, mVertexBuffer[iSector].size());
     }
   }
 }
@@ -693,43 +683,24 @@ GPUDisplay::vboList GPUDisplay::DrawGrid(const GPUTPCTracker& tracker)
   uint32_t iSector = tracker.ISector();
   size_t startCount = mVertexBufferStart[iSector].size();
   size_t startCountInner = mVertexBuffer[iSector].size();
+  auto addLine = [&](float x, float y1, float z1, float y2, float z2) {
+    float zz1, zz2, yy1, yy2, xx1, xx2;
+    mParam->Sector2Global(iSector, x, y1, z1, &xx1, &yy1, &zz1);
+    mParam->Sector2Global(iSector, x, y2, z2, &xx2, &yy2, &zz2);
+    const float zAdd = iSector < 18 ? mCfgH.xzAdd : -mCfgH.xzAdd;
+    mVertexBuffer[iSector].emplace_back(xx1 * GL_SCALE_FACTOR, yy1 * GL_SCALE_FACTOR * mYFactor, (zz1 + zAdd) * GL_SCALE_FACTOR);
+    mVertexBuffer[iSector].emplace_back(xx2 * GL_SCALE_FACTOR, yy2 * GL_SCALE_FACTOR * mYFactor, (zz2 + zAdd) * GL_SCALE_FACTOR);
+  };
   for (uint32_t i = 0; i < GPUTPCGeometry::NROWS; i++) {
     const GPUTPCRow& row = tracker.Data().Row(i);
+    const float x = row.X() + mCfgH.xzAdd;
     for (int32_t j = 0; j <= (signed)row.Grid().Ny(); j++) {
-      float z1 = row.Grid().ZMin();
-      float z2 = row.Grid().ZMax();
-      float x = row.X() + mCfgH.xzAdd;
-      float y = row.Grid().YMin() + (float)j / row.Grid().StepYInv();
-      float zz1, zz2, yy1, yy2, xx1, xx2;
-      mParam->Sector2Global(tracker.ISector(), x, y, z1, &xx1, &yy1, &zz1);
-      mParam->Sector2Global(tracker.ISector(), x, y, z2, &xx2, &yy2, &zz2);
-      if (iSector < 18) {
-        zz1 += mCfgH.xzAdd;
-        zz2 += mCfgH.xzAdd;
-      } else {
-        zz1 -= mCfgH.xzAdd;
-        zz2 -= mCfgH.xzAdd;
-      }
-      mVertexBuffer[iSector].emplace_back(xx1 * GL_SCALE_FACTOR, yy1 * GL_SCALE_FACTOR * mYFactor, zz1 * GL_SCALE_FACTOR);
-      mVertexBuffer[iSector].emplace_back(xx2 * GL_SCALE_FACTOR, yy2 * GL_SCALE_FACTOR * mYFactor, zz2 * GL_SCALE_FACTOR);
+      const float y = row.Grid().YMin() + (float)j / row.Grid().StepYInv();
+      addLine(x, y, row.Grid().ZMin(), y, row.Grid().ZMax());
     }
     for (int32_t j = 0; j <= (signed)row.Grid().Nz(); j++) {
-      float y1 = row.Grid().YMin();
-      float y2 = row.Grid().YMax();
-      float x = row.X() + mCfgH.xzAdd;
-      float z = row.Grid().ZMin() + (float)j / row.Grid().StepZInv();
-      float zz1, zz2, yy1, yy2, xx1, xx2;
-      mParam->Sector2Global(tracker.ISector(), x, y1, z, &xx1, &yy1, &zz1);
-      mParam->Sector2Global(tracker.ISector(), x, y2, z, &xx2, &yy2, &zz2);
-      if (iSector < 18) {
-        zz1 += mCfgH.xzAdd;
-        zz2 += mCfgH.xzAdd;
-      } else {
-        zz1 -= mCfgH.xzAdd;
-        zz2 -= mCfgH.xzAdd;
-      }
-      mVertexBuffer[iSector].emplace_back(xx1 * GL_SCALE_FACTOR, yy1 * GL_SCALE_FACTOR * mYFactor, zz1 * GL_SCALE_FACTOR);
-      mVertexBuffer[iSector].emplace_back(xx2 * GL_SCALE_FACTOR, yy2 * GL_SCALE_FACTOR * mYFactor, zz2 * GL_SCALE_FACTOR);
+      const float z = row.Grid().ZMin() + (float)j / row.Grid().StepZInv();
+      addLine(x, row.Grid().YMin(), z, row.Grid().YMax(), z);
     }
   }
   insertVertexList(tracker.ISector(), startCountInner, mVertexBuffer[iSector].size());
@@ -756,45 +727,23 @@ GPUDisplay::vboList GPUDisplay::DrawGridTRD(int32_t sector)
           continue;
         }
         auto pp = geo->GetPadPlane(iDet);
+        const float zOffset = pp->GetRowPos(pp->GetNrows() / 2);
+        auto addLine = [&](float y1, float z1, float y2, float z2) { // Line between two points at the anode plane in local coordinates
+          float xyzLoc[2][3] = {{geo->AnodePos(), y1, z1 - zOffset}, {geo->AnodePos(), y2, z2 - zOffset}}, xyzGlb[2][3];
+          for (int32_t k = 0; k < 2; k++) {
+            matrix->LocalToMaster(xyzLoc[k], xyzGlb[k]);
+            const float xTmp = xyzGlb[k][0];
+            xyzGlb[k][0] = xyzGlb[k][0] * cosf(alpha) + xyzGlb[k][1] * sinf(alpha);
+            xyzGlb[k][1] = -xTmp * sinf(alpha) + xyzGlb[k][1] * cosf(alpha);
+            mVertexBuffer[sector].emplace_back(xyzGlb[k][0] * GL_SCALE_FACTOR, xyzGlb[k][1] * GL_SCALE_FACTOR * mYFactor, xyzGlb[k][2] * GL_SCALE_FACTOR);
+          }
+        };
         for (int32_t i = 0; i < pp->GetNrows(); i++) {
-          float xyzLoc1[3];
-          float xyzLoc2[3];
-          float xyzGlb1[3];
-          float xyzGlb2[3];
-          xyzLoc1[0] = xyzLoc2[0] = geo->AnodePos();
-          xyzLoc1[1] = pp->GetCol0();
-          xyzLoc2[1] = pp->GetColEnd();
-          xyzLoc1[2] = xyzLoc2[2] = pp->GetRowPos(i) - pp->GetRowPos(pp->GetNrows() / 2);
-          matrix->LocalToMaster(xyzLoc1, xyzGlb1);
-          matrix->LocalToMaster(xyzLoc2, xyzGlb2);
-          float x1Tmp = xyzGlb1[0];
-          xyzGlb1[0] = xyzGlb1[0] * cosf(alpha) + xyzGlb1[1] * sinf(alpha);
-          xyzGlb1[1] = -x1Tmp * sinf(alpha) + xyzGlb1[1] * cosf(alpha);
-          float x2Tmp = xyzGlb2[0];
-          xyzGlb2[0] = xyzGlb2[0] * cosf(alpha) + xyzGlb2[1] * sinf(alpha);
-          xyzGlb2[1] = -x2Tmp * sinf(alpha) + xyzGlb2[1] * cosf(alpha);
-          mVertexBuffer[sector].emplace_back(xyzGlb1[0] * GL_SCALE_FACTOR, xyzGlb1[1] * GL_SCALE_FACTOR * mYFactor, xyzGlb1[2] * GL_SCALE_FACTOR);
-          mVertexBuffer[sector].emplace_back(xyzGlb2[0] * GL_SCALE_FACTOR, xyzGlb2[1] * GL_SCALE_FACTOR * mYFactor, xyzGlb2[2] * GL_SCALE_FACTOR);
+          addLine(pp->GetCol0(), pp->GetRowPos(i), pp->GetColEnd(), pp->GetRowPos(i));
         }
         for (int32_t j = 0; j < pp->GetNcols(); ++j) {
-          float xyzLoc1[3];
-          float xyzLoc2[3];
-          float xyzGlb1[3];
-          float xyzGlb2[3];
-          xyzLoc1[0] = xyzLoc2[0] = geo->AnodePos();
-          xyzLoc1[1] = xyzLoc2[1] = pp->GetColPos(j) + pp->GetColSize(j) / 2.f;
-          xyzLoc1[2] = pp->GetRow0() - pp->GetRowPos(pp->GetNrows() / 2);
-          xyzLoc2[2] = pp->GetRowEnd() - pp->GetRowPos(pp->GetNrows() / 2);
-          matrix->LocalToMaster(xyzLoc1, xyzGlb1);
-          matrix->LocalToMaster(xyzLoc2, xyzGlb2);
-          float x1Tmp = xyzGlb1[0];
-          xyzGlb1[0] = xyzGlb1[0] * cosf(alpha) + xyzGlb1[1] * sinf(alpha);
-          xyzGlb1[1] = -x1Tmp * sinf(alpha) + xyzGlb1[1] * cosf(alpha);
-          float x2Tmp = xyzGlb2[0];
-          xyzGlb2[0] = xyzGlb2[0] * cosf(alpha) + xyzGlb2[1] * sinf(alpha);
-          xyzGlb2[1] = -x2Tmp * sinf(alpha) + xyzGlb2[1] * cosf(alpha);
-          mVertexBuffer[sector].emplace_back(xyzGlb1[0] * GL_SCALE_FACTOR, xyzGlb1[1] * GL_SCALE_FACTOR * mYFactor, xyzGlb1[2] * GL_SCALE_FACTOR);
-          mVertexBuffer[sector].emplace_back(xyzGlb2[0] * GL_SCALE_FACTOR, xyzGlb2[1] * GL_SCALE_FACTOR * mYFactor, xyzGlb2[2] * GL_SCALE_FACTOR);
+          const float y = pp->GetColPos(j) + pp->GetColSize(j) / 2.f;
+          addLine(y, pp->GetRow0(), y, pp->GetRowEnd());
         }
       }
     }
@@ -823,9 +772,7 @@ size_t GPUDisplay::DrawGLScene_updateVertexList()
     for (int32_t i = 0; i < N_POINTS_TYPE; i++) {
       mGlDLPoints[iSector][i].resize(mNCollissions);
     }
-    for (int32_t i = 0; i < N_FINAL_TYPE; i++) {
-      mGlDLFinal[iSector].resize(mNCollissions);
-    }
+    mGlDLFinal[iSector].resize(mNCollissions);
   }
   if (timer.IsRunning()) {
     GPUInfo("Display Time: Vertex Init:\t\t\t%6.0f us", timer.GetCurrentElapsedTime(true) * 1e6);
@@ -944,7 +891,6 @@ size_t GPUDisplay::DrawGLScene_updateVertexList()
     }
 
     GPUTPCGMPropagator prop;
-    prop.SetMaxSinPhi(.999);
     prop.SetMaterialTPC();
     prop.SetPolynomialField(&mParam->polynomialField);
 
@@ -962,10 +908,9 @@ size_t GPUDisplay::DrawGLScene_updateVertexList()
         vboList* list = &mGlDLFinal[iSector][iCol][0];
         for (int32_t i = 0; i < N_FINAL_TYPE; i++) {
           size_t startCount = mVertexBufferStart[iSector].size();
-          for (uint32_t j = 0; j < mThreadBuffers[numThread].start[i].size(); j++) {
-            mVertexBufferStart[iSector].emplace_back(mThreadBuffers[numThread].start[i][j]);
-            mVertexBufferCount[iSector].emplace_back(mThreadBuffers[numThread].count[i][j]);
-          }
+          const auto& tb = mThreadBuffers[numThread];
+          mVertexBufferStart[iSector].insert(mVertexBufferStart[iSector].end(), tb.start[i].begin(), tb.start[i].end());
+          mVertexBufferCount[iSector].insert(mVertexBufferCount[iSector].end(), tb.count[i].begin(), tb.count[i].end());
           list[i] = vboList(startCount, mVertexBufferStart[iSector].size() - startCount, iSector);
         }
       } // clang-format off

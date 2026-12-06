@@ -31,52 +31,15 @@ GPUd() GPUTRDTrack_t<T>::GPUTRDTrack_t(const o2::tpc::TrackTPC& t) : T(static_ca
 }
 
 template <typename T>
-GPUd() GPUTRDTrack_t<T>::GPUTRDTrack_t(const GPUTRDTrack_t<T>& t)
-  : T(static_cast<const T&>(t)), mChi2(t.mChi2), mSignal(t.mSignal), mRefGlobalTrackId(t.mRefGlobalTrackId), mCollisionId(t.mCollisionId), mFlags(t.mFlags), mIsCrossingNeighbor(t.mIsCrossingNeighbor)
-{
-  // copy constructor
-  for (int32_t i = 0; i < kNLayers; ++i) {
-    mAttachedTracklets[i] = t.mAttachedTracklets[i];
-  }
-}
-
-template <typename T>
 GPUd() GPUTRDTrack_t<T>::GPUTRDTrack_t(const T& t) : T(t)
 {
   // copy constructor from anything
 }
 
 template <typename T>
-GPUd() GPUTRDTrack_t<T>& GPUTRDTrack_t<T>::operator=(const GPUTRDTrack_t<T>& t)
-{
-  // assignment operator
-  if (&t == this) {
-    return *this;
-  }
-  *(T*)this = t;
-  mChi2 = t.mChi2;
-  mSignal = t.mSignal;
-  mRefGlobalTrackId = t.mRefGlobalTrackId;
-  mCollisionId = t.mCollisionId;
-  mFlags = t.mFlags;
-  mIsCrossingNeighbor = t.mIsCrossingNeighbor;
-  for (int32_t i = 0; i < kNLayers; ++i) {
-    mAttachedTracklets[i] = t.mAttachedTracklets[i];
-  }
-  return *this;
-}
-
-template <typename T>
 GPUd() int32_t GPUTRDTrack_t<T>::getNlayersFindable() const
 {
-  // returns number of layers in which the track is in active area of TRD
-  int32_t retVal = 0;
-  for (int32_t iLy = 0; iLy < kNLayers; iLy++) {
-    if ((mFlags >> iLy) & 0x1) {
-      ++retVal;
-    }
-  }
-  return retVal;
+  return CAMath::Popcount(mFlags & ((1u << kNLayers) - 1)); // number of layers in which the track is in active area of TRD (bits 0 to 5)
 }
 
 template <typename T>

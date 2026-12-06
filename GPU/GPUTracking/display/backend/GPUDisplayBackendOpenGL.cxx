@@ -164,16 +164,13 @@ uint32_t GPUDisplayBackendOpenGL::drawVertices(const vboList& v, const drawType 
 {
   static constexpr GLenum types[3] = {GL_POINTS, GL_LINES, GL_LINE_STRIP};
   GLenum t = types[tt];
-  auto first = std::get<0>(v);
-  auto count = std::get<1>(v);
-  auto iSector = std::get<2>(v);
-  if (count == 0) {
+  if (v.count == 0) {
     return 0;
   }
 
   if (mDisplay->useMultiVBO()) {
     CHKERR(glBindVertexArray(mVertexArray));
-    CHKERR(glBindBuffer(GL_ARRAY_BUFFER, mVBOId[iSector]));
+    CHKERR(glBindBuffer(GL_ARRAY_BUFFER, mVBOId[v.iSector]));
     CHKERR(glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr));
     glEnableVertexAttribArray(0);
   }
@@ -183,19 +180,19 @@ uint32_t GPUDisplayBackendOpenGL::drawVertices(const vboList& v, const drawType 
     CHKERR(glUseProgram(smoothProgram));
   }
   if (mDisplay->cfgR().useGLIndirectDraw) {
-    CHKERR(glMultiDrawArraysIndirect(t, (void*)(size_t)((mIndirectSectorOffset[iSector] + first) * sizeof(DrawArraysIndirectCommand)), count, 0));
+    CHKERR(glMultiDrawArraysIndirect(t, (void*)(size_t)((mIndirectSectorOffset[v.iSector] + v.first) * sizeof(DrawArraysIndirectCommand)), v.count, 0));
   } else if (OPENGL_EMULATE_MULTI_DRAW) {
-    for (uint32_t k = 0; k < count; k++) {
-      CHKERR(glDrawArrays(t, mDisplay->vertexBufferStart()[iSector][first + k], mDisplay->vertexBufferCount()[iSector][first + k]));
+    for (uint32_t k = 0; k < v.count; k++) {
+      CHKERR(glDrawArrays(t, mDisplay->vertexBufferStart()[v.iSector][v.first + k], mDisplay->vertexBufferCount()[v.iSector][v.first + k]));
     }
   } else {
-    static_assert(sizeof(GLsizei) == sizeof(*mDisplay->vertexBufferCount()[iSector].data()), "Invalid counter size does not match GLsizei");
-    CHKERR(glMultiDrawArrays(t, mDisplay->vertexBufferStart()[iSector].data() + first, ((const GLsizei*)mDisplay->vertexBufferCount()[iSector].data()) + first, count));
+    static_assert(sizeof(GLsizei) == sizeof(*mDisplay->vertexBufferCount()[v.iSector].data()), "Invalid counter size does not match GLsizei");
+    CHKERR(glMultiDrawArrays(t, mDisplay->vertexBufferStart()[v.iSector].data() + v.first, ((const GLsizei*)mDisplay->vertexBufferCount()[v.iSector].data()) + v.first, v.count));
   }
   if (smoothProgram) {
     CHKERR(glUseProgram(mShaderProgram));
   }
-  return count;
+  return v.count;
 }
 
 void GPUDisplayBackendOpenGL::ActivateColor(std::array<float, 4>& color)
@@ -240,15 +237,15 @@ void GPUDisplayBackendOpenGL::setFrameBuffer(uint32_t newID)
   }
 }
 
-int32_t GPUDisplayBackendOpenGL::checkShaderStatus(uint32_t shader)
+static int32_t checkGLStatus(uint32_t obj, bool program) // Print the info log if compiling the shader / linking the program failed
 {
   int32_t status, loglen;
-  glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+  (program ? glGetProgramiv : glGetShaderiv)(obj, program ? GL_LINK_STATUS : GL_COMPILE_STATUS, &status);
   if (!status) {
-    printf("failed to compile shader\n");
-    glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &loglen);
+    printf("failed to %s\n", program ? "link program" : "compile shader");
+    (program ? glGetProgramiv : glGetShaderiv)(obj, GL_INFO_LOG_LENGTH, &loglen);
     std::vector<char> buf(loglen + 1);
-    glGetShaderInfoLog(shader, loglen, nullptr, buf.data());
+    (program ? glGetProgramInfoLog : glGetShaderInfoLog)(obj, loglen, nullptr, buf.data());
     buf[loglen] = 0;
     printf("%s\n", buf.data());
     return 1;
@@ -256,20 +253,20 @@ int32_t GPUDisplayBackendOpenGL::checkShaderStatus(uint32_t shader)
   return 0;
 }
 
-int32_t GPUDisplayBackendOpenGL::checkProgramStatus(uint32_t program)
+int32_t GPUDisplayBackendOpenGL::checkShaderStatus(uint32_t shader) { return checkGLStatus(shader, false); }
+int32_t GPUDisplayBackendOpenGL::checkProgramStatus(uint32_t program) { return checkGLStatus(program, true); }
+
+static void createTextureVertexArray(uint32_t& vao, uint32_t& vbo) // VAO / VBO for textured quads, 6 vertices of 4 floats
 {
-  int32_t status, loglen;
-  glGetProgramiv(program, GL_LINK_STATUS, &status);
-  if (!status) {
-    printf("failed to link program\n");
-    glGetProgramiv(program, GL_INFO_LOG_LENGTH, &loglen);
-    std::vector<char> buf(loglen + 1);
-    glGetProgramInfoLog(program, loglen, nullptr, buf.data());
-    buf[loglen] = 0;
-    printf("%s\n", buf.data());
-    return 1;
-  }
-  return 0;
+  CHKERR(glGenVertexArrays(1, &vao));
+  CHKERR(glGenBuffers(1, &vbo));
+  CHKERR(glBindVertexArray(vao));
+  CHKERR(glBindBuffer(GL_ARRAY_BUFFER, vbo));
+  CHKERR(glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 6 * 4, nullptr, GL_DYNAMIC_DRAW));
+  CHKERR(glEnableVertexAttribArray(0));
+  CHKERR(glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr));
+  CHKERR(glBindBuffer(GL_ARRAY_BUFFER, 0));
+  CHKERR(glBindVertexArray(0));
 }
 
 int32_t GPUDisplayBackendOpenGL::InitBackendA()
@@ -317,60 +314,24 @@ int32_t GPUDisplayBackendOpenGL::InitBackendA()
   if (checkShaderStatus(mVertexShader) || checkShaderStatus(mFragmentShader) || checkShaderStatus(mVertexShaderSmoothPoint) || checkShaderStatus(mFragmentShaderSmoothPoint) || checkShaderStatus(mVertexShaderSmoothLine) || checkShaderStatus(mFragmentShaderSmoothLine) || checkShaderStatus(mVertexShaderTexture) || checkShaderStatus(mFragmentShaderTexture) || checkShaderStatus(mFragmentShaderText) || checkShaderStatus(mVertexShaderFullscreen) || checkShaderStatus(mFragmentShaderDownsample)) {
     return 1;
   }
-  CHKERR(mShaderProgram = glCreateProgram());
-  CHKERR(glAttachShader(mShaderProgram, mVertexShader));
-  CHKERR(glAttachShader(mShaderProgram, mFragmentShader));
-  CHKERR(glLinkProgram(mShaderProgram));
-  if (checkProgramStatus(mShaderProgram)) {
-    return 1;
-  }
-  CHKERR(mShaderProgramSmoothPoint = glCreateProgram());
-  CHKERR(glAttachShader(mShaderProgramSmoothPoint, mVertexShaderSmoothPoint));
-  CHKERR(glAttachShader(mShaderProgramSmoothPoint, mFragmentShaderSmoothPoint));
-  CHKERR(glLinkProgram(mShaderProgramSmoothPoint));
-  if (checkProgramStatus(mShaderProgramSmoothPoint)) {
-    return 1;
-  }
-  CHKERR(mShaderProgramSmoothLine = glCreateProgram());
-  CHKERR(glAttachShader(mShaderProgramSmoothLine, mVertexShaderSmoothLine));
-  CHKERR(glAttachShader(mShaderProgramSmoothLine, mFragmentShaderSmoothLine));
-  CHKERR(glLinkProgram(mShaderProgramSmoothLine));
-  if (checkProgramStatus(mShaderProgramSmoothLine)) {
-    return 1;
-  }
-  CHKERR(mShaderProgramText = glCreateProgram());
-  CHKERR(glAttachShader(mShaderProgramText, mVertexShaderTexture));
-  CHKERR(glAttachShader(mShaderProgramText, mFragmentShaderText));
-  CHKERR(glLinkProgram(mShaderProgramText));
-  if (checkProgramStatus(mShaderProgramText)) {
-    return 1;
-  }
-  CHKERR(mShaderProgramTexture = glCreateProgram());
-  CHKERR(glAttachShader(mShaderProgramTexture, mVertexShaderTexture));
-  CHKERR(glAttachShader(mShaderProgramTexture, mFragmentShaderTexture));
-  CHKERR(glLinkProgram(mShaderProgramTexture));
-  if (checkProgramStatus(mShaderProgramTexture)) {
-    return 1;
-  }
-  CHKERR(mShaderProgramDownsample = glCreateProgram());
-  CHKERR(glAttachShader(mShaderProgramDownsample, mVertexShaderFullscreen));
-  CHKERR(glAttachShader(mShaderProgramDownsample, mFragmentShaderDownsample));
-  CHKERR(glLinkProgram(mShaderProgramDownsample));
-  if (checkProgramStatus(mShaderProgramDownsample)) {
+  auto linkProgram = [](uint32_t& program, uint32_t vertexShader, uint32_t fragmentShader) {
+    CHKERR(program = glCreateProgram());
+    CHKERR(glAttachShader(program, vertexShader));
+    CHKERR(glAttachShader(program, fragmentShader));
+    CHKERR(glLinkProgram(program));
+    return checkProgramStatus(program);
+  };
+  if (linkProgram(mShaderProgram, mVertexShader, mFragmentShader) ||
+      linkProgram(mShaderProgramSmoothPoint, mVertexShaderSmoothPoint, mFragmentShaderSmoothPoint) ||
+      linkProgram(mShaderProgramSmoothLine, mVertexShaderSmoothLine, mFragmentShaderSmoothLine) ||
+      linkProgram(mShaderProgramText, mVertexShaderTexture, mFragmentShaderText) ||
+      linkProgram(mShaderProgramTexture, mVertexShaderTexture, mFragmentShaderTexture) ||
+      linkProgram(mShaderProgramDownsample, mVertexShaderFullscreen, mFragmentShaderDownsample)) {
     return 1;
   }
   CHKERR(glGenVertexArrays(1, &mVertexArray));
 
-  CHKERR(glGenVertexArrays(1, &VAO_texture));
-  CHKERR(glGenBuffers(1, &VBO_texture));
-  CHKERR(glBindVertexArray(VAO_texture));
-  CHKERR(glBindBuffer(GL_ARRAY_BUFFER, VBO_texture));
-  CHKERR(glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 6 * 4, nullptr, GL_DYNAMIC_DRAW));
-  CHKERR(glEnableVertexAttribArray(0));
-  CHKERR(glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr));
-  CHKERR(glBindBuffer(GL_ARRAY_BUFFER, 0));
-
-  CHKERR(glBindVertexArray(0));
+  createTextureVertexArray(VAO_texture, VBO_texture);
   return 0;
 }
 
@@ -662,15 +623,7 @@ void GPUDisplayBackendOpenGL::clearFontSymbols()
 
 void GPUDisplayBackendOpenGL::initializeTextDrawing()
 {
-  CHKERR(glGenVertexArrays(1, &VAO_text));
-  CHKERR(glGenBuffers(1, &VBO_text));
-  CHKERR(glBindVertexArray(VAO_text));
-  CHKERR(glBindBuffer(GL_ARRAY_BUFFER, VBO_text));
-  CHKERR(glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 6 * 4, nullptr, GL_DYNAMIC_DRAW));
-  CHKERR(glEnableVertexAttribArray(0));
-  CHKERR(glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr));
-  CHKERR(glBindBuffer(GL_ARRAY_BUFFER, 0));
-  CHKERR(glBindVertexArray(0));
+  createTextureVertexArray(VAO_text, VBO_text);
 }
 
 void GPUDisplayBackendOpenGL::GLPrintText(const char* s, float x, float y, float* color, float scale, uint32_t nCharacters)

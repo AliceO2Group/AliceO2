@@ -178,7 +178,7 @@ void GPUDisplayFrontend::buildConsoleCommands()
                                   "", "Remove all key down mappings (bindKey)"};
   commands["resetAnimation"] = {[this](args) {
                                   mDisplay->resetAnimation();
-                                  mDisplay->SetInfo("Reset Animation points", 1);
+                                  mDisplay->SetInfo("Reset Animation points");
                                 },
                                 "", "Remove all animation points"};
   auto pointIndex = [this](const char* command, const GPUDisplayConsole::consoleArg& a) -> std::optional<int32_t> { // Index of an animation point or -1, error message otherwise

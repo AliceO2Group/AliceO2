@@ -275,14 +275,7 @@ void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTim
     scalefactor *= 0.2f;
   }
   float* const mViewMatrixP = &mViewMatrix->Elements[0][0];
-  float sqrdist = sqrtf(sqrtf(mViewMatrixP[12] * mViewMatrixP[12] + mViewMatrixP[13] * mViewMatrixP[13] + mViewMatrixP[14] * mViewMatrixP[14]) * GL_SCALE_FACTOR) * 0.8f;
-  if (sqrdist < 0.2f) {
-    sqrdist = 0.2f;
-  }
-  if (sqrdist > 5.f) {
-    sqrdist = 5.f;
-  }
-  scalefactor *= sqrdist;
+  scalefactor *= std::clamp(sqrtf(sqrtf(mViewMatrixP[12] * mViewMatrixP[12] + mViewMatrixP[13] * mViewMatrixP[13] + mViewMatrixP[14] * mViewMatrixP[14]) * GL_SCALE_FACTOR) * 0.8f, 0.2f, 5.f);
 
   // Perform new rotation / translation / animation
 
@@ -326,12 +319,7 @@ void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTim
     }
 
     if (mFrontend->keyMapDown(mFrontend->KEY_MAP_CHANGE_ANIMATION_INTERVAL)) {
-      mCfgO.animationDelay += moveX;
-      if (mCfgO.animationDelay < 0.05f) {
-        mCfgO.animationDelay = 0.05f;
-      } else if (mCfgO.animationDelay > 20.f) {
-        mCfgO.animationDelay = 20.f;
-      }
+      mCfgO.animationDelay = std::clamp(mCfgO.animationDelay + moveX, 0.05f, 20.f);
       moveX = 0.f;
       moveY = 0.f;
       SetInfo("Animation delay set to %1.2f", mCfgO.animationDelay);
@@ -410,20 +398,14 @@ void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTim
     // Graphichs Options
     float minSize = 0.4f / (mCfgR.drawQualityDownsampleFSAA > 1 ? mCfgR.drawQualityDownsampleFSAA : 1);
     int32_t deltaLine = (mFrontend->keyMapDown(mFrontend->KEY_MAP_INCREASE_WIDTH) - mFrontend->keyMapDown(mFrontend->KEY_MAP_DECREASE_WIDTH)) * mFrontend->mKeys[mFrontend->KEY_SHIFT];
-    mCfgL.lineWidth += (float)deltaLine * mFPSScale * 0.02f * mCfgL.lineWidth;
-    if (mCfgL.lineWidth < minSize) {
-      mCfgL.lineWidth = minSize;
-    }
+    mCfgL.lineWidth = std::max(mCfgL.lineWidth + (float)deltaLine * mFPSScale * 0.02f * mCfgL.lineWidth, minSize);
     if (deltaLine) {
       SetInfo("%s line width: %f", deltaLine > 0 ? "Increasing" : "Decreasing", mCfgL.lineWidth);
       mUpdateDrawCommands = true;
     }
     minSize *= 2;
     int32_t deltaPoint = (mFrontend->keyMapDown(mFrontend->KEY_MAP_INCREASE_WIDTH) - mFrontend->keyMapDown(mFrontend->KEY_MAP_DECREASE_WIDTH)) * !mFrontend->mKeys[mFrontend->KEY_SHIFT];
-    mCfgL.pointSize += (float)deltaPoint * mFPSScale * 0.02f * mCfgL.pointSize;
-    if (mCfgL.pointSize < minSize) {
-      mCfgL.pointSize = minSize;
-    }
+    mCfgL.pointSize = std::max(mCfgL.pointSize + (float)deltaPoint * mFPSScale * 0.02f * mCfgL.pointSize, minSize);
     if (deltaPoint) {
       SetInfo("%s point size: %f", deltaPoint > 0 ? "Increasing" : "Decreasing", mCfgL.pointSize);
       mUpdateDrawCommands = true;
@@ -802,9 +784,7 @@ void GPUDisplay::UnblockDisplay()
 void GPUDisplay::WaitTillEventShown()
 {
   std::unique_lock<std::mutex> lock(mMutexLoadAndShowEvent);
-  while (mLoadAndShowEvent) {
-    mCVLoadAndShowEvent.wait(lock);
-  }
+  mCVLoadAndShowEvent.wait(lock, [this] { return !mLoadAndShowEvent; });
 }
 
 int32_t GPUDisplay::StartDisplay()

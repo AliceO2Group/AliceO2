@@ -20,7 +20,7 @@
 
 using namespace o2::gpu;
 
-#define GPUCA_MAX_ERRORS 255u
+enum : uint32_t { GPUCA_MAX_ERRORS = 255u }; // FIXME: Metal allows program-scope variables only in the constant address space
 
 GPUd() void GPUErrors::raiseError(uint32_t code, uint32_t param1, uint32_t param2, uint32_t param3) const
 {
@@ -63,7 +63,7 @@ bool GPUErrors::printErrors(bool silent, uint64_t mask)
 {
   bool retVal = 0;
   const auto& errorNames = getErrorNames();
-  for (uint32_t i = 0; i < std::min(*mErrors, GPUCA_MAX_ERRORS); i++) {
+  for (uint32_t i = 0; i < std::min<uint32_t>(*mErrors, GPUCA_MAX_ERRORS); i++) {
     uint32_t errorCode = mErrors[4 * i + 1];
     const auto& it = errorNames.find(errorCode);
     const char* errorName = it == errorNames.end() ? "INVALID ERROR CODE" : it->second;
@@ -91,7 +91,7 @@ bool GPUErrors::printErrors(bool silent, uint64_t mask)
 
 uint32_t GPUErrors::getNErrors() const
 {
-  return std::min(*mErrors, GPUCA_MAX_ERRORS);
+  return std::min<uint32_t>(*mErrors, GPUCA_MAX_ERRORS);
 }
 
 const uint32_t* GPUErrors::getErrorPtr() const

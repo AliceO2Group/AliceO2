@@ -49,6 +49,7 @@
 #include "DataFormatsTPC/CompressedClusters.h"
 
 #include <fstream>
+#include <filesystem>
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -612,7 +613,7 @@ int32_t SetupReconstruction()
     if (recSetAsync.tpc.rejectionStrategy >= GPUSettings::RejectionStrategyB) {
       procSetAsync.tpcInputWithClusterRejection = 1;
     }
-    GPUChainTracking::ApplySyncSettings(procSetAsync, recSetAsync, stepsAsync.steps, false, true, configStandalone.rundEdx);
+    GPUChainTracking::ApplySyncSettings(procSetAsync, recSetAsync, stepsAsync.steps, false, configStandalone.testSyncAsyncNoSyncSettings < 2, configStandalone.rundEdx);
     finalizeSteps(stepsAsync, procSetAsync);
     recAsync->SetSettings(&grp, &recSetAsync, &procSetAsync, &stepsAsync);
   }
@@ -774,11 +775,7 @@ void OutputStat(GPUChainTracking* t, size_t* nTracksTotal = nullptr, size_t* nCl
   if (t->GetProcessingSettings().createO2Output) {
     nTracks += t->mIOPtrs.nOutputTracksTPCO2;
   } else {
-    for (uint32_t k = 0; k < t->mIOPtrs.nMergedTracks; k++) {
-      if (t->mIOPtrs.mergedTracks[k].OK()) {
-        nTracks++;
-      }
-    }
+    nTracks = std::count_if(t->mIOPtrs.mergedTracks, t->mIOPtrs.mergedTracks + t->mIOPtrs.nMergedTracks, [](const auto& trk) { return trk.OK(); });
   }
   if (nTracksTotal && nClustersTotal) {
     static std::atomic_flag statMutex;
@@ -979,19 +976,13 @@ int32_t main(int argc, char** argv)
 
   nEventsInDirectory = 0;
   if (!configStandalone.noEvents) {
-    while (true) {
-      std::ifstream in;
-      in.open(std::format("{}" GPUCA_EVDUMP_FILE ".{}.dump", eventsDir, nEventsInDirectory), std::ifstream::binary);
-      if (in.fail()) {
-        break;
-      }
-      in.close();
+    while (std::filesystem::exists(std::format("{}" GPUCA_EVDUMP_FILE ".{}.dump", eventsDir, nEventsInDirectory))) {
       nEventsInDirectory++;
     }
   }
 
   if (configStandalone.TF.bunchSim || configStandalone.TF.nMerge) {
-    tf.reset(new GPUReconstructionTimeframe(chainTracking, ReadEvent, nEventsInDirectory));
+    tf = std::make_unique<GPUReconstructionTimeframe>(chainTracking, ReadEvent, nEventsInDirectory);
   }
 
   if (configStandalone.eventGenerator) {
@@ -1041,7 +1032,7 @@ int32_t main(int argc, char** argv)
 
   std::unique_ptr<std::thread> pipelineThread;
   if (configStandalone.proc.doublePipeline) {
-    pipelineThread.reset(new std::thread([]() { rec->RunPipelineWorker(); }));
+    pipelineThread = std::make_unique<std::thread>([]() { rec->RunPipelineWorker(); });
   }
 
   int32_t retVal = 1;

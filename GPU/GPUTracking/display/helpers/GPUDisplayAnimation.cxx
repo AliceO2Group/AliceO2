@@ -185,7 +185,7 @@ void GPUDisplay::StopAnimation()
   mAnimate = mCfgO.animateScreenshot = 0;
   mAnimationMixBase = -1;
   mUpdateDrawCommands = true;
-  SetInfo("Animation stopped", 1);
+  SetInfo("Animation stopped");
 }
 
 void GPUDisplay::setAnimationPointsFromGUI(const GPUDisplayMultiSliderValue& points)
@@ -195,7 +195,7 @@ void GPUDisplay::setAnimationPointsFromGUI(const GPUDisplayMultiSliderValue& poi
   }
   std::vector<uint32_t> order(points.values.size());
   std::iota(order.begin(), order.end(), 0);
-  std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return points.values[a] < points.values[b]; });
+  std::ranges::stable_sort(order, {}, [&](uint32_t i) { return points.values[i]; });
   for (uint32_t i = 1; i < order.size(); i++) {
     if (!(points.values[order[i]] > points.values[order[i - 1]])) { // Points must have different times, the GUI prevents this
       return;
@@ -233,9 +233,9 @@ void GPUDisplay::runAnimation()
       mAnimationExport++;
     }
     startAnimation();
-    SetInfo("Starting Animation", 1);
+    SetInfo("Starting Animation");
   } else {
-    SetInfo("Insufficient Animation points to start Animation", 1);
+    SetInfo("Insufficient Animation points to start Animation");
   }
 }
 
@@ -349,11 +349,11 @@ int32_t GPUDisplay::animateCamera(bool suspended, float& animateTime, float& mix
     const float sign = qA[0] * qB[0] + qA[1] * qB[1] + qA[2] * qB[2] + qA[3] * qB[3] < 0 ? -1.f : 1.f;                                                                               // Shorter way
     auto position = [](const hmm_mat4& m, int32_t i) { return -(m.Elements[i][0] * m.Elements[3][0] + m.Elements[i][1] * m.Elements[3][1] + m.Elements[i][2] * m.Elements[3][2]); }; // Camera position, as calcXYZ
     for (int32_t i = 0; i < 3; i++) {
-      vals[i] = (1 - w) * position(viewA, i) + w * position(viewB, i);
+      vals[i] = std::lerp(position(viewA, i), position(viewB, i), w);
     }
     vals[3] = 0;
     for (int32_t i = 0; i < 4; i++) {
-      vals[4 + i] = (1 - w) * qA[i] + w * sign * qB[i]; // Normalized by animationViewMatrix
+      vals[4 + i] = std::lerp(qA[i], sign * qB[i], w); // Normalized by animationViewMatrix
     }
     animationViewMatrix(vals, 0, nextViewMatrix); // Mode 0: Cartesian position, quaternion
   }

@@ -62,7 +62,6 @@
 #include "SimulationDataFormat/MCCompLabel.h"
 #include <format>
 #include <algorithm>
-#include <array>
 #include <new>
 #include <ostream>
 #include <stdexcept>
@@ -259,12 +258,14 @@ void GPUTPCGMMerger::CheckCollectedTracks()
           }
           if (next == &trk) {
             GPUError("FAILURE: segment cycle found\n");
+            nErr++;
             break;
           }
           updTrk = next;
         }
         if (updTrk->NClusters() == 0) {
-          printf("FAILURE: segment leg has 0 clusters");
+          GPUError("FAILURE: segment leg has 0 clusters");
+          nErr++;
         }
       }
     }
@@ -281,9 +282,6 @@ void GPUTPCGMMerger::CheckMergeGraph()
 {
   uint32_t nErr = 0;
   std::vector<bool> trkUsed(mMemory->nUnpackedTracks);
-  for (uint32_t i = 0; i < mMemory->nUnpackedTracks; i++) {
-    trkUsed[i] = false;
-  }
 
   for (int32_t itr = 0; itr < (int32_t)mMemory->nUnpackedTracks; itr++) {
     GPUTPCGMSectorTrack& track = mSectorTrackInfos[itr];
@@ -645,7 +643,6 @@ GPUd() int32_t GPUTPCGMMerger::RefitSectorTrack(GPUTPCGMSectorTrack& sectorTrack
 {
   GPUTPCGMPropagator prop;
   prop.SetMaterialTPC();
-  prop.SetMaxSinPhi(constants::MAX_SIN_PHI);
   prop.SetSeedingErrors(true);    // Larger errors for seeds, better since we don't start with good hypothesis (Run 2 only)
   prop.SetFitInProjections(true); // Full COV is used in the final fit, using it here helps for tgl resolution of low-pt tracks minimally, but costs more tracks than it improves
   prop.SetPolynomialField(&Param().polynomialField);
@@ -657,8 +654,7 @@ GPUd() int32_t GPUTPCGMMerger::RefitSectorTrack(GPUTPCGMSectorTrack& sectorTrack
   trk.DzDs() = inTrack->Param().GetDzDs();
   trk.QPt() = inTrack->Param().GetQPt();
   trk.TOffset() = Param().par.continuousTracking ? GetConstantMem()->calibObjects.fastTransform->convZOffsetToVertexTime(sector, inTrack->Param().GetZOffset(), Param().continuousMaxTimeBin) : 0;
-  const auto tmp = sectorTrack.ClusterTN() > sectorTrack.ClusterT0() ? std::array<float, 2>{sectorTrack.ClusterTN(), sectorTrack.ClusterT0()} : std::array<float, 2>{sectorTrack.ClusterT0(), sectorTrack.ClusterTN()};
-  trk.ShiftZ(*this, sector, tmp[0], tmp[1], inTrack->Param().GetX()); // We do not store the inner / outer cluster X, so we just use the track X instead
+  trk.ShiftZ(*this, sector, sectorTrack.MaxClusterT(), sectorTrack.MinClusterT(), inTrack->Param().GetX()); // We do not store the inner / outer cluster X, so we just use the track X instead
   sectorTrack.SetX2(0.f);
   for (int8_t way = 0; way < 2; way++) {
     if (way) {
@@ -910,9 +906,9 @@ GPUd() void GPUTPCGMMerger::MergeBorderTracks<1>(int32_t nBlocks, int32_t nThrea
 
   if (iThread == 0) {
     if (iBlock == 0) {
-      GPUCommonAlgorithm::sortDeviceDynamic(range1, range1 + N1, [](const GPUTPCGMBorderRange& a, const GPUTPCGMBorderRange& b) { return GPUCA_DETERMINISTIC_CODE((a.fMin != b.fMin) ? (a.fMin < b.fMin) : (a.fId < b.fId), a.fMin < b.fMin); });
+      GPUCommonAlgorithm::sortDeviceDynamic(range1, range1 + N1, MergeBorderTracks_compMin());
     } else if (iBlock == 1) {
-      GPUCommonAlgorithm::sortDeviceDynamic(range2, range2 + N2, [](const GPUTPCGMBorderRange& a, const GPUTPCGMBorderRange& b) { return GPUCA_DETERMINISTIC_CODE((a.fMax != b.fMax) ? (a.fMax < b.fMax) : (a.fId < b.fId), a.fMax < b.fMax); });
+      GPUCommonAlgorithm::sortDeviceDynamic(range2, range2 + N2, MergeBorderTracks_compMax());
     }
   }
 #else
@@ -1215,10 +1211,10 @@ GPUd() void GPUTPCGMMerger::ResolveFindConnectedComponentsMultiJump(int32_t nBlo
   }
 }
 
-GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int8_t useOrigTrackParam, int8_t mergeAll)
+GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int8_t useOrigTrackParam)
 {
-  if (!mergeAll) {
-    /*int32_t neighborType = useOrigTrackParam ? 1 : 0;
+  /*if (!mergeAll) {
+    int32_t neighborType = useOrigTrackParam ? 1 : 0;
     int32_t old1 = newTrack2.PrevNeighbour(0);
     int32_t old2 = newTrack1.NextNeighbour(0);
     if (old1 < 0 && old2 < 0) neighborType = 0;
@@ -1244,8 +1240,8 @@ GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, in
         } else continue;
     }
     newTrack1.SetNextNeighbour( itr2, neighborType );
-    newTrack2.SetPrevNeighbour( itr, neighborType );*/
-  }
+    newTrack2.SetPrevNeighbour( itr, neighborType );
+  }*/
 
   int32_t start, end;
   setBlockRange(mMemory->nUnpackedTracks, nBlocks, iBlock, start, end);
@@ -1973,8 +1969,7 @@ GPUd() void GPUTPCGMMerger::PrepareForFit1(int32_t nBlocks, int32_t nThreads, in
         const auto &cl0 = mClusters[trk.FirstClusterRef()], &cln = mClusters[updTrk->FirstClusterRef() + updTrk->NClusters() - 1];
         const auto& GPUrestrict() cls = GetConstantMem()->ioPtrs.clustersNative->clustersLinear;
         float z0 = cls[cl0.num].getTime(), zn = cls[cln.num].getTime();
-        const auto tmp = zn > z0 ? std::array<float, 3>{zn, z0, GPUTPCGeometry::Row2X(cln.row)} : std::array<float, 3>{z0, zn, GPUTPCGeometry::Row2X(cl0.row)};
-        trk.Param().ShiftZ(*this, cl0.sector, tmp[0], tmp[1], tmp[2]);
+        trk.Param().ShiftZ(*this, cl0.sector, CAMath::Max(z0, zn), CAMath::Min(z0, zn), GPUTPCGeometry::Row2X(zn > z0 ? cln.row : cl0.row));
         updTrk = &trk;
         while (updTrk->PrevSegment() >= 0) {
           auto next = &mMergedTracks[updTrk->PrevSegment()];
@@ -2192,6 +2187,7 @@ GPUd() void GPUTPCGMMerger::MergeLoopersMain(int32_t nBlocks, int32_t nThreads, 
       const int64_t label1 = paramLabels[i];
       const int64_t label2 = paramLabels[j];
       bool labelEQ = label1 != -1 && label1 == label2;
+      const int32_t bs = 0; // Uncomment above to use bits for failed cut type
       if (1 || EQ || labelEQ) {
         // printf("Matching track %d/%d %u-%u (%ld/%ld): dist %f side %d %d, tgl %f %f, qpt %f %f, x %f %f, y %f %f\n", (int32_t)EQ, (int32_t)labelEQ, i, j, label1, label2, d, (int32_t)mMergedTracks[candidates[i].id].CSide(), (int32_t)mMergedTracks[candidates[j].id].CSide(), candidates[i].tgl, candidates[j].tgl, candidates[i].qpt, candidates[j].qpt, candidates[i].x, candidates[j].x, candidates[i].y, candidates[j].y);
         static auto& tup = GPUROOTDump<TNtuple>::get("mergeloopers", "labeleq:sides:d2xy:tgl1:tgl2:qpt1:qpt2:dz:dzcorr:dtgl:dqpt:dznorm:bs");

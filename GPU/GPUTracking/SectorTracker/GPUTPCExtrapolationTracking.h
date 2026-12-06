@@ -29,7 +29,7 @@ class GPUTPCExtrapolationTracking : public GPUKernelTemplate
     GPUCA_SHARED_STORAGE(GPUTPCRow mRows[GPUTPCGeometry::NROWS]);
   };
 
-  typedef GPUconstantref() GPUConstantMem processorType;
+  using processorType = GPUconstantref() GPUConstantMem;
   GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::TPCSectorTracking; }
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
@@ -45,7 +45,7 @@ class GPUTPCExtrapolationTracking : public GPUKernelTemplate
 class GPUTPCExtrapolationTrackingCopyNumbers : public GPUKernelTemplate
 {
  public:
-  typedef GPUconstantref() GPUTPCTracker processorType;
+  using processorType = GPUconstantref() GPUTPCTracker;
   GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::TPCSectorTracking; }
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {

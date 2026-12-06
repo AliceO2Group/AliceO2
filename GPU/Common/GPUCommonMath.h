@@ -87,9 +87,9 @@ class GPUCommonMath
   template <class T, class S, class R>
   GPUd() static T MaxWithRef(T x, T y, T z, T w, S refX, S refY, S refZ, S refW, R& r);
   template <class T>
-  GPUdi() constexpr static T Clamp(const T v, const T lo, const T hi)
+  GPUdi() constexpr static T Clamp(const T v, const T lo, const T hi) // Ordered such to retain NaN
   {
-    return Max(lo, Min(v, hi));
+    return v < lo ? lo : (v > hi ? hi : v);
   }
   GPUhdni() constexpr static float Sqrt(float x);
   GPUd() constexpr static double Sqrtd(double x);
@@ -219,7 +219,7 @@ class GPUCommonMath
   GPUd() constexpr static T nextMultipleOf(T val);
 
   template <typename... Args>
-  GPUhdni() constexpr static float Sum2(float w, Args... args);
+  GPUhdni() constexpr static float Sum2(Args... args); // Sum of squares, as float
 
  private:
   template <class S, class T>
@@ -254,14 +254,10 @@ GPUhd() half GPUCommonMath::Max(const half x, const half y)
 #endif
 
 template <typename... Args>
-GPUhdi() constexpr float GPUCommonMath::Sum2(float w, Args... args)
+GPUhdi() constexpr float GPUCommonMath::Sum2(Args... args)
 {
-  if constexpr (sizeof...(Args) == 0) {
-    return w * w;
-  } else {
-    return w * w + Sum2(args...);
-  }
-  return 0;
+  static_assert(sizeof...(Args) > 0, "Sum2 needs at least one argument");
+  return (((float)args * (float)args) + ...);
 }
 
 GPUdi() void GPUCommonMath::memcpy(void* dst, const void* src, size_t size)

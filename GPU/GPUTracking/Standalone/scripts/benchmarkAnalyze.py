@@ -433,9 +433,10 @@ def main():
 
     if "allcommits" not in options:
         n = len(results)
+        nFailed = sum(r["status"] == "compilation failed" for r in results)
         results = [r for r in results if r["status"] not in ("compilation failed", "no change")]
         if n != len(results):
-            print("Dropping %d commits whose compilation failed or that compiled nothing" % (n - len(results)))
+            print("Dropping %d commits (%d * compilation failed, %d * no code changes)" % (n - len(results), nFailed, n - len(results) - nFailed))
 
     pipelineNames = mergeNames(results, "pipeline")
     stepNames = mergeNames(results, "steps")

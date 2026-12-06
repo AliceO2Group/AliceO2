@@ -254,8 +254,8 @@ GPUd() size_t GPUTPCCFDecodeZSLink::DecodePage(GPUSharedMemory& smem, DecodeCtx&
   } // for (uint32_t t = 0; t < decHdr->nTimebinHeaders; t++)
 
 #ifdef GPUCA_CHECK_TPCZS_CORRUPTION
-  if (iThread == 0 && nDecoded != decHdr->nADCsamples) {
-    clusterer.raiseError(GPUErrors::ERROR_TPCZS_INVALID_NADC, clusterer.mISector * 1000 + decHdr->cruID, decHdr->nADCsamples, nDecoded);
+  if (ctx.iThread == 0 && nDecoded != decHdr->nADCsamples) {
+    ctx.clusterer.raiseError(GPUErrors::ERROR_TPCZS_INVALID_NADC, ctx.clusterer.mISector * 1000 + decHdr->cruID, decHdr->nADCsamples, nDecoded);
     /*#ifndef GPUCA_GPUCODE
             FILE* foo = fopen("dump.bin", "w+b");
             fwrite(pageSrc, 1, o2::raw::RDHUtils::getMemorySize(*rdHdr), foo);
@@ -637,7 +637,7 @@ GPUd() int16_t GPUTPCCFDecodeZSDenseLink::DecodeTB(
        ? nextPage + sizeof(header::RAWDataHeader) + ((pagePtr) + (offset) - payloadEnd)     \
        : (pagePtr) + (offset)))
 
-#define TEST_BIT(x, bit) static_cast<bool>((x) & (1 << (bit)))
+  auto testBit = [](uint32_t x, int32_t bit) { return static_cast<bool>((x >> bit) & 1); };
 
   constexpr int32_t NTHREADS = GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCFDecodeZSDenseLink);
   static_assert(NTHREADS == GPUCA_WARP_SIZE, "Decoding TB Headers in parallel assumes block size is a single warp.");
@@ -676,11 +676,11 @@ GPUd() int16_t GPUTPCCFDecodeZSDenseLink::DecodeTB(
 
     for (int32_t chan = ctx.iThread; chan < CAMath::nextMultipleOf<NTHREADS>(80); chan += NTHREADS) {
       int32_t chanL2Idx = chan / 8;
-      bool l2 = TEST_BIT(bitmaskL2, chanL2Idx);
+      bool l2 = testBit(bitmaskL2, chanL2Idx);
 
       int32_t chanByteOffset = nBytesBitmask - 1 - CAMath::Popcount(bitmaskL2 >> (chanL2Idx + 1));
 
-      uint8_t myChannelHasData = (chan < 80 && l2 ? TEST_BIT(PEEK_OVERFLOW(ctx.page, chanByteOffset), chan % 8) : 0);
+      uint8_t myChannelHasData = (chan < 80 && l2 ? testBit(PEEK_OVERFLOW(ctx.page, chanByteOffset), chan % 8) : 0);
 
       int32_t nSamplesStep;
       int32_t threadSampleOffset = CfUtils::warpPredicateScan(myChannelHasData, &nSamplesStep);
@@ -753,15 +753,6 @@ GPUd() int16_t GPUTPCCFDecodeZSDenseLink::DecodeTB(
 
   return nSamplesInTB;
 
-#undef TEST_BIT
 #undef PEEK_OVERFLOW
 #undef MAYBE_PAGE_OVERFLOW
-}
-
-GPUd() bool GPUTPCCFDecodeZSDenseLink::ChannelIsActive(const uint8_t* chan, uint16_t chanIndex)
-{
-  constexpr uint8_t N_BITS_PER_ENTRY = sizeof(*chan) * CHAR_BIT;
-  const uint8_t entryIndex = chanIndex / N_BITS_PER_ENTRY;
-  const uint8_t bitInEntry = chanIndex % N_BITS_PER_ENTRY;
-  return chan[entryIndex] & (1 << bitInEntry);
 }

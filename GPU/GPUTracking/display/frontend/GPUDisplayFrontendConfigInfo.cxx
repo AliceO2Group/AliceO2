@@ -30,17 +30,17 @@ void GPUDisplay::buildConfigInfo()
   static constexpr std::tuple noInfo{&GPUDisplayControl::showConsole, &GPUSettingsDisplayLight::drawClusters, &GPUSettingsDisplayLight::drawInitLinks, &GPUSettingsDisplayLight::drawLinks, &GPUSettingsDisplayLight::drawSeeds,
                                      &GPUSettingsDisplayLight::drawTracklets, &GPUSettingsDisplayLight::drawTracks, &GPUSettingsDisplayLight::drawExtrapolatedTracks, &GPUSettingsDisplayLight::drawFinal}; // Options without info, not even the generic one
   std::apply([this](auto... member) { ((mFrontend->mConfiguration->configInfos[mFrontend->mConfiguration->getRTTIIndex(*this, member)] = []() {}), ...); }, noInfo);
-  addInfo(INFO_LAMBDA(mCfgC, displayControl, if (val == 2) { SetInfo("Exiting", 1); }));
-  addInfo(INFO_LAMBDA(mCfgC, resetScene, SetInfo("View reset", 1);));
+  addInfo(INFO_LAMBDA(mCfgC, displayControl, if (val == 2) { SetInfo("Exiting"); }));
+  addInfo(INFO_LAMBDA(mCfgC, resetScene, SetInfo("View reset");));
   addInfo(INFO_LAMBDA(mCfgC, requestScreenshot, SetInfo("Taking screenshot (%s)", mScreenshotFile.c_str());));
   addInfo(INFO_LAMBDA(mCfgO, animateScreenshot, SetInfo("Writing screenshots from animation set to %d", val);));
   addInfo(INFO_LAMBDA(mCfgO, animationChangeConfig, SetInfo("Interpolating visualization settings during Animation %s", val ? "enabled" : "disabled");));
-  addInfo(INFO_LAMBDA(mCfgO, printInfoTextAlways, SetInfo(val ? "Showing help text until disabled" : (mInfoHelpTimer.IsRunning() ? "Showing help text" : "Showing help text disabled"), 1);));
+  addInfo(INFO_LAMBDA(mCfgO, printInfoTextAlways, SetInfo(val ? "Showing help text until disabled" : (mInfoHelpTimer.IsRunning() ? "Showing help text" : "Showing help text disabled"));));
   addInfo(INFO_LAMBDA(mCfgO, printInfoText, SetInfo("Info text display - console: %s, onscreen %s", (val & 2) ? "enabled" : "disabled", (val & 1) ? "enabled" : "disabled");));
   addInfo(INFO_LAMBDA(mCfgL, colorClusters, SetInfo("Color coding for seed / trrack attachmend %s", val ? "enabled" : "disabled");));
   addInfo(INFO_LAMBDA(mCfgL, drawSector, {
     if (val == -1) {
-      SetInfo("Showing all sectors", 1);
+      SetInfo("Showing all sectors");
     } else {
       SetInfo("Showing sector %d", val);
     }
@@ -67,7 +67,7 @@ void GPUDisplay::buildConfigInfo()
   }));
   addInfo(INFO_LAMBDA(mCfgL, showCollision, {
     if (val == -1) {
-      SetInfo("Showing all collisions", 1);
+      SetInfo("Showing all collisions");
     } else {
       SetInfo("Showing collision %d / %d", val, mNCollissions);
     }

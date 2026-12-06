@@ -87,10 +87,7 @@ GPUdnii() void GPUdEdx::fillCluster(float qtot, float qmax, int32_t padRow, uint
     return;
   }
   GPUCA_DEBUG_STREAMER_CHECK(const float clqTot = qtot; const float clqMax = qmax;)
-  float snp2 = trackSnp * trackSnp;
-  if (snp2 > constants::MAX_SIN_PHI_LOW) {
-    snp2 = constants::MAX_SIN_PHI_LOW;
-  }
+  const float snp2 = CAMath::Min(trackSnp * trackSnp, constants::MAX_SIN_PHI_LOW);
 
   // setting maximum for snp for which the calibration object was created
   const float snp = CAMath::Abs(trackSnp);
@@ -137,12 +134,8 @@ GPUdnii() void GPUdEdx::fillCluster(float qtot, float qmax, int32_t padRow, uint
   mChargeTot[mCount] = (GPUCA_PAR_DEDX_STORAGE_TYPE_A)qtot;
   mChargeMax[mCount++] = (GPUCA_PAR_DEDX_STORAGE_TYPE_A)qmax;
   mNClsROC[roc]++;
-  if (qtot < mSubThreshMinTot) {
-    mSubThreshMinTot = qtot;
-  }
-  if (qmax < mSubThreshMinMax) {
-    mSubThreshMinMax = qmax;
-  }
+  mSubThreshMinTot = CAMath::Min(mSubThreshMinTot, qtot);
+  mSubThreshMinMax = CAMath::Min(mSubThreshMinMax, qmax);
 
   GPUCA_DEBUG_STREAMER_CHECK(if (o2::utils::DebugStreamer::checkStream(o2::utils::StreamFlags::streamdEdx)) {
     float padlx = geo.Row2X(padRow);

@@ -26,6 +26,7 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 #include <mutex>
 #include <iostream>
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cmath>
 #include <initializer_list>
@@ -225,22 +226,9 @@ static void createImageI(vk::Device device, vk::PhysicalDevice physicalDevice, v
   device.bindImageMemory(image, imageMemory, 0);
 }
 
-static vk::SampleCountFlagBits getMSAASamplesFlag(uint32_t msaa)
+static vk::SampleCountFlagBits getMSAASamplesFlag(uint32_t msaa) // The flag bits equal the sample counts 1 to 64
 {
-  if (msaa == 2) {
-    return vk::SampleCountFlagBits::e2;
-  } else if (msaa == 4) {
-    return vk::SampleCountFlagBits::e4;
-  } else if (msaa == 8) {
-    return vk::SampleCountFlagBits::e8;
-  } else if (msaa == 16) {
-    return vk::SampleCountFlagBits::e16;
-  } else if (msaa == 32) {
-    return vk::SampleCountFlagBits::e32;
-  } else if (msaa == 64) {
-    return vk::SampleCountFlagBits::e64;
-  }
-  return vk::SampleCountFlagBits::e1;
+  return msaa <= 64 && std::has_single_bit(msaa) ? (vk::SampleCountFlagBits)msaa : vk::SampleCountFlagBits::e1;
 }
 
 template <class T, class S>
@@ -883,14 +871,11 @@ void GPUDisplayBackendVulkan::loadDataToGPU(size_t totalVertizes)
 
 uint32_t GPUDisplayBackendVulkan::drawVertices(const vboList& v, const drawType tt)
 {
-  auto first = std::get<0>(v);
-  auto count = std::get<1>(v);
-  auto iSector = std::get<2>(v);
-  if (count == 0) {
+  if (v.count == 0) {
     return 0;
   }
   if (mCommandBufferUpToDate[mCurrentImageIndex]) {
-    return count;
+    return v.count;
   }
 
   const int32_t pipeline = tt + ((tt == POINTS ? mDisplay->cfgL().smoothPoints : mDisplay->cfgL().smoothLines) ? 5 : 0);
@@ -899,14 +884,14 @@ uint32_t GPUDisplayBackendVulkan::drawVertices(const vboList& v, const drawType 
     mCurrentCommandBufferLastPipeline = pipeline;
   }
   if (mDisplay->cfgR().useGLIndirectDraw) {
-    mCurrentCommandBuffer.drawIndirect(mIndirectCommandBuffer.buffer, (mIndirectSectorOffset[iSector] + first) * sizeof(DrawArraysIndirectCommand), count, sizeof(DrawArraysIndirectCommand));
+    mCurrentCommandBuffer.drawIndirect(mIndirectCommandBuffer.buffer, (mIndirectSectorOffset[v.iSector] + v.first) * sizeof(DrawArraysIndirectCommand), v.count, sizeof(DrawArraysIndirectCommand));
   } else {
-    for (uint32_t k = 0; k < count; k++) {
-      mCurrentCommandBuffer.draw(mDisplay->vertexBufferCount()[iSector][first + k], 1, mDisplay->vertexBufferStart()[iSector][first + k], 0);
+    for (uint32_t k = 0; k < v.count; k++) {
+      mCurrentCommandBuffer.draw(mDisplay->vertexBufferCount()[v.iSector][v.first + k], 1, mDisplay->vertexBufferStart()[v.iSector][v.first + k], 0);
     }
   }
 
-  return count;
+  return v.count;
 }
 
 bool GPUDisplayBackendVulkan::prepareDraw(const hmm_mat4& proj, const hmm_mat4& view, bool requestScreenshot, bool toMixBuffer, float includeMixImage)
@@ -1249,7 +1234,7 @@ void GPUDisplayBackendVulkan::addFontSymbol(int32_t symbol, int32_t sizex, int32
   mFontSymbols.emplace_back(FontSymbolVulkan{{{sizex, sizey}, {offsetx, offsety}, advance}, nullptr, 0.f, 0.f, 0.f, 0.f});
   auto& buffer = mFontSymbols.back().data;
   if (sizex && sizey) {
-    buffer.reset(new char[sizex * sizey]);
+    buffer = std::make_unique_for_overwrite<char[]>(sizex * sizey);
     memcpy(buffer.get(), data, sizex * sizey);
   }
 }
@@ -1266,11 +1251,9 @@ void GPUDisplayBackendVulkan::initializeTextDrawing()
   uint32_t nn = ceil(std::sqrt(mFontSymbols.size()));
   int32_t sizex = nn * maxSizeX;
   int32_t sizey = nn * maxSizeY;
-  std::unique_ptr<char[]> bigImage{new char[sizex * sizey]};
-  memset(bigImage.get(), 0, sizex * sizey);
+  std::vector<char> bigImage(sizex * sizey);
   int32_t rowy = 0, colx = 0;
-  for (uint32_t i = 0; i < mFontSymbols.size(); i++) {
-    auto& s = mFontSymbols[i];
+  for (auto& s : mFontSymbols) {
     if (colx + s.size[0] > sizex) {
       colx = 0;
       rowy += maxRowY;
@@ -1282,7 +1265,7 @@ void GPUDisplayBackendVulkan::initializeTextDrawing()
         if (!smooth) {
           val = val < 0 ? 0xFF : 0;
         }
-        bigImage.get()[(colx + j) + (rowy + k) * sizex] = val;
+        bigImage[(colx + j) + (rowy + k) * sizex] = val;
       }
     }
     s.data.reset();
@@ -1297,20 +1280,19 @@ void GPUDisplayBackendVulkan::initializeTextDrawing()
   }
   if (maxBigX != sizex) {
     for (int32_t y = 1; y < maxBigY; y++) {
-      memmove(bigImage.get() + y * maxBigX, bigImage.get() + y * sizex, maxBigX);
+      memmove(bigImage.data() + y * maxBigX, bigImage.data() + y * sizex, maxBigX);
     }
   }
   sizex = maxBigX;
   sizey = maxBigY;
-  for (uint32_t i = 0; i < mFontSymbols.size(); i++) {
-    auto& s = mFontSymbols[i];
+  for (auto& s : mFontSymbols) {
     s.x0 /= sizex;
     s.x1 /= sizex;
     s.y0 /= sizey;
     s.y1 /= sizey;
   }
 
-  mFontImage = createImage(sizex, sizey, bigImage.get(), sizex * sizey, vk::Format::eR8Unorm);
+  mFontImage = createImage(sizex, sizey, bigImage.data(), sizex * sizey, vk::Format::eR8Unorm);
 }
 
 void GPUDisplayBackendVulkan::clearFontSymbols()

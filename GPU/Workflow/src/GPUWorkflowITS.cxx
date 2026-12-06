@@ -57,6 +57,13 @@ void GPURecoWorkflowSpec::initFunctionITS(o2::framework::InitContext& ic)
   mITSTrackingInterface->setTraitsFromProvider(vtxTraits, trkTraits, mITSTimeFrame);
 }
 
+void GPURecoWorkflowSpec::endOfStreamITS()
+{
+  if (mITSTrackingInterface != nullptr) {
+    mITSTrackingInterface->printSummary();
+  }
+}
+
 void GPURecoWorkflowSpec::finaliseCCDBITS(o2::framework::ConcreteDataMatcher& matcher, void* obj)
 {
   mITSTrackingInterface->finaliseCCDB(matcher, obj);

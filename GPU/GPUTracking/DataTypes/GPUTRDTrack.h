@@ -19,8 +19,6 @@
 #include "GPUCommonDef.h"
 #include "GPUCommonRtypes.h"
 
-struct GPUTRDTrackDataRecord;
-
 namespace o2::tpc
 {
 class TrackTPC;
@@ -49,11 +47,11 @@ class GPUTRDTrack_t : public T
 
   GPUdDefault() GPUTRDTrack_t() = default;
   GPUTRDTrack_t(const typename T::baseClass& t) = delete;
-  GPUd() GPUTRDTrack_t(const GPUTRDTrack_t& t);
+  GPUdDefault() GPUTRDTrack_t(const GPUTRDTrack_t& t) = default;
   GPUd() GPUTRDTrack_t(const o2::dataformats::TrackTPCITS& t);
   GPUd() GPUTRDTrack_t(const o2::tpc::TrackTPC& t);
   GPUd() GPUTRDTrack_t(const T& t);
-  GPUd() GPUTRDTrack_t& operator=(const GPUTRDTrack_t& t);
+  GPUdDefault() GPUTRDTrack_t& operator=(const GPUTRDTrack_t& t) = default;
 
   // attach a tracklet to this track; this overwrites the mFlags flag to true for this layer
   GPUd() void addTracklet(int32_t iLayer, int32_t idx) { mAttachedTracklets[iLayer] = idx; }

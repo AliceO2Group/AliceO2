@@ -122,15 +122,18 @@ void GPUChainTracking::DumpData(const char* filename, const GPUTrackingInOutPoin
       }
     }
     std::vector<std::array<char, TPCZSHDR::TPC_ZS_PAGE_SIZE>> pages(total);
-    char* ptr = pages[0].data();
+    char* ptr = pages.empty() ? nullptr : pages[0].data();
     GPUTrackingInOutZS::GPUTrackingInOutZSCounts counts;
     total = 0;
     for (int32_t i = 0; i < NSECTORS; i++) {
       for (uint32_t j = 0; j < GPUTrackingInOutZS::NENDPOINTS; j++) {
         for (uint32_t k = 0; k < ioPtrs->tpcZS->sector[i].count[j]; k++) {
-          memcpy(&ptr[total * TPCZSHDR::TPC_ZS_PAGE_SIZE], ioPtrs->tpcZS->sector[i].zsPtr[j][k], ioPtrs->tpcZS->sector[i].nZSPtr[j][k] * TPCZSHDR::TPC_ZS_PAGE_SIZE);
-          counts.count[i][j] += ioPtrs->tpcZS->sector[i].nZSPtr[j][k];
-          total += ioPtrs->tpcZS->sector[i].nZSPtr[j][k];
+          const auto nPages = ioPtrs->tpcZS->sector[i].nZSPtr[j][k];
+          if (nPages) {
+            memcpy(pages[total].data(), ioPtrs->tpcZS->sector[i].zsPtr[j][k], nPages * TPCZSHDR::TPC_ZS_PAGE_SIZE);
+            counts.count[i][j] += nPages;
+            total += nPages;
+          }
         }
       }
     }
@@ -194,7 +197,7 @@ int32_t GPUChainTracking::ReadData(const char* filename)
   AliHLTTPCRawCluster* ptrRawClusters[NSECTORS];
   ReadData(fp, mIOPtrs.rawClusters, mIOPtrs.nRawClusters, mIOMem.rawClusters, InOutPointerType::RAW_CLUSTERS, ptrRawClusters);
   int32_t nClustersTotal = 0;
-  mIOMem.clusterNativeAccess.reset(new ClusterNativeAccess);
+  mIOMem.clusterNativeAccess = std::make_unique<ClusterNativeAccess>();
   if (ReadData<ClusterNative>(fp, &mIOMem.clusterNativeAccess->clustersLinear, &mIOMem.clusterNativeAccess->nClustersTotal, &mIOMem.clustersNative, InOutPointerType::CLUSTERS_NATIVE)) {
     r = fread(&mIOMem.clusterNativeAccess->nClusters[0][0], sizeof(mIOMem.clusterNativeAccess->nClusters[0][0]), NSECTORS * GPUTPCGeometry::NROWS, fp);
     mIOMem.clusterNativeAccess->setOffsetPtrs();
@@ -205,14 +208,14 @@ int32_t GPUChainTracking::ReadData(const char* filename)
       mIOMem.clusterNativeAccess->clustersMCTruth = mIOMem.clusterNativeMCView.get();
     }
   }
-  mIOMem.digitMap.reset(new GPUTrackingInOutDigits);
+  mIOMem.digitMap = std::make_unique<GPUTrackingInOutDigits>();
   if (ReadData(fp, mIOMem.digitMap->tpcDigits, mIOMem.digitMap->nTPCDigits, mIOMem.tpcDigits, InOutPointerType::TPC_DIGIT)) {
     mIOPtrs.tpcPackedDigits = mIOMem.digitMap.get();
     const char* ptrs[NSECTORS];
     size_t sizes[NSECTORS];
     if (ReadData(fp, ptrs, sizes, mIOMem.tpcDigitsMC, InOutPointerType::TPC_DIGIT_MC)) {
       mIOMem.tpcDigitMCMap = std::make_unique<GPUTPCDigitsMCInput>();
-      mIOMem.tpcDigitMCView.reset(new ConstMCLabelContainerView[NSECTORS]);
+      mIOMem.tpcDigitMCView = std::make_unique_for_overwrite<ConstMCLabelContainerView[]>(NSECTORS);
       for (uint32_t i = 0; i < NSECTORS; i++) {
         if (sizes[i]) {
           mIOMem.tpcDigitMCView.get()[i] = std::span<const char>(ptrs[i], ptrs[i] + sizes[i]);
@@ -230,8 +233,8 @@ int32_t GPUChainTracking::ReadData(const char* filename)
   if (ReadData(fp, &ptr, &total, &mIOMem.tpcZSpagesChar, InOutPointerType::TPC_ZS, &ptrZSPages)) {
     GPUTrackingInOutZS::GPUTrackingInOutZSCounts counts;
     r = fread(&counts, sizeof(counts), 1, fp);
-    mIOMem.tpcZSmeta.reset(new GPUTrackingInOutZS);
-    mIOMem.tpcZSmeta2.reset(new GPUTrackingInOutZS::GPUTrackingInOutZSMeta);
+    mIOMem.tpcZSmeta = std::make_unique<GPUTrackingInOutZS>();
+    mIOMem.tpcZSmeta2 = std::make_unique<GPUTrackingInOutZS::GPUTrackingInOutZSMeta>();
     total = 0;
     for (int32_t i = 0; i < NSECTORS; i++) {
       for (uint32_t j = 0; j < GPUTrackingInOutZS::NENDPOINTS; j++) {
@@ -297,73 +300,47 @@ int32_t GPUChainTracking::ReadData(const char* filename)
 
 void GPUChainTracking::DumpSettings(const char* dir)
 {
-  std::string f;
-  if (processors()->calibObjects.fastTransform != nullptr) {
-    f = dir;
-    f += "tpctransform.dump";
-    DumpDynamicStructToFile(processors()->calibObjects.fastTransform, processors()->calibObjects.fastTransform->size(), f.c_str());
+  auto file = [dir](const char* name) { return std::string(dir) + name; };
+  const auto& calib = processors()->calibObjects;
+  if (calib.fastTransform != nullptr) {
+    DumpDynamicStructToFile(calib.fastTransform, calib.fastTransform->size(), file("tpctransform.dump").c_str());
   }
-  if (processors()->calibObjects.tpcPadGain != nullptr) {
-    f = dir;
-    f += "tpcpadgaincalib.dump";
-    DumpStructToFile(processors()->calibObjects.tpcPadGain, f.c_str());
+  if (calib.tpcPadGain != nullptr) {
+    DumpStructToFile(calib.tpcPadGain, file("tpcpadgaincalib.dump").c_str());
   }
-  if (processors()->calibObjects.tpcZSLinkMapping != nullptr) {
-    f = dir;
-    f += "tpczslinkmapping.dump";
-    DumpStructToFile(processors()->calibObjects.tpcZSLinkMapping, f.c_str());
+  if (calib.tpcZSLinkMapping != nullptr) {
+    DumpStructToFile(calib.tpcZSLinkMapping, file("tpczslinkmapping.dump").c_str());
   }
-  if (processors()->calibObjects.dEdxCalibContainer != nullptr) {
-    f = dir;
-    f += "dEdxCalibContainer.dump";
-    DumpFlatObjectToFile(processors()->calibObjects.dEdxCalibContainer, f.c_str());
+  if (calib.dEdxCalibContainer != nullptr) {
+    DumpFlatObjectToFile(calib.dEdxCalibContainer, file("dEdxCalibContainer.dump").c_str());
   }
-  if (processors()->calibObjects.matLUT != nullptr) {
-    f = dir;
-    f += "matlut.dump";
-    DumpFlatObjectToFile(processors()->calibObjects.matLUT, f.c_str());
+  if (calib.matLUT != nullptr) {
+    DumpFlatObjectToFile(calib.matLUT, file("matlut.dump").c_str());
   }
-  if (processors()->calibObjects.trdGeometry != nullptr) {
-    f = dir;
-    f += "trdgeometry.dump";
-    DumpStructToFile(processors()->calibObjects.trdGeometry, f.c_str());
+  if (calib.trdGeometry != nullptr) {
+    DumpStructToFile(calib.trdGeometry, file("trdgeometry.dump").c_str());
   }
-  if (processors()->calibObjects.trdRecoParam != nullptr) {
-    f = dir;
-    f += "trdrecoparam.dump";
-    DumpStructToFile(processors()->calibObjects.trdRecoParam, f.c_str());
+  if (calib.trdRecoParam != nullptr) {
+    DumpStructToFile(calib.trdRecoParam, file("trdrecoparam.dump").c_str());
   }
 }
 
 void GPUChainTracking::ReadSettings(const char* dir)
 {
-  std::string f;
-  f = dir;
-  f += "tpctransform.dump";
-  mTPCFastTransformU = ReadDynamicStructFromFile<TPCFastTransformPOD, &TPCFastTransformPOD::size>(f.c_str());
-  processors()->calibObjects.fastTransform = mTPCFastTransformU.get();
-  f = dir;
-  f += "tpcpadgaincalib.dump";
-  mTPCPadGainCalibU = ReadStructFromFile<TPCPadGainCalib>(f.c_str());
-  processors()->calibObjects.tpcPadGain = mTPCPadGainCalibU.get();
-  f = dir;
-  f += "tpczslinkmapping.dump";
-  mTPCZSLinkMappingU = ReadStructFromFile<TPCZSLinkMapping>(f.c_str());
-  processors()->calibObjects.tpcZSLinkMapping = mTPCZSLinkMappingU.get();
-  f = dir;
-  f += "dEdxCalibContainer.dump";
-  mdEdxCalibContainerU = ReadFlatObjectFromFile<o2::tpc::CalibdEdxContainer>(f.c_str());
-  processors()->calibObjects.dEdxCalibContainer = mdEdxCalibContainerU.get();
-  f = dir;
-  f += "matlut.dump";
-  mMatLUTU = ReadFlatObjectFromFile<o2::base::MatLayerCylSet>(f.c_str());
-  processors()->calibObjects.matLUT = mMatLUTU.get();
-  f = dir;
-  f += "trdgeometry.dump";
-  mTRDGeometryU = ReadStructFromFile<o2::trd::GeometryFlat>(f.c_str());
-  processors()->calibObjects.trdGeometry = mTRDGeometryU.get();
-  f = dir;
-  f += "trdrecoparam.dump";
-  mTRDRecoParamU = ReadStructFromFile<GPUTRDRecoParam>(f.c_str());
-  processors()->calibObjects.trdRecoParam = mTRDRecoParamU.get();
+  auto file = [dir](const char* name) { return std::string(dir) + name; };
+  auto& calib = processors()->calibObjects;
+  mTPCFastTransformU = ReadDynamicStructFromFile<TPCFastTransformPOD, &TPCFastTransformPOD::size>(file("tpctransform.dump").c_str());
+  calib.fastTransform = mTPCFastTransformU.get();
+  mTPCPadGainCalibU = ReadStructFromFile<TPCPadGainCalib>(file("tpcpadgaincalib.dump").c_str());
+  calib.tpcPadGain = mTPCPadGainCalibU.get();
+  mTPCZSLinkMappingU = ReadStructFromFile<TPCZSLinkMapping>(file("tpczslinkmapping.dump").c_str());
+  calib.tpcZSLinkMapping = mTPCZSLinkMappingU.get();
+  mdEdxCalibContainerU = ReadFlatObjectFromFile<o2::tpc::CalibdEdxContainer>(file("dEdxCalibContainer.dump").c_str());
+  calib.dEdxCalibContainer = mdEdxCalibContainerU.get();
+  mMatLUTU = ReadFlatObjectFromFile<o2::base::MatLayerCylSet>(file("matlut.dump").c_str());
+  calib.matLUT = mMatLUTU.get();
+  mTRDGeometryU = ReadStructFromFile<o2::trd::GeometryFlat>(file("trdgeometry.dump").c_str());
+  calib.trdGeometry = mTRDGeometryU.get();
+  mTRDRecoParamU = ReadStructFromFile<GPUTRDRecoParam>(file("trdrecoparam.dump").c_str());
+  calib.trdRecoParam = mTRDRecoParamU.get();
 }

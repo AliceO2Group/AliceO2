@@ -16,6 +16,7 @@
 #include "CalibdEdxTrackTopologyPol.h"
 
 #include <cstddef>
+#include <algorithm>
 #include <string>
 
 using namespace o2::tpc;
@@ -24,14 +25,10 @@ using namespace o2::tpc;
 #include "NDPiecewisePolynomials.inc"
 void CalibdEdxTrackTopologyPol::dumpToTree(const uint32_t nSamplingPoints[/* Dim */], const char* outName) const
 {
-  for (uint32_t i = 0; i < FFits; i++) {
-    const auto treename = getPolyName(i, ChargeType::Max);
-    mCalibPolsqMax[i].dumpToTree(nSamplingPoints, outName, treename.data(), false);
-  }
-
-  for (uint32_t i = 0; i < FFits; i++) {
-    const auto treename = getPolyName(i, ChargeType::Tot);
-    mCalibPolsqTot[i].dumpToTree(nSamplingPoints, outName, treename.data(), false);
+  for (int32_t j = 0; j < 2; j++) { // qMax, then qTot
+    for (uint32_t i = 0; i < FFits; i++) {
+      (j ? mCalibPolsqTot : mCalibPolsqMax)[i].dumpToTree(nSamplingPoints, outName, getPolyName(i, j ? ChargeType::Tot : ChargeType::Max).data(), false);
+    }
   }
 }
 #endif
@@ -41,20 +38,16 @@ void CalibdEdxTrackTopologyPol::cloneFromObject(const CalibdEdxTrackTopologyPol&
   const char* oldFlatBufferPtr = obj.mFlatBufferPtr;
   FlatObject::cloneFromObject(obj, newFlatBufferPtr);
 
-  for (uint32_t i = 0; i < FFits; i++) {
-    char* buffer = FlatObject::relocatePointer(oldFlatBufferPtr, mFlatBufferPtr, obj.mCalibPolsqTot[i].getFlatBufferPtr());
-    mCalibPolsqTot[i].cloneFromObject(obj.mCalibPolsqTot[i], buffer);
+  for (int32_t j = 0; j < 2; j++) { // qTot, then qMax
+    auto* pols = j ? mCalibPolsqMax : mCalibPolsqTot;
+    const auto* objPols = j ? obj.mCalibPolsqMax : obj.mCalibPolsqTot;
+    for (uint32_t i = 0; i < FFits; i++) {
+      pols[i].cloneFromObject(objPols[i], FlatObject::relocatePointer(oldFlatBufferPtr, mFlatBufferPtr, objPols[i].getFlatBufferPtr()));
+    }
   }
 
-  for (uint32_t i = 0; i < FFits; i++) {
-    char* buffer = FlatObject::relocatePointer(oldFlatBufferPtr, mFlatBufferPtr, obj.mCalibPolsqMax[i].getFlatBufferPtr());
-    mCalibPolsqMax[i].cloneFromObject(obj.mCalibPolsqMax[i], buffer);
-  }
-
-  for (int32_t i = 0; i < FFits; ++i) {
-    mScalingFactorsqTot[i] = obj.mScalingFactorsqTot[i];
-    mScalingFactorsqMax[i] = obj.mScalingFactorsqMax[i];
-  }
+  std::copy_n(obj.mScalingFactorsqTot, FFits, mScalingFactorsqTot);
+  std::copy_n(obj.mScalingFactorsqMax, FFits, mScalingFactorsqMax);
 }
 
 void CalibdEdxTrackTopologyPol::moveBufferTo(char* newFlatBufferPtr)
@@ -79,27 +72,23 @@ void CalibdEdxTrackTopologyPol::setActualBufferAddress(char* actualFlatBufferPtr
 {
   FlatObject::setActualBufferAddress(actualFlatBufferPtr);
   size_t offset = 0;
-  for (uint32_t i = 0; i < FFits; i++) {
-    offset = alignSize(offset, mCalibPolsqTot[i].getBufferAlignmentBytes());
-    mCalibPolsqTot[i].setActualBufferAddress(mFlatBufferPtr + offset);
-    offset += mCalibPolsqTot[i].getFlatBufferSize();
-  }
-  for (uint32_t i = 0; i < FFits; i++) {
-    offset = alignSize(offset, mCalibPolsqMax[i].getBufferAlignmentBytes());
-    mCalibPolsqMax[i].setActualBufferAddress(mFlatBufferPtr + offset);
-    offset += mCalibPolsqMax[i].getFlatBufferSize();
+  for (int32_t j = 0; j < 2; j++) { // qTot, then qMax
+    auto* pols = j ? mCalibPolsqMax : mCalibPolsqTot;
+    for (uint32_t i = 0; i < FFits; i++) {
+      offset = alignSize(offset, pols[i].getBufferAlignmentBytes());
+      pols[i].setActualBufferAddress(mFlatBufferPtr + offset);
+      offset += pols[i].getFlatBufferSize();
+    }
   }
 }
 
 void CalibdEdxTrackTopologyPol::setFutureBufferAddress(char* futureFlatBufferPtr)
 {
-  for (uint32_t i = 0; i < FFits; i++) {
-    char* buffer = relocatePointer(mFlatBufferPtr, futureFlatBufferPtr, mCalibPolsqTot[i].getFlatBufferPtr());
-    mCalibPolsqTot[i].setFutureBufferAddress(buffer);
-  }
-  for (uint32_t i = 0; i < FFits; i++) {
-    char* buffer = relocatePointer(mFlatBufferPtr, futureFlatBufferPtr, mCalibPolsqMax[i].getFlatBufferPtr());
-    mCalibPolsqMax[i].setFutureBufferAddress(buffer);
+  for (int32_t j = 0; j < 2; j++) { // qTot, then qMax
+    auto* pols = j ? mCalibPolsqMax : mCalibPolsqTot;
+    for (uint32_t i = 0; i < FFits; i++) {
+      pols[i].setFutureBufferAddress(relocatePointer(mFlatBufferPtr, futureFlatBufferPtr, pols[i].getFlatBufferPtr()));
+    }
   }
   FlatObject::setFutureBufferAddress(futureFlatBufferPtr);
 }
@@ -109,27 +98,23 @@ void CalibdEdxTrackTopologyPol::construct()
   FlatObject::startConstruction();
 
   size_t buffSize = 0;
-  size_t offsets1[FFits];
-  size_t offsets2[FFits];
-
-  for (int32_t index = 0; index < FFits; ++index) {
-    buffSize = alignSize(buffSize, mCalibPolsqTot[index].getBufferAlignmentBytes());
-    offsets1[index] = buffSize;
-    buffSize += mCalibPolsqTot[index].getFlatBufferSize();
-  }
-  for (int32_t index = 0; index < FFits; ++index) {
-    buffSize = alignSize(buffSize, mCalibPolsqMax[index].getBufferAlignmentBytes());
-    offsets2[index] = buffSize;
-    buffSize += mCalibPolsqMax[index].getFlatBufferSize();
+  size_t offsets[2][FFits];
+  for (int32_t j = 0; j < 2; j++) { // qTot, then qMax
+    auto* pols = j ? mCalibPolsqMax : mCalibPolsqTot;
+    for (int32_t index = 0; index < FFits; ++index) {
+      buffSize = alignSize(buffSize, pols[index].getBufferAlignmentBytes());
+      offsets[j][index] = buffSize;
+      buffSize += pols[index].getFlatBufferSize();
+    }
   }
 
   FlatObject::finishConstruction(buffSize);
 
-  for (uint32_t i = 0; i < FFits; i++) {
-    mCalibPolsqTot[i].moveBufferTo(mFlatBufferPtr + offsets1[i]);
-  }
-  for (uint32_t i = 0; i < FFits; i++) {
-    mCalibPolsqMax[i].moveBufferTo(mFlatBufferPtr + offsets2[i]);
+  for (int32_t j = 0; j < 2; j++) {
+    auto* pols = j ? mCalibPolsqMax : mCalibPolsqTot;
+    for (uint32_t i = 0; i < FFits; i++) {
+      pols[i].moveBufferTo(mFlatBufferPtr + offsets[j][i]);
+    }
   }
 }
 
@@ -160,9 +145,8 @@ void CalibdEdxTrackTopologyPol::setFromContainer(const CalibdEdxTrackTopologyPol
     return;
   }
 
-  const auto nFacCont = container.mScalingFactorsqMax.size() + container.mScalingFactorsqTot.size();
-  if (2 * FFits != nFacCont) {
-    LOGP(warning, "wrong number of scaling factors stored! this {} container {}", 2 * FFits, nFacCont);
+  if (FFits != container.mScalingFactorsqMax.size() || FFits != container.mScalingFactorsqTot.size()) {
+    LOGP(warning, "wrong number of scaling factors stored! this {} container {} / {}", FFits, container.mScalingFactorsqTot.size(), container.mScalingFactorsqMax.size());
     return;
   }
 
@@ -174,10 +158,8 @@ void CalibdEdxTrackTopologyPol::setFromContainer(const CalibdEdxTrackTopologyPol
     mCalibPolsqMax[i].setFromContainer(container.mCalibPols[FFits + i]);
   }
 
-  for (int32_t i = 0; i < FFits; ++i) {
-    mScalingFactorsqTot[i] = container.mScalingFactorsqTot[i];
-    mScalingFactorsqMax[i] = container.mScalingFactorsqMax[i];
-  }
+  std::copy_n(container.mScalingFactorsqTot.begin(), FFits, mScalingFactorsqTot);
+  std::copy_n(container.mScalingFactorsqMax.begin(), FFits, mScalingFactorsqMax);
   construct();
 }
 
@@ -193,7 +175,7 @@ std::string CalibdEdxTrackTopologyPol::getPolyName(const int32_t region, const C
 void CalibdEdxTrackTopologyPol::writeToFile(TFile& outf, const char* name) const
 {
   CalibdEdxTrackTopologyPolContainer cont;
-  cont.mCalibPols.reserve(FFits);
+  cont.mCalibPols.reserve(2 * FFits);
 
   for (const auto& par : mCalibPolsqTot) {
     cont.mCalibPols.emplace_back(par.getContainer());
@@ -203,13 +185,8 @@ void CalibdEdxTrackTopologyPol::writeToFile(TFile& outf, const char* name) const
     cont.mCalibPols.emplace_back(par.getContainer());
   }
 
-  for (const auto par : mScalingFactorsqTot) {
-    cont.mScalingFactorsqTot.emplace_back(par);
-  }
-
-  for (const auto par : mScalingFactorsqMax) {
-    cont.mScalingFactorsqMax.emplace_back(par);
-  }
+  cont.mScalingFactorsqTot.assign(std::begin(mScalingFactorsqTot), std::end(mScalingFactorsqTot));
+  cont.mScalingFactorsqMax.assign(std::begin(mScalingFactorsqMax), std::end(mScalingFactorsqMax));
 
   outf.WriteObject(&cont, name);
 }

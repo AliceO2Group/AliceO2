@@ -64,7 +64,7 @@ o2_gpu_add_kernel("GPUTPCGMMergerResolve, step0"                          "GPUTP
 o2_gpu_add_kernel("GPUTPCGMMergerResolve, step1"                          "GPUTPCGMMergerGPU TPCMERGER"                           LB)
 o2_gpu_add_kernel("GPUTPCGMMergerResolve, step2"                          "GPUTPCGMMergerGPU TPCMERGER"                           LB)
 o2_gpu_add_kernel("GPUTPCGMMergerResolve, step3"                          "GPUTPCGMMergerGPU TPCMERGER"                           LB)
-o2_gpu_add_kernel("GPUTPCGMMergerResolve, step4"                          "GPUTPCGMMergerGPU TPCMERGER"                           LB int8_t useOrigTrackParam int8_t mergeAll)
+o2_gpu_add_kernel("GPUTPCGMMergerResolve, step4"                          "GPUTPCGMMergerGPU TPCMERGER"                           LB int8_t useOrigTrackParam)
 o2_gpu_add_kernel("GPUTPCGMMergerClearLinks"                              "GPUTPCGMMergerGPU TPCMERGER"                           LB int8_t output)
 o2_gpu_add_kernel("GPUTPCGMMergerMergeWithinPrepare"                      "GPUTPCGMMergerGPU TPCMERGER"                           LB)
 o2_gpu_add_kernel("GPUTPCGMMergerMergeSectorsPrepare"                     "GPUTPCGMMergerGPU TPCMERGER"                           LB int32_t border0 int32_t border1 int8_t useOrigTrackParam)

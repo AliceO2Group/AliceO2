@@ -89,7 +89,7 @@ GPUd() int32_t GPUTPCGMPropagator::RotateToAlpha(float newAlpha)
   float py0 = mT0.Py();
   // float pt0 = mT0.GetPt();
 
-  if (CAMath::Abs(mT->GetSinPhi()) >= mMaxSinPhi || CAMath::Abs(px0) < (1 - mMaxSinPhi)) {
+  if (CAMath::Abs(mT->GetSinPhi()) >= constants::MAX_SIN_PHI || CAMath::Abs(px0) < (1 - constants::MAX_SIN_PHI)) {
     return -1;
   }
 
@@ -105,7 +105,7 @@ GPUd() int32_t GPUTPCGMPropagator::RotateToAlpha(float newAlpha)
     t0.UpdateValues();
   }
 
-  if (CAMath::Abs(py1) > mMaxSinPhi * mT0.GetPt() || CAMath::Abs(px1) < (1 - mMaxSinPhi)) {
+  if (CAMath::Abs(py1) > constants::MAX_SIN_PHI * mT0.GetPt() || CAMath::Abs(px1) < (1 - constants::MAX_SIN_PHI)) {
     return -1;
   }
 
@@ -129,7 +129,7 @@ GPUd() int32_t GPUTPCGMPropagator::RotateToAlpha(float newAlpha)
     }
   }
 
-  if (CAMath::Abs(t0.SinPhi()) >= mMaxSinPhi) {
+  if (CAMath::Abs(t0.SinPhi()) >= constants::MAX_SIN_PHI) {
     return -1;
   }
 
@@ -270,7 +270,7 @@ GPUd() int32_t GPUTPCGMPropagator::PropagateToXAlpha(float posX, float posAlpha,
     return 1;
   }
 
-  if (CAMath::Abs(t0e.SinPhi()) >= mMaxSinPhi) {
+  if (CAMath::Abs(t0e.SinPhi()) >= constants::MAX_SIN_PHI) {
     return -3;
   }
 
@@ -299,7 +299,7 @@ GPUd() int32_t GPUTPCGMPropagator::PropagateToXAlphaBz(float posX, float posAlph
     return 1;
   }
 
-  if (CAMath::Abs(t0e.SinPhi()) >= mMaxSinPhi) {
+  if (CAMath::Abs(t0e.SinPhi()) >= constants::MAX_SIN_PHI) {
     return -3;
   }
 

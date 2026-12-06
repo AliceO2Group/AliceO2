@@ -27,14 +27,7 @@ GPUd() void GPUTPCGMSectorTrack::Set(const GPUTPCGMMerger* merger, const GPUTPCT
 {
   const GPUTPCBaseTrackParam& t = sectorTr->Param();
   mOrigTrackId = sectorTr - merger->GetConstantMem()->tpcTrackers[sector].Tracks();
-  mParam.mX = t.GetX();
-  mParam.mY = t.GetY();
-  mParam.mZ = t.GetZ();
-  mParam.mDzDs = t.GetDzDs();
-  mParam.mSinPhi = t.GetSinPhi();
-  mParam.mQPt = t.GetQPt();
-  mParam.mCosPhi = CAMath::Sqrt(1.f - mParam.mSinPhi * mParam.mSinPhi);
-  mParam.mSecPhi = 1.f / mParam.mCosPhi;
+  mParam.SetPar(t);
   mAlpha = alpha;
   mSector = sector;
   mTOffset = merger->Param().par.continuousTracking ? merger->GetConstantMem()->calibObjects.fastTransform->convZOffsetToVertexTime(sector, t.GetZOffset(), merger->Param().continuousMaxTimeBin) : 0;
@@ -44,48 +37,18 @@ GPUd() void GPUTPCGMSectorTrack::Set(const GPUTPCGMMerger* merger, const GPUTPCT
 GPUd() void GPUTPCGMSectorTrack::Set(const GPUTPCGMMerger* merger, const GPUTPCGMTrackParam& trk, const GPUTPCTrack* sectorTr, float alpha, int32_t sector)
 {
   mOrigTrackId = sectorTr - merger->GetConstantMem()->tpcTrackers[sector].Tracks();
-  mParam.mX = trk.GetX();
-  mParam.mY = trk.GetY();
-  mParam.mZ = trk.GetZ();
-  mParam.mDzDs = trk.GetDzDs();
-  mParam.mSinPhi = trk.GetSinPhi();
-  mParam.mQPt = trk.GetQPt();
-  mParam.mCosPhi = CAMath::Sqrt(1.f - mParam.mSinPhi * mParam.mSinPhi);
-  mParam.mSecPhi = 1.f / mParam.mCosPhi;
+  mParam.SetPar(trk);
   mAlpha = alpha;
   mSector = sector;
   mTOffset = trk.GetTOffset();
   mNClusters = sectorTr->NHits();
-  mParam.mC0 = trk.GetCov(0);
-  mParam.mC2 = trk.GetCov(2);
-  mParam.mC3 = trk.GetCov(3);
-  mParam.mC5 = trk.GetCov(5);
-  mParam.mC7 = trk.GetCov(7);
-  mParam.mC9 = trk.GetCov(9);
-  mParam.mC10 = trk.GetCov(10);
-  mParam.mC12 = trk.GetCov(12);
-  mParam.mC14 = trk.GetCov(14);
+  mParam.SetCov(trk.GetCov());
 }
 
 GPUd() void GPUTPCGMSectorTrack::SetParam2(const GPUTPCGMTrackParam& trk)
 {
-  mParam2.mX = trk.GetX();
-  mParam2.mY = trk.GetY();
-  mParam2.mZ = trk.GetZ();
-  mParam2.mDzDs = trk.GetDzDs();
-  mParam2.mSinPhi = trk.GetSinPhi();
-  mParam2.mQPt = trk.GetQPt();
-  mParam2.mCosPhi = CAMath::Sqrt(1.f - mParam2.mSinPhi * mParam2.mSinPhi);
-  mParam2.mSecPhi = 1.f / mParam2.mCosPhi;
-  mParam2.mC0 = trk.GetCov(0);
-  mParam2.mC2 = trk.GetCov(2);
-  mParam2.mC3 = trk.GetCov(3);
-  mParam2.mC5 = trk.GetCov(5);
-  mParam2.mC7 = trk.GetCov(7);
-  mParam2.mC9 = trk.GetCov(9);
-  mParam2.mC10 = trk.GetCov(10);
-  mParam2.mC12 = trk.GetCov(12);
-  mParam2.mC14 = trk.GetCov(14);
+  mParam2.SetPar(trk);
+  mParam2.SetCov(trk.GetCov());
 }
 
 GPUd() bool GPUTPCGMSectorTrack::FilterErrors(const GPUTPCGMMerger* merger, int32_t iSector, float maxSinPhi, float sinPhiMargin)
@@ -496,14 +459,5 @@ GPUd() bool GPUTPCGMSectorTrack::TransportToXAlpha(GPUTPCGMMerger* merger, float
 
 GPUd() void GPUTPCGMSectorTrack::CopyBaseTrackCov(const GPUTPCGMMerger* merger)
 {
-  const float* GPUrestrict() cov = OrigTrack(merger)->Param().mC;
-  mParam.mC0 = cov[0];
-  mParam.mC2 = cov[2];
-  mParam.mC3 = cov[3];
-  mParam.mC5 = cov[5];
-  mParam.mC7 = cov[7];
-  mParam.mC9 = cov[9];
-  mParam.mC10 = cov[10];
-  mParam.mC12 = cov[12];
-  mParam.mC14 = cov[14];
+  mParam.SetCov(OrigTrack(merger)->Param().mC);
 }

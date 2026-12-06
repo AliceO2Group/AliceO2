@@ -38,10 +38,10 @@ class bitfield
     return *this;
   }
   bitfield operator~() const { return ~bits; }
-  bool operator==(const bitfield v) { return bits == v.bits; }
-  bool operator==(const T v) { return bits == static_cast<S>(v); }
-  bool operator!=(const bitfield v) { return bits != v.bits; }
-  bool operator!=(const T v) { return bits != static_cast<S>(v); }
+  bool operator==(const bitfield v) const { return bits == v.bits; }
+  bool operator==(const T v) const { return bits == static_cast<S>(v); }
+  bool operator!=(const bitfield v) const { return bits != v.bits; }
+  bool operator!=(const T v) const { return bits != static_cast<S>(v); }
   bitfield& setBits(const bitfield v, bool w)
   {
     if (w) {
@@ -57,8 +57,7 @@ class bitfield
   template <typename... Args>
   void set(T v, Args... args)
   {
-    this->set(args...);
-    bits |= static_cast<S>(v);
+    bits = (static_cast<S>(v) | ... | static_cast<S>(args));
   }
   S get() const { return bits; }
   operator bool() const { return bits; }
@@ -66,26 +65,24 @@ class bitfield
   bool isSet(const bitfield& v) const { return *this & v; }
   bool isSet(const S v) const { return bits & v; }
   template <typename... Args>
-  bool isSetAll(Args... args)
+  bool isSetAll(Args... args) const
   {
     return (bits & lor(args...).bits) == lor(args...).bits;
   }
   template <typename... Args>
-  bool isSetAny(Args... args)
+  bool isSetAny(Args... args) const
   {
     return (bits & lor(args...).bits) != 0;
   }
   template <typename... Args>
-  bool isOnlySet(Args... args)
+  bool isOnlySet(Args... args) const
   {
     return (bits & ~lor(args...).bits) == 0;
   }
   template <typename... Args>
   static bitfield lor(const Args&... args)
   {
-    bitfield retVal;
-    retVal.set(args...);
-    return retVal;
+    return bitfield((static_cast<S>(args) | ...));
   }
 
 #if !defined(GPUCA_GPUCODE_DEVICE)

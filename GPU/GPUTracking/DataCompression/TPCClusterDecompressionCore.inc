@@ -117,7 +117,7 @@ class TPCClusterDecompressionCore
           timeTmp |= 0xFF000000;
         }
         time = timeTmp + o2::tpc::ClusterNative::packTime(CAMath::Max(0.f, geo.LinearZ2Time(slice, track.Z() + zOffset)));
-        float tmpPad = CAMath::Max(0.f, CAMath::Min((float)geo.NPads(GPUTPCGeometry::NROWS - 1), track.LinearY2Pad(slice, track.Y(), geo.PadWidth(row), geo.NPads(row))));
+        float tmpPad = CAMath::Max(0.f, CAMath::Min((float)geo.NPads(GPUTPCGeometry::NROWS - 1), track.LinearY2Pad(slice, track.Y(), geo.PadWidth(row), geo.NPads(row)))); // Not Clamp: NaN must yield NPads on all backends, as in the encoder
         pad = cmprClusters.padResA[clusterOffset - trackIndex - 1] + o2::tpc::ClusterNative::packPad(tmpPad);
         time = time & 0xFFFFFF;
         pad = (uint16_t)pad;
@@ -186,6 +186,36 @@ class TPCClusterDecompressionCore
         pad = cmprClusters.padDiffU[k];
       }
       decompressHitsStore(cmprClusters, k, time, pad, args...);
+    }
+  }
+
+  GPUdi() static void postprocessClusters(o2::tpc::ClusterNative* GPUrestrict() buffer, const uint32_t nClusters, const uint32_t row, const GPUParam& GPUrestrict() param) // Edge flag fix and time shift of the decoded clusters of one row
+  {
+    if (param.rec.tpc.clustersEdgeFixDistance > 0.f) {
+      constexpr GPUTPCGeometry geo;
+      for (uint32_t k = 0; k < nClusters; k++) {
+        auto& cluster = buffer[k];
+        if (cluster.getFlags() & o2::tpc::ClusterNative::flagEdge) {
+          auto padF = cluster.getPad();
+          float distEdge = padF < geo.NPads(row) / 2 ? padF : geo.NPads(row) - 1 - padF;
+          if (distEdge > param.rec.tpc.clustersEdgeFixDistance) {
+            cluster.setFlags(cluster.getFlags() ^ o2::tpc::ClusterNative::flagEdge);
+          }
+        }
+      }
+    }
+    if (param.rec.tpc.clustersShiftTimebins != 0.f) {
+      for (uint32_t k = 0; k < nClusters; k++) {
+        auto& cl = buffer[k];
+        float t = cl.getTime() + param.rec.tpc.clustersShiftTimebins;
+        if (t < 0) {
+          t = 0;
+        }
+        if (param.continuousMaxTimeBin > 0 && t > param.continuousMaxTimeBin) {
+          t = param.continuousMaxTimeBin;
+        }
+        cl.setTime(t);
+      }
     }
   }
 };

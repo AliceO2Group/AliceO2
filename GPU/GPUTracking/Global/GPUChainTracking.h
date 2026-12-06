@@ -20,6 +20,7 @@
 #include "GPUDataTypesConfig.h"
 #include "GPUCommonAlignedAlloc.h"
 #include "utils/HashStreamBuf.h"
+#include "utils/vecpod.h"
 #include <mutex>
 #include <functional>
 #include <memory>
@@ -81,6 +82,7 @@ class GPUTPCClusterFinder;
 struct GPUSettingsProcessing;
 struct GPUSettingsRec;
 struct GPUTPCExtraADC;
+class PackedCharge;
 
 class GPUChainTracking : public GPUChain
 {
@@ -317,14 +319,16 @@ class GPUChainTracking : public GPUChain
   std::pair<uint32_t, uint32_t> TPCClusterizerDecodeZSCount(uint32_t iSector, const CfFragment& frag);
   std::pair<uint32_t, uint32_t> TPCClusterizerDecodeZSCountUpdate(uint32_t iSector, const CfFragment& frag);
   void TPCClusterizerEnsureZSOffsets(uint32_t iSector, const CfFragment& frag);
+  vecpod<PackedCharge> TPCClusterizerDownloadChargeMap(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs); // Host copy of the charge map if there are extra ADCs for the first fragment of the sector, else empty
   void TPCClusterizerTransferExtraADC(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs);
   void TPCClusterizerCheckExtraADCZeros(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs);
 #endif
   void RunTPCTrackingMerger_MergeBorderTracks(uint8_t mergeMode, GPUReconstruction::krnlDeviceType deviceType);
-  void RunTPCTrackingMerger_Resolve(int8_t useOrigTrackParam, int8_t mergeAll, GPUReconstruction::krnlDeviceType deviceType);
+  void RunTPCTrackingMerger_Resolve(int8_t useOrigTrackParam, GPUReconstruction::krnlDeviceType deviceType);
   void RunTPCClusterFilter(o2::tpc::ClusterNativeAccess* clusters, std::function<o2::tpc::ClusterNative*(size_t)> allocator, bool applyClusterCuts);
   std::shared_ptr<const o2::tpc::CompressedClusters> RunTPCClusterFilterInput(const o2::tpc::CompressedClustersFlat* input, std::function<bool(const o2::InteractionRecord& chkVal, float chkExt)> chkFunction);
   bool NeedTPCClustersOnGPU();
+  void SetupClustersNativeOnGPU(RecoStep step, const o2::tpc::ClusterNativeAccess& clusters, bool setGPUBuffer, int32_t stream, deviceEvent* ev = nullptr); // Point the GPU ioPtrs to a copy of clusters, setGPUBuffer: point the copy to the cluster buffer mInputsShadow->mPclusterNativeBuffer
   void WriteReducedClusters();
   void SortClusters(bool buildNativeGPU, bool propagateMCLabels, o2::tpc::ClusterNativeAccess* clusterAccess, o2::tpc::ClusterNative* clusters);
   template <int32_t I>

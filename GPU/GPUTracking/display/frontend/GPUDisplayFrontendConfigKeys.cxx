@@ -81,7 +81,7 @@ void GPUDisplayFrontend::listKeys(const std::function<void(const std::string&)>&
       boundKeys.emplace_back(k);
     }
   }
-  std::sort(boundKeys.begin(), boundKeys.end(), [](uint16_t a, uint16_t b) { return GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(a) < GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder(b); });
+  std::ranges::sort(boundKeys, {}, &GPUDisplayFrontend::GPUDisplayFrontendConfig::keyOrder);
   std::vector<std::pair<std::string, int32_t>> rows; // Key, binding
   for (uint16_t k : boundKeys) {
     rows.emplace_back("[" + rtti.getKeyName(k) + "]", rtti.configKeys[k]);
@@ -145,10 +145,10 @@ void GPUDisplay::buildConfigKeys()
     KEY_LAMBDA('r', "RESET_SCENE", mCfgC, resetScene, val.store(true);), //
     KEY_ACTION('q', "TOGGLE_GUI", {
       if (mFrontend->isGUIRunning()) {
-        SetInfo("Stopping GUI", 1);
+        SetInfo("Stopping GUI");
         mFrontend->stopGUI();
       } else {
-        SetInfo("Starting GUI", 1);
+        SetInfo("Starting GUI");
         mFrontend->startGUI();
       }
     }), //
@@ -340,8 +340,8 @@ void GPUDisplay::buildConfigKeys()
   mFrontend->add_key_binding(
     KEY_ACTION('y', "START_ANIMATION", runAnimation();),
     KEY_ACTION('Y', "ADD_ANIMATION_POINT", setAnimationPoint(); SetInfo("Added Animation point (%d points, %6.2f seconds)", (int32_t)mAnimationVectors.size(), mCfgC.animationPoints.values.back());), //
-    KEY_ACTION('\'', "REMOVE_ANIMATION_POINT", removeAnimationPoint(); SetInfo("Removed Animation point", 1);),                                                                                        //
-    KEY_ACTION('X', "RESET_ANIMATION", resetAnimation(); SetInfo("Reset Animation points", 1);),                                                                                                       //
+    KEY_ACTION('\'', "REMOVE_ANIMATION_POINT", removeAnimationPoint(); SetInfo("Removed Animation point");),                                                                                           //
+    KEY_ACTION('X', "RESET_ANIMATION", resetAnimation(); SetInfo("Reset Animation points");),                                                                                                          //
     KEY_LAMBDA('M', "ANIMATION_MODE", mCfgL, animationMode, {
       val++;
       if (val == 7) {

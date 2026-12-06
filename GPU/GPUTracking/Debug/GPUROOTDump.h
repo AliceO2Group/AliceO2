@@ -20,6 +20,9 @@
 #include "GPUROOTDumpCore.h"
 #include <TTree.h>
 #include <TNtuple.h>
+#include <cstddef>
+#include <tuple>
+#include <utility>
 #else
 class TNtuple;
 #endif
@@ -28,69 +31,44 @@ namespace o2::gpu
 {
 #if !defined(GPUCA_NO_ROOT) && !defined(GPUCA_GPUCODE)
 template <typename... Args>
-class GPUROOTDump;
-
-template <class T, typename... Args>
-class GPUROOTDump<T, Args...> : public GPUROOTDump<Args...>
+class GPUROOTDump : public GPUROOTDumpBase // Tree with one branch per type of Args
 {
  public:
   template <typename... Names>
-  static GPUROOTDump<T, Args...>& get(const char* name1, Names... names) // return always the same instance, identified by template
+  static GPUROOTDump& get(Names... names) // return always the same instance, identified by template
   {
-    static GPUROOTDump<T, Args...> instance(name1, names...);
+    static GPUROOTDump instance(names...);
     return instance;
   }
   template <typename... Names>
-  static GPUROOTDump<T, Args...> getNew(const char* name1, Names... names) // return new individual instance
+  static GPUROOTDump getNew(Names... names) // return new individual instance
   {
-    return GPUROOTDump<T, Args...>(name1, names...);
+    return GPUROOTDump(names...);
   }
 
-  void Fill(const T& o, const Args&... args)
-  {
-    stdspinlock spinlock(GPUROOTDumpBase::mMutex);
-    FillInternal(o, args...);
-  }
-
- protected:
-  void FillInternal(const T& o, const Args&... args)
-  {
-    mObj = o;
-    GPUROOTDump<Args...>::FillInternal(args...);
-  }
-
-  using GPUROOTDump<Args...>::mTree;
-  template <typename... Names>
-  GPUROOTDump(const char* name1, Names... names) : GPUROOTDump<Args...>(names...)
-  {
-    stdspinlock spinlock(GPUROOTDumpBase::mMutex);
-    mTree->Branch(name1, &mObj);
-  }
-
- private:
-  T mObj;
-};
-
-template <>
-class GPUROOTDump<> : public GPUROOTDumpBase
-{
- public:
   void write() override { mTree->Write(); }
 
- protected:
-  void FillInternal()
+  void Fill(const Args&... args)
   {
+    stdspinlock spinlock(GPUROOTDumpBase::mMutex);
+    mObjs = std::tuple<Args...>(args...);
     mTree->Fill();
   }
 
-  GPUROOTDump(const char* name1, const char* nameTree = nullptr)
+ private:
+  template <typename... Names>
+  GPUROOTDump(Names... names) // Branch names for Args, then the tree name (a second tree name overrides the first)
   {
-    if (nameTree == nullptr) {
-      nameTree = name1;
-    }
+    static_assert(sizeof...(Names) == sizeof...(Args) + 1 || sizeof...(Names) == sizeof...(Args) + 2, "Need one name per branch and the tree name");
+    const char* n[] = {names...};
+    constexpr size_t N = sizeof...(Args);
+    const char* lastName = n[sizeof...(Names) - 1];
+    const char* nameTree = lastName ? lastName : n[N];
     stdspinlock spinlock(GPUROOTDumpBase::mMutex);
     mTree = new TTree(nameTree, nameTree);
+    [&]<size_t... I>(std::index_sequence<I...>) { (mTree->Branch(n[N - 1 - I], &std::get<N - 1 - I>(mObjs)), ...); }(std::make_index_sequence<N>());
   }
+  std::tuple<Args...> mObjs;
   TTree* mTree = nullptr;
 };
 
