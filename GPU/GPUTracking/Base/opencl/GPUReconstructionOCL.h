@@ -17,6 +17,8 @@
 
 #include "GPUReconstructionDeviceBase.h"
 #include <memory>
+#include <string>
+#include <vector>
 
 #ifdef _WIN32
 extern "C" __declspec(dllexport) o2::gpu::GPUReconstruction* GPUReconstruction_Create_OCL(const o2::gpu::GPUSettingsDeviceBackend& cfg);
@@ -69,6 +71,11 @@ class GPUReconstructionOCL : public GPUReconstructionProcessing::KernelInterface
   S& getKernelObject();
 
   int32_t GetOCLPrograms();
+  std::string oclBuildFlags(bool baseFlags, bool noFastMath) const;
+  bool backendSupportsRTC() const override { return true; }
+  int8_t rtcCompilePerKernelDefault() const override { return 0; }
+  int32_t genRTC(std::string& filename, uint32_t& nCompile);
+  void genAndLoadRTC(std::vector<char>& spirv);
   void PrintOCLBackendHint();
 
  private:

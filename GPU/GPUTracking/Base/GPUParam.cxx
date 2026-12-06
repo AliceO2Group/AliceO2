@@ -161,12 +161,9 @@ void GPUParamRTC::setFrom(const GPUParam& param)
   memcpy((void*)this, (void*)&param, sizeof(param));
 }
 
-std::string GPUParamRTC::generateRTCCode(const GPUParam& param, bool useConstexpr, bool gpuConstexprArrayInConstantMem)
+std::string GPUParamRTC::generateRTCCode(const GPUParam& param, bool useConstexpr, int32_t gpuConstexprArrayInConstantMem, const char* prelude)
 {
-  return "#include <string>\n"
-         "#include <vector>\n"
-         "#include <cstdint>\n"
-         "#include <cstddef>\n"
+  return std::string(prelude) +
          "namespace o2::gpu { class GPUDisplayFrontendInterface; struct GPUTPCClusterInputFilter; }\n" +
          qConfigPrintRtc(std::make_tuple(&param.rec.tpc, &param.rec.trd, &param.rec, &param.par), useConstexpr, gpuConstexprArrayInConstantMem);
 }

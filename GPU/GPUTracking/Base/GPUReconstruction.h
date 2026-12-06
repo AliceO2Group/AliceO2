@@ -211,6 +211,7 @@ class GPUReconstruction
   DeviceType GetDeviceType() const;
   bool IsGPU() const { return GetDeviceType() != DeviceType::INVALID_DEVICE && GetDeviceType() != DeviceType::CPU; }
   virtual bool backendSupportsRTC() const { return false; }
+  virtual int8_t rtcCompilePerKernelDefault() const { return 1; }
   const GPUParam& GetParam() const;
   const GPUConstantMem& GetConstantMem() const { return *mHostConstantMem; }
   const GPUTrackingInOutPointers GetIOPtrs() const;

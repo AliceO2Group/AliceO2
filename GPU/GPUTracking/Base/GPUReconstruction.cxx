@@ -346,6 +346,9 @@ int32_t GPUReconstruction::InitPhaseBeforeDevice()
   if (!GetProcessingSettings().rtc.enable) {
     mProcessingSettings->rtc.optConstexpr = false;
   }
+  if (GetProcessingSettings().rtc.compilePerKernel == -1) {
+    mProcessingSettings->rtc.compilePerKernel = rtcCompilePerKernelDefault();
+  }
   if (GetProcessingSettings().allSanityChecks) {
     mProcessingSettings->clusterizerZSSanityCheck = mProcessingSettings->mergerSanityCheck = mProcessingSettings->outputSanityCheck = true;
   }
