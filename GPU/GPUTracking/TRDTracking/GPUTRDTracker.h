@@ -72,24 +72,21 @@ class GPUTRDTracker_t : public GPUProcessor
 
   struct HelperTrackAttributes {
     // additional TRD track attributes which are transient
-    float mTime;       // time estimate for seeding track in us
-    float mTimeAddMax; // max. time that can be added to this track seed in us
-    float mTimeSubMax; // max. time that can be subtracted to this track seed in us
-    int16_t mSide;     // -1 : A-side, +1 : C-side (relevant only for TPC-only tracks)
+    float mTime = -1.f;      // time estimate for seeding track in us
+    float mTimeAddMax = 0.f; // max. time that can be added to this track seed in us
+    float mTimeSubMax = 0.f; // max. time that can be subtracted to this track seed in us
+    int16_t mSide = 0;       // -1 : A-side, +1 : C-side (relevant only for TPC-only tracks)
     GPUd() float GetTimeMin() const { return mTime - mTimeSubMax; }
     GPUd() float GetTimeMax() const { return mTime + mTimeAddMax; }
-    GPUd() HelperTrackAttributes() : mTime(-1.f), mTimeAddMax(0.f), mTimeSubMax(0.f), mSide(0) {}
   };
 
   struct Hypothesis {
-    int32_t mLayers;      // number of layers with TRD space point
-    int32_t mCandidateId; // to which track candidate the hypothesis belongs
-    int32_t mTrackletId;  // tracklet index to be used for update (global index within tracklet array)
-    float mChi2;          // predicted chi2 for given space point
+    int32_t mLayers = 0;       // number of layers with TRD space point
+    int32_t mCandidateId = -1; // to which track candidate the hypothesis belongs
+    int32_t mTrackletId = -1;  // tracklet index to be used for update (global index within tracklet array)
+    float mChi2 = 9999.f;      // predicted chi2 for given space point
 
     GPUd() float GetReducedChi2() { return mLayers > 0 ? mChi2 / mLayers : mChi2; }
-    GPUd() Hypothesis() : mLayers(0), mCandidateId(-1), mTrackletId(-1), mChi2(9999.f) {}
-    GPUd() Hypothesis(int32_t layers, int32_t candidateId, int32_t trackletId, float chi2) : mLayers(layers), mCandidateId(candidateId), mTrackletId(trackletId), mChi2(chi2) {}
   };
 
   int16_t MemoryPermanent() const { return mMemoryPermanent; }
@@ -134,7 +131,6 @@ class GPUTRDTracker_t : public GPUProcessor
   GPUd() void SetMaxEta(float maxEta) { mMaxEta = maxEta; }
   GPUd() void SetRoadZ(float roadZ) { mRoadZ = roadZ; }
   GPUd() void SetTPCVdrift(float vDrift) { mTPCVdrift = vDrift; }
-  GPUd() void SetTPCTDriftOffset(float t) { mTPCTDriftOffset = t; }
   GPUd() void SetFT0TriggeredBC(int32_t* t, int32_t n)
   {
     mFT0TriggeredBC = t;
@@ -158,41 +154,36 @@ class GPUTRDTracker_t : public GPUProcessor
   GPUd() const typename PROP::propagatorParam* getPropagatorParam();
 
  protected:
-  float* mR;                            // radial position of each TRD chamber, alignment taken into account, radial spread within chambers < 7mm
-  bool mIsInitialized;                  // flag is set upon initialization
-  bool mGenerateSpacePoints;            // if true, only tracklets are provided as input and they will be converted into space points by the tracker
-  bool mProcessPerTimeFrame;            // if true, tracking is done per time frame instead of on a single events basis
-  int16_t mNAngleHistogramBins;         // number of bins per chamber for the angular difference histograms
-  float mAngleHistogramRange;           // range of impact angles covered by each histogram
-  int16_t mMemoryPermanent;             // memory id of permanent memory for the tracker
-  int16_t mMemoryTracklets;             // memory id of memory for TRD tracklets
-  int16_t mMemoryTracks;                // memory id of memory for tracks (used for i/o)
-  int32_t mNMaxCollisions;              // max number of collisions to process (per time frame)
-  int32_t mNMaxTracks;                  // max number of tracks the tracker can handle (per event)
-  int32_t mNMaxSpacePoints;             // max number of space points hold by the tracker (per event)
-  TRDTRK* mTracks;                      // array of trd-updated tracks
-  HelperTrackAttributes* mTrackAttribs; // array with additional (transient) track attributes
-  int32_t mNCandidates;                 // max. track hypothesis per layer
-  int32_t mNTracks;                     // number of TPC tracks to be matched
-  int32_t mNEvents;                     // number of processed events
-  int32_t mMaxBackendThreads;           // maximum number of supported threads
+  float* mR = nullptr;                            // radial position of each TRD chamber, alignment taken into account, radial spread within chambers < 7mm
+  bool mIsInitialized = false;                    // flag is set upon initialization
+  bool mGenerateSpacePoints = false;              // if true, only tracklets are provided as input and they will be converted into space points by the tracker
+  bool mProcessPerTimeFrame = false;              // if true, tracking is done per time frame instead of on a single events basis
+  int16_t mMemoryPermanent = -1;                  // memory id of permanent memory for the tracker
+  int32_t mNMaxCollisions = 0;                    // max number of collisions to process (per time frame)
+  int32_t mNMaxTracks = 0;                        // max number of tracks the tracker can handle (per event)
+  int32_t mNMaxSpacePoints = 0;                   // max number of space points hold by the tracker (per event)
+  TRDTRK* mTracks = nullptr;                      // array of trd-updated tracks
+  HelperTrackAttributes* mTrackAttribs = nullptr; // array with additional (transient) track attributes
+  int32_t mNCandidates = 1;                       // max. track hypothesis per layer
+  int32_t mNTracks = 0;                           // number of TPC tracks to be matched
+  int32_t mNEvents = 0;                           // number of processed events
+  int32_t mMaxBackendThreads = 100;               // maximum number of supported threads
   // index of first tracklet for each chamber within tracklets array, last entry is total number of tracklets for given collision
   // the array has (kNChambers + 1) * numberOfCollisions entries
   // note, that for collision iColl one has to add an offset corresponding to the index of the first tracklet of iColl to the index stored in mTrackletIndexArray
-  int32_t* mTrackletIndexArray;
-  int32_t* mFT0TriggeredBC;                                      // arrays with the FT0 triggered BCs, in number of BCs since the beginning of the TF
-  int32_t mNFT0BC;                                               // number of FT0 BCs
-  Hypothesis* mHypothesis;                                       // array with multiple track hypothesis
-  TRDTRK* mCandidates;                                           // array of tracks for multiple hypothesis tracking
-  GPUTRDSpacePoint* mSpacePoints;                                // array with tracklet coordinates in global tracking frame
-  const GPUTRDGeometry* mGeo;                                    // TRD geometry
-  const GPUTRDRecoParam* mRecoParam;                             // TRD RecoParam
-  bool mDebugOutput;                                             // store debug output
+  int32_t* mTrackletIndexArray = nullptr;
+  int32_t* mFT0TriggeredBC = nullptr;                            // arrays with the FT0 triggered BCs, in number of BCs since the beginning of the TF
+  int32_t mNFT0BC = 0;                                           // number of FT0 BCs
+  Hypothesis* mHypothesis = nullptr;                             // array with multiple track hypothesis
+  TRDTRK* mCandidates = nullptr;                                 // array of tracks for multiple hypothesis tracking
+  GPUTRDSpacePoint* mSpacePoints = nullptr;                      // array with tracklet coordinates in global tracking frame
+  const GPUTRDGeometry* mGeo = nullptr;                          // TRD geometry
+  const GPUTRDRecoParam* mRecoParam = nullptr;                   // TRD RecoParam
+  bool mDebugOutput = false;                                     // store debug output
   static GPUglobalconstexpr() const float sRadialOffset = -0.1f; // due to (possible) mis-calibration of t0 -> will become obsolete when tracklet conversion is done outside of the tracker
-  float mMaxEta;                                                 // TPC tracks with higher eta are ignored
-  float mRoadZ;                                                  // in z, a constant search road is used
-  float mTPCVdrift;                                              // TPC drift velocity used for shifting TPC tracks along Z
-  float mTPCTDriftOffset;                                        // TPC drift time additive offset
+  float mMaxEta = 0.84f;                                         // TPC tracks with higher eta are ignored
+  float mRoadZ = 18.f;                                           // in z, a constant search road is used
+  float mTPCVdrift = 2.58f;                                      // TPC drift velocity used for shifting TPC tracks along Z
   GPUTRDTrackerDebug<TRDTRK>* mDebug;                            // debug output
   bool mChamberStatus[kNChambers] = {};                          // good (0) or bad (1) chamber from the CCDB, used for determining whether a track is findable
   // bool mPadStatus[kNPads] = {};                               // whether pad is masked or not in hardware, from the CCDB, used for determining if a track is findable

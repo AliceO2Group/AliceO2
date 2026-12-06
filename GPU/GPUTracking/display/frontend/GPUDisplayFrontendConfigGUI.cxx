@@ -30,13 +30,12 @@
 using namespace o2::gpu;
 
 struct guiType { // Element type and choices, GUI_CHECKBOX, GUI_DROPDOWN(...), etc. in GPUDisplayFrontendConfigQtGUI.inc
-  guiType(GPUDisplayGUIChannel::ElementType t, std::vector<std::pair<std::string, GPUDisplayGUIValue>> c = {}, std::function<GPUDisplayGUIChannel::Options()> o = {}, uint32_t l = 0, int64_t b = 0, double s = 0) : type(t), choices(std::move(c)), options(std::move(o)), lines(l), bitMask(b), step(s) {}
   GPUDisplayGUIChannel::ElementType type;
-  std::vector<std::pair<std::string, GPUDisplayGUIValue>> choices;
-  std::function<GPUDisplayGUIChannel::Options()> options; // GUI_SLIDER_DYNAMIC / GUI_DROPDOWN_DYNAMIC
-  uint32_t lines = 0;                                     // GUI_TEXTEDIT
-  int64_t bitMask = 0;                                    // GUI_CHECKBOX_BIT
-  double step = 0;                                        // GUI_SLIDER_STEP / GUI_SLIDER_DYNAMIC_STEP / GUI_MULTI_SLIDER
+  std::vector<std::pair<std::string, GPUDisplayGUIValue>> choices = {};
+  std::function<GPUDisplayGUIChannel::Options()> options = {}; // GUI_SLIDER_DYNAMIC / GUI_DROPDOWN_DYNAMIC
+  uint32_t lines = 0;                                          // GUI_TEXTEDIT
+  int64_t bitMask = 0;                                         // GUI_CHECKBOX_BIT
+  double step = 0;                                             // GUI_SLIDER_STEP / GUI_SLIDER_DYNAMIC_STEP / GUI_MULTI_SLIDER
 };
 
 static std::vector<std::pair<std::string, GPUDisplayGUIValue>> guiSliderValues(std::initializer_list<GPUDisplayGUIValue> values) // Choices of GUI_SLIDER_VALUES, named by their value
@@ -70,7 +69,6 @@ static std::vector<std::pair<std::string, GPUDisplayGUIValue>> guiNamedChoices(c
 static GPUDisplayGUIChannel::Options guiRange(double min, double max) { return {.min = min, .max = max, .choices = {}}; } // For the lambda of GUI_SLIDER_DYNAMIC
 
 struct guiElement { // GUI_LAMBDA(...)
-  guiElement(std::string n, uint32_t i, guiType t, std::function<void(const GPUDisplayGUIValue&)> s, std::function<GPUDisplayGUIValue(const GPUDisplayGUIChannel::Settings&)> g) : name(std::move(n)), rttiIndex(i), type(std::move(t)), set(std::move(s)), get(std::move(g)) {}
   std::string name;
   uint32_t rttiIndex;
   guiType type;
@@ -219,24 +217,26 @@ void GPUDisplayFrontend::applyGUIValues(const GPUDisplayGUIUpdate& update)
   }
 }
 
-#define GUI_CHECKBOX guiType(GPUDisplayGUIChannel::ElementType::CHECKBOX)
-#define GUI_CHECKBOX_BIT(mask) guiType(GPUDisplayGUIChannel::ElementType::CHECKBOX, {}, {}, 0, mask) // Checkbox for these bits of an integer option
-#define GUI_TEXTBOX guiType(GPUDisplayGUIChannel::ElementType::TEXTBOX)
-#define GUI_TEXTEDIT(lines) guiType(GPUDisplayGUIChannel::ElementType::TEXTEDIT, {}, {}, lines)                   // Multi-line text edit, initially that many lines, resizeable with the mouse, applied when it loses the focus
-#define GUI_SLIDER guiType(GPUDisplayGUIChannel::ElementType::SLIDER)                                             // Range from the min / max of the option
-#define GUI_SLIDER_STEP(step) guiType(GPUDisplayGUIChannel::ElementType::SLIDER, {}, {}, 0, 0, step)              // Range from the min / max of the option, positions multiples of step from min
-#define GUI_SLIDER_VALUES(...) guiType(GPUDisplayGUIChannel::ElementType::SLIDER, guiSliderValues({__VA_ARGS__})) // Slider with only these values
-#define GUI_RADIO_BUTTONS(...) guiType(GPUDisplayGUIChannel::ElementType::RADIO_BUTTONS, {__VA_ARGS__})           // Choices {"name", value}, ...
-#define GUI_DROPDOWN(...) guiType(GPUDisplayGUIChannel::ElementType::DROPDOWN, {__VA_ARGS__})
-#define GUI_DROPDOWN_NAMES(names) guiType(GPUDisplayGUIChannel::ElementType::DROPDOWN, guiNamedChoices(names))             // Choices with these names, the value is the index
-#define GUI_SLIDER_DYNAMIC(...) guiType(GPUDisplayGUIChannel::ElementType::SLIDER, {}, __VA_ARGS__)                        // Range from a lambda returning guiRange(min, max), called by the GUI after mUpdateGUIOptions while the display waits
-#define GUI_SLIDER_DYNAMIC_STEP(step, ...) guiType(GPUDisplayGUIChannel::ElementType::SLIDER, {}, __VA_ARGS__, 0, 0, step) // As GUI_SLIDER_DYNAMIC, positions multiples of step from min
-#define GUI_DROPDOWN_DYNAMIC(...) guiType(GPUDisplayGUIChannel::ElementType::DROPDOWN, {}, __VA_ARGS__)                    // Choices from a lambda returning GPUDisplayGUIChannel::Options{.choices = ...}, as GUI_SLIDER_DYNAMIC
-#define GUI_MULTI_SLIDER(step) guiType(GPUDisplayGUIChannel::ElementType::MULTI_SLIDER, {}, {}, 0, 0, step)                // Several handles for a GPUDisplayMultiSliderValue: positions multiples of step, at least step apart, range 0 to its max; sent when a handle is released or clicked (selection)
-#define GUI_BUTTON guiType(GPUDisplayGUIChannel::ElementType::BUTTON)                                                      // Body of GUI_LAMBDA runs when the button is clicked
+// clang-format off
+#define GUI_CHECKBOX guiType{GPUDisplayGUIChannel::ElementType::CHECKBOX}
+#define GUI_CHECKBOX_BIT(mask) guiType{GPUDisplayGUIChannel::ElementType::CHECKBOX, {}, {}, 0, mask} // Checkbox for these bits of an integer option
+#define GUI_TEXTBOX guiType{GPUDisplayGUIChannel::ElementType::TEXTBOX}
+#define GUI_TEXTEDIT(lines) guiType{GPUDisplayGUIChannel::ElementType::TEXTEDIT, {}, {}, lines}                   // Multi-line text edit, initially that many lines, resizeable with the mouse, applied when it loses the focus
+#define GUI_SLIDER guiType{GPUDisplayGUIChannel::ElementType::SLIDER}                                             // Range from the min / max of the option
+#define GUI_SLIDER_STEP(step) guiType{GPUDisplayGUIChannel::ElementType::SLIDER, {}, {}, 0, 0, step}              // Range from the min / max of the option, positions multiples of step from min
+#define GUI_SLIDER_VALUES(...) guiType{GPUDisplayGUIChannel::ElementType::SLIDER, guiSliderValues({__VA_ARGS__})} // Slider with only these values
+#define GUI_RADIO_BUTTONS(...) guiType{GPUDisplayGUIChannel::ElementType::RADIO_BUTTONS, {__VA_ARGS__}}           // Choices {"name", value}, ...
+#define GUI_DROPDOWN(...) guiType{GPUDisplayGUIChannel::ElementType::DROPDOWN, {__VA_ARGS__}}
+#define GUI_DROPDOWN_NAMES(names) guiType{GPUDisplayGUIChannel::ElementType::DROPDOWN, guiNamedChoices(names)}             // Choices with these names, the value is the index
+#define GUI_SLIDER_DYNAMIC(...) guiType{GPUDisplayGUIChannel::ElementType::SLIDER, {}, __VA_ARGS__}                        // Range from a lambda returning guiRange(min, max), called by the GUI after mUpdateGUIOptions while the display waits
+#define GUI_SLIDER_DYNAMIC_STEP(step, ...) guiType{GPUDisplayGUIChannel::ElementType::SLIDER, {}, __VA_ARGS__, 0, 0, step} // As GUI_SLIDER_DYNAMIC, positions multiples of step from min
+#define GUI_DROPDOWN_DYNAMIC(...) guiType{GPUDisplayGUIChannel::ElementType::DROPDOWN, {}, __VA_ARGS__}                    // Choices from a lambda returning GPUDisplayGUIChannel::Options{.choices = ...}, as GUI_SLIDER_DYNAMIC
+#define GUI_MULTI_SLIDER(step) guiType{GPUDisplayGUIChannel::ElementType::MULTI_SLIDER, {}, {}, 0, 0, step}                // Several handles for a GPUDisplayMultiSliderValue: positions multiples of step, at least step apart, range 0 to its max; sent when a handle is released or clicked (selection)
+#define GUI_BUTTON guiType{GPUDisplayGUIChannel::ElementType::BUTTON}                                                      // Body of GUI_LAMBDA runs when the button is clicked
 // GUI element for an option, type one of the GUI_* above. The optional body sets the value from the GUI: val is a reference to obj.value, guiVal the GPUDisplayGUIValue from the GUI (int64_t, double, std::string, or GPUDisplayMultiSliderValue). Without body, guiVal is assigned to val.
-#define GUI_LAMBDA(name, obj, value, type, ...) guiElement(std::string(name), mFrontend->mConfiguration->getRTTIIndex(*this, &std::remove_cvref_t<decltype(obj)>::value), type, [this](const GPUDisplayGUIValue& guiVal) { [[maybe_unused]] auto& val = obj.value; __VA_OPT__(if constexpr (true) { __VA_ARGS__ } else) guiAssign(val, guiVal); }, [](const GPUDisplayGUIChannel::Settings& cfg) { return toGUIValue(cfg.obj.value); })
-#define GUI_ACTION(name, ...) guiElement(std::string(name), GPUDisplayFrontend::GPUDisplayFrontendConfig::INVALID_INDEX, GUI_BUTTON, [this](const GPUDisplayGUIValue&) { __VA_ARGS__ }, [](const GPUDisplayGUIChannel::Settings&) { return GPUDisplayGUIValue((int64_t)0); }) // Button without config option: runs the body
+#define GUI_LAMBDA(name, obj, value, type, ...) guiElement{std::string(name), mFrontend->mConfiguration->getRTTIIndex(*this, &std::remove_cvref_t<decltype(obj)>::value), type, [this](const GPUDisplayGUIValue& guiVal) { [[maybe_unused]] auto& val = obj.value; __VA_OPT__(if constexpr (true) { __VA_ARGS__ } else) guiAssign(val, guiVal); }, [](const GPUDisplayGUIChannel::Settings& cfg) { return toGUIValue(cfg.obj.value); }}
+#define GUI_ACTION(name, ...) guiElement{std::string(name), GPUDisplayFrontend::GPUDisplayFrontendConfig::INVALID_INDEX, GUI_BUTTON, [this](const GPUDisplayGUIValue&) { __VA_ARGS__ }, [](const GPUDisplayGUIChannel::Settings&) { return GPUDisplayGUIValue((int64_t)0); }} // Button without config option: runs the body
+// clang-format on
 
 void GPUDisplay::buildConfigQtGUI()
 {
@@ -337,7 +337,7 @@ void GPUDisplay::buildConfigQtGUI()
     GUI_LAMBDA("TOF", mCfgH, drawTOFTracks, GUI_CHECKBOX),
     GUI_LAMBDA("ITS", mCfgH, drawITSTracks, GUI_CHECKBOX),
     GUI_LAMBDA("", mCfgH, drawTracksAndFilter, GUI_RADIO_BUTTONS({"AND", 1}, {"OR", 0})),
-    GUI_LAMBDA("Filter Macro", mCfgH, trackFilter, guiType(GPUDisplayGUIChannel::ElementType::DROPDOWN, std::move(filterChoices))),
+    GUI_LAMBDA("Filter Macro", mCfgH, trackFilter, (guiType{GPUDisplayGUIChannel::ElementType::DROPDOWN, std::move(filterChoices)})),
     GUI_LAMBDA("Custom Macro", mCfgO, filterMacroCustom, GUI_TEXTEDIT(1), { // ROOT macro code, reload and apply the custom filter if selected, the change is not visible in the config structs
       guiAssign(val, guiVal);
       if ((uint32_t)mCfgH.trackFilter == mConfig.filterMacros.size() + 1) {
