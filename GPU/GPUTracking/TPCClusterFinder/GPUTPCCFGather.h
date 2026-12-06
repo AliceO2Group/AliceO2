@@ -26,7 +26,7 @@ class GPUTPCClusterFinder;
 class GPUTPCCFGather : public GPUKernelTemplate
 {
  public:
-  typedef GPUTPCClusterFinder processorType;
+  using processorType = GPUTPCClusterFinder;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
     return processors.tpcClusterer;

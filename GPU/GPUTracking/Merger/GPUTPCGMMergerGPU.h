@@ -25,7 +25,7 @@ class GPUTPCGMMergerGeneral : public GPUKernelTemplate
 {
  public:
   GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::TPCMerging; }
-  typedef GPUTPCGMMerger processorType;
+  using processorType = GPUTPCGMMerger;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
     return &processors.tpcMerger;

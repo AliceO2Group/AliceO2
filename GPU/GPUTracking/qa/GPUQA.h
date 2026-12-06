@@ -100,7 +100,6 @@ struct GPUQAGarbageCollection;
 class GPUQA
 {
  public:
-  GPUQA();
   GPUQA(GPUChainTracking* chain, const GPUSettingsQA* config = nullptr, const GPUParam* param = nullptr);
   ~GPUQA();
 

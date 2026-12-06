@@ -44,6 +44,7 @@
 #include <span>
 #include <utility>
 #include <vector>
+#include <string_view>
 
 using namespace o2::gpu;
 
@@ -52,17 +53,18 @@ GPUDisplayBackend::~GPUDisplayBackend() = default;
 
 GPUDisplayBackend* GPUDisplayBackend::getBackend(const char* type)
 {
+  const std::string_view t = type;
 #ifdef GPUCA_BUILD_EVENT_DISPLAY_VULKAN
-  if (strcmp(type, "vulkan") == 0 || strcmp(type, "auto") == 0) {
+  if (t == "vulkan" || t == "auto") {
     return new GPUDisplayBackendVulkan;
   } else
 #endif
 #ifdef GPUCA_BUILD_EVENT_DISPLAY_OPENGL
-    if (strcmp(type, "opengl") == 0 || strcmp(type, "auto") == 0) {
+    if (t == "opengl" || t == "auto") {
     return new GPUDisplayBackendOpenGL;
   } else
 #endif
-    if (strcmp(type, "none") == 0) {
+    if (t == "none") {
     return new GPUDisplayBackendNone;
   } else {
     GPUError("Requested renderer not available");
@@ -165,9 +167,7 @@ void GPUDisplayBackend::ExitBackend()
 
 std::vector<char> GPUDisplayBackend::getPixels()
 {
-  auto retVal = std::move(mScreenshotPixels);
-  mScreenshotPixels = std::vector<char>();
-  return retVal;
+  return std::exchange(mScreenshotPixels, {});
 }
 
 void GPUDisplayBackend::fillIndirectCmdBuffer()

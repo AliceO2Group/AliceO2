@@ -188,7 +188,7 @@ void GPURecoWorkflowSpec::processInputs(ProcessingContext& pc, D& tpcZSmeta, E& 
       pCompClustersFlat = pc.inputs().get<o2::tpc::CompressedClustersFlat*>("input").get();
     }
     if (pCompClustersFlat == nullptr) {
-      tmpEmptyCompClusters.reset(new char[sizeof(o2::tpc::CompressedClustersFlat)]);
+      tmpEmptyCompClusters = std::make_unique_for_overwrite<char[]>(sizeof(o2::tpc::CompressedClustersFlat));
       memset(tmpEmptyCompClusters.get(), 0, sizeof(o2::tpc::CompressedClustersFlat));
       pCompClustersFlat = (o2::tpc::CompressedClustersFlat*)tmpEmptyCompClusters.get();
     }
@@ -501,8 +501,7 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
 
   std::unique_ptr<GPUTrackingInOutPointers> ptrsDump;
   if (mConfParam->dumpBadTFMode == 2) {
-    ptrsDump.reset(new GPUTrackingInOutPointers);
-    memcpy((void*)ptrsDump.get(), (const void*)&ptrs, sizeof(ptrs));
+    ptrsDump = std::make_unique<GPUTrackingInOutPointers>(ptrs);
   }
 
   int32_t retVal = 0;

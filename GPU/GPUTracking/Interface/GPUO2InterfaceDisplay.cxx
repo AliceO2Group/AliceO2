@@ -25,14 +25,14 @@ using namespace o2::tpc;
 
 GPUO2InterfaceDisplay::GPUO2InterfaceDisplay(const GPUO2InterfaceConfiguration* config)
 {
-  mConfig.reset(new GPUO2InterfaceConfiguration(*config));
+  mConfig = std::make_unique<GPUO2InterfaceConfiguration>(*config);
   mFrontend.reset(GPUDisplayFrontendInterface::getFrontend(mConfig->configDisplay.displayFrontend.c_str()));
   mConfig->configProcessing.eventDisplay = mFrontend.get();
   mConfig->configDisplay.showTPCTracksFromO2Format = true;
-  mParam.reset(new GPUParam);
+  mParam = std::make_unique<GPUParam>();
   mParam->SetDefaults(&config->configGRP, &config->configReconstruction, &config->configProcessing, nullptr);
   if (mConfig->configProcessing.runMC) {
-    mQA.reset(new GPUQA(nullptr, &config->configQA, mParam.get()));
+    mQA = std::make_unique<GPUQA>(nullptr, &config->configQA, mParam.get());
     mQA->InitO2MCData();
   }
   mDisplay.reset(GPUDisplayInterface::getDisplay(mFrontend.get(), nullptr, mQA.get(), mParam.get(), &mConfig->configCalib, &mConfig->configDisplay, &mConfig->configProcessing));

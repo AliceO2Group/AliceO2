@@ -92,8 +92,8 @@ void GPUChainTracking::ConvertRun2RawToNative()
 
 void GPUChainTracking::ConvertZSEncoder(int32_t version)
 {
-  mIOMem.tpcZSmeta2.reset(new GPUTrackingInOutZS::GPUTrackingInOutZSMeta);
-  mIOMem.tpcZSmeta.reset(new GPUTrackingInOutZS);
+  mIOMem.tpcZSmeta2 = std::make_unique<GPUTrackingInOutZS::GPUTrackingInOutZSMeta>();
+  mIOMem.tpcZSmeta = std::make_unique<GPUTrackingInOutZS>();
   o2::InteractionRecord ir{0, mIOPtrs.settingsTF && mIOPtrs.settingsTF->hasTfStartOrbit ? mIOPtrs.settingsTF->tfStartOrbit : 0u};
   GPUReconstructionConvert::RunZSEncoder(*mIOPtrs.tpcPackedDigits, &mIOMem.tpcZSpages, &mIOMem.tpcZSmeta2->n[0][0], nullptr, &ir, param(), version, true);
   GPUReconstructionConvert::RunZSEncoderCreateMeta(mIOMem.tpcZSpages.get(), &mIOMem.tpcZSmeta2->n[0][0], &mIOMem.tpcZSmeta2->ptr[0][0], mIOMem.tpcZSmeta.get());
@@ -139,7 +139,7 @@ int32_t GPUChainTracking::ForwardTPCDigits()
       }
     }
   }
-  mIOMem.clustersNative.reset(new ClusterNative[nTotal]);
+  mIOMem.clustersNative = std::make_unique_for_overwrite<ClusterNative[]>(nTotal);
   nTotal = 0;
   mClusterNativeAccess->clustersLinear = mIOMem.clustersNative.get();
   for (uint32_t i = 0; i < NSECTORS; i++) {

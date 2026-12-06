@@ -13,8 +13,8 @@
 /// \author Ole Schmidt
 
 // #define ENABLE_GPUTRDDEBUG
-#define ENABLE_WARNING 0
-#define ENABLE_INFO 0
+enum : bool { ENABLE_WARNING = false,
+              ENABLE_INFO = false }; // Debug output; // FIXME: Use enum for Metal
 
 #include "GPUTRDTracker.h"
 #include "GPUTRDTrackletWord.h"
@@ -344,7 +344,7 @@ GPUd() void GPUTRDTracker_t<TRDTRK, PROP>::DoTrackingThread(int32_t iTrk, int32_
   if (mProcessPerTimeFrame) {
     nCollisionIds = GetCollisionIDs(iTrk, collisionIds);
     if (nCollisionIds == 0) {
-      if (ENABLE_INFO) {
+      if constexpr (ENABLE_INFO) {
         GPUInfo("Did not find TRD data for track %i with t=%f. tMin(%f), tMax(%f)", iTrk, mTrackAttribs[iTrk].mTime, mTrackAttribs[iTrk].GetTimeMin(), mTrackAttribs[iTrk].GetTimeMax());
       }
       // no TRD data available for the bunch crossing this track originates from
@@ -470,7 +470,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
   //    or track does not fullfill threshold conditions
   //--------------------------------------------------------------------
 
-  if (ENABLE_INFO) {
+  if constexpr (ENABLE_INFO) {
     GPUInfo("Start track following for track %i at x=%f with pt=%f", t->getRefGlobalTrackIdRaw(), t->getX(), t->getPt());
   }
   mDebug->Reset();
@@ -559,7 +559,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       }
 
       if (trkWork->getIsStopped()) {
-        Hypothesis hypo(trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2());
+        Hypothesis hypo{trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2()};
         InsertHypothesis(hypo, nCurrHypothesis, hypothesisIdxOffset);
         isOK = true;
         continue;
@@ -567,7 +567,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
 
       // propagate track to average radius of TRD layer iLayer (sector 0, stack 2 is chosen as a reference)
       if (!prop->propagateToX(mR[2 * kNLayers + iLayer], .8f, 2.f)) {
-        if (ENABLE_INFO) {
+        if constexpr (ENABLE_INFO) {
           GPUInfo("Track propagation failed for track %i candidate %i in layer %i (pt=%f, x=%f, mR[layer]=%f)", iTrk, iCandidate, iLayer, trkWork->getPt(), trkWork->getX(), mR[2 * kNLayers + iLayer]);
         }
         continue;
@@ -575,7 +575,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
 
       // rotate track in new sector in case of sector crossing
       if (!AdjustSector(prop, trkWork)) {
-        if (ENABLE_INFO) {
+        if constexpr (ENABLE_INFO) {
           GPUInfo("Adjusting sector failed for track %i candidate %i in layer %i", iTrk, iCandidate, iLayer);
         }
         continue;
@@ -592,7 +592,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       roadZ = mRoadZ + Param().rec.trd.extraRoadZ; // simply twice the longest pad length -> efficiency 99.996%
       //
       if (CAMath::Abs(trkWork->getZ() + zShiftTrk) - roadZ >= zMaxTRD) {
-        if (ENABLE_INFO) {
+        if constexpr (ENABLE_INFO) {
           GPUInfo("Track out of TRD acceptance with z=%f in layer %i (eta=%f)", trkWork->getZ() + zShiftTrk, iLayer, trkWork->getEta());
         }
         continue;
@@ -614,7 +614,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         uint32_t currSec = mGeo->GetSector(currDet);
         if (currSec != GetSector(prop->getAlpha())) {
           if (!prop->rotate(GetAlphaOfSector(currSec))) {
-            if (ENABLE_WARNING) {
+            if constexpr (ENABLE_WARNING) {
               GPUWarning("Track could not be rotated in tracklet coordinate system");
             }
             break;
@@ -626,7 +626,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         }
         // propagate track to radius of chamber
         if (!prop->propagateToX(mR[currDet], .8f, .2f)) {
-          if (ENABLE_WARNING) {
+          if constexpr (ENABLE_WARNING) {
             GPUWarning("Track parameter for track %i, x=%f at chamber %i x=%f in layer %i cannot be retrieved", iTrk, trkWork->getX(), currDet, mR[currDet], iLayer);
           }
         }
@@ -726,14 +726,14 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
             if ((chi2 > Param().rec.trd.maxChi2) || (Param().rec.trd.applyDeflectionCut && CAMath::Abs(angularPull) > 4)) {
               continue;
             }
-            Hypothesis hypo(trkWork->getNlayersFindable(), iCandidate, trkltIdx, trkWork->getChi2() + chi2);
+            Hypothesis hypo{trkWork->getNlayersFindable(), iCandidate, trkltIdx, trkWork->getChi2() + chi2};
             InsertHypothesis(hypo, nCurrHypothesis, hypothesisIdxOffset);
           } // end tracklet in window
         } // tracklet loop
       } // chamber loop
 
       // add no update to hypothesis list
-      Hypothesis hypoNoUpdate(trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2() + Param().rec.trd.penaltyChi2);
+      Hypothesis hypoNoUpdate{trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2() + Param().rec.trd.penaltyChi2};
       InsertHypothesis(hypoNoUpdate, nCurrHypothesis, hypothesisIdxOffset);
       isOK = true;
     } // end candidate loop
@@ -784,7 +784,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         prop->rotate(GetAlphaOfSector(trkltSec));
       }
       if (!prop->propagateToX(spacePoints[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].getX(), .8f, 2.f)) {
-        if (ENABLE_WARNING) {
+        if constexpr (ENABLE_WARNING) {
           GPUWarning("Final track propagation for track %i update %i in layer %i failed", iTrk, iUpdate, iLayer);
         }
         trkWork->setChi2(trkWork->getChi2() + Param().rec.trd.penaltyChi2);
@@ -854,7 +854,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       }
 
       if (!prop->update(trkltPosUp, trkltCovUp)) {
-        if (ENABLE_WARNING) {
+        if constexpr (ENABLE_WARNING) {
           GPUWarning("Failed to update track %i with space point in layer %i", iTrk, iLayer);
         }
         trkWork->setChi2(trkWork->getChi2() + Param().rec.trd.penaltyChi2);
@@ -869,7 +869,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         continue;
       }
       if (!trkWork->CheckNumericalQuality()) {
-        if (ENABLE_INFO) {
+        if constexpr (ENABLE_INFO) {
           GPUInfo("Track %i has invalid covariance matrix. Aborting track following\n", iTrk);
         }
         return false;
@@ -914,7 +914,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
     } // end update loop
 
     if (!isOK) {
-      if (ENABLE_INFO) {
+      if constexpr (ENABLE_INFO) {
         GPUInfo("Track %i cannot be followed. Stopped in layer %i", iTrk, iLayer);
       }
       return false;
@@ -929,7 +929,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
     mDebug->SetTrack(*t);
     mDebug->Output();
   }
-  if (ENABLE_INFO) {
+  if constexpr (ENABLE_INFO) {
     GPUInfo("Ended track following for track %i at x=%f with pt=%f. Attached %i tracklets", t->getRefGlobalTrackIdRaw(), t->getX(), t->getPt(), t->getNtracklets());
   }
   if (nCurrHypothesis > 1) {
@@ -1015,7 +1015,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::AdjustSector(PROP* prop, TRDTRK* t) c
   float alphaCurr = t->getAlpha();
 
   if (CAMath::Abs(y) > 2.f * yMax) {
-    if (ENABLE_INFO) {
+    if constexpr (ENABLE_INFO) {
       GPUInfo("AdjustSector: Track %i with pT = %f crossing two sector boundaries at x = %f", t->getRefGlobalTrackIdRaw(), t->getPt(), t->getX());
     }
     return false;

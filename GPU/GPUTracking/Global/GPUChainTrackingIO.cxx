@@ -197,7 +197,7 @@ int32_t GPUChainTracking::ReadData(const char* filename)
   AliHLTTPCRawCluster* ptrRawClusters[NSECTORS];
   ReadData(fp, mIOPtrs.rawClusters, mIOPtrs.nRawClusters, mIOMem.rawClusters, InOutPointerType::RAW_CLUSTERS, ptrRawClusters);
   int32_t nClustersTotal = 0;
-  mIOMem.clusterNativeAccess.reset(new ClusterNativeAccess);
+  mIOMem.clusterNativeAccess = std::make_unique<ClusterNativeAccess>();
   if (ReadData<ClusterNative>(fp, &mIOMem.clusterNativeAccess->clustersLinear, &mIOMem.clusterNativeAccess->nClustersTotal, &mIOMem.clustersNative, InOutPointerType::CLUSTERS_NATIVE)) {
     r = fread(&mIOMem.clusterNativeAccess->nClusters[0][0], sizeof(mIOMem.clusterNativeAccess->nClusters[0][0]), NSECTORS * GPUTPCGeometry::NROWS, fp);
     mIOMem.clusterNativeAccess->setOffsetPtrs();
@@ -208,14 +208,14 @@ int32_t GPUChainTracking::ReadData(const char* filename)
       mIOMem.clusterNativeAccess->clustersMCTruth = mIOMem.clusterNativeMCView.get();
     }
   }
-  mIOMem.digitMap.reset(new GPUTrackingInOutDigits);
+  mIOMem.digitMap = std::make_unique<GPUTrackingInOutDigits>();
   if (ReadData(fp, mIOMem.digitMap->tpcDigits, mIOMem.digitMap->nTPCDigits, mIOMem.tpcDigits, InOutPointerType::TPC_DIGIT)) {
     mIOPtrs.tpcPackedDigits = mIOMem.digitMap.get();
     const char* ptrs[NSECTORS];
     size_t sizes[NSECTORS];
     if (ReadData(fp, ptrs, sizes, mIOMem.tpcDigitsMC, InOutPointerType::TPC_DIGIT_MC)) {
       mIOMem.tpcDigitMCMap = std::make_unique<GPUTPCDigitsMCInput>();
-      mIOMem.tpcDigitMCView.reset(new ConstMCLabelContainerView[NSECTORS]);
+      mIOMem.tpcDigitMCView = std::make_unique_for_overwrite<ConstMCLabelContainerView[]>(NSECTORS);
       for (uint32_t i = 0; i < NSECTORS; i++) {
         if (sizes[i]) {
           mIOMem.tpcDigitMCView.get()[i] = std::span<const char>(ptrs[i], ptrs[i] + sizes[i]);
@@ -233,8 +233,8 @@ int32_t GPUChainTracking::ReadData(const char* filename)
   if (ReadData(fp, &ptr, &total, &mIOMem.tpcZSpagesChar, InOutPointerType::TPC_ZS, &ptrZSPages)) {
     GPUTrackingInOutZS::GPUTrackingInOutZSCounts counts;
     r = fread(&counts, sizeof(counts), 1, fp);
-    mIOMem.tpcZSmeta.reset(new GPUTrackingInOutZS);
-    mIOMem.tpcZSmeta2.reset(new GPUTrackingInOutZS::GPUTrackingInOutZSMeta);
+    mIOMem.tpcZSmeta = std::make_unique<GPUTrackingInOutZS>();
+    mIOMem.tpcZSmeta2 = std::make_unique<GPUTrackingInOutZS::GPUTrackingInOutZSMeta>();
     total = 0;
     for (int32_t i = 0; i < NSECTORS; i++) {
       for (uint32_t j = 0; j < GPUTrackingInOutZS::NENDPOINTS; j++) {

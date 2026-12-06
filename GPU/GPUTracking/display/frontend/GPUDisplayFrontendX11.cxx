@@ -32,7 +32,7 @@
 #include <vulkan/vulkan_xlib.h>
 #endif
 
-typedef GLXContext (*glXCreateContextAttribsARBProc)(Display*, GLXFBConfig, GLXContext, Bool, const int32_t*);
+using glXCreateContextAttribsARBProc = GLXContext (*)(Display*, GLXFBConfig, GLXContext, Bool, const int32_t*);
 
 using namespace o2::gpu;
 

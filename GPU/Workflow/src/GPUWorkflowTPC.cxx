@@ -48,13 +48,13 @@ using namespace o2::dataformats;
 
 void GPURecoWorkflowSpec::initFunctionTPCCalib(InitContext& ic)
 {
-  mTPCDeadChannelMapCreator.reset(new o2::tpc::DeadChannelMapCreator());
+  mTPCDeadChannelMapCreator = std::make_unique<o2::tpc::DeadChannelMapCreator>();
   const auto deadMapSource = (mSpecConfig.tpcDeadMapSources > -1) ? static_cast<tpc::SourcesDeadMap>(mSpecConfig.tpcDeadMapSources) : tpc::SourcesDeadMap::All;
   mTPCDeadChannelMapCreator->init();
   mTPCDeadChannelMapCreator->setSource(deadMapSource);
 
-  mCalibObjects.mdEdxCalibContainer.reset(new o2::tpc::CalibdEdxContainer());
-  mTPCVDriftHelper.reset(new o2::tpc::VDriftHelper());
+  mCalibObjects.mdEdxCalibContainer = std::make_unique<o2::tpc::CalibdEdxContainer>();
+  mTPCVDriftHelper = std::make_unique<o2::tpc::VDriftHelper>();
 
   gpu::TPCFastTransformPOD::create(mCalibObjects.mFastTransformBuffer, *o2::tpc::TPCFastTransformHelperO2::instance()->create(0));
   mConfig->configCalib.fastTransform = mCalibObjects.mFastTransformBuffer.get();
@@ -158,7 +158,7 @@ void GPURecoWorkflowSpec::initFunctionTPCCalib(InitContext& ic)
   }
   mConfig->configCalib.tpcPadGain = mCalibObjects.mTPCPadGainCalib.get();
 
-  mTPCZSLinkMapping.reset(new TPCZSLinkMapping{tpc::Mapper::instance()});
+  mTPCZSLinkMapping = std::make_unique<TPCZSLinkMapping>(tpc::Mapper::instance());
   mConfig->configCalib.tpcZSLinkMapping = mTPCZSLinkMapping.get();
 }
 
