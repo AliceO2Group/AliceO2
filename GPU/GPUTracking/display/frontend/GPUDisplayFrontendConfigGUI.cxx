@@ -31,14 +31,14 @@ using namespace o2::gpu;
 
 struct guiType { // Element type and choices, GUI_CHECKBOX, GUI_DROPDOWN(...), etc. in GPUDisplayFrontendConfigQtGUI.inc
   GPUDisplayGUIChannel::ElementType type;
-  std::vector<std::pair<std::string, GPUDisplayGUIValue>> choices = {};
+  GPUDisplayGUIChoices choices = {};
   std::function<GPUDisplayGUIChannel::Options()> options = {}; // GUI_SLIDER_DYNAMIC / GUI_DROPDOWN_DYNAMIC
   uint32_t lines = 0;                                          // GUI_TEXTEDIT
   int64_t bitMask = 0;                                         // GUI_CHECKBOX_BIT
   double step = 0;                                             // GUI_SLIDER_STEP / GUI_SLIDER_DYNAMIC_STEP / GUI_MULTI_SLIDER
 };
 
-static std::vector<std::pair<std::string, GPUDisplayGUIValue>> guiSliderValues(std::initializer_list<GPUDisplayGUIValue> values) // Choices of GUI_SLIDER_VALUES, named by their value
+static GPUDisplayGUIChoices guiSliderValues(std::initializer_list<GPUDisplayGUIValue> values) // Choices of GUI_SLIDER_VALUES, named by their value
 {
   auto name = [](const auto& x) -> std::string {
     if constexpr (std::is_same_v<std::remove_cvref_t<decltype(x)>, std::string>) {
@@ -49,7 +49,7 @@ static std::vector<std::pair<std::string, GPUDisplayGUIValue>> guiSliderValues(s
       return qConfig::print_type(x);
     }
   };
-  std::vector<std::pair<std::string, GPUDisplayGUIValue>> retVal;
+  GPUDisplayGUIChoices retVal;
   for (const auto& v : values) {
     retVal.emplace_back(std::visit(name, v), v);
   }
@@ -57,9 +57,9 @@ static std::vector<std::pair<std::string, GPUDisplayGUIValue>> guiSliderValues(s
 }
 
 template <typename T>
-static std::vector<std::pair<std::string, GPUDisplayGUIValue>> guiNamedChoices(const T& names) // Choices of GUI_DROPDOWN_NAMES
+static GPUDisplayGUIChoices guiNamedChoices(const T& names) // Choices of GUI_DROPDOWN_NAMES
 {
-  std::vector<std::pair<std::string, GPUDisplayGUIValue>> retVal;
+  GPUDisplayGUIChoices retVal;
   for (const auto& name : names) {
     retVal.emplace_back(name, (int64_t)retVal.size());
   }
@@ -320,7 +320,7 @@ void GPUDisplay::buildConfigQtGUI()
     GUI_LAMBDA("Auto-color track clusters", mCfgL, colorClusters, GUI_CHECKBOX),
     "Mark Clusters", true);
 
-  std::vector<std::pair<std::string, GPUDisplayGUIValue>> filterChoices = {{"0: No Filter", (int64_t)0}};
+  GPUDisplayGUIChoices filterChoices = {{"0: No Filter", (int64_t)0}};
   for (uint32_t i = 0; i < mConfig.filterMacros.size(); i++) {
     std::string name = mConfig.filterMacros[i];
     std::erase_if(name, [](char c) { return c == '\n' || c == '\r'; });

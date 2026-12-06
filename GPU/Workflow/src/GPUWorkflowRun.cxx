@@ -378,8 +378,11 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
   GPUInterfaceOutputs outputRegions;
   using outputDataType = char;
   using outputBufferUninitializedVector = std::decay_t<decltype(pc.outputs().make<DataAllocator::UninitializedVector<outputDataType>>(Output{"", "", 0}))>;
-  using outputBufferType = std::pair<std::optional<std::reference_wrapper<outputBufferUninitializedVector>>, outputDataType*>;
-  std::vector<outputBufferType> outputBuffers(GPUInterfaceOutputs::count(), {std::nullopt, nullptr});
+  struct outputBufferType {
+    std::optional<std::reference_wrapper<outputBufferUninitializedVector>> vec; // DPL output buffer, if allocated
+    outputDataType* ptr = nullptr;                                              // Its data pointer
+  };
+  std::vector<outputBufferType> outputBuffers(GPUInterfaceOutputs::count());
   std::unordered_set<std::string> outputsCreated;
 
   auto setOutputAllocator = [this, &outputBuffers, &outputRegions, &pc, &outputsCreated](const char* name, bool condition, GPUOutputControl& region, auto&& outputSpec, size_t offset = 0) {
@@ -395,7 +398,7 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
           if (mVerbosity) {
             start = std::chrono::high_resolution_clock::now();
           }
-          buffer.first.emplace(pc.outputs().make<DataAllocator::UninitializedVector<outputDataType>>(std::make_from_tuple<Output>(outputSpec), size));
+          buffer.vec.emplace(pc.outputs().make<DataAllocator::UninitializedVector<outputDataType>>(std::make_from_tuple<Output>(outputSpec), size));
           outputsCreated.insert(name);
           if (mVerbosity) {
             end = std::chrono::high_resolution_clock::now();
@@ -403,26 +406,26 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
             LOG(info) << "Allocation time for " << name << " (" << size << " bytes)"
                       << ": " << elapsed_seconds.count() << "s";
           }
-          return (buffer.second = buffer.first->get().data()) + offset;
+          return (buffer.ptr = buffer.vec->get().data()) + offset;
         };
       } else {
-        buffer.first.emplace(pc.outputs().make<DataAllocator::UninitializedVector<outputDataType>>(std::make_from_tuple<Output>(outputSpec), mConfParam->outputBufferSize));
-        region.ptrBase = (buffer.second = buffer.first->get().data()) + offset;
-        region.size = buffer.first->get().size() - offset;
+        buffer.vec.emplace(pc.outputs().make<DataAllocator::UninitializedVector<outputDataType>>(std::make_from_tuple<Output>(outputSpec), mConfParam->outputBufferSize));
+        region.ptrBase = (buffer.ptr = buffer.vec->get().data()) + offset;
+        region.size = buffer.vec->get().size() - offset;
         outputsCreated.insert(name);
       }
     }
   };
 
   auto downSizeBuffer = [](outputBufferType& buffer, size_t size) {
-    if (!buffer.first) {
+    if (!buffer.vec) {
       return;
     }
-    if (buffer.first->get().size() < size) {
+    if (buffer.vec->get().size() < size) {
       throw std::runtime_error("Invalid buffer size requested");
     }
-    buffer.first->get().resize(size);
-    if (size && buffer.first->get().data() != buffer.second) {
+    buffer.vec->get().resize(size);
+    if (size && buffer.vec->get().data() != buffer.ptr) {
       throw std::runtime_error("Inconsistent buffer address after downsize");
     }
   };
@@ -434,10 +437,10 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
 
   auto downSizeBufferToSpan = [&outputBuffers, &outputRegions, &downSizeBuffer](GPUOutputControl& region, auto span) {
     auto& buffer = outputBuffers[outputRegions.getIndex(region)];
-    if (!buffer.first) {
+    if (!buffer.vec) {
       return;
     }
-    if (span.size() && buffer.second != (char*)span.data()) {
+    if (span.size() && buffer.ptr != (char*)span.data()) {
       throw std::runtime_error("Buffer does not match span");
     }
     downSizeBuffer(buffer, span.size() * sizeof(*span.data()));
@@ -590,17 +593,17 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
   if (createEmptyOutput) {
     memset(&ptrs, 0, sizeof(ptrs));
     for (uint32_t i = 0; i < outputRegions.count(); i++) {
-      if (outputBuffers[i].first) {
+      if (outputBuffers[i].vec) {
         size_t toSize = 0;
         if (i == outputRegions.getIndex(outputRegions.compressedClusters)) {
           toSize = sizeof(*ptrs.tpcCompressedClusters);
         } else if (i == outputRegions.getIndex(outputRegions.clustersNative)) {
           toSize = sizeof(o2::tpc::ClusterCountIndex);
         }
-        outputBuffers[i].first->get().resize(toSize);
-        outputBuffers[i].second = outputBuffers[i].first->get().data();
+        outputBuffers[i].vec->get().resize(toSize);
+        outputBuffers[i].ptr = outputBuffers[i].vec->get().data();
         if (toSize) {
-          memset(outputBuffers[i].second, 0, toSize);
+          memset(outputBuffers[i].ptr, 0, toSize);
         }
       }
     }
@@ -624,7 +627,7 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
             throw std::runtime_error("Preallocated buffer size exceeded");
           }
           outputRegions.asArray()[i].checkCurrent();
-          downSizeBuffer(outputBuffers[i], (char*)outputRegions.asArray()[i].ptrCurrent - (char*)outputBuffers[i].second);
+          downSizeBuffer(outputBuffers[i], (char*)outputRegions.asArray()[i].ptrCurrent - (char*)outputBuffers[i].ptr);
         }
       }
     }
@@ -634,10 +637,10 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
 
     // if requested, tune TPC tracks
     if (ptrs.nOutputTracksTPCO2) {
-      doTrackTuneTPC(ptrs, outputBuffers[outputRegions.getIndex(outputRegions.tpcTracksO2)].first->get().data());
+      doTrackTuneTPC(ptrs, outputBuffers[outputRegions.getIndex(outputRegions.tpcTracksO2)].vec->get().data());
     }
 
-    if (mClusterOutputIds.size() > 0 && (void*)ptrs.clustersNative->clustersLinear != (void*)(outputBuffers[outputRegions.getIndex(outputRegions.clustersNative)].second + sizeof(o2::tpc::ClusterCountIndex))) {
+    if (mClusterOutputIds.size() > 0 && (void*)ptrs.clustersNative->clustersLinear != (void*)(outputBuffers[outputRegions.getIndex(outputRegions.clustersNative)].ptr + sizeof(o2::tpc::ClusterCountIndex))) {
       throw std::runtime_error("cluster native output ptrs out of sync"); // sanity check
     }
   }
@@ -686,7 +689,7 @@ void GPURecoWorkflowSpec::run(ProcessingContext& pc)
     } else {
       // Clusters are shipped as single message, fill ClusterCountIndex
       DataHeader::SubSpecificationType subspec = NSectors;
-      o2::tpc::ClusterCountIndex* outIndex = reinterpret_cast<o2::tpc::ClusterCountIndex*>(outputBuffers[outputRegions.getIndex(outputRegions.clustersNative)].second);
+      o2::tpc::ClusterCountIndex* outIndex = reinterpret_cast<o2::tpc::ClusterCountIndex*>(outputBuffers[outputRegions.getIndex(outputRegions.clustersNative)].ptr);
       static_assert(sizeof(o2::tpc::ClusterCountIndex) == sizeof(accessIndex.nClusters));
       memcpy(outIndex, &accessIndex.nClusters[0][0], sizeof(o2::tpc::ClusterCountIndex));
       if (mSpecConfig.processMC && (mSpecConfig.caClusterer || mSpecConfig.useFilteredOutputSpecs) && accessIndex.clustersMCTruth) {
