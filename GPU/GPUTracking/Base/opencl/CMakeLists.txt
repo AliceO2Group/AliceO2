@@ -29,7 +29,7 @@ if(NOT GPUCA_DETERMINISTIC_MODE GREATER_EQUAL ${GPUCA_DETERMINISTIC_MODE_MAP_NO_
 else()
   set(OCL_MATH_FLAGS ${OCL_MATH_FLAGS} ${GPUCA_OCL_NO_FAST_MATH_FLAGS})
 endif()
-set(OCL_FLAGS -Dcl_clang_storage_class_specifiers -x cl -cl-std=CLC++2021 ${OCL_MATH_FLAGS})
+set(OCL_FLAGS -Dcl_clang_storage_class_specifiers -cl-std=CLC++2021 ${OCL_MATH_FLAGS})
 set(OCL_DEFINECL "-D$<JOIN:$<TARGET_PROPERTY:O2::GPUTracking,COMPILE_DEFINITIONS>,$<SEMICOLON>-D>"
             "-I$<JOIN:$<FILTER:$<TARGET_PROPERTY:O2::GPUTracking,INCLUDE_DIRECTORIES>,EXCLUDE,^/usr/include/?>,$<SEMICOLON>-I>"
             -I${CMAKE_SOURCE_DIR}/Detectors/TRD/base/src
@@ -58,6 +58,7 @@ if(OPENCL_ENABLED_SPIRV) # BUILD OpenCL intermediate code for SPIR-V target
               -O0
               --target=spirv64v${GPUCA_OCL_SPIRV_VERSION}
               -ferror-limit=1000 -Wno-invalid-constexpr -Wno-unused-command-line-argument
+              -x cl
               ${OCL_FLAGS}
               ${OCL_DEFINECL}
               -MD -MT ${CL_BIN}.spirv -MF ${CL_BIN}.spirv.d
@@ -78,6 +79,7 @@ if(OPENCL_ENABLED) # BUILD OpenCL source code for runtime compilation target
       COMMAND ${LLVM_CLANG}
               -target spir64
               -Wno-unused-command-line-argument
+              -x cl
               ${OCL_FLAGS}
               ${OCL_DEFINECL}
               -cl-no-stdinc

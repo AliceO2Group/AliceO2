@@ -591,7 +591,7 @@ int32_t GPUReconstructionOCL::GetOCLPrograms()
   if (GPUChkErrI(clBuildProgram(mInternals->program, 1, &mInternals->device, oclBuildFlags, nullptr, nullptr))) {
     cl_build_status status;
     if (GPUChkErrI(clGetProgramBuildInfo(mInternals->program, mInternals->device, CL_PROGRAM_BUILD_STATUS, sizeof(status), &status, nullptr)) == 0 && status == CL_BUILD_ERROR) {
-      GPUError("Build Log:\n\n%s\n", internal::clInfo<std::string>(clGetProgramBuildInfo, mInternals->program, mInternals->device, CL_PROGRAM_BUILD_LOG).c_str());
+      GPUError("Build options: %s\nBuild Log:\n\n%s\n", oclBuildFlags, internal::clInfo<std::string>(clGetProgramBuildInfo, mInternals->program, mInternals->device, CL_PROGRAM_BUILD_LOG).c_str());
     }
     PrintOCLBackendHint();
     return 1;
