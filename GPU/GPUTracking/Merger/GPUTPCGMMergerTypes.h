@@ -23,7 +23,7 @@ namespace o2::gpu
 {
 template <int32_t tmpMode>
 struct GPUTPCGMMergerRebuildTmpRows;
-using GPUTPCGMMergerRebuildTmp = GPUTPCGMMergerRebuildTmpRows<GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2 ? 2 : 0>;
+using GPUTPCGMMergerRebuildTmp = GPUTPCGMMergerRebuildTmpRows<GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY>;
 } // namespace o2::gpu
 
 namespace o2::gpu::gputpcgmmergertypes
