@@ -62,7 +62,7 @@ void* GPUTRDTracker_t<TRDTRK, PROP>::SetPointersBase(void* base)
   //--------------------------------------------------------------------
   // Allocate memory for fixed size objects (needs to be done only once)
   //--------------------------------------------------------------------
-  mMaxBackendThreads = mRec->GetMaxBackendThreads();
+  mMaxBackendThreads = mRec->GetMaxBackendThreads(); // TODO: Per-thread scratch for the maximum number of backend threads, often much more than the TRD kernel needs: size it to the TRD kernel grid, or reduce the per-thread memory
   computePointerWithAlignment(base, mR, kNChambers);
   computePointerWithAlignment(base, mHypothesis, mNCandidates * mMaxBackendThreads);
   computePointerWithAlignment(base, mCandidates, mNCandidates * 2 * mMaxBackendThreads);
