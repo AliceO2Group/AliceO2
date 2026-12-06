@@ -81,6 +81,7 @@
 #include "utils/timer.h"
 #include "utils/qmaths_helpers.h"
 #include "utils/vecpod.h"
+#include "standaloneMultiProcess.h"
 
 using namespace o2::gpu;
 
@@ -101,6 +102,7 @@ std::unique_ptr<GPUDisplayFrontendInterface> eventDisplay;
 std::unique_ptr<GPUReconstructionTimeframe> tf;
 int32_t nEventsInDirectory = 0;
 std::atomic<uint32_t> nIteration, nIterationEnd;
+GPUStandaloneMultiProcess gMultiProcess;
 bool benchmark = false, benchmarkGPU = false; // From configStandalone.benchmark
 
 std::vector<GPUTrackingInOutPointers> ioPtrEvents;
@@ -271,6 +273,10 @@ int32_t ReadConfiguration(int argc, char** argv)
       return 1;
     }
     configStandalone.proc.tpcSortClusters = true;
+  }
+  if (configStandalone.multiProcess > 1 && (!configStandalone.preloadEvents || configStandalone.dumpEvents || configStandalone.proc.debugLevel >= 6 || configStandalone.proc.debugDumpFinal || configStandalone.promptOnExit)) {
+    printf("multiProcess requires preloadEvents and is incompatible with dumpEvents, debug >= 6, debugDumpFinal and promptOnExit\n");
+    return 1;
   }
   if (configStandalone.proc.doublePipeline && (configStandalone.runs < 4 || !configStandalone.outputcontrolmem)) {
     printf("Double pipeline mode needs at least 4 runs per event and external output. To cycle though multiple events, use --preloadEvents and --runs n for n iterations round-robin\n");
@@ -807,6 +813,10 @@ int32_t RunBenchmark(GPUReconstruction* recUse, GPUChainTracking* chainTrackingU
     }
     const GPUTrackingInOutPointers& ioPtrs = ioPtrEvents[!configStandalone.preloadEvents ? 0 : (configStandalone.proc.doublePipeline ? (iteration % ioPtrEvents.size()) : (iEvent - configStandalone.StartEvent))];
     chainTrackingUse->mIOPtrs = ioPtrs;
+    if (timerPipeline && iRun == 0 && !gMultiProcess.Barrier("pipeline start", 2)) { // Both pipeline threads (of all processes with multiProcess) start their first timed iteration together
+      nIteration.store(runs);
+      return 1;
+    }
     if (iteration == (configStandalone.proc.doublePipeline ? 2 : (configStandalone.runs - 1))) {
       if (configStandalone.proc.doublePipeline && timerPipeline) {
         timerPipeline->Start();
@@ -820,6 +830,9 @@ int32_t RunBenchmark(GPUReconstruction* recUse, GPUChainTracking* chainTrackingU
     if (iterationEnd == configStandalone.runs - 1) {
       if (configStandalone.proc.doublePipeline && timerPipeline) {
         timerPipeline->Stop();
+        if (!gMultiProcess.Barrier("pipeline end")) {
+          tmpRetVal = 1;
+        }
       }
       if (configStandalone.controlProfiler) {
         rec->endGPUProfiling();
@@ -903,7 +916,7 @@ int32_t main(int argc, char** argv)
 {
   std::unique_ptr<GPUReconstruction> recUnique, recUniqueAsync, recUniquePipeline;
 
-  if (ReadConfiguration(argc, argv)) {
+  if (ReadConfiguration(argc, argv) || gMultiProcess.Init(configStandalone.multiProcess, []() { configStandalone.proc.debugLevel = -1; })) {
     return 1;
   }
   configStandalone.proc.runsStandalone = true;
@@ -1036,6 +1049,10 @@ int32_t main(int argc, char** argv)
   }
 
   int32_t retVal = 1;
+  double timePerEvent = 0.; // Exchanged between the processes with multiProcess
+  if (!gMultiProcess.Barrier("start")) {
+    goto breakrun;
+  }
   for (int32_t iRunOuter = 0; iRunOuter < configStandalone.runs2; iRunOuter++) {
     if (configStandalone.QA.inputHistogramsOnly) {
       chainTracking->ForceInitQA();
@@ -1106,13 +1123,14 @@ int32_t main(int argc, char** argv)
         if (pipeline1.get() || pipeline2.get()) {
           goto breakrun;
         }
-        pipelineWalltime = timerPipeline.GetElapsedTime() / (configStandalone.runs - 2);
+        timePerEvent = pipelineWalltime = timerPipeline.GetElapsedTime() / (configStandalone.runs - 2);
         printf("Pipeline wall time: %f, %d iterations, %f per event\n", timerPipeline.GetElapsedTime(), configStandalone.runs - 2, pipelineWalltime);
       } else {
         printf("Processing Event %d\n", iEvent);
         if (RunBenchmark(rec, chainTracking, configStandalone.runs, iEvent, &nTracksTotal, &nClustersTotal)) {
           goto breakrun;
         }
+        timePerEvent = rec->GetStatWallTime() / 1000000.;
       }
       nEventsProcessed++;
 
@@ -1175,6 +1193,9 @@ breakrun:
     }
   }
   rec->Exit();
+  if (const auto [average, maximum] = gMultiProcess.Finish(retVal, timePerEvent); average >= 0.) {
+    printf("Multi-process: %u processes, average per event per process: %f (average %f, max %f)\n", configStandalone.multiProcess, average / configStandalone.multiProcess, average, maximum);
+  }
 
   if (configStandalone.promptOnExit) {
     printf("Press a key to exit!\n");

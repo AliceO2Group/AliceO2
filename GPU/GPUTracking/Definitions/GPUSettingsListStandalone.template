@@ -89,6 +89,7 @@ AddOption(testSyncAsyncMC, bool, false, "", 0, "Propagate the TPC cluster MC lab
 AddOption(timeFrameTime, bool, false, "tfTime", 0, "Print some debug information about time frame processing time")
 AddOption(controlProfiler, bool, false, "", 0, "Issues GPU profiler stop and start commands to profile only the relevant processing part")
 AddOption(preloadEvents, bool, false, "", 0, "Preload events into host memory before start processing")
+AddOption(multiProcess, uint32_t, 0, "", 0, "Run the benchmark in n processes in parallel (forks n - 1 times, Linux only, requires preloadEvents), 0 / 1 = one process")
 AddOption(recoSteps, int32_t, -1, "", 0, "Bitmask for RecoSteps. Run --listRecoSteps to get a list")
 AddOption(recoStepsGPU, int32_t, -1, "", 0, "Bitmask for RecoSteps to run on GPU")
 AddOption(listRecoSteps, bool, false, "", 0, "Print the list of RecoSteps with their bitmask values")

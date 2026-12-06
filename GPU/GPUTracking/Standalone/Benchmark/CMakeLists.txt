@@ -13,6 +13,7 @@ message(STATUS "Building GPU Standalone Benchmark")
 
 set(SRCS
     standalone.cxx
+    standaloneMultiProcess.cxx
     ../../utils/qconfig.cxx
     ../../utils/qconfig_help.cxx
     ../../utils/qconfig_print.cxx
