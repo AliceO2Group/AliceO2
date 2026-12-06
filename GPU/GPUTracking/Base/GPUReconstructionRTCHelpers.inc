@@ -49,7 +49,7 @@
 namespace o2::gpu::internal::rtchelpers
 {
 
-static std::string paramCode(const GPUSettingsProcessing& proc, const GPUParam& param, const std::vector<std::string>& macroDefinitions, bool gpuConstexprArrayInConstantMem) // RTC defines and parameters, common to all compilations; macroDefinitions: device macros used by the generated code (the embedded source is already preprocessed), stringified by the backend
+static std::string paramCode(const GPUSettingsProcessing& proc, const GPUParam& param, const std::vector<std::string>& macroDefinitions, int32_t gpuConstexprArrayInConstantMem, const char* prelude = GPUParamRTC::rtcSystemHeaders) // RTC defines and parameters, common to all compilations; macroDefinitions: device macros used by the generated code (the embedded source is already preprocessed), stringified by the backend
 {
   std::string defines;
   for (const auto& def : macroDefinitions) {
@@ -58,7 +58,7 @@ static std::string paramCode(const GPUSettingsProcessing& proc, const GPUParam& 
   return defines + "#define GPUCA_RTC_CODE\n" +
          (proc.rtc.optSpecialCode ? "#define GPUCA_RTC_SPECIAL_CODE(...) __VA_ARGS__\n" : "#define GPUCA_RTC_SPECIAL_CODE(...)\n") +
          (proc.rtc.optConstexpr ? "#define GPUCA_RTC_CONSTEXPR constexpr\n" : "#define GPUCA_RTC_CONSTEXPR\n") +
-         GPUParamRTC::generateRTCCode(param, proc.rtc.optConstexpr, gpuConstexprArrayInConstantMem);
+         GPUParamRTC::generateRTCCode(param, proc.rtc.optConstexpr, gpuConstexprArrayInConstantMem, prelude);
 }
 
 static void tmpFilename(std::string& filename, const char* defaultPrefix)

@@ -52,7 +52,7 @@ int32_t GPUReconstructionCUDA::genRTC(std::string& filename, uint32_t& nCompile)
     if (proc.backend.overrideEUSperCU > 0) {
       mParDevice->par_AMD_EUS_PER_CU = proc.backend.overrideEUSperCU;
     } else if (mParDevice->par_AMD_EUS_PER_CU <= 0) {
-      GPUFatal("AMD_EUS_PER_CU not set in the parameters provided for the AMD GPU, you can override this via --BACKENDbackendOverrideEUSperCU [n]");
+      GPUFatal("AMD_EUS_PER_CU not set in the parameters provided for the AMD GPU, you can override this via --BACKENDoverrideEUSperCU [n]");
     }
   }
   for (uint32_t i = 0; i < GetNKernels(); i++) {

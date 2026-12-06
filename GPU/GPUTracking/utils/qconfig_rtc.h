@@ -22,11 +22,11 @@
 #include <string>
 
 template <class T>
-static std::string qConfigPrintRtc(const T& tSrc, bool useConstexpr, bool gpuConstexprArrayInConstantMem) // gpuConstexprArrayInConstantMem: put the values of constexpr arrays in GPUconstexpr() arrays at namespace scope (needed for CUDA / HIP), instead of static constexpr members
+static std::string qConfigPrintRtc(const T& tSrc, bool useConstexpr, int32_t gpuConstexprArrayInConstantMem) // gpuConstexprArrayInConstantMem: 0 = constexpr arrays as static constexpr members, 1 = values in GPUconstexpr() arrays at namespace scope (needed for CUDA / HIP), 2 = arrays not constexpr (OpenCL: neither is accessible through generic pointers)
 {
   std::stringstream out;
   out << std::hexfloat;
-  if (useConstexpr && gpuConstexprArrayInConstantMem) {
+  if (useConstexpr && gpuConstexprArrayInConstantMem == 1) {
 #define QCONFIG_PRINT_RTC_ARRAYS
 #include "qconfig_internal.h"
 #undef QCONFIG_PRINT_RTC_ARRAYS

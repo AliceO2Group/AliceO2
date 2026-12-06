@@ -19,6 +19,7 @@
 #include <map>
 #include <format>
 #include <array>
+#include <exception>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -36,6 +37,9 @@ static_assert(std::is_convertible_v<cl_event, void*>, "OpenCL event type incompa
 
 #include "utils/qGetLdBinarySymbols.h"
 QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLCode_src);
+QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLFlags_base);
+QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLFlags_math);
+QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLFlags_no_fast_math);
 #ifdef OPENCL_ENABLED_SPIRV
 QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLCode_spirv);
 #endif
@@ -95,6 +99,22 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
   if (int nThreads = mProcessingSettings->nHostThreads; nThreads > 0) {
     auto nThreadsStr = std::to_string(nThreads);
     setenv("POCL_CPU_MAX_CU_COUNT", nThreadsStr.c_str(), 1);
+  }
+
+  if (GetProcessingSettings().rtc.enable && GetProcessingSettings().rtctech.runTest == 2) {
+#ifdef OPENCL_ENABLED_SPIRV
+    // TODO: Clean up mWarpSize initialization to be either 1 or 32 in OpenCL.
+    mWarpSize = GetProcessingSettings().rtc.overrideWarpSize != -1 ? GetProcessingSettings().rtc.overrideWarpSize : GPUCA_WARP_SIZE;
+    std::vector<char> spirv;
+    try {
+      genAndLoadRTC(spirv);
+    } catch (const std::exception& e) {
+      GPUErrorReturn("OpenCL RTC failed: %s", e.what());
+    }
+    exit(0);
+#else
+    GPUErrorReturn("OpenCL RTC requires SPIR-V support");
+#endif
   }
 
   if (mMaster == nullptr) {
@@ -562,20 +582,48 @@ void GPUReconstructionOCL::PrintOCLBackendHint()
   }
 }
 
+std::string GPUReconstructionOCL::oclBuildFlags(bool baseFlags, bool noFastMath) const
+{
+  return (baseFlags ? std::string(_binary_GPUReconstructionOCLFlags_base_start, _binary_GPUReconstructionOCLFlags_base_len) + " " : std::string()) +
+         (noFastMath ? std::string(_binary_GPUReconstructionOCLFlags_no_fast_math_start, _binary_GPUReconstructionOCLFlags_no_fast_math_len) : std::string(_binary_GPUReconstructionOCLFlags_math_start, _binary_GPUReconstructionOCLFlags_math_len));
+}
+
 int32_t GPUReconstructionOCL::GetOCLPrograms()
 {
   cl_int ocl_error;
-
-  const char* oclBuildFlags = GetProcessingSettings().backend.overrideSourceBuildFlags != "" ? GetProcessingSettings().backend.overrideSourceBuildFlags.c_str() : GPUCA_M_STR(GPUCA_OCL_BUILD_FLAGS);
+  const bool useSpirv = mOclVersion >= 2.1f && !GetProcessingSettings().backend.compileFromSources;
+  std::string buildFlags;
+  if (GetProcessingSettings().rtc.enable) {
+#ifdef OPENCL_ENABLED_SPIRV
+    if (!useSpirv) {
+      GPUErrorReturn("OpenCL RTC requires SPIR-V, not available with compileFromSources or OpenCL < 2.1");
+    }
+#else
+    GPUErrorReturn("OpenCL RTC requires SPIR-V support");
+#endif
+  }
 
 #ifdef OPENCL_ENABLED_SPIRV // clang-format off
-  if (mOclVersion >= 2.1f && !GetProcessingSettings().backend.compileFromSources) {
-    GPUInfo("Reading OpenCL program from SPIR-V IL (Platform version %4.2f)", mOclVersion);
-    mInternals->program = clCreateProgramWithIL(mInternals->context, _binary_GPUReconstructionOCLCode_spirv_start, _binary_GPUReconstructionOCLCode_spirv_len, &ocl_error);
-    oclBuildFlags = GPUCA_M_STR(GPUCA_OCL_SPIRV_BUILD_FLAGS);
+  if (useSpirv) {
+    if (GetProcessingSettings().rtc.enable) {
+      std::vector<char> rtcSpirv;
+      try {
+        genAndLoadRTC(rtcSpirv);
+      } catch (const std::exception& e) { // Error return like all other failures of the device initialization
+        GPUErrorReturn("OpenCL RTC failed: %s", e.what());
+      }
+      mInternals->program = clCreateProgramWithIL(mInternals->context, rtcSpirv.data(), rtcSpirv.size(), &ocl_error);
+      buildFlags = oclBuildFlags(false, GetProcessingSettings().rtc.deterministic);
+      GPUInfo("Reading OpenCL program from RTC SPIR-V IL (Platform version %4.2f)", mOclVersion);
+    } else {
+      mInternals->program = clCreateProgramWithIL(mInternals->context, _binary_GPUReconstructionOCLCode_spirv_start, _binary_GPUReconstructionOCLCode_spirv_len, &ocl_error);
+      buildFlags = oclBuildFlags(false, false); // The embedded SPIR-V is compiled with the default math flags of the build
+      GPUInfo("Reading OpenCL program from SPIR-V IL (Platform version %4.2f)", mOclVersion);
+    }
   } else
 #endif // clang-format on
   {
+    buildFlags = GetProcessingSettings().backend.overrideSourceBuildFlags != "" ? GetProcessingSettings().backend.overrideSourceBuildFlags : oclBuildFlags(true, GetProcessingSettings().rtc.deterministic);
     GPUInfo("Compiling OpenCL program from sources (Platform version %4.2f)", mOclVersion);
     size_t program_sizes[1] = {_binary_GPUReconstructionOCLCode_src_len};
     char* programs_sources[1] = {_binary_GPUReconstructionOCLCode_src_start};
@@ -588,10 +636,10 @@ int32_t GPUReconstructionOCL::GetOCLPrograms()
     return 1;
   }
 
-  if (GPUChkErrI(clBuildProgram(mInternals->program, 1, &mInternals->device, oclBuildFlags, nullptr, nullptr))) {
+  if (GPUChkErrI(clBuildProgram(mInternals->program, 1, &mInternals->device, buildFlags.c_str(), nullptr, nullptr))) {
     cl_build_status status;
     if (GPUChkErrI(clGetProgramBuildInfo(mInternals->program, mInternals->device, CL_PROGRAM_BUILD_STATUS, sizeof(status), &status, nullptr)) == 0 && status == CL_BUILD_ERROR) {
-      GPUError("Build options: %s\nBuild Log:\n\n%s\n", oclBuildFlags, internal::clInfo<std::string>(clGetProgramBuildInfo, mInternals->program, mInternals->device, CL_PROGRAM_BUILD_LOG).c_str());
+      GPUError("Build options: %s\nBuild Log:\n\n%s\n", buildFlags.c_str(), internal::clInfo<std::string>(clGetProgramBuildInfo, mInternals->program, mInternals->device, CL_PROGRAM_BUILD_LOG).c_str());
     }
     PrintOCLBackendHint();
     return 1;
