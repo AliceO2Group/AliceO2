@@ -243,7 +243,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
             bestPlatform = iPlatform;
             bestDeviceSpeed = deviceSpeed;
             mOclVersion = platform_version_f;
-            mOclPoCL = platform_version.find("PoCL") != std::string::npos;
+            mOclBackendType = platform_version.find("PoCL") != std::string::npos ? 1 : (platform_name == "rusticl" ? 2 : 0);
           }
           if (GetProcessingSettings().deviceNum >= 0) {
             break;
@@ -372,7 +372,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     ocl_error = clBuildProgram(program, 1, &mInternals->device, "", nullptr, nullptr);
     if (GPUChkErrI(ocl_error)) {
       GPUImportant("Build Log:\n\n%s\n\n", internal::clInfo<std::string>(clGetProgramBuildInfo, program, mInternals->device, CL_PROGRAM_BUILD_LOG).c_str());
-      PrintPoCLHint();
+      PrintOCLBackendHint();
       GPUErrorReturn("Error compiling program");
     }
     cl_kernel kernel = clCreateKernel(program, "krnlGetPtr", &ocl_error);
@@ -528,12 +528,16 @@ int32_t GPUReconstructionOCL::GPUDebug(const char* state, int32_t stream, bool f
   return (0);
 }
 
-void GPUReconstructionOCL::PrintPoCLHint()
+void GPUReconstructionOCL::PrintOCLBackendHint()
 {
   static bool printed = false;
-  if (mOclPoCL && !printed) {
+  if (mOclBackendType && !printed) {
     printed = true;
-    GPUError("OpenCL runtime is PoCL: run with POCL_DEBUG=error to get the details of the failure");
+    if (mOclBackendType == 1) {
+      GPUError("OpenCL runtime is PoCL: run with POCL_DEBUG=error to get the details of the failure");
+    } else if (mOclBackendType == 2) {
+      GPUInfo("OpenCL runtime is rusticl: run with MESA_SPIRV_LOG_LEVEL=info RUSTICL_DEBUG=program to get the details of the failure, RUSTICL_FEATURES=fp64 enables double precision if the driver does not by default");
+    }
   }
 }
 
@@ -559,7 +563,7 @@ int32_t GPUReconstructionOCL::GetOCLPrograms()
 
   if (GPUChkErrI(ocl_error)) {
     GPUError("Error creating OpenCL program from binary");
-    PrintPoCLHint();
+    PrintOCLBackendHint();
     return 1;
   }
 
@@ -568,7 +572,7 @@ int32_t GPUReconstructionOCL::GetOCLPrograms()
     if (GPUChkErrI(clGetProgramBuildInfo(mInternals->program, mInternals->device, CL_PROGRAM_BUILD_STATUS, sizeof(status), &status, nullptr)) == 0 && status == CL_BUILD_ERROR) {
       GPUError("Build Log:\n\n%s\n", internal::clInfo<std::string>(clGetProgramBuildInfo, mInternals->program, mInternals->device, CL_PROGRAM_BUILD_LOG).c_str());
     }
-    PrintPoCLHint();
+    PrintOCLBackendHint();
     return 1;
   }
 
