@@ -613,7 +613,7 @@ int32_t SetupReconstruction()
     if (recSetAsync.tpc.rejectionStrategy >= GPUSettings::RejectionStrategyB) {
       procSetAsync.tpcInputWithClusterRejection = 1;
     }
-    GPUChainTracking::ApplySyncSettings(procSetAsync, recSetAsync, stepsAsync.steps, false, true, configStandalone.rundEdx);
+    GPUChainTracking::ApplySyncSettings(procSetAsync, recSetAsync, stepsAsync.steps, false, configStandalone.testSyncAsyncNoSyncSettings < 2, configStandalone.rundEdx);
     finalizeSteps(stepsAsync, procSetAsync);
     recAsync->SetSettings(&grp, &recSetAsync, &procSetAsync, &stepsAsync);
   }
