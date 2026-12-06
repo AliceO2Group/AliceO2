@@ -481,7 +481,7 @@ static QString toQString(const GPUDisplayGUIValue& v)
 
 static GPUDisplayGUIValue toValue(double v, bool isInteger) { return isInteger ? GPUDisplayGUIValue((int64_t)std::llround(v)) : GPUDisplayGUIValue(v); }
 
-static uint32_t nearestChoice(const std::vector<std::pair<std::string, GPUDisplayGUIValue>>& choices, double value) // For values not in the list
+static uint32_t nearestChoice(const GPUDisplayGUIChoices& choices, double value) // For values not in the list
 {
   uint32_t best = 0;
   for (uint32_t i = 1; i < choices.size(); i++) {
@@ -732,7 +732,7 @@ GPUDisplayGUI::ElementWidget GPUDisplayGUI::createSlider(const GPUDisplayGUIChan
     row->addStretch(); // Left-aligned, otherwise the free space is distributed around the fixed-size widgets
   }
   if (el.choices.size()) { // Positions are the indices of the choices
-    auto choices = std::make_shared<const std::vector<std::pair<std::string, GPUDisplayGUIValue>>>(el.choices);
+    auto choices = std::make_shared<const GPUDisplayGUIChoices>(el.choices);
     slider->setRange(0, choices->size() - 1);
     connect(slider, &QSlider::valueChanged, this, [this, text, id = el.id, choices](int32_t pos) {
       text.show(QString::fromStdString((*choices)[pos].first));
@@ -844,7 +844,7 @@ GPUDisplayGUI::ElementWidget GPUDisplayGUI::createButton(const GPUDisplayGUIChan
 GPUDisplayGUI::ElementWidget GPUDisplayGUI::createDropdown(const GPUDisplayGUIChannel::Element& el)
 {
   auto* w = new QComboBox;
-  auto choices = std::make_shared<std::vector<std::pair<std::string, GPUDisplayGUIValue>>>(el.choices); // Changed by dynamic options
+  auto choices = std::make_shared<GPUDisplayGUIChoices>(el.choices); // Changed by dynamic options
   for (const auto& choice : *choices) {
     w->addItem(QString::fromStdString(choice.first));
   }
