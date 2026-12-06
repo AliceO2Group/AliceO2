@@ -50,7 +50,7 @@ Runs (`RUNS` in the script, each with the `ca options` added):
 
 Files in the commit folder:
 - `config.cmake` (copy of the config file), `config.cmake.qa` (copy of the config file of the QA folder, if `BENCHMARK_QA_RUNDIR` is set), `command.txt` (the commands of all runs).
-- `<run>.txt`: standard output of the run, renamed to `<run>.failed` if the run returned an error.
+- `<run>.txt`: standard output of the run, renamed to `<run>.failed` if the run returned an error or crashed. The runs are started with line-buffered output via `stdbuf`, so that the output before a crash is not lost.
 - `<run>.error`: standard error of the run (errors and warnings), only if it is not empty. It is kept separate, since such messages would otherwise end up in the middle of the lines that `benchmarkAnalyze.py` parses.
 - A failed build in the QA folder writes the build log to `qa.failed`.
 - `compilation.failed`: build log, if the build failed (no runs then).
