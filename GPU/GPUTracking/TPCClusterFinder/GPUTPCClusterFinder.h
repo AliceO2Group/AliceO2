@@ -148,7 +148,6 @@ class GPUTPCClusterFinder : public GPUProcessor
   int16_t mScratchClustersId = -1;
   int16_t mZSId = -1;
   int16_t mZSOffsetId = -1;
-  int16_t mOutputId = -1;
 
 #ifndef GPUCA_GPUCODE
   void DumpDigits(std::ostream& out);
