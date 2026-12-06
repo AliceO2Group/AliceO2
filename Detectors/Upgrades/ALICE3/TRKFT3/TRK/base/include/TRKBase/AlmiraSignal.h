@@ -34,6 +34,15 @@ class AlmiraSignal
   float getTimeWalk(float nEle) const { return eval(nEle, TWa, TWb, TWc); }
   /// time over threshold, in ns
   float getToT(float nEle) const { return eval(nEle, ToTa, ToTb, ToTc); }
+  /// the time walk of a large charge, the shortest (the time walk falls with the charge), in ns
+  static constexpr float getMinTimeWalk() { return (TWa + TWc) * kSecToNS; }
+  /// how much later than a hit's earliest pixel its latest can fire, in ns: the time walk at the threshold, the
+  /// longest, less the shortest. A hit's low-charge pixels can fire this much later than its high-charge ones, also
+  /// in a later readout frame.
+  float getTimeWalkSpread() const { return getTimeWalk(kChargeThreshold) - getMinTimeWalk(); }
+
+  /// the charge threshold [electrons] of the front end the parametrization describes
+  static constexpr int kChargeThreshold = 75;
 
   void print() const
   {
