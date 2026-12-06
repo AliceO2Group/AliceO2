@@ -83,7 +83,6 @@ GPUd() bool GPUTPCGMTrackParam::Fit(GPUTPCGMMerger& GPUrestrict() merger, GPUTPC
   gputpcgmmergertypes::InterpolationErrors interpolation;
   prop.SetMaterialTPC();
   prop.SetPolynomialField(&param.polynomialField);
-  prop.SetMaxSinPhi(maxSinPhi);
   if GPUCA_RTC_CONSTEXPR ((GPUCA_GET_CONSTEXPR(param.rec.tpc, rebuildTrackInFit) && !rebuilt) || GPUCA_GET_CONSTEXPR(param.rec.tpc, mergerInterpolateErrors)) { // Both the rebuild ways and the interpolation-rejection ways fill the interpolation
     for (uint32_t i = 0; i < interpolation.size; i++) {                                                                                                         // TODO: Tune the zeroing range
       interpolation.hit[i].markInvalid();
@@ -1325,7 +1324,6 @@ GPUdii() void GPUTPCGMTrackParam::FollowExtrapolation(GPUTPCGMMerger& GPUrestric
   GPUTPCGMPropagator prop;
   prop.SetMaterialTPC();
   prop.SetPolynomialField(&param.polynomialField);
-  prop.SetMaxSinPhi(constants::MAX_SIN_PHI);
   prop.SetSeedingErrors(false);
   prop.SetFitInProjections(true);
   prop.SetPropagateBzOnly(param.rec.fitPropagateBzOnly == -1 ? true : param.rec.fitPropagateBzOnly);
@@ -1348,7 +1346,6 @@ GPUdii() void GPUTPCGMTrackParam::PropagateLooper(const GPUTPCGMMerger& GPUrestr
   GPUTPCGMPropagator prop;
   prop.SetMaterialTPC();
   prop.SetPolynomialField(&merger.Param().polynomialField);
-  prop.SetMaxSinPhi(constants::MAX_SIN_PHI);
   prop.SetMatLUT(merger.Param().rec.useMatLUT ? merger.GetConstantMem()->calibObjects.matLUT : nullptr);
   prop.SetSeedingErrors(false);
   prop.SetFitInProjections(true);

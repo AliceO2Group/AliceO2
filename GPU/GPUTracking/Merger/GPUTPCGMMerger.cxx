@@ -646,7 +646,6 @@ GPUd() int32_t GPUTPCGMMerger::RefitSectorTrack(GPUTPCGMSectorTrack& sectorTrack
 {
   GPUTPCGMPropagator prop;
   prop.SetMaterialTPC();
-  prop.SetMaxSinPhi(constants::MAX_SIN_PHI);
   prop.SetSeedingErrors(true);    // Larger errors for seeds, better since we don't start with good hypothesis (Run 2 only)
   prop.SetFitInProjections(true); // Full COV is used in the final fit, using it here helps for tgl resolution of low-pt tracks minimally, but costs more tracks than it improves
   prop.SetPolynomialField(&Param().polynomialField);

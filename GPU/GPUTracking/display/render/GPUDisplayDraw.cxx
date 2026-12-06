@@ -895,7 +895,6 @@ size_t GPUDisplay::DrawGLScene_updateVertexList()
     }
 
     GPUTPCGMPropagator prop;
-    prop.SetMaxSinPhi(.999);
     prop.SetMaterialTPC();
     prop.SetPolynomialField(&mParam->polynomialField);
 
