@@ -756,11 +756,3 @@ GPUd() int16_t GPUTPCCFDecodeZSDenseLink::DecodeTB(
 #undef PEEK_OVERFLOW
 #undef MAYBE_PAGE_OVERFLOW
 }
-
-GPUd() bool GPUTPCCFDecodeZSDenseLink::ChannelIsActive(const uint8_t* chan, uint16_t chanIndex)
-{
-  constexpr uint8_t N_BITS_PER_ENTRY = sizeof(*chan) * CHAR_BIT;
-  const uint8_t entryIndex = chanIndex / N_BITS_PER_ENTRY;
-  const uint8_t bitInEntry = chanIndex % N_BITS_PER_ENTRY;
-  return chan[entryIndex] & (1 << bitInEntry);
-}

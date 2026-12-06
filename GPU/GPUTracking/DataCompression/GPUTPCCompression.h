@@ -47,7 +47,6 @@ class GPUTPCCompression : public GPUProcessor
 
   void* SetPointersOutputGPU(void* mem);
   void* SetPointersOutputHost(void* mem);
-  void* SetPointersOutputPtrs(void* mem);
   void* SetPointersOutput(void* mem);
   void* SetPointersScratch(void* mem);
   void* SetPointersMemory(void* mem);

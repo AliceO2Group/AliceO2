@@ -85,12 +85,8 @@ static void guiAssign(T& dst, const GPUDisplayGUIValue& value) // Default GUI_LA
       dst = v;
     } else if constexpr (std::is_same_v<T, GPUDisplayMultiSliderValue> || std::is_same_v<V, GPUDisplayMultiSliderValue>) {
       throw std::runtime_error("GUI value of a multi slider for another element type, or vice versa");
-    } else if constexpr (std::is_same_v<T, std::string>) {
-      if constexpr (std::is_same_v<V, std::string>) {
-        dst = v;
-      } else {
-        dst = std::to_string(v);
-      }
+    } else if constexpr (std::is_same_v<T, std::string>) { // V is not a string here
+      dst = std::to_string(v);
     } else if constexpr (std::is_same_v<V, std::string>) {
       dst = static_cast<T>(std::stod(v)); // Throws for invalid text
     } else {

@@ -866,7 +866,6 @@ int32_t GPUQA::InitQA(int32_t tasks)
     for (uint32_t iEvent = 0; iEvent < labelsBuffer[0]->size(); iEvent++) {
       std::vector<bool> labelsOK((*effBuffer[0])[iEvent].size());
       for (uint32_t k = 0; k < (*effBuffer[0])[iEvent].size(); k++) {
-        labelsOK[k] = false;
         for (uint32_t l = 0; l < nFiles; l++) {
           if ((*effBuffer[0])[iEvent][k] != (*effBuffer[l])[iEvent][k]) {
             labelsOK[k] = true;
@@ -1182,9 +1181,6 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
     if (mConfig.matchMCLabels.size()) {
       mGoodHits[mNEvents - 1].resize(GetNMCLabels());
       std::vector<bool> allowMCLabels(GetNMCTracks(0));
-      for (uint32_t k = 0; k < GetNMCTracks(0); k++) {
-        allowMCLabels[k] = false;
-      }
       for (uint32_t i = 0; i < nReconstructedTracks; i++) {
         if (!mGoodTracks[mNEvents - 1][i]) {
           continue;

@@ -19,8 +19,6 @@
 #include "GPUCommonDef.h"
 #include "GPUCommonRtypes.h"
 
-struct GPUTRDTrackDataRecord;
-
 namespace o2::tpc
 {
 class TrackTPC;

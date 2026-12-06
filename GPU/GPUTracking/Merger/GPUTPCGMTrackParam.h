@@ -97,8 +97,6 @@ class GPUTPCGMTrackParam
   GPUd() float GetQPt() const { return mP[4]; }
   GPUd() float GetTOffset() const { return mTOffset; }
 
-  GPUd() float GetKappa(float Bz) const { return -mP[4] * Bz; }
-
   GPUd() void SetX(float v) { mX = v; }
 
   GPUd() float* Par()
@@ -117,12 +115,6 @@ class GPUTPCGMTrackParam
   {
     return mNDF;
   }
-
-  GPUd() float Err2Y() const { return mC[0]; }
-  GPUd() float Err2Z() const { return mC[2]; }
-  GPUd() float Err2SinPhi() const { return mC[5]; }
-  GPUd() float Err2DzDs() const { return mC[9]; }
-  GPUd() float Err2QPt() const { return mC[14]; }
 
   GPUd() float GetChi2() const { return mChi2; }
   GPUd() int32_t GetNDF() const { return mNDF; }
@@ -216,21 +208,6 @@ class GPUTPCGMTrackParam
   GPUd() float ShiftZ(const GPUTPCGMMerger& merger, const uint32_t sector, const float cltmax, const float cltmin, const float clx);
   GPUd() float ShiftZ(const GPUTPCGMMergedTrackHit* clusters, const GPUTPCGMMerger& merger, int32_t N);
   GPUd() float ConstrainZ(const GPUTPCGMMerger& merger, const uint32_t sector, const float cltmax, const float cltmin, float deltaZ = 0.f); // Shift Z / TOffset such that the clusters are within the TPC drift volume, applies in addition the pending shift deltaZ to Z, returns the total shift
-
-  GPUd() static float Reciprocal(float x) { return 1.f / x; }
-  GPUdi() static void Assign(float& x, bool mask, float v)
-  {
-    if (mask) {
-      x = v;
-    }
-  }
-
-  GPUdi() static void Assign(int32_t& x, bool mask, int32_t v)
-  {
-    if (mask) {
-      x = v;
-    }
-  }
 
   GPUdi() void ConstrainSinPhi(float limit = constants::MAX_SIN_PHI)
   {

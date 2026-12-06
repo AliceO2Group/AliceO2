@@ -83,13 +83,13 @@ void GPUChainTracking::RunTPCTrackingMerger_MergeBorderTracks(uint8_t mergeMode,
   mRec->ReturnVolatileDeviceMemory();
 }
 
-void GPUChainTracking::RunTPCTrackingMerger_Resolve(int8_t useOrigTrackParam, int8_t mergeAll, GPUReconstruction::krnlDeviceType deviceType)
+void GPUChainTracking::RunTPCTrackingMerger_Resolve(int8_t useOrigTrackParam, GPUReconstruction::krnlDeviceType deviceType)
 {
   runKernel<GPUTPCGMMergerResolve, 0>(GetGridAuto(0, deviceType));
   runKernel<GPUTPCGMMergerResolve, 1>(GetGridAuto(0, deviceType));
   runKernel<GPUTPCGMMergerResolve, 2>(GetGridAuto(0, deviceType));
   runKernel<GPUTPCGMMergerResolve, 3>(GetGridAuto(0, deviceType));
-  runKernel<GPUTPCGMMergerResolve, 4>(GetGridAuto(0, deviceType), useOrigTrackParam, mergeAll);
+  runKernel<GPUTPCGMMergerResolve, 4>(GetGridAuto(0, deviceType), useOrigTrackParam);
 }
 
 int32_t GPUChainTracking::RunTPCTrackingMerger(bool synchronizeOutput)
@@ -169,14 +169,14 @@ int32_t GPUChainTracking::RunTPCTrackingMerger(bool synchronizeOutput)
   runKernel<GPUMemClean16>({{1, -WarpSize(), 0, deviceType, RecoStep::TPCMerging}}, MergerShadow.TmpCounter(), NSECTORS * sizeof(*MergerShadow.TmpCounter()));
   runKernel<GPUTPCGMMergerMergeWithinPrepare>(GetGridAuto(0, deviceType));
   RunTPCTrackingMerger_MergeBorderTracks(GPUTPCGMMerger::mergeModes::mergeWithinSector, deviceType);
-  RunTPCTrackingMerger_Resolve(0, 1, deviceType);
+  RunTPCTrackingMerger_Resolve(0, deviceType);
   DoDebugAndDump(RecoStep::TPCMerging, GPUChainTrackingDebugFlags::TPCMergingMatching, doGPU, Merger, &GPUTPCGMMerger::DumpMergedWithinSectors, *mDebugFile);
 
   auto mergeBetweenSectors = [&](int32_t border0, int32_t border1, int8_t useOrigTrackParam, uint8_t mergeMode) {
     runKernel<GPUMemClean16>({{1, -WarpSize(), 0, deviceType, RecoStep::TPCMerging}}, MergerShadow.TmpCounter(), 2 * NSECTORS * sizeof(*MergerShadow.TmpCounter()));
     runKernel<GPUTPCGMMergerMergeSectorsPrepare>(GetGridBlk(std::max(2u, numBlocks), 0, deviceType), border0, border1, useOrigTrackParam);
     RunTPCTrackingMerger_MergeBorderTracks(GPUTPCGMMerger::mergeModes::mergeBetweenSector | mergeMode, deviceType);
-    RunTPCTrackingMerger_Resolve(0, 1, deviceType);
+    RunTPCTrackingMerger_Resolve(0, deviceType);
   };
   runKernel<GPUTPCGMMergerClearLinks>(GetGridAuto(0, deviceType), false);
   mergeBetweenSectors(2, 3, 0, GPUTPCGMMerger::mergeModes::mergeAtMidRow);               // Transport to the middle of the sector and rotate vertically to the border on the left / right

@@ -892,8 +892,6 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
       if (nn_settings.nnClusterizerVerbosity > 2) {
         LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Memory registered for memoryId " << clustererNN.mMemoryId << " (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
       }
-      // nnApplications[lane].createBoundary(clustererNNShadow);
-      // nnApplications[lane].createIndexLookup(clustererNNShadow);
     }
     if (doGPU) {
       if (nn_settings.nnClusterizerVerbosity > 2) {
