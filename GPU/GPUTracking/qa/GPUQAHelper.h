@@ -55,34 +55,24 @@ class GPUTPCTrkLbl
           if constexpr (WEIGHT) {
             mTotalWeight += element.fWeight;
           }
-          bool found = false;
-          for (uint32_t l = 0; l < mLabels.size(); l++) {
-            if (mLabels[l].first.fMCID == element.fMCID) {
-              mLabels[l].second++;
-              if constexpr (WEIGHT) {
-                mLabels[l].first.fWeight += element.fWeight;
-              }
-              found = true;
-              break;
+          const auto it = std::ranges::find(mLabels, element.fMCID, [](const auto& l) { return l.label.fMCID; });
+          if (it == mLabels.end()) {
+            mLabels.push_back({element, 1});
+          } else {
+            it->count++;
+            if constexpr (WEIGHT) {
+              it->label.fWeight += element.fWeight;
             }
-          }
-          if (!found) {
-            mLabels.emplace_back(element, 1);
           }
         }
       }
     } else {
       for (const auto& element : mClusterLabels->getLabels(elementId)) {
-        bool found = false;
-        for (uint32_t l = 0; l < mLabels.size(); l++) {
-          if (mLabels[l].first == element) {
-            mLabels[l].second++;
-            found = true;
-            break;
-          }
-        }
-        if (!found) {
-          mLabels.emplace_back(element, 1);
+        const auto it = std::ranges::find(mLabels, element, &labelCount::label);
+        if (it == mLabels.end()) {
+          mLabels.push_back({element, 1});
+        } else {
+          it->count++;
         }
       }
     }
@@ -93,14 +83,7 @@ class GPUTPCTrkLbl
     if (mLabels.size() == 0) {
       return U(); // default constructor creates NotSet label
     } else {
-      uint32_t bestLabelNum = 0, bestLabelCount = 0;
-      for (uint32_t j = 0; j < mLabels.size(); j++) {
-        if (mLabels[j].second > bestLabelCount) {
-          bestLabelNum = j;
-          bestLabelCount = mLabels[j].second;
-        }
-      }
-      auto& bestLabel = mLabels[bestLabelNum].first;
+      const auto& [bestLabel, bestLabelCount] = *std::ranges::max_element(mLabels, {}, &labelCount::count);
       if constexpr (std::is_same_v<T, AliHLTTPCClusterMCWeight> && WEIGHT) {
         *labelWeight = bestLabel.fWeight;
         *totalWeight = mTotalWeight;
@@ -115,8 +98,12 @@ class GPUTPCTrkLbl
   }
 
  private:
+  struct labelCount {
+    T label;
+    uint32_t count;
+  };
   const S* mClusterLabels;
-  std::vector<std::pair<T, uint32_t>> mLabels;
+  std::vector<labelCount> mLabels;
   const float mTrackMCMaxFake;
   uint32_t mNCl = 0;
   float mTotalWeight = 0.f;

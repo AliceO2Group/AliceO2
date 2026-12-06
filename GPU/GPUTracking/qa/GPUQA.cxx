@@ -1802,9 +1802,12 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
 
   if ((mQATasks & taskTrackStatistics) && !tracksExternal) {
     // Fill track statistic histograms
-    std::vector<std::array<float, 3>> clusterAttachCounts;
+    struct attachCount {
+      float n = 0, ok = 0, okNonFake = 0; // Attachments, attachments with correct label / with correct non-fake label, weighted by 1 / rowClCount
+    };
+    std::vector<attachCount> clusterAttachCounts;
     if (mcAvail) {
-      clusterAttachCounts.resize(GetNMCLabels(), {0.f, 0.f});
+      clusterAttachCounts.resize(GetNMCLabels());
     }
     for (uint32_t i = 0; i < nReconstructedTracks; i++) {
       const GPUTPCGMMergedTrack& track = mTracking->mIOPtrs.mergedTracks[i];
@@ -1853,9 +1856,9 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
                 }
               }
             }
-            clusterAttachCounts[cl.num][0] += 1.0f;
-            clusterAttachCounts[cl.num][1] += (float)labelOk / rowClCount;
-            clusterAttachCounts[cl.num][2] += (float)labelOkNonFake / rowClCount;
+            clusterAttachCounts[cl.num].n += 1.0f;
+            clusterAttachCounts[cl.num].ok += (float)labelOk / rowClCount;
+            clusterAttachCounts[cl.num].okNonFake += (float)labelOkNonFake / rowClCount;
           }
         }
       }
@@ -1887,10 +1890,10 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
     }
     if (mcAvail) {
       double clusterAttachNormalizedCount = 0, clusterAttachNormalizedCountNonFake = 0;
-      for (uint32_t i = 0; i < clusterAttachCounts.size(); i++) {
-        if (clusterAttachCounts[i][0]) {
-          clusterAttachNormalizedCount += clusterAttachCounts[i][1] / clusterAttachCounts[i][0];
-          clusterAttachNormalizedCountNonFake += clusterAttachCounts[i][2] / clusterAttachCounts[i][0];
+      for (const auto& c : clusterAttachCounts) {
+        if (c.n) {
+          clusterAttachNormalizedCount += c.ok / c.n;
+          clusterAttachNormalizedCountNonFake += c.okNonFake / c.n;
         }
       }
       mClusterCounts.nCorrectlyAttachedNormalized += clusterAttachNormalizedCount;
