@@ -178,7 +178,9 @@ int32_t GPUChainTracking::DoTRDGPUTracking(T* externalInstance)
   }
 
   TransferMemoryResourcesToGPU(RecoStep::TRDTracking, Tracker, useStream);
-  runKernel<GPUTRDTrackerKernels, I>(GetGridAuto(useStream), externalInstance ? Tracker : nullptr);
+  const auto prop = getKernelProperties<GPUTRDTrackerKernels, I>();
+  const uint32_t nBlocks = std::min<uint32_t>(prop.minBlocks * BlockCount(), mRec->GetMaxBackendThreads() / prop.nThreads); // The kernel uses per-thread scratch memory indexed by the global id, allocated for GetMaxBackendThreads() threads
+  runKernel<GPUTRDTrackerKernels, I>(GetGridBlk(nBlocks, useStream), externalInstance ? Tracker : nullptr);
   TransferMemoryResourcesToHost(RecoStep::TRDTracking, Tracker, useStream);
   SynchronizeStream(useStream);
 
