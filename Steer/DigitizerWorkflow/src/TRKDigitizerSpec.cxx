@@ -333,7 +333,7 @@ class TRKFT3DPLDigitizerTask : BaseDPLDigitizer
           LOGP(fatal, "{} layer {}: {} clock cycles per ROF do not fit in the {} fine bits of the timestamp. Possible values: 16 BC for VD; 16,32,64 BC for MLOT/FT3.", ID.getName(), iLayer, nCycles, aopt.nFineBits);
         }
       }
-      digipar.setChargeThreshold(dopt.chargeThreshold); // charge threshold in electrons
+      digipar.setChargeThreshold(aopt.chargeThreshold); // charge threshold in electrons
       digipar.setNoisePerPixel(dopt.noisePerPixel);     // noise rate in hits/pixel/s
       digipar.setTimeOffset(dopt.timeOffset);
       digipar.setNSimSteps(dopt.nSimSteps);

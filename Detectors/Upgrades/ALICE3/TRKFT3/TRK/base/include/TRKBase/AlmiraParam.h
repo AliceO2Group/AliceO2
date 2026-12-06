@@ -19,6 +19,7 @@
 #include "CommonConstants/LHCConstants.h"
 #include "CommonUtils/ConfigurableParam.h"
 #include "CommonUtils/ConfigurableParamHelper.h"
+#include "TRKBase/AlmiraSignal.h"
 #include "TRKBase/Specs.h"
 
 namespace o2
@@ -37,6 +38,7 @@ struct AlmiraParam : public o2::conf::ConfigurableParamHelper<AlmiraParam> {
   int roFrameBiasInBCPerLayer[kNLayers] = {0};    ///< ROF start bias in BC per layer
   int roFrameDelayInBCPerLayer[kNLayers] = {0};   ///< extra ROF delay in BC per layer
   float clockPeriodPerLayer[kNLayers] = {0};      ///< ALMIRA clock period in ns per layer (timestamp fine granularity), 0 = default (1 BC VD, 4 BC ML/OT/disks)
+  int chargeThreshold = o2::trkft3::AlmiraSignal::kChargeThreshold; ///< charge threshold in electrons, of the digitizer and of the clusterer's time walk spread
   int nTimestampBits = 12;                        ///< bits of the digit timestamp: [frame (coarse) | clock cycle in ROF (fine)]
   int nFineBits = 4;                              ///< bits of the fine part (clock cycle in ROF); the coarse part (frame: free-running ROF counter, rolling over at 2^(nTimestampBits - nFineBits)) has nTimestampBits - nFineBits
 
