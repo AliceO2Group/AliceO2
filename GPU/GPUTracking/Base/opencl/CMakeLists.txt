@@ -41,7 +41,7 @@ set(SRCS GPUReconstructionOCL.cxx GPUReconstructionOCLKernels.cxx)
 set(HDRS GPUReconstructionOCL.h GPUReconstructionOCLIncludesHost.h)
 
 if (NOT DEFINED GPUCA_OCL_SPIRV_VERSION)
-  set(GPUCA_OCL_SPIRV_VERSION 1.2)
+  set(GPUCA_OCL_SPIRV_VERSION 1.5)
 endif()
 
 # execute_process(COMMAND bash -c "${LLVM_CLANG} -stdlib=libc++ -E -H -x c++ - <<< '#include <type_traits>' 2>&1 1>/dev/null | grep type_traits | head -n 1 | sed 's/^\\.* *//'"
