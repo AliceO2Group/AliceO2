@@ -130,20 +130,23 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
 
     std::vector<cl_device_id> devices;
     struct deviceInfo {
-      std::string name, vendor, ilVersion;
+      std::string name, vendor, ilVersion, version, extensions;
       cl_device_type type;
       cl_uint freq, shaders, nbits;
-      cl_bool endian;
+      cl_bool endian, genericAddressSpace;
     };
     auto queryDevice = [](cl_device_id device) {
       return deviceInfo{.name = internal::clInfo<std::string>(clGetDeviceInfo, device, CL_DEVICE_NAME),
                         .vendor = internal::clInfo<std::string>(clGetDeviceInfo, device, CL_DEVICE_VENDOR),
                         .ilVersion = internal::clInfo<std::string>(clGetDeviceInfo, device, CL_DEVICE_IL_VERSION),
+                        .version = internal::clInfo<std::string>(clGetDeviceInfo, device, CL_DEVICE_VERSION),
+                        .extensions = internal::clInfo<std::string>(clGetDeviceInfo, device, CL_DEVICE_EXTENSIONS),
                         .type = internal::clInfo<cl_device_type>(clGetDeviceInfo, device, CL_DEVICE_TYPE),
                         .freq = internal::clInfo<cl_uint>(clGetDeviceInfo, device, CL_DEVICE_MAX_CLOCK_FREQUENCY),
                         .shaders = internal::clInfo<cl_uint>(clGetDeviceInfo, device, CL_DEVICE_MAX_COMPUTE_UNITS),
                         .nbits = internal::clInfo<cl_uint>(clGetDeviceInfo, device, CL_DEVICE_ADDRESS_BITS),
-                        .endian = internal::clInfo<cl_bool>(clGetDeviceInfo, device, CL_DEVICE_ENDIAN_LITTLE)};
+                        .endian = internal::clInfo<cl_bool>(clGetDeviceInfo, device, CL_DEVICE_ENDIAN_LITTLE),
+                        .genericAddressSpace = internal::clInfo<cl_bool>(clGetDeviceInfo, device, CL_DEVICE_GENERIC_ADDRESS_SPACE_SUPPORT)};
     };
     deviceInfo dev;
 
@@ -211,6 +214,11 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
           if (!dev.endian) {
             deviceOK = false;
             deviceFailure += " - No Little Endian Mode";
+          }
+          float deviceVersionF = 0;
+          if (sscanf(dev.version.c_str(), "OpenCL %f", &deviceVersionF) == 1 && deviceVersionF >= 3.0f && !dev.genericAddressSpace) { // Optional since OpenCL 3.0, mandatory in 2.x
+            deviceOK = false;
+            deviceFailure += " - No generic address space";
           }
           if (!GetProcessingSettings().backend.compileFromSources) {
             size_t pos = 0;
@@ -316,7 +324,14 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
       GPUInfo("OpenCL program and kernels loaded successfully");
     }
 
-    mInternals->mem_gpu = clCreateBuffer(mInternals->context, CL_MEM_READ_WRITE, mDeviceMemorySize, nullptr, &ocl_error);
+    const bool deviceAddressExt = dev.extensions.find("cl_ext_buffer_device_address") != std::string::npos; // Guarantees a fixed device address of the buffer, which the processors store
+    if (deviceAddressExt) {
+      const cl_mem_properties props[] = {CL_MEM_DEVICE_PRIVATE_ADDRESS_EXT, CL_TRUE, 0};
+      mInternals->mem_gpu = clCreateBufferWithProperties(mInternals->context, props, CL_MEM_READ_WRITE, mDeviceMemorySize, nullptr, &ocl_error);
+    } else {
+      GPUWarning("OpenCL device does not support cl_ext_buffer_device_address, persistent device buffer addresses are not guaranteed");
+      mInternals->mem_gpu = clCreateBuffer(mInternals->context, CL_MEM_READ_WRITE, mDeviceMemorySize, nullptr, &ocl_error);
+    }
     if (GPUChkErrI(ocl_error)) {
       GPUErrorReturn("OPENCL Memory Allocation Error");
     }
@@ -397,6 +412,12 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     }
 
     mDeviceMemoryBase = mInternals->mem_gpu_ptr = ((void**)mHostMemoryBase)[0];
+    if (deviceAddressExt) {
+      cl_mem_device_address_ext deviceAddress = 0;
+      if (GPUChkErrI(clGetMemObjectInfo(mInternals->mem_gpu, CL_MEM_DEVICE_ADDRESS_EXT, sizeof(deviceAddress), &deviceAddress, nullptr)) || deviceAddress != (cl_mem_device_address_ext)mDeviceMemoryBase) {
+        GPUErrorReturn("Device memory address from cl_ext_buffer_device_address (0x%llx) does not match the address obtained in the kernel (%p)", (unsigned long long)deviceAddress, mDeviceMemoryBase);
+      }
+    }
     mDeviceConstantMem = (GPUConstantMem*)((void**)mHostMemoryBase)[1];
 
     if (GetProcessingSettings().debugLevel >= 1) {
