@@ -81,7 +81,6 @@ GPUd() void GPUTrackingRefit::loadTrack(S& trk, const T& trkX, P& prop, float& c
 {
   if constexpr (std::is_same_v<S, GPUTPCGMTrackParam>) {
     prop.SetMaterialTPC();
-    prop.SetMaxSinPhi(constants::MAX_SIN_PHI);
     prop.SetSeedingErrors(false);
     prop.SetFitInProjections(mPparam->rec.fitInProjections != 0);
     prop.SetPropagateBzOnly(false);

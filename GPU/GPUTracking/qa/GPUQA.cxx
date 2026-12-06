@@ -1371,7 +1371,6 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
     // Fill Resolution Histograms
     if (mQATasks & (taskTrackingRes | taskTrackingResPull)) {
       GPUTPCGMPropagator prop;
-      prop.SetMaxSinPhi(.999);
       prop.SetMaterialTPC();
       prop.SetPolynomialField(&mParam->polynomialField);
 
