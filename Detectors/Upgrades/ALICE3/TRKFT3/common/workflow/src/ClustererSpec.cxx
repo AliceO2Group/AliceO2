@@ -82,6 +82,9 @@ void ClustererDPL<DetID>::run(o2::framework::ProcessingContext& pc)
 #endif
     if (!clustered) {
       LOG(info) << "Running " << detName << "Clusterer on layer " << iLayer;
+      // FT3's discs take the TRKAlmiraParam entries after TRK's barrel layers, as in the digitizer.
+      constexpr int firstParLayer = DetID == o2::detectors::DetID::TRK ? 0 : o2::trk::AlmiraParam::getNLayers() - o2::trk::constants::MLOTDisks::nLayers;
+      mClusterer.setParamLayer(firstParLayer + iLayer);
       mClusterer.process(digits,
                          rofs,
                          clusters,
