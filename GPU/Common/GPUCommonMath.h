@@ -56,6 +56,21 @@
 #define GPUCA_DETERMINISTIC_DOUBLE(dbl, flt) (dbl)
 #endif
 
+#if defined(GPUCA_GPUCODE_DEVICE) && defined(__OPENCL__) && defined(__SPIRV__) // SPIR-V target: all atomics use SPIR-V builtins, which llvm-spirv lowers to instructions (OpenCL atomics on generic pointers stay unresolved imports, rusticl fails)
+#define GPUCA_SPIRV_ATOMIC_ARGS 1, 0                                           // Scope device, memory semantics relaxed
+#define GPUCA_SPIRV_ATOMICS(T, SIGN)                                           \
+  T __spirv_AtomicExchange(__generic volatile T*, int, int, T);                \
+  T __spirv_AtomicCompareExchange(__generic volatile T*, int, int, int, T, T); \
+  T __spirv_AtomicIAdd(__generic volatile T*, int, int, T);                    \
+  T __spirv_Atomic##SIGN##Max(__generic volatile T*, int, int, T);             \
+  T __spirv_Atomic##SIGN##Min(__generic volatile T*, int, int, T);             \
+  T __spirv_AtomicLoad(__generic volatile T*, int, int);                       \
+  void __spirv_AtomicStore(__generic volatile T*, int, int, T);
+GPUCA_SPIRV_ATOMICS(int, S)
+GPUCA_SPIRV_ATOMICS(unsigned int, U)
+#undef GPUCA_SPIRV_ATOMICS
+#endif
+
 namespace o2::gpu
 {
 
@@ -593,7 +608,9 @@ GPUdi() device metal::atomic<T>* GPUCommonMathMetalAtomic(T* p)
 template <class S, class T>
 GPUdi() T GPUCommonMath::AtomicExchInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && defined(__SPIRV__)
+  return __spirv_AtomicExchange(addr, GPUCA_SPIRV_ATOMIC_ARGS, val);
+#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_xchg(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   return ::atomicExch(addr, val);
@@ -611,7 +628,9 @@ GPUdi() T GPUCommonMath::AtomicExchInternal(S* addr, T val)
 template <class S, class T>
 GPUdi() bool GPUCommonMath::AtomicCASInternal(S* addr, T cmp, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && defined(__SPIRV__)
+  return __spirv_AtomicCompareExchange(addr, GPUCA_SPIRV_ATOMIC_ARGS, 0, val, cmp) == cmp;
+#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_cmpxchg(addr, cmp, val) == cmp;
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   return ::atomicCAS(addr, cmp, val) == cmp;
@@ -627,7 +646,9 @@ GPUdi() bool GPUCommonMath::AtomicCASInternal(S* addr, T cmp, T val)
 template <class S, class T>
 GPUdi() T GPUCommonMath::AtomicAddInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && defined(__SPIRV__)
+  return __spirv_AtomicIAdd(addr, GPUCA_SPIRV_ATOMIC_ARGS, val);
+#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_add(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   return ::atomicAdd(addr, val);
@@ -643,7 +664,13 @@ GPUdi() T GPUCommonMath::AtomicAddInternal(S* addr, T val)
 template <class S, class T>
 GPUdi() void GPUCommonMath::AtomicMaxInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && defined(__SPIRV__)
+  if constexpr ((T)-1 < (T)0) {
+    __spirv_AtomicSMax(addr, GPUCA_SPIRV_ATOMIC_ARGS, val);
+  } else {
+    __spirv_AtomicUMax(addr, GPUCA_SPIRV_ATOMIC_ARGS, val);
+  }
+#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   ::atomic_max(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   ::atomicMax(addr, val);
@@ -659,7 +686,13 @@ GPUdi() void GPUCommonMath::AtomicMaxInternal(S* addr, T val)
 template <class S, class T>
 GPUdi() void GPUCommonMath::AtomicMinInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && defined(__SPIRV__)
+  if constexpr ((T)-1 < (T)0) {
+    __spirv_AtomicSMin(addr, GPUCA_SPIRV_ATOMIC_ARGS, val);
+  } else {
+    __spirv_AtomicUMin(addr, GPUCA_SPIRV_ATOMIC_ARGS, val);
+  }
+#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   ::atomic_min(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   ::atomicMin(addr, val);
@@ -675,7 +708,9 @@ GPUdi() void GPUCommonMath::AtomicMinInternal(S* addr, T val)
 template <class T, class S>
 GPUdi() T GPUCommonMath::AtomicLoadInternal(S* addr)
 {
-#if defined(GPUCA_GPUCODE) && (defined(__OPENCL__) || defined(__CUDACC__) || defined(__HIPCC__))
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && defined(__SPIRV__)
+  return __spirv_AtomicLoad(addr, GPUCA_SPIRV_ATOMIC_ARGS);
+#elif defined(GPUCA_GPUCODE) && (defined(__OPENCL__) || defined(__CUDACC__) || defined(__HIPCC__))
   return *(volatile S*)addr;
 #elif defined(GPUCA_GPUCODE) && defined(__METAL__)
   return atomic_load_explicit(GPUCommonMathMetalAtomic(addr), memory_order_relaxed);
@@ -691,7 +726,9 @@ GPUdi() T GPUCommonMath::AtomicLoadInternal(S* addr)
 template <class S, class T>
 GPUdi() void GPUCommonMath::AtomicStoreInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && (defined(__OPENCL__) || defined(__CUDACC__) || defined(__HIPCC__))
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && defined(__SPIRV__)
+  __spirv_AtomicStore(addr, GPUCA_SPIRV_ATOMIC_ARGS, val);
+#elif defined(GPUCA_GPUCODE) && (defined(__OPENCL__) || defined(__CUDACC__) || defined(__HIPCC__))
   *(volatile S*)addr = val;
 #elif defined(GPUCA_GPUCODE) && defined(__METAL__)
   atomic_store_explicit(GPUCommonMathMetalAtomic(addr), val, memory_order_relaxed);
@@ -731,6 +768,7 @@ GPUdii() void GPUCommonMath::AtomicMinInternal(GPUglobalref() GPUgeneric() GPUAt
 #endif
 
 #undef GPUCA_CHOICE
+#undef GPUCA_SPIRV_ATOMIC_ARGS
 
 } // namespace o2::gpu
 

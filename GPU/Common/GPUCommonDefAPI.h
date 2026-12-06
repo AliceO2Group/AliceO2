@@ -98,8 +98,14 @@
   #define GPUprivate() __private
   #define GPUgeneric() __generic
   #define GPUconstexprref() GPUconstexpr()
-  #define GPUbarrier() barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
-  #define GPUbarrierWarp() sub_group_barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
+  #ifdef __SPIRV__ // SPIR-V target (predefined by Clang): SPIR-V builtins, which llvm-spirv lowers to instructions (sub_group_barrier stays an unresolved import, rusticl fails); scope 2 / 3 = work-group / sub-group, 0x310 = seq. cst. | work-group | cross-work-group memory
+    void __spirv_ControlBarrier(int, int, int);
+    #define GPUbarrier() __spirv_ControlBarrier(2, 2, 0x310)
+    #define GPUbarrierWarp() __spirv_ControlBarrier(3, 3, 0x310)
+  #else
+    #define GPUbarrier() barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
+    #define GPUbarrierWarp() sub_group_barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
+  #endif
   #define GPUbarrierWarpAlive()
   #define GPUAtomic(type) volatile type
   #ifndef GPUCA_NO_CONSTANT_MEMORY
