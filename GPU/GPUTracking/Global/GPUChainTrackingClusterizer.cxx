@@ -514,12 +514,7 @@ std::pair<uint32_t, uint32_t> GPUChainTracking::TPCClusterizerDecodeZSCount(uint
   mCFContext->nPagesTotal += nPages;
   mCFContext->nPagesSector[iSector] = nPages;
 
-  mCFContext->nDigitsEndpointMax[iSector] = 0;
-  for (uint32_t i = 0; i < GPUTrackingInOutZS::NENDPOINTS; i++) {
-    if (endpointAdcSamples[i] > mCFContext->nDigitsEndpointMax[iSector]) {
-      mCFContext->nDigitsEndpointMax[iSector] = endpointAdcSamples[i];
-    }
-  }
+  mCFContext->nDigitsEndpointMax[iSector] = *std::max_element(std::begin(endpointAdcSamples), std::end(endpointAdcSamples));
   uint32_t nDigitsFragmentMax = 0;
   for (uint32_t i = 0; i < mCFContext->nFragments; i++) {
     uint32_t pagesInFragment = 0;

@@ -16,6 +16,7 @@
 #define GPUQAHELPER_H
 
 #include <utility>
+#include <algorithm>
 #include <vector>
 #include <type_traits>
 
@@ -49,8 +50,7 @@ class GPUTPCTrkLbl
   inline void addLabel(uint32_t elementId)
   {
     if constexpr (std::is_same_v<T, AliHLTTPCClusterMCWeight>) {
-      for (uint32_t i = 0; i < sizeof(mClusterLabels[elementId]) / sizeof(mClusterLabels[elementId].fClusterID[0]); i++) {
-        const auto& element = mClusterLabels[elementId].fClusterID[i];
+      for (const auto& element : mClusterLabels[elementId].fClusterID) {
         if (element.fMCID >= 0) {
           if constexpr (WEIGHT) {
             mTotalWeight += element.fWeight;
@@ -157,12 +157,7 @@ static inline auto GPUTPCTrkLbl(const AliHLTTPCClusterMCLabel* x, Args... args)
 template <class T>
 static inline bool GPUTPCTrkLblSearch(const T& clusterLabels, const MCCompLabel& trkLabel)
 {
-  for (const auto& clLabel : clusterLabels) {
-    if (trkLabel.compare(clLabel) >= 0) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(clusterLabels, [&](const auto& clLabel) { return trkLabel.compare(clLabel) >= 0; });
 }
 
 } // namespace gpu

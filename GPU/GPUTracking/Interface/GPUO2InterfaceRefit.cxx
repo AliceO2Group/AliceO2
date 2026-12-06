@@ -22,6 +22,7 @@
 #include "TPCFastTransformPOD.h"
 #include "GPUTPCClusterOccupancyMap.h"
 #include <memory>
+#include <numeric>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -43,9 +44,9 @@ void GPUO2InterfaceRefit::fillSharedClustersAndOccupancyMap(const ClusterNativeA
     throw std::runtime_error("Must provide nHbfPerTf for occupancy map");
   }
   memset(shmap, 0, sizeof(char) * cl->nClustersTotal);
-  for (uint32_t i = 0; i < trks.size(); i++) {
-    for (int32_t j = 0; j < trks[i].getNClusterReferences(); j++) {
-      size_t idx = &trks[i].getCluster(trackRef, j, *cl) - cl->clustersLinear;
+  for (const auto& trk : trks) {
+    for (int32_t j = 0; j < trk.getNClusterReferences(); j++) {
+      size_t idx = &trk.getCluster(trackRef, j, *cl) - cl->clustersLinear;
       shmap[idx] = shmap[idx] ? 2 : 1;
     }
   }
@@ -71,10 +72,7 @@ void GPUO2InterfaceRefit::fillSharedClustersAndOccupancyMap(const ClusterNativeA
     for (uint32_t bin = 0; bin < GPUTPCClusterOccupancyMapBin::getNBins(*param); bin++) {
       int32_t binmin = CAMath::Max<int32_t>(0, bin - param->rec.tpc.occupancyMapTimeBinsAverage);
       int32_t binmax = CAMath::Min<int32_t>(GPUTPCClusterOccupancyMapBin::getNBins(*param), bin + param->rec.tpc.occupancyMapTimeBinsAverage + 1);
-      uint32_t sum = 0;
-      for (int32_t i = binmin; i < binmax; i++) {
-        sum += binmap[i];
-      }
+      uint32_t sum = std::accumulate(binmap + binmin, binmap + binmax, 0u);
       sum /= binmax - binmin;
       ocmap[2 + bin] = sum;
     }

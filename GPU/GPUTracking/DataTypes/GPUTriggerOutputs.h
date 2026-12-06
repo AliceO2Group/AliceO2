@@ -33,8 +33,8 @@ struct GPUTriggerOutputs {
       const auto tmp = std::bit_cast<std::array<uint32_t, sizeof(key) / sizeof(uint32_t)>>(key);
       std::hash<uint32_t> std_hasher;
       size_t result = 0;
-      for (size_t i = 0; i < tmp.size(); ++i) {
-        result ^= std_hasher(tmp[i]);
+      for (const auto v : tmp) {
+        result ^= std_hasher(v);
       }
       return result;
     }

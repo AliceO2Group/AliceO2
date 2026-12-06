@@ -1256,8 +1256,7 @@ void GPUDisplayBackendVulkan::initializeTextDrawing()
   int32_t sizey = nn * maxSizeY;
   std::vector<char> bigImage(sizex * sizey);
   int32_t rowy = 0, colx = 0;
-  for (uint32_t i = 0; i < mFontSymbols.size(); i++) {
-    auto& s = mFontSymbols[i];
+  for (auto& s : mFontSymbols) {
     if (colx + s.size[0] > sizex) {
       colx = 0;
       rowy += maxRowY;
@@ -1289,8 +1288,7 @@ void GPUDisplayBackendVulkan::initializeTextDrawing()
   }
   sizex = maxBigX;
   sizey = maxBigY;
-  for (uint32_t i = 0; i < mFontSymbols.size(); i++) {
-    auto& s = mFontSymbols[i];
+  for (auto& s : mFontSymbols) {
     s.x0 /= sizex;
     s.x1 /= sizex;
     s.y0 /= sizey;

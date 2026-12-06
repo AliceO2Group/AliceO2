@@ -345,7 +345,7 @@ void GPUDisplayFrontend::requestMaximized(bool set)
 
 void GPUDisplayFrontend::focusLost()
 {
-  std::fill(std::begin(mKeys), std::end(mKeys), false);
+  std::ranges::fill(mKeys, false);
   mMouseDn = mMouseDnR = mMouseDnM = false;
 }
 

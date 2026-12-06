@@ -96,7 +96,7 @@ void GPUDisplay::checkAndApplyConfigChanges()
     mConsoleTimer.Start();
     if (mCfgC.showConsole) {
       const bool shift = mFrontend->mKeys[mFrontend->KEY_SHIFT]; // Kept while the console is shown (scrolling, shifted keys), frontends still update it
-      std::fill(std::begin(mFrontend->mKeys), std::end(mFrontend->mKeys), false);
+      std::ranges::fill(mFrontend->mKeys, false);
       mFrontend->mKeys[mFrontend->KEY_SHIFT] = shift;
     }
   }

@@ -120,15 +120,11 @@ void GPUDisplay::DrawGLScene_updateEventData()
 
   if (mCfgH.trackFilter) {
     uint32_t nTracks = mConfig.showTPCTracksFromO2Format ? mIOPtrs->nOutputTracksTPCO2 : mIOPtrs->nMergedTracks;
-    mTrackFilter.resize(nTracks);
-    std::fill(mTrackFilter.begin(), mTrackFilter.end(), true);
+    mTrackFilter.assign(nTracks, true);
     if (buildTrackFilter()) {
       SetInfo("Error running track filter from %s", trackFilterName().c_str());
     } else {
-      uint32_t nFiltered = 0;
-      for (uint32_t i = 0; i < mTrackFilter.size(); i++) {
-        nFiltered += !mTrackFilter[i];
-      }
+      const uint32_t nFiltered = std::ranges::count(mTrackFilter, false);
       if (mUpdateTrackFilter) {
         SetInfo("Applied track filter %s - filtered %u / %u", trackFilterName().c_str(), nFiltered, (uint32_t)mTrackFilter.size());
       }
