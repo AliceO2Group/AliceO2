@@ -190,11 +190,11 @@ arrow::Status ArrowTableSlicingCache::updateCacheEntryUnsorted(int pos, std::sha
     for (auto iElement = 0; iElement < chunk.length(); ++iElement) {
       auto v = chunk.Value(iElement);
       if (v >= 0) {
-        if (std::find(valuesUnsorted[pos].begin(), valuesUnsorted[pos].end(), v) == valuesUnsorted[pos].end()) {
-          valuesUnsorted[pos].push_back(v);
-        }
         if ((int)groups[pos].size() <= v) {
           groups[pos].resize(v + 1);
+        }
+        if ((groups[pos])[v].empty()) {
+          valuesUnsorted[pos].push_back(v);
         }
         (groups[pos])[v].push_back(row);
       }
