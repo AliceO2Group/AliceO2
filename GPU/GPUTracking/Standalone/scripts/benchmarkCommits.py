@@ -10,6 +10,8 @@
 # granted to it by virtue of its status as an Intergovernmental Organization
 # or submit itself to any jurisdiction.
 
+# IMPORTANT: This script checks out different git commits of the repository it is part of, so this file and all files next to it may change or disappear while it runs.
+# It must therefore stay a single self-contained file and must never load other local python files (e.g. to share code with the other benchmark scripts): Python has compiled the whole script before it runs, but a local import after startup would come from another commit.
 # Usage: benchmarkCommits.py RESULT_DIR STANDALONE_DIR FIRST_COMMIT LAST_COMMIT [ca options...], to be run in the environment of the standalone build (prepare.sh).
 # If the environment variable BENCHMARK_QA_ARGUMENTS is set, its content (split like a shell command line) replaces the ca options for the qa run.
 # If the environment variable BENCHMARK_QA_RUNDIR is set, the qa run uses this second standalone folder (own config.cmake, same sources), which is built separately, so that both builds stay incremental.
@@ -17,7 +19,6 @@
 # The folder contains the file running.tmp while its commit is processed, a folder with this file was interrupted and is redone.
 # Recommended: STANDALONE_DIR with an optimized build with GPUCA_RTC_NO_COMPILED_KERNELS enabled (faster builds) for the performance runs, and BENCHMARK_QA_RUNDIR with a second build without GPU backends and with GPUCA_DETERMINISTIC_MODE=GPU for the qa.
 # If the build of a commit compiles nothing (from the second built commit on), the file nochange.txt with the hash of the last benchmarked commit is written: the binaries and thus the results are the same.
-# The checkouts may change or remove this file: that is safe, since Python has compiled the whole script before it runs, and it must stay a single file without imports after startup.
 
 import atexit
 import fcntl
@@ -36,6 +37,9 @@ RUNS = [("pipelined", ["--PROCdoublePipeline", "--runs", "30", "-e", "reference_
         ("qa", ["-e", "sim-pbpb-50", "--qa"])]
 RUNNING_FILE = "running.tmp"
 RE_COMPILED = re.compile(rb"^\[ *\d+%\] (?!Built target )", re.MULTILINE)  # Progress line of a rule that make executed (Building / Linking / Generating / ...), up-to-date targets print only "Built target"
+
+
+STDBUF = ["stdbuf", "-oL", "-eL"] if shutil.which("stdbuf") else []
 
 
 def run(cmd, **kwargs):
@@ -122,7 +126,9 @@ if git(src, "merge-base", "--is-ancestor", first, last, check=False):
     first, last = last, first  # range given in reverse order
 commits = [first] + git(src, "rev-list", "--date-order", "--reverse", first + ".." + last).split()  # Ancestors before descendants, otherwise (only with merges) by commit date
 todo = [c for c in commits if not os.path.exists(os.path.join(resultDir, c)) or os.path.exists(os.path.join(resultDir, c, RUNNING_FILE))]
-progress("%d commits in range, %d already benchmarked, source currently at %s" % (len(commits), len(commits) - len(todo), origHead))
+done = [os.listdir(os.path.join(resultDir, c)) for c in commits if c not in todo]
+nFailed = [sum(f.endswith(".failed") for f in d) if "compilation.failed" not in d else len(RUNS) for d in done]  # Failed: the build or all runs failed
+progress("%d commits in range, %d already benchmarked (%d of them failed, %d partially failed, %d had no code changes), source currently at %s" % (len(commits), len(done), sum(n >= len(RUNS) for n in nFailed), sum(0 < n < len(RUNS) for n in nFailed), sum("nochange.txt" in d for d in done), origHead))
 for d in sorted({caDir, qaDir}) if todo else []:
     if run(["make", "clean"], cwd=d, stdout=subprocess.DEVNULL)[0]:
         sys.exit("make clean failed in " + d)
@@ -150,7 +156,8 @@ try:
         if qaDir != caDir:
             shutil.copyfile(os.path.join(qaDir, "config.cmake"), os.path.join(commitDir, "config.cmake.qa"))
         git(src, "checkout", "-q", "--detach", commit)
-        progress("Building commit %d/%d (%s)" % (iCommit + 1, len(todo), commit))
+        date, subject = git(src, "log", "-1", "--format=%cd%x09%s", "--date=format:%Y-%m-%d %H:%M", commit).split("\t", 1)
+        progress("Building commit %d/%d (%s, %s: %s)" % (iCommit + 1, len(todo), commit, date, subject[:100]))
         ok, compiled = build(caDir, os.path.join(commitDir, "compilation.failed"))
         if ok and not compiled and qaDir != caDir:
             compiled = build(qaDir, os.devnull) != (True, False)  # A failure is handled as failed qa run below
@@ -174,12 +181,18 @@ try:
                     outFile = os.path.join(commitDir, name + ".txt")
                     errFile = os.path.join(commitDir, name + ".error")  # Separate, messages on stderr would end up in the middle of the lines parsed by benchmarkAnalyze.py
                     with open(outFile, "wb") as f, open(errFile, "wb") as fErr:
-                        ret = run(cmd, cwd=runDir, stdin=subprocess.DEVNULL, stdout=f, stderr=fErr)[0]
+                        ret = run(STDBUF + cmd, cwd=runDir, stdin=subprocess.DEVNULL, stdout=f, stderr=fErr)[0]  # Line buffered: with the default full buffering of a file, a crash would lose all output not yet flushed
                     if os.path.getsize(errFile) == 0:
                         os.remove(errFile)
                     if ret:
                         os.rename(outFile, os.path.join(commitDir, name + ".failed"))
-                        progress("Run failed with return value %d" % ret)
+                        detail = ""
+                        if ret < 0:
+                            try:
+                                detail = " (%s)" % signal.Signals(-ret).name
+                            except ValueError:
+                                detail = " (signal %d)" % -ret
+                        progress("Run failed with return value %d%s" % (ret, detail))
         os.remove(os.path.join(commitDir, RUNNING_FILE))
 finally:
     git(src, "checkout", "-q", origHead)
