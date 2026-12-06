@@ -43,9 +43,9 @@ struct GPUTPCGMMerger::trackRebuildHelperCandidate { // Per track, row and candi
   }
 };
 
-struct __attribute__((packed)) GPUTPCGMMerger::trackRebuildHelperRowInfo { // Per track, only with GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY >= 1
-  uint32_t firstRowIndex;                                                  // Index of firstRow of the track in mTrackRebuildHelperRow and (times the number of candidates) in mClusterCandidates
-  uint8_t firstRow, lastRow;                                               // Row range the rebuild can use for the track: 1 = estimate from PrepareForFit1, 2 = range filled by the candidate search of the fit, empty (firstRow > lastRow) otherwise
+struct __attribute__((packed)) GPUTPCGMMerger::trackRebuildHelperRowInfo { // Per track
+  uint32_t firstRowIndex;                                                  // Index of firstRow of the track in mTrackRebuildHelperRow and (times the number of candidates) in mClusterCandidates, unused with GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY 0
+  uint8_t firstRow, lastRow;                                               // Row range of the track: 1 = rows the rebuild can use, estimate from PrepareForFit1; 0 / 2 = range filled by the candidate search of the fit (and the cluster rows added by PrepareHitWeights / StoreRebuildTmpRows), empty (firstRow > lastRow) otherwise
 };
 
 struct GPUTPCGMMerger::trackRebuildHelper { // Per track
@@ -65,31 +65,17 @@ struct GPUTPCGMMerger::trackRebuildHelperRow { // Per track and row: weight (low
 };
 
 template <int32_t tmpMode>
-struct GPUTPCGMMergerRebuildTmpRows { // Empty unless tmpMode == 2, used as GPUTPCGMMergerRebuildTmp
+struct GPUTPCGMMergerRebuildTmpRows { // Used as GPUTPCGMMergerRebuildTmp, empty for GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY 1
+};
+template <>
+struct GPUTPCGMMergerRebuildTmpRows<0> { // Rows accessed by the candidate search of the fit with GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 0, stored as row range of the track after the fit
+  uint8_t firstRow, lastRow;
 };
 template <>
 struct GPUTPCGMMergerRebuildTmpRows<2> { // Rows of one track during the candidate search of the fit with GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2 (host only), the filled row range is stored to the merger after the fit
   GPUTPCGMMerger::trackRebuildHelperRow rows[GPUTPCGeometry::NROWS];
   GPUTPCGMMerger::trackRebuildHelperCandidate candidates[GPUTPCGeometry::NROWS * (GPUTPCGMMerger::trackRebuildHelperRow::bestRowRemoved - 1)]; // For the maximum number of candidates, only the part for rebuildTrackInFitClusterCandidates is used
 };
-
-GPUdi() uint32_t GPUTPCGMMerger::RebuildFirstRow(int32_t iTrk) const
-{
-  if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY >= 1) {
-    return mTrackRebuildHelperRowInfo[iTrk].firstRow;
-  } else {
-    return 0;
-  }
-}
-
-GPUdi() uint32_t GPUTPCGMMerger::RebuildLastRow(int32_t iTrk) const
-{
-  if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY >= 1) {
-    return mTrackRebuildHelperRowInfo[iTrk].lastRow;
-  } else {
-    return GPUTPCGeometry::NROWS - 1;
-  }
-}
 
 GPUdi() bool GPUTPCGMMerger::RebuildRowInRange(int32_t iTrk, uint32_t row) const
 {
@@ -130,6 +116,17 @@ GPUdi() bool GPUTPCGMMerger::RebuildRowInRange(int32_t iTrk, uint32_t row, T* tm
 }
 
 template <class T>
+GPUdi() void GPUTPCGMMerger::ExtendRebuildTmpRows(uint32_t row, T* tmpRows) const
+{
+  if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 0) {
+    if (tmpRows) {
+      tmpRows->firstRow = CAMath::Min<uint32_t>(tmpRows->firstRow, row);
+      tmpRows->lastRow = CAMath::Max<uint32_t>(tmpRows->lastRow, row);
+    }
+  }
+}
+
+template <class T>
 GPUdi() GPUTPCGMMerger::trackRebuildHelperCandidate* GPUTPCGMMerger::ClusterCandidates(int32_t iTrk, uint32_t row, T* tmpRows) const
 {
   if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2) {
@@ -137,6 +134,7 @@ GPUdi() GPUTPCGMMerger::trackRebuildHelperCandidate* GPUTPCGMMerger::ClusterCand
       return &tmpRows->candidates[row * Param().rec.tpc.rebuildTrackInFitClusterCandidates];
     }
   }
+  ExtendRebuildTmpRows(row, tmpRows);
   return ClusterCandidates(iTrk, row);
 }
 
@@ -148,13 +146,17 @@ GPUdi() GPUTPCGMMerger::trackRebuildHelperRow& GPUTPCGMMerger::TrackRebuildHelpe
       return tmpRows->rows[row];
     }
   }
+  ExtendRebuildTmpRows(row, tmpRows);
   return TrackRebuildHelperRow(iTrk, row);
 }
 
 template <class T>
 GPUdi() void GPUTPCGMMerger::ClearRebuildTmpRows(int32_t iTrk, T* tmpRows) const
 {
-  if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2) {
+  if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 0) {
+    mTrackRebuildHelperRowInfo[iTrk] = trackRebuildHelperRowInfo{0, 1, 0}; // Empty row range, set by StoreRebuildTmpRows
+    *tmpRows = {GPUTPCGeometry::NROWS, 0};
+  } else if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2) {
     mTrackRebuildHelperRowInfo[iTrk] = trackRebuildHelperRowInfo{0, 1, 0}; // Empty row range, set by StoreRebuildTmpRows
     for (uint32_t i = 0; i < GPUTPCGeometry::NROWS; i++) {
       tmpRows->rows[i] = trackRebuildHelperRow{};
@@ -168,7 +170,10 @@ GPUdi() void GPUTPCGMMerger::ClearRebuildTmpRows(int32_t iTrk, T* tmpRows) const
 template <class T>
 GPUdi() bool GPUTPCGMMerger::StoreRebuildTmpRows(int32_t iTrk, const T* tmpRows) // Returns false if the rebuild memory is full. Stores the row range of the track: the rows filled by the fit and the rows of its clusters (PrepareHitWeights adds those as candidates)
 {
-  if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2) {
+  if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 0) {
+    mTrackRebuildHelperRowInfo[iTrk].firstRow = tmpRows->firstRow; // The cluster rows are added by PrepareHitWeights where it adds them as candidates
+    mTrackRebuildHelperRowInfo[iTrk].lastRow = tmpRows->lastRow;
+  } else if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2) {
     const uint32_t nCandidates = Param().rec.tpc.rebuildTrackInFitClusterCandidates;
     const auto& GPUrestrict() trk = mMergedTracks[iTrk];
     int32_t first = GPUTPCGeometry::NROWS, last = -1;

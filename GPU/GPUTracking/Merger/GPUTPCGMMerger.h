@@ -148,7 +148,7 @@ class GPUTPCGMMerger : public GPUProcessor
   GPUdi() trackRebuildHelperCandidate* ClusterCandidates(int32_t iTrk, uint32_t row) const;
   GPUdi() trackRebuildHelperRow& TrackRebuildHelperRow(int32_t iTrk, uint32_t row) const;
   GPUdi() bool RebuildRowInRange(int32_t iTrk, uint32_t row) const;
-  // Variants for the fit: use the temporary rows of the track if tmpRows is set (only with GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2)
+  // Variants for the fit, if tmpRows is set: use the temporary rows of the track (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2), or record the accessed row range (== 0)
   template <class T>
   GPUdi() trackRebuildHelperCandidate* ClusterCandidates(int32_t iTrk, uint32_t row, T* tmpRows) const;
   template <class T>
@@ -158,9 +158,9 @@ class GPUTPCGMMerger : public GPUProcessor
   template <class T>
   GPUdi() void ClearRebuildTmpRows(int32_t iTrk, T* tmpRows) const;
   template <class T>
+  GPUdi() void ExtendRebuildTmpRows(uint32_t row, T* tmpRows) const; // Mode 0: row range accessed by the candidate search
+  template <class T>
   GPUdi() bool StoreRebuildTmpRows(int32_t iTrk, const T* tmpRows);
-  GPUdi() uint32_t RebuildFirstRow(int32_t iTrk) const; // Row range of the track for the rebuild, all rows without GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY
-  GPUdi() uint32_t RebuildLastRow(int32_t iTrk) const;
   GPUhdi() trackRebuildHelper* TrackRebuildHelper() { return mTrackRebuildHelper; }
   GPUhdi() int32_t* HitWeights() { return mHitWeights; }
   GPUhdi() GPUAtomic(uint32_t) * ClusterAttachment() const { return mClusterAttachment; }

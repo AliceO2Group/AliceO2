@@ -448,7 +448,7 @@ void* GPUTPCGMMerger::SetPointersRebuild(void* mem)
   computePointerWithAlignment(mem, mTrackRebuildHelperRow, nRows);
   mNRebuildTrackRow = nRows;
   computePointerWithAlignment(mem, mTrackRebuildHelper, HostProcessor(this).NMergedTracks());
-  if (mode == 2) {
+  if (mode != 1) { // Mode 1 allocates it before PrepareForFit (SetPointersRebuild2)
     computePointerWithAlignment(mem, mTrackRebuildHelperRowInfo, HostProcessor(this).NMergedTracks());
   }
   return mem;
@@ -2273,6 +2273,7 @@ GPUd() void GPUTPCGMMerger::PrepareHitWeights(int32_t nBlocks, int32_t nThreads,
     if (!(Param().rec.tpc.disableRebuildAttachment & 8)) {
       const uint8_t nMaxCandidates = Param().rec.tpc.rebuildTrackInFitClusterCandidates;
       int16_t lastRow = -1;
+      uint8_t addedFirst = GPUTPCGeometry::NROWS, addedLast = 0; // Mode 0: the row range of the track must include the rows where clusters are added
       for (uint32_t j = 0; j < trk.NClusters(); j++) {
         const auto& cl = mClusters[trk.FirstClusterRef() + j];
         if (!RebuildRowInRange(i, cl.row)) {
@@ -2283,16 +2284,22 @@ GPUd() void GPUTPCGMMerger::PrepareHitWeights(int32_t nBlocks, int32_t nThreads,
           for (uint8_t k = 0; k < nMaxCandidates; k++) {
             if (candidates[k].isEmpty()) {
               candidates[k].set(CandidateId(cl.num, cl.sector, cl.row), cl.sector, (CAMath::half_t)Param().rec.tpc.rebuildTrackFallbackErr);
+              addedFirst = CAMath::Min(addedFirst, cl.row);
+              addedLast = CAMath::Max(addedLast, cl.row);
               break;
             }
           }
           lastRow = cl.row;
         }
       }
+      if constexpr (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 0) {
+        mTrackRebuildHelperRowInfo[i].firstRow = CAMath::Min(mTrackRebuildHelperRowInfo[i].firstRow, addedFirst);
+        mTrackRebuildHelperRowInfo[i].lastRow = CAMath::Max(mTrackRebuildHelperRowInfo[i].lastRow, addedLast);
+      }
     }
     if (trk.CCE() && !trk.Looper()) { // Ensure tracks cross the CE only once
       const uint8_t nMaxCandidates = Param().rec.tpc.rebuildTrackInFitClusterCandidates;
-      const uint32_t jFirst = RebuildFirstRow(i), jLast = RebuildLastRow(i);
+      const uint32_t jFirst = mTrackRebuildHelperRowInfo[i].firstRow, jLast = mTrackRebuildHelperRowInfo[i].lastRow;
       auto side = [&](uint32_t j) -> int8_t {
         const auto& c = ClusterCandidates(i, j)[0];
         return c.hasCluster() ? (c.getSector() >= GPUTPCGeometry::NSECTORS / 2) : -1;
@@ -2336,7 +2343,7 @@ GPUd() void GPUTPCGMMerger::ComputeHitWeights(int32_t nBlocks, int32_t nThreads,
     if (!trk.OK()) {
       continue;
     }
-    for (uint32_t j = RebuildFirstRow(i), jLast = RebuildLastRow(i); j <= jLast; j++) {
+    for (uint32_t j = mTrackRebuildHelperRowInfo[i].firstRow, jLast = mTrackRebuildHelperRowInfo[i].lastRow; j <= jLast; j++) {
       auto* c = ClusterCandidates(i, j);
       auto& helper = TrackRebuildHelperRow(i, j);
       if (helper.getBest() == 0) {
@@ -2361,7 +2368,7 @@ GPUd() void GPUTPCGMMerger::ResolveHitWeights1(int32_t nBlocks, int32_t nThreads
     if (!trk.OK()) {
       continue;
     }
-    for (uint32_t j = RebuildFirstRow(i), jLast = RebuildLastRow(i); j <= jLast; j++) {
+    for (uint32_t j = mTrackRebuildHelperRowInfo[i].firstRow, jLast = mTrackRebuildHelperRowInfo[i].lastRow; j <= jLast; j++) {
       auto* candidates = ClusterCandidates(i, j);
       auto& helper = TrackRebuildHelperRow(i, j);
       if (helper.getBest() == 0 && helper.getWeight() == mHitWeights[CandidateClusterId(candidates[iteration], j)]) {
@@ -2383,7 +2390,7 @@ GPUd() void GPUTPCGMMerger::ResolveHitWeights2(int32_t nBlocks, int32_t nThreads
     uint32_t nHits = 0;
     uint8_t sharedRowCandidates[GPUTPCGeometry::NROWS];
     uint8_t nSharedRowCandidates = 0;
-    for (uint32_t j = RebuildFirstRow(i), jLast = RebuildLastRow(i); j <= jLast; j++) {
+    for (uint32_t j = mTrackRebuildHelperRowInfo[i].firstRow, jLast = mTrackRebuildHelperRowInfo[i].lastRow; j <= jLast; j++) {
       auto* candidates = ClusterCandidates(i, j);
       auto& helper = TrackRebuildHelperRow(i, j); // the helper weight is from the last computed iteration: the one that set best, or the last one if best is still 0
       if (helper.getBest() == 0 && helper.getWeight() == mHitWeights[CandidateClusterId(candidates[nIter - 1], j)]) {
@@ -2436,7 +2443,7 @@ GPUd() void GPUTPCGMMerger::ResolveHitWeights2(int32_t nBlocks, int32_t nThreads
     trk.SetFirstClusterRef(iOut);
     uint32_t written = 0;
     const bool reverse = mTrackRebuildHelper[i].reverse;
-    for (uint32_t j = RebuildFirstRow(i), jLast = RebuildLastRow(i); j <= jLast; j++) {
+    for (uint32_t j = mTrackRebuildHelperRowInfo[i].firstRow, jLast = mTrackRebuildHelperRowInfo[i].lastRow; j <= jLast; j++) {
       const auto& candidates = ClusterCandidates(i, j);
       if (TrackRebuildHelperRow(i, j).getBest() > 0 && TrackRebuildHelperRow(i, j).getBest() < trackRebuildHelperRow::bestRowRemoved) {
         auto& outCl = mClusters[iOut + (reverse ? (written) : (nHits - 1 - written))];
