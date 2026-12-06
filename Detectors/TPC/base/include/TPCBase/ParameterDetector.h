@@ -35,6 +35,8 @@ struct ParameterDetector : public o2::conf::ConfigurableParamHelper<ParameterDet
   bool ExcludeFCGap = true;      ///< exclude electrons created in the gap between the IFC vessel and OFC vessel and FC strips
   bool UseGeant4Edep = false;    ///< use Geant4 energy deposit directly for ionisation (for Kr-83m calibration runs)
   float SpecialCutsGeV = 1e-6f;  ///< CUTELE/CUTGAM/DCUTE/BCUTE applied to TPC drift-gas media by SetSpecialPhysicsCuts() when UseGeant4Edep is set (Kr-83m calibration isolation test); default 1e-6 GeV (1 keV) matches the prior hardcoded value
+  float TransferLogSlope = 0.f;  ///< dE/dx transfer correction in simulation: the primary-collision rate is divided by R(x) = 1 + TransferLogSlope * ln(x), x = z^2 * BB(bg) / BB_min clamped to [1, TransferXMax] (ionisation in units of minimum ionisation; BB = BetheBlochParam, which must describe the truncated-mean dE/dx measured in data). Use the correction slope fitted against the reconstructed ionisation. 0 (default): off
+  float TransferXMax = 6.f;      ///< upper limit of x in the dE/dx transfer correction (fit range: R is constant above it, no extrapolation); must be >= 1
 
   O2ParamDef(ParameterDetector, "TPCDetParam");
 };
