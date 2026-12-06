@@ -41,9 +41,6 @@ int32_t TPCClusterDecompressor::decompress(const CompressedClusters& clustersCom
   }
   std::vector<ClusterNative> clusters[NSECTORS][GPUTPCGeometry::NROWS];
   std::atomic_flag locks[NSECTORS][GPUTPCGeometry::NROWS];
-  for (uint32_t i = 0; i < NSECTORS * GPUTPCGeometry::NROWS; i++) {
-    (&locks[0][0])[i].clear();
-  }
   const uint32_t maxTime = param.continuousMaxTimeBin > 0 ? ((param.continuousMaxTimeBin + 1) * ClusterNative::scaleTimePacked - 1) : constants::TPC_MAX_TIME_BIN_TRIGGERED;
   tbb::parallel_for(tbb::blocked_range<uint32_t>(0, clustersCompressed.nTracks), [&](const tbb::blocked_range<uint32_t>& range) {
     uint32_t offset = 0, lasti = 0;

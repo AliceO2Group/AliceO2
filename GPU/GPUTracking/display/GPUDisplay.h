@@ -162,7 +162,6 @@ class GPUDisplay : public GPUDisplayInterface
   class opengl_spline
   {
    public:
-    opengl_spline() : ma(), mb(), mc(), md(), mx() {}
     void create(const vecpod<float>& x, const vecpod<float>& y);
     float evaluate(float x);
     void setVerbose() { mVerbose = true; }

@@ -282,9 +282,6 @@ void GPUTPCGMMerger::CheckMergeGraph()
 {
   uint32_t nErr = 0;
   std::vector<bool> trkUsed(mMemory->nUnpackedTracks);
-  for (uint32_t i = 0; i < mMemory->nUnpackedTracks; i++) {
-    trkUsed[i] = false;
-  }
 
   for (int32_t itr = 0; itr < (int32_t)mMemory->nUnpackedTracks; itr++) {
     GPUTPCGMSectorTrack& track = mSectorTrackInfos[itr];
@@ -1214,10 +1211,10 @@ GPUd() void GPUTPCGMMerger::ResolveFindConnectedComponentsMultiJump(int32_t nBlo
   }
 }
 
-GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int8_t useOrigTrackParam, int8_t mergeAll)
+GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int8_t useOrigTrackParam)
 {
-  if (!mergeAll) {
-    /*int32_t neighborType = useOrigTrackParam ? 1 : 0;
+  /*if (!mergeAll) {
+    int32_t neighborType = useOrigTrackParam ? 1 : 0;
     int32_t old1 = newTrack2.PrevNeighbour(0);
     int32_t old2 = newTrack1.NextNeighbour(0);
     if (old1 < 0 && old2 < 0) neighborType = 0;
@@ -1243,8 +1240,8 @@ GPUd() void GPUTPCGMMerger::ResolveMergeSectors(GPUResolveSharedMemory& smem, in
         } else continue;
     }
     newTrack1.SetNextNeighbour( itr2, neighborType );
-    newTrack2.SetPrevNeighbour( itr, neighborType );*/
-  }
+    newTrack2.SetPrevNeighbour( itr, neighborType );
+  }*/
 
   int32_t start, end;
   setBlockRange(mMemory->nUnpackedTracks, nBlocks, iBlock, start, end);

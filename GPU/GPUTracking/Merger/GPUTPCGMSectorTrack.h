@@ -105,19 +105,6 @@ class GPUTPCGMSectorTrack
   GPUd() void SetPrevSegmentNeighbour(int32_t v) { mSegmentNeighbour[0] = v; }
   GPUd() void SetNextSegmentNeighbour(int32_t v) { mSegmentNeighbour[1] = v; }
 
-  GPUd() void CopyParamFrom(const GPUTPCGMSectorTrack& t)
-  {
-    mParam.mX = t.mParam.mX;
-    mParam.mY = t.mParam.mY;
-    mParam.mZ = t.mParam.mZ;
-    mParam.mSinPhi = t.mParam.mSinPhi;
-    mParam.mDzDs = t.mParam.mDzDs;
-    mParam.mQPt = t.mParam.mQPt;
-    mParam.mCosPhi = t.mParam.mCosPhi;
-    mParam.mSecPhi = t.mParam.mSecPhi;
-    mAlpha = t.mAlpha;
-  }
-
   GPUd() bool FilterErrors(const GPUTPCGMMerger* merger, int32_t iSector, float maxSinPhi = constants::MAX_SIN_PHI, float sinPhiMargin = 0.f);
   template <int I = 0>
   GPUd() bool TransportToX(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov = true) const;

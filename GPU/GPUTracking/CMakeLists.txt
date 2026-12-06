@@ -176,11 +176,8 @@ set(HDRS_INSTALL
     TPCConvert/GPUTPCConvertImpl.h
     TRDTracking/GPUTRDGeometry.h
     TRDTracking/GPUTRDSpacePoint.h
-    TRDTracking/GPUTRDTrackData.h
     TRDTracking/GPUTRDTrackerDebug.h
     TRDTracking/GPUTRDTrackletLabels.h
-    TRDTracking/GPUTRDTrackPoint.h
-    TRDTracking/GPUTRDTrackPoint.h
     DataTypes/GPUTPCGMPolynomialField.h
     DataTypes/GPUSettingsParam.h
 )

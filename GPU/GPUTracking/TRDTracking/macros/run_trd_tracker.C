@@ -98,9 +98,7 @@ void run_trd_tracker(std::string path = "./",
   auto& detParam = o2::tpc::ParameterDetector::Instance();
   auto tpcTBinMUS = elParam.ZbinWidth;
   auto tpcVdrift = gasParam.DriftV;
-  auto tpcTOffset = detpar.DriftTimeOffset;
   tracker->SetTPCVdrift(tpcVdrift);
-  tracker->SetTPCTDriftOffset(tpcTOffset);
 
   // configure the tracker
   //tracker->EnableDebugOutput();

@@ -68,7 +68,6 @@ struct AliHLTTPCRawCluster {
   void SetFlagSplitTime() { mFlags |= (1 << 1); }
   void SetFlagEdge() { mFlags |= (1 << 2); }
 };
-typedef struct AliHLTTPCRawCluster AliHLTTPCRawCluster;
 
 struct AliHLTTPCRawClusterData {
   uint32_t fVersion; // version number
@@ -79,6 +78,5 @@ struct AliHLTTPCRawClusterData {
   AliHLTTPCRawCluster fClusters[0]; // array of clusters
 #endif
 };
-typedef struct AliHLTTPCRawClusterData AliHLTTPCRawClusterData;
 
 #endif

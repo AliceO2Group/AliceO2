@@ -104,7 +104,6 @@ class GPUTRDTracker_t : public GPUProcessor
 
   GPUd() int32_t GetCollisionIDs(int32_t iTrk, int32_t* collisionIds) const;
   GPUd() void DoTrackingThread(int32_t iTrk, int32_t threadId = 0);
-  static GPUd() bool ConvertTrkltToSpacePoint(const GPUTRDGeometry& geo, GPUTRDTrackletWord& trklt, GPUTRDSpacePoint& sp);
   GPUd() bool CalculateSpacePoints(int32_t iCollision = 0);
   GPUd() bool FollowProlongation(PROP* prop, TRDTRK* t, int32_t iTrk, int32_t threadId, int32_t collisionId);
   GPUd() int32_t GetDetectorNumber(const float zPos, const float alpha, const int32_t layer) const;

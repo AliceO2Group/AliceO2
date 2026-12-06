@@ -81,7 +81,6 @@ class GPUTPCGMPropagator
   GPUd() void SetSeedingErrors(bool Flag) { mSeedingErrors = Flag; }
   GPUd() void SetMatLUT(const o2::base::MatLayerCylSet* lut) { mMatLUT = lut; }
 
-
   GPUd() void SetTrack(GPUTPCGMTrackParam* track, float Alpha);
   GPUd() void ResetT0()
   {
