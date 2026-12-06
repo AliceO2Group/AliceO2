@@ -301,7 +301,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     mDeviceName += " (OpenCL)";
     mMultiprocessorCount = dev.shaders;
     mWarpSize = 32;
-    mMaxBackendThreads = std::max<int32_t>(mMaxBackendThreads, deviceMaxWorkGroup * mMultiprocessorCount);
+    mMaxBackendThreads = std::max<int32_t>(mMaxBackendThreads, (dev.type & CL_DEVICE_TYPE_CPU) ? std::max<int32_t>(4 * mMultiprocessorCount, deviceMaxWorkGroup) : deviceMaxWorkGroup * mMultiprocessorCount); // CPU devices run few work-items at a time: limit per-thread scratch memory (TRD), but allow at least one work-group
 
     mInternals->context = clCreateContext(nullptr, 1, &mInternals->device, nullptr, nullptr, &ocl_error);
     if (GPUChkErrI(ocl_error)) {
