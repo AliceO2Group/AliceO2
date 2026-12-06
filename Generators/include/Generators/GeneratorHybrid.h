@@ -106,6 +106,8 @@ class GeneratorHybrid : public Generator
   // Cocktail mode
   bool mCocktailMode = false;
   std::vector<std::vector<int>> mGroups;
+  // Sub-generator ID reported by each entry of the generators list
+  std::vector<int> mGroupSubGenIds;
 
   // Trigger configuration
   std::vector<ETriggerMode_t> mTriggerModes;            // trigger mode for each generator
