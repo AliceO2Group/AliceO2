@@ -16,6 +16,7 @@
 #include "CalibdEdxTrackTopologyPol.h"
 
 #include <cstddef>
+#include <algorithm>
 #include <string>
 
 using namespace o2::tpc;
@@ -45,10 +46,8 @@ void CalibdEdxTrackTopologyPol::cloneFromObject(const CalibdEdxTrackTopologyPol&
     }
   }
 
-  for (int32_t i = 0; i < FFits; ++i) {
-    mScalingFactorsqTot[i] = obj.mScalingFactorsqTot[i];
-    mScalingFactorsqMax[i] = obj.mScalingFactorsqMax[i];
-  }
+  std::copy_n(obj.mScalingFactorsqTot, FFits, mScalingFactorsqTot);
+  std::copy_n(obj.mScalingFactorsqMax, FFits, mScalingFactorsqMax);
 }
 
 void CalibdEdxTrackTopologyPol::moveBufferTo(char* newFlatBufferPtr)
@@ -159,10 +158,8 @@ void CalibdEdxTrackTopologyPol::setFromContainer(const CalibdEdxTrackTopologyPol
     mCalibPolsqMax[i].setFromContainer(container.mCalibPols[FFits + i]);
   }
 
-  for (int32_t i = 0; i < FFits; ++i) {
-    mScalingFactorsqTot[i] = container.mScalingFactorsqTot[i];
-    mScalingFactorsqMax[i] = container.mScalingFactorsqMax[i];
-  }
+  std::copy_n(container.mScalingFactorsqTot.begin(), FFits, mScalingFactorsqTot);
+  std::copy_n(container.mScalingFactorsqMax.begin(), FFits, mScalingFactorsqMax);
   construct();
 }
 
@@ -188,13 +185,8 @@ void CalibdEdxTrackTopologyPol::writeToFile(TFile& outf, const char* name) const
     cont.mCalibPols.emplace_back(par.getContainer());
   }
 
-  for (const auto par : mScalingFactorsqTot) {
-    cont.mScalingFactorsqTot.emplace_back(par);
-  }
-
-  for (const auto par : mScalingFactorsqMax) {
-    cont.mScalingFactorsqMax.emplace_back(par);
-  }
+  cont.mScalingFactorsqTot.assign(std::begin(mScalingFactorsqTot), std::end(mScalingFactorsqTot));
+  cont.mScalingFactorsqMax.assign(std::begin(mScalingFactorsqMax), std::end(mScalingFactorsqMax));
 
   outf.WriteObject(&cont, name);
 }

@@ -930,11 +930,9 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
     mRecTracks[iCol].resize(GetNMCTracks(iCol));
     mFakeTracks[iCol].resize(GetNMCTracks(iCol));
     mMCParam[iCol].resize(GetNMCTracks(iCol));
-    memset(mRecTracks[iCol].data(), 0, mRecTracks[iCol].size() * sizeof(mRecTracks[iCol][0]));
-    memset(mFakeTracks[iCol].data(), 0, mFakeTracks[iCol].size() * sizeof(mFakeTracks[iCol][0]));
-    for (size_t i = 0; i < mTrackMCLabelsReverse[iCol].size(); i++) {
-      mTrackMCLabelsReverse[iCol][i] = -1;
-    }
+    std::ranges::fill(mRecTracks[iCol], 0);
+    std::ranges::fill(mFakeTracks[iCol], 0);
+    std::ranges::fill(mTrackMCLabelsReverse[iCol], -1);
   }
   if (mQATasks & taskClusterAttach && GetNMCLabels()) {
     mClusterParam.resize(GetNMCLabels());

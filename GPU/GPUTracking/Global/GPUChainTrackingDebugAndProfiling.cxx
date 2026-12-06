@@ -181,8 +181,8 @@ void GPUChainTracking::PrintMemoryStatistics()
   }
 #endif
 
-  for (auto& elem : usageMap) {
-    printf("Mem Usage %-30s : %'14zu / %'14zu (%3.0f%% / %3.0f%% / count %3u / max %'14zu)\n", elem.first.c_str(), elem.second.nSum, elem.second.nBoundSum, 100. * elem.second.nSum / std::max<size_t>(1, elem.second.nBoundSum), 100. * elem.second.maxUse, elem.second.count, elem.second.nMax);
+  for (const auto& [name, u] : usageMap) {
+    printf("Mem Usage %-30s : %'14zu / %'14zu (%3.0f%% / %3.0f%% / count %3u / max %'14zu)\n", name.c_str(), u.nSum, u.nBoundSum, 100. * u.nSum / std::max<size_t>(1, u.nBoundSum), 100. * u.maxUse, u.count, u.nMax);
   }
 }
 
@@ -242,12 +242,7 @@ void GPUChainTracking::PrintOutputStat()
         nAttachedClustersFitted += mIOPtrs.mergedTracks[k].NClustersFitted();
       }
     }
-    for (uint32_t k = 0; k < nCls; k++) {
-      int32_t attach = mIOPtrs.mergedTrackHitAttachment[k];
-      if (attach & gputpcgmmergertypes::attachFlagMask) {
-        nAdjacentClusters++;
-      }
-    }
+    nAdjacentClusters = std::count_if(mIOPtrs.mergedTrackHitAttachment, mIOPtrs.mergedTrackHitAttachment + nCls, [](int32_t attach) { return attach & gputpcgmmergertypes::attachFlagMask; });
     outputType = "GPU";
   }
   if (mIOPtrs.tpcCompressedClusters) {
@@ -460,11 +455,7 @@ void GPUChainTracking::DebugSortCompressedClusters(o2::tpc::CompressedClustersFl
            std::tie(c.sliceA[b], c.rowA[b], c.timeA[b], c.padA[b], c.qPtA[b]);
   };
   std::sort(sorted.begin(), sorted.end(), sorter);
-  uint32_t offset = 0;
-  for (uint32_t i = 0; i < c.nTracks; i++) {
-    offsets[i] = offset;
-    offset += c.nTrackClusters[i];
-  }
+  std::exclusive_scan(c.nTrackClusters, c.nTrackClusters + c.nTracks, offsets.begin(), 0u);
 
   auto sortArray = [&c, &sorted, &offsets](auto* src, size_t totalSize, auto getOffset, auto getSize) {
     auto buf = std::make_unique<std::remove_reference_t<decltype(src[0])>[]>(totalSize);

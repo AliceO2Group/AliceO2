@@ -775,11 +775,7 @@ void OutputStat(GPUChainTracking* t, size_t* nTracksTotal = nullptr, size_t* nCl
   if (t->GetProcessingSettings().createO2Output) {
     nTracks += t->mIOPtrs.nOutputTracksTPCO2;
   } else {
-    for (uint32_t k = 0; k < t->mIOPtrs.nMergedTracks; k++) {
-      if (t->mIOPtrs.mergedTracks[k].OK()) {
-        nTracks++;
-      }
-    }
+    nTracks = std::count_if(t->mIOPtrs.mergedTracks, t->mIOPtrs.mergedTracks + t->mIOPtrs.nMergedTracks, [](const auto& trk) { return trk.OK(); });
   }
   if (nTracksTotal && nClustersTotal) {
     static std::atomic_flag statMutex;

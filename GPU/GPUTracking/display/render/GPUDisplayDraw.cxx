@@ -668,9 +668,7 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
 
         if (inFlyDirection == 0) {
           if (iMC) {
-            for (int32_t k = (int32_t)buffer.size() - 1; k >= 0; k--) {
-              mVertexBuffer[iSector].emplace_back(buffer[k]);
-            }
+            mVertexBuffer[iSector].insert(mVertexBuffer[iSector].end(), buffer.rbegin(), buffer.rend());
           } else {
             insertVertexList(vBuf[1], startCountInner, mVertexBuffer[iSector].size());
             startCountInner = mVertexBuffer[iSector].size();
@@ -912,10 +910,9 @@ size_t GPUDisplay::DrawGLScene_updateVertexList()
         vboList* list = &mGlDLFinal[iSector][iCol][0];
         for (int32_t i = 0; i < N_FINAL_TYPE; i++) {
           size_t startCount = mVertexBufferStart[iSector].size();
-          for (uint32_t j = 0; j < mThreadBuffers[numThread].start[i].size(); j++) {
-            mVertexBufferStart[iSector].emplace_back(mThreadBuffers[numThread].start[i][j]);
-            mVertexBufferCount[iSector].emplace_back(mThreadBuffers[numThread].count[i][j]);
-          }
+          const auto& tb = mThreadBuffers[numThread];
+          mVertexBufferStart[iSector].insert(mVertexBufferStart[iSector].end(), tb.start[i].begin(), tb.start[i].end());
+          mVertexBufferCount[iSector].insert(mVertexBufferCount[iSector].end(), tb.count[i].begin(), tb.count[i].end());
           list[i] = vboList(startCount, mVertexBufferStart[iSector].size() - startCount, iSector);
         }
       } // clang-format off

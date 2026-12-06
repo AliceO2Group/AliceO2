@@ -29,6 +29,7 @@
 #include "utils/strtag.h"
 #include "TPCClusterDecompressionFilter.inc"
 
+#include <algorithm>
 #include <numeric>
 #include <format>
 #include <functional>
@@ -483,10 +484,8 @@ void GPUChainTracking::GenerateCompressionMCLabels(const GPUChainTracking& chain
   }
   for (uint32_t i = 0; i < NSECTORS; i++) { // The decoded clusters get sorted, so the labels match only if the clusters before the compression were sorted as well
     for (uint32_t j = 0; j < GPUTPCGeometry::NROWS; j++) {
-      for (uint32_t k = 1; k < ioPtrs.clustersNative->nClusters[i][j]; k++) {
-        if (ioPtrs.clustersNative->clusters[i][j][k] < ioPtrs.clustersNative->clusters[i][j][k - 1]) {
-          throw std::runtime_error("Cannot generate MC labels for compressed clusters, clusters of sync chain are not sorted");
-        }
+      if (!std::is_sorted(ioPtrs.clustersNative->clusters[i][j], ioPtrs.clustersNative->clusters[i][j] + ioPtrs.clustersNative->nClusters[i][j])) {
+        throw std::runtime_error("Cannot generate MC labels for compressed clusters, clusters of sync chain are not sorted");
       }
     }
   }
