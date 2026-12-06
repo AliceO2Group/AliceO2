@@ -164,16 +164,13 @@ uint32_t GPUDisplayBackendOpenGL::drawVertices(const vboList& v, const drawType 
 {
   static constexpr GLenum types[3] = {GL_POINTS, GL_LINES, GL_LINE_STRIP};
   GLenum t = types[tt];
-  auto first = std::get<0>(v);
-  auto count = std::get<1>(v);
-  auto iSector = std::get<2>(v);
-  if (count == 0) {
+  if (v.count == 0) {
     return 0;
   }
 
   if (mDisplay->useMultiVBO()) {
     CHKERR(glBindVertexArray(mVertexArray));
-    CHKERR(glBindBuffer(GL_ARRAY_BUFFER, mVBOId[iSector]));
+    CHKERR(glBindBuffer(GL_ARRAY_BUFFER, mVBOId[v.iSector]));
     CHKERR(glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr));
     glEnableVertexAttribArray(0);
   }
@@ -183,19 +180,19 @@ uint32_t GPUDisplayBackendOpenGL::drawVertices(const vboList& v, const drawType 
     CHKERR(glUseProgram(smoothProgram));
   }
   if (mDisplay->cfgR().useGLIndirectDraw) {
-    CHKERR(glMultiDrawArraysIndirect(t, (void*)(size_t)((mIndirectSectorOffset[iSector] + first) * sizeof(DrawArraysIndirectCommand)), count, 0));
+    CHKERR(glMultiDrawArraysIndirect(t, (void*)(size_t)((mIndirectSectorOffset[v.iSector] + v.first) * sizeof(DrawArraysIndirectCommand)), v.count, 0));
   } else if (OPENGL_EMULATE_MULTI_DRAW) {
-    for (uint32_t k = 0; k < count; k++) {
-      CHKERR(glDrawArrays(t, mDisplay->vertexBufferStart()[iSector][first + k], mDisplay->vertexBufferCount()[iSector][first + k]));
+    for (uint32_t k = 0; k < v.count; k++) {
+      CHKERR(glDrawArrays(t, mDisplay->vertexBufferStart()[v.iSector][v.first + k], mDisplay->vertexBufferCount()[v.iSector][v.first + k]));
     }
   } else {
-    static_assert(sizeof(GLsizei) == sizeof(*mDisplay->vertexBufferCount()[iSector].data()), "Invalid counter size does not match GLsizei");
-    CHKERR(glMultiDrawArrays(t, mDisplay->vertexBufferStart()[iSector].data() + first, ((const GLsizei*)mDisplay->vertexBufferCount()[iSector].data()) + first, count));
+    static_assert(sizeof(GLsizei) == sizeof(*mDisplay->vertexBufferCount()[v.iSector].data()), "Invalid counter size does not match GLsizei");
+    CHKERR(glMultiDrawArrays(t, mDisplay->vertexBufferStart()[v.iSector].data() + v.first, ((const GLsizei*)mDisplay->vertexBufferCount()[v.iSector].data()) + v.first, v.count));
   }
   if (smoothProgram) {
     CHKERR(glUseProgram(mShaderProgram));
   }
-  return count;
+  return v.count;
 }
 
 void GPUDisplayBackendOpenGL::ActivateColor(std::array<float, 4>& color)

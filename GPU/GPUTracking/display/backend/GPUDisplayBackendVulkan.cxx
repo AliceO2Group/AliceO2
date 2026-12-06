@@ -871,14 +871,11 @@ void GPUDisplayBackendVulkan::loadDataToGPU(size_t totalVertizes)
 
 uint32_t GPUDisplayBackendVulkan::drawVertices(const vboList& v, const drawType tt)
 {
-  auto first = std::get<0>(v);
-  auto count = std::get<1>(v);
-  auto iSector = std::get<2>(v);
-  if (count == 0) {
+  if (v.count == 0) {
     return 0;
   }
   if (mCommandBufferUpToDate[mCurrentImageIndex]) {
-    return count;
+    return v.count;
   }
 
   const int32_t pipeline = tt + ((tt == POINTS ? mDisplay->cfgL().smoothPoints : mDisplay->cfgL().smoothLines) ? 5 : 0);
@@ -887,14 +884,14 @@ uint32_t GPUDisplayBackendVulkan::drawVertices(const vboList& v, const drawType 
     mCurrentCommandBufferLastPipeline = pipeline;
   }
   if (mDisplay->cfgR().useGLIndirectDraw) {
-    mCurrentCommandBuffer.drawIndirect(mIndirectCommandBuffer.buffer, (mIndirectSectorOffset[iSector] + first) * sizeof(DrawArraysIndirectCommand), count, sizeof(DrawArraysIndirectCommand));
+    mCurrentCommandBuffer.drawIndirect(mIndirectCommandBuffer.buffer, (mIndirectSectorOffset[v.iSector] + v.first) * sizeof(DrawArraysIndirectCommand), v.count, sizeof(DrawArraysIndirectCommand));
   } else {
-    for (uint32_t k = 0; k < count; k++) {
-      mCurrentCommandBuffer.draw(mDisplay->vertexBufferCount()[iSector][first + k], 1, mDisplay->vertexBufferStart()[iSector][first + k], 0);
+    for (uint32_t k = 0; k < v.count; k++) {
+      mCurrentCommandBuffer.draw(mDisplay->vertexBufferCount()[v.iSector][v.first + k], 1, mDisplay->vertexBufferStart()[v.iSector][v.first + k], 0);
     }
   }
 
-  return count;
+  return v.count;
 }
 
 bool GPUDisplayBackendVulkan::prepareDraw(const hmm_mat4& proj, const hmm_mat4& view, bool requestScreenshot, bool toMixBuffer, float includeMixImage)

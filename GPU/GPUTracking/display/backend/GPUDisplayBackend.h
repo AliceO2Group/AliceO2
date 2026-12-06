@@ -23,7 +23,6 @@
 #include <cstddef>
 #include <memory>
 #include <vector>
-#include <tuple>
 
 union hmm_mat4;
 
@@ -43,7 +42,10 @@ class GPUDisplayBackend
 
   virtual int32_t ExtInit() { return 0; };
 
-  typedef std::tuple<uint32_t, uint32_t, int32_t> vboList;
+  struct vboList {
+    uint32_t first = 0, count = 0; // Range in vertexBufferStart() / vertexBufferCount() of the sector
+    int32_t iSector = 0;
+  };
 
   enum drawType {
     POINTS = 0,

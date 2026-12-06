@@ -50,18 +50,17 @@ using namespace o2::gpu;
 const GPUTRDGeometry* GPUDisplay::trdGeometry() { return (GPUTRDGeometry*)mCalib->trdGeometry; }
 const GPUTPCTracker& GPUDisplay::sectorTracker(int32_t iSector) { return mChain->GetProcessors()->tpcTrackers[iSector]; }
 
-inline void GPUDisplay::insertVertexList(std::pair<vecpod<int32_t>*, vecpod<uint32_t>*>& vBuf, size_t first, size_t last)
+inline void GPUDisplay::insertVertexList(vecpod<int32_t>& start, vecpod<uint32_t>& count, size_t first, size_t last)
 {
   if (first == last) {
     return;
   }
-  vBuf.first->emplace_back(first);
-  vBuf.second->emplace_back(last - first);
+  start.emplace_back(first);
+  count.emplace_back(last - first);
 }
 inline void GPUDisplay::insertVertexList(int32_t iSector, size_t first, size_t last)
 {
-  std::pair<vecpod<int32_t>*, vecpod<uint32_t>*> vBuf(mVertexBufferStart + iSector, mVertexBufferCount + iSector);
-  insertVertexList(vBuf, first, last);
+  insertVertexList(mVertexBufferStart[iSector], mVertexBufferCount[iSector], first, last);
 }
 
 inline void GPUDisplay::drawPointLinestrip(int32_t iSector, int32_t cid, int32_t id, int32_t id_limit)
@@ -347,7 +346,6 @@ GPUDisplay::vboList GPUDisplay::DrawFinalITS()
 template <class T>
 void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMPropagator* prop, std::array<vecpod<int32_t>, 2>& trackList, threadVertexBuffer& threadBuffer)
 {
-  auto& vBuf = threadBuffer.vBuf;
   auto& buffer = threadBuffer.buffer;
   uint32_t nTracks = std::max(trackList[0].size(), trackList[1].size());
   if (mCfgH.clustersOnly) {
@@ -472,7 +470,7 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
         int32_t w = mGlobalPos[cid].w;
         if (drawing) {
           if (mCfgH.splitCETracks && lastSide != (mGlobalPos[cid].z < 0)) {
-            insertVertexList(vBuf[0], startCountInner, mVertexBuffer[iSector].size());
+            insertVertexList(threadBuffer.start[0], threadBuffer.count[0], startCountInner, mVertexBuffer[iSector].size());
             drawing = false;
             lastCluster = -1;
           } else {
@@ -481,7 +479,7 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
         }
         if (w == separateExtrapolatedTracksLimit) {
           if (drawing) {
-            insertVertexList(vBuf[0], startCountInner, mVertexBuffer[iSector].size());
+            insertVertexList(threadBuffer.start[0], threadBuffer.count[0], startCountInner, mVertexBuffer[iSector].size());
           }
           drawing = false;
         } else {
@@ -504,7 +502,7 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
           DrawTrackITS(mIOPtrs->tpcLinkITS[i], iSector);
         }
       }
-      insertVertexList(vBuf[0], startCountInner, mVertexBuffer[iSector].size());
+      insertVertexList(threadBuffer.start[0], threadBuffer.count[0], startCountInner, mVertexBuffer[iSector].size());
       break;
     }
 
@@ -670,12 +668,12 @@ void GPUDisplay::DrawFinal(int32_t iSector, int32_t /*iCol*/, const GPUTPCGMProp
           if (iMC) {
             mVertexBuffer[iSector].insert(mVertexBuffer[iSector].end(), buffer.rbegin(), buffer.rend());
           } else {
-            insertVertexList(vBuf[1], startCountInner, mVertexBuffer[iSector].size());
+            insertVertexList(threadBuffer.start[1], threadBuffer.count[1], startCountInner, mVertexBuffer[iSector].size());
             startCountInner = mVertexBuffer[iSector].size();
           }
         }
       }
-      insertVertexList(vBuf[iMC ? 3 : 2], startCountInner, mVertexBuffer[iSector].size());
+      insertVertexList(threadBuffer.start[iMC ? 3 : 2], threadBuffer.count[iMC ? 3 : 2], startCountInner, mVertexBuffer[iSector].size());
     }
   }
 }
