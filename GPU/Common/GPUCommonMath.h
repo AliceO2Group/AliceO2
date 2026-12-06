@@ -87,9 +87,9 @@ class GPUCommonMath
   template <class T, class S, class R>
   GPUd() static T MaxWithRef(T x, T y, T z, T w, S refX, S refY, S refZ, S refW, R& r);
   template <class T>
-  GPUdi() constexpr static T Clamp(const T v, const T lo, const T hi)
+  GPUdi() constexpr static T Clamp(const T v, const T lo, const T hi) // Ordered such to retain NaN
   {
-    return Max(lo, Min(v, hi));
+    return v < lo ? lo : (v > hi ? hi : v);
   }
   GPUhdni() constexpr static float Sqrt(float x);
   GPUd() constexpr static double Sqrtd(double x);
