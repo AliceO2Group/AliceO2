@@ -54,6 +54,12 @@
 #include <onnxruntime_cxx_api.h>
 #endif
 
+#ifndef __HIPCC__ // CUDA
+constexpr bool IS_HIP = 0;
+#else // HIP
+constexpr bool IS_HIP = 1;
+#endif
+
 static constexpr size_t REQUIRE_MIN_MEMORY = 1024L * 1024 * 1024;
 static constexpr size_t REQUIRE_MEMORY_RESERVED = 512L * 1024 * 1024;
 static constexpr size_t REQUIRE_FREE_MEMORY_RESERVED_PER_SM = 40L * 1024 * 1024;
@@ -74,13 +80,8 @@ GPUReconstructionCUDA::GPUReconstructionCUDA(const GPUSettingsDeviceBackend& cfg
     *mParDevice = o2::gpu::internal::GPUDefParametersLoad();
   }
   mDeviceBackendSettings->deviceType = DeviceType::CUDA;
-#ifndef __HIPCC__ // CUDA
-  mRtcSrcExtension = ".cu";
-  mRtcBinExtension = ".fatbin";
-#else // HIP
-  mRtcSrcExtension = ".hip";
-  mRtcBinExtension = ".o";
-#endif
+  mRtcSrcExtension = IS_HIP ? ".hip" : ".cu";
+  mRtcBinExtension = IS_HIP ? ".o" : ".fatbin";
 }
 
 GPUReconstructionCUDA::~GPUReconstructionCUDA()
@@ -112,15 +113,14 @@ void GPUReconstructionCUDA::GetITSTraits(std::unique_ptr<o2::its::TrackerTraits<
 
 int32_t GPUReconstructionCUDA::InitDevice_Runtime()
 {
-#ifndef __HIPCC__ // CUDA
-  constexpr size_t defaultStackSize = 16 * 1024;
-#else
-  constexpr size_t defaultStackSize = 0;
-#endif
-
   if (GetProcessingSettings().rtc.enable && mMaster == nullptr) {
     loadRTCParameters();
   }
+
+  size_t stackSize = GetProcessingSettings().backend.overrideStackSize > 0 ? GetProcessingSettings().backend.overrideStackSize : (GetProcessingSettings().rtc.enable && mParDevice->par_RTC_STACK_SIZE > 0 ? mParDevice->par_RTC_STACK_SIZE : (IS_HIP ? 0 : 16 * 1024));
+  int32_t blockingSync = GetProcessingSettings().backend.overrideBlockingSync >= 0 ? GetProcessingSettings().backend.overrideBlockingSync : (IS_HIP ? 1 : -1);
+  size_t heapSize = GetProcessingSettings().backend.overrideHeapSize > 0 ? GetProcessingSettings().backend.overrideHeapSize : (IS_HIP ? 0 : 16 * 1024 * 1024);
+
   if (GetProcessingSettings().rtc.enable && GetProcessingSettings().rtctech.runTest == 2) {
     mWarpSize = GetProcessingSettings().rtc.overrideWarpSize != -1 ? GetProcessingSettings().rtc.overrideWarpSize : GPUCA_WARP_SIZE;
     genAndLoadRTC();
@@ -278,18 +278,15 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
       GPUChkErr(cudaDeviceGetLimit(&mInternals->stackSizeInit, cudaLimitStackSize));
     }
 
-#ifndef __HIPCC__ // CUDA
-    if (GPUChkErrI(cudaDeviceSetLimit(cudaLimitMallocHeapSize, GetProcessingSettings().deterministicGPUReconstruction ? std::max<size_t>(1024 * 1024 * 1024, constants::GPU_HEAP_SIZE) : constants::GPU_HEAP_SIZE))) {
+    if (heapSize > 0 && GPUChkErrI(cudaDeviceSetLimit(cudaLimitMallocHeapSize, GetProcessingSettings().deterministicGPUReconstruction ? std::max<size_t>(1024 * 1024 * 1024, heapSize) : heapSize))) {
       GPUError("Error setting CUDA heap size");
       GPUChkErrI(cudaDeviceReset());
       return (1);
     }
-#else // HIP
-    if (GPUChkErrI(hipSetDeviceFlags(hipDeviceScheduleBlockingSync))) {
-      GPUError("Could not set HIP Device flags!");
+    if (blockingSync > 0 && GPUChkErrI(cudaSetDeviceFlags(cudaDeviceScheduleBlockingSync))) {
+      GPUError("Could not set Device flags!");
       return (1);
     }
-#endif
 
     if (mDeviceMemorySize == 1 || mDeviceMemorySize == 2) {
       const bool leaveMemoryForDisplay = mDeviceMemorySize == 2;
@@ -361,11 +358,7 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
     runConstantRegistrators();
     devPtrConstantMem = mDeviceConstantMemList[0];
     for (auto& mod : mInternals->kernelModules) {
-#ifndef __HIPCC__
-      CUdeviceptr tmp; // CUDA has a custom type, that initializes to zero and cannot be initialized with nullptr
-#else
-      CUdeviceptr tmp = nullptr; // HIP just uses void*
-#endif
+      CUdeviceptr tmp{};
       size_t tmpSize = 0;
       GPUChkErr(cuModuleGetGlobal(&tmp, &tmpSize, *mod, "gGPUConstantMemBuffer"));
       mDeviceConstantMemList.emplace_back((void*)tmp);
@@ -374,16 +367,6 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
     GPUChkErr(cudaMalloc(&devPtrConstantMem, gGPUConstantMemBufferSize));
 #endif
     mDeviceConstantMem = (GPUConstantMem*)devPtrConstantMem;
-
-    size_t stackSize = GetProcessingSettings().backend.overrideStackSize > 0 ? GetProcessingSettings().backend.overrideStackSize : (GetProcessingSettings().rtc.enable && mParDevice->par_RTC_STACK_SIZE > 0 ? mParDevice->par_RTC_STACK_SIZE : defaultStackSize);
-    if (stackSize > 0) {
-      if (GPUChkErrI(cudaDeviceSetLimit(cudaLimitStackSize, stackSize))) {
-        GPUError("Error setting CUDA stack size");
-        GPUChkErrI(cudaDeviceReset());
-        return (1);
-      }
-      GPUChkErr(cudaDeviceGetLimit(&mInternals->stackSizeInit, cudaLimitStackSize));
-    }
 
     GPUInfo("CUDA Initialization successful (Device %d: %s (Frequency %d, Cores %d), %ld / %ld bytes host / global memory, Constant memory %ld)", mDeviceId, deviceProp.name, deviceClockRate, deviceProp.multiProcessorCount, (int64_t)mHostMemorySize, (int64_t)mDeviceMemorySize, (int64_t)gGPUConstantMemBufferSize);
   } else {
@@ -403,11 +386,7 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
 
   for (auto& events : mEvents) {
     for (auto& ev : events) {
-#ifndef __HIPCC__ // CUDA
-      if (GPUChkErrI(cudaEventCreate(&ev.get<cudaEvent_t>()))) {
-#else
-      if (GPUChkErrI(hipEventCreateWithFlags(&ev.get<cudaEvent_t>(), hipEventBlockingSync))) {
-#endif
+      if (GPUChkErrI(blockingSync > 0 ? cudaEventCreateWithFlags(&ev.get<cudaEvent_t>(), cudaEventBlockingSync) : cudaEventCreate(&ev.get<cudaEvent_t>()))) {
         GPUError("Error creating event");
         GPUChkErrI(cudaDeviceReset());
         return 1;
