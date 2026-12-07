@@ -43,6 +43,8 @@ static constexpr const char* RTC_MAP_EXTENSION = ".map";
 
 static bool kernelWithoutRTC(const std::string& name) { return name == "GPUTPCCFCheckPadBaseline"; } // Device code requires more than 1 thread per block, use the host-compiled kernel
 
+void GPUReconstructionCPUDevice::loadRTCParameters() { rtchelpers::loadLaunchBounds(GetProcessingSettings(), *mParDevice); }
+
 int32_t GPUReconstructionCPUDevice::genRTC(std::string& filename, uint32_t& nCompile)
 {
   const auto& proc = GetProcessingSettings();
@@ -62,7 +64,6 @@ int32_t GPUReconstructionCPUDevice::genRTC(std::string& filename, uint32_t& nCom
   const std::string baseCommand = rtchelpers::baseCommand(proc, std::string_view(_binary_GPUReconstructionCPUDevicertc_command_start, _binary_GPUReconstructionCPUDevicertc_command_len)) + " " + proc.rtctech.overrideArchitecture;
   const std::string noFastMath(_binary_GPUReconstructionCPUDevicertc_command_no_fast_math_start, _binary_GPUReconstructionCPUDevicertc_command_no_fast_math_len);
 
-  rtchelpers::loadLaunchBounds(proc, *mParDevice);
   mParDevice->par_CF_SCAN_WORKGROUP_SIZE = 1; // Must match the 1 thread per block for the scan kernels to compile, the clusterizer uses the CPU stream compaction
   const std::string launchBounds = rtchelpers::launchBoundsCode(proc, *mParDevice, 0, mWarpSize);
   if (proc.rtctech.printLaunchBounds >= 2) {
@@ -149,6 +150,11 @@ int32_t GPUReconstructionCPUDevice::genRTC(std::string& filename, uint32_t& nCom
 }
 
 void GPUReconstructionCPUDevice::genAndLoadRTC()
+{
+  throw std::runtime_error("CPUDevice backend compiled without RTC support (requires Linux)");
+}
+
+void GPUReconstructionCPUDevice::loadRTCParameters()
 {
   throw std::runtime_error("CPUDevice backend compiled without RTC support (requires Linux)");
 }

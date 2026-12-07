@@ -165,7 +165,13 @@ int32_t GPUReconstruction::Init()
     mHostMemorySize += slaveRec->mHostMemorySize;
     mDeviceMemorySize = std::max(mDeviceMemorySize, slaveRec->mDeviceMemorySize);
   }
-  if (InitDevice()) {
+
+  try {
+    if (InitDevice()) {
+      return 1;
+    }
+  } catch (const std::exception& e) {
+    GPUError("Device Init failed: %s", e.what());
     return 1;
   }
   if (GetProcessingSettings().memoryAllocationStrategy == GPUMemoryResource::ALLOCATION_GLOBAL) {

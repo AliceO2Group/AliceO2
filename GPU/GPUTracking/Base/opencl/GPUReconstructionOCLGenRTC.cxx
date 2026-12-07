@@ -35,6 +35,8 @@ QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLrtc_command_no_fast_math);
 static constexpr const char* RTC_SRC_EXTENSION = ".cl";
 static constexpr const char* RTC_BIN_EXTENSION = ".spirv";
 
+void GPUReconstructionOCL::loadRTCParameters() { rtchelpers::loadLaunchBounds(GetProcessingSettings(), *mParDevice); }
+
 int32_t GPUReconstructionOCL::genRTC(std::string& filename, uint32_t& nCompile)
 {
   const auto& proc = GetProcessingSettings();
@@ -53,7 +55,6 @@ int32_t GPUReconstructionOCL::genRTC(std::string& filename, uint32_t& nCompile)
   const std::string baseCommand = rtchelpers::baseCommand(proc, std::string_view(_binary_GPUReconstructionOCLrtc_command_start, _binary_GPUReconstructionOCLrtc_command_len)) + " " + oclBuildFlags(true, proc.rtc.deterministic) + " " +
                                   (proc.rtc.deterministic ? std::string(_binary_GPUReconstructionOCLrtc_command_no_fast_math_start, _binary_GPUReconstructionOCLrtc_command_no_fast_math_len) : "");
 
-  rtchelpers::loadLaunchBounds(proc, *mParDevice);
   for (uint32_t i = 0; i < GetNKernels(); i++) {
     if (std::find(gpuKernelsWith1Warp.begin(), gpuKernelsWith1Warp.end(), GetKernelName(i)) != gpuKernelsWith1Warp.end()) {
       mParDevice->par_LB_maxThreads[i] = mWarpSize;

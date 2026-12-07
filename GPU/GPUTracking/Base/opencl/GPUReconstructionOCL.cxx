@@ -101,16 +101,17 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     setenv("POCL_CPU_MAX_CU_COUNT", nThreadsStr.c_str(), 1);
   }
 
+#ifdef OPENCL_ENABLED_SPIRV
+  if (GetProcessingSettings().rtc.enable && mMaster == nullptr) {
+    loadRTCParameters();
+  }
+#endif
   if (GetProcessingSettings().rtc.enable && GetProcessingSettings().rtctech.runTest == 2) {
 #ifdef OPENCL_ENABLED_SPIRV
     // TODO: Clean up mWarpSize initialization to be either 1 or 32 in OpenCL.
     mWarpSize = GetProcessingSettings().rtc.overrideWarpSize != -1 ? GetProcessingSettings().rtc.overrideWarpSize : GPUCA_WARP_SIZE;
     std::vector<char> spirv;
-    try {
-      genAndLoadRTC(spirv);
-    } catch (const std::exception& e) {
-      GPUErrorReturn("OpenCL RTC failed: %s", e.what());
-    }
+    genAndLoadRTC(spirv);
     exit(0);
 #else
     GPUErrorReturn("OpenCL RTC requires SPIR-V support");
@@ -607,11 +608,7 @@ int32_t GPUReconstructionOCL::GetOCLPrograms()
   if (useSpirv) {
     if (GetProcessingSettings().rtc.enable) {
       std::vector<char> rtcSpirv;
-      try {
-        genAndLoadRTC(rtcSpirv);
-      } catch (const std::exception& e) { // Error return like all other failures of the device initialization
-        GPUErrorReturn("OpenCL RTC failed: %s", e.what());
-      }
+      genAndLoadRTC(rtcSpirv);
       mInternals->program = clCreateProgramWithIL(mInternals->context, rtcSpirv.data(), rtcSpirv.size(), &ocl_error);
       buildFlags = oclBuildFlags(false, GetProcessingSettings().rtc.deterministic);
       GPUInfo("Reading OpenCL program from RTC SPIR-V IL (Platform version %4.2f)", mOclVersion);
