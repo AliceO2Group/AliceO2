@@ -372,6 +372,7 @@ AddOption(platformNum, int32_t, -1, "", 0, "Platform to use, in case the backend
 AddOption(compileFromSources, bool, false, "", 0, "Compile OpenCL binary from included source code instead of using included spirv code (OpenCL only)", qcheck(get<GPUSettingsDeviceBackend>().deviceType == gpudatatypes::DeviceType::OCL))
 AddOption(overrideSourceBuildFlags, std::string, "", "", 0, "Override Backend build flags for compilation from source, put a space for empty options (OpenCL and Metal only)", qcheck(get<GPUSettingsDeviceBackend>().deviceType == gpudatatypes::DeviceType::OCL || get<GPUSettingsDeviceBackend>().deviceType == gpudatatypes::DeviceType::METAL))
 AddOption(overrideEUSperCU, int32_t, -1, "", 0, "Override AMD_EUS_PER_CU setting (HIP only)", qcheck(get<GPUSettingsDeviceBackend>().deviceType == gpudatatypes::DeviceType::HIP))
+AddOption(overrideStackSize, uint64_t, 0, "", 0, "Override Stack Size in bytes (HIP/CUDA only)", qcheck(get<GPUSettingsDeviceBackend>().deviceType == gpudatatypes::DeviceType::HIP || get<GPUSettingsDeviceBackend>().deviceType == gpudatatypes::DeviceType::CUDA))
 AddHelp("help", 0)
 EndConfig()
 
