@@ -107,8 +107,8 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   // x/X0 in the logarithmic term 1 + 0.038 ln(x/X0) of the scattering angle of each GBL scatterer: 0 = the x/X0 of the scatterer (the material
   // since the previous point); > 0 = this value (at least 1e-6) for every scatterer; < 0 = no logarithmic term
   float msLogX2X0 = 0.f;
-  // instead of msLogX2X0: the x/X0 from the first to the last point of the trajectory for every scatterer (msLogX2X0 if that propagation fails)
-  bool msLogWholePath = false;
+  // with msLogX2X0 = 0: the x/X0 in that logarithmic term is max(x/X0 of the scatterer, msLogMinX2X0); 0 = no floor
+  float msLogMinX2X0 = 0.f;
   // A step whose material would otherwise be lumped into a single thin scatterer at its far end is
   // instead split into two (one extra scatterer-only point at the radius midpoint) when both the
   // crossed material and the radial gap are large, e.g. the ITS-TPC transition: lumping biases the

@@ -1537,3 +1537,14 @@ Found in a code review of `ea32487`; each one checked on the laptop.
 - Effect (TPC distortion map of Pb-Pb run 568041, ITS-TPC-TOF collision tracks + cosmics): K0s MC mass pull 1.33 (per point) → 1.16
   (whole path) / 1.12 (no logarithmic term); the broad TPC map moves by 40–50 µm (up to 1 mm at |z|/x > 1.1); whole path and no
   logarithmic term agree within 8 µm.
+
+## 2026-12-07 (review of the previous entry): a floor on the x/X0 of the log term instead of the whole path
+
+- Seen in the review: with `msLogWholePath` an inner scatterer gets the log term of everything the track crosses later, so the same ITS layer
+  scatters ~8 % more (θ0) on a track reaching TRD/TOF (whole path ~0.5 X0) than on an ITS-TPC track (~0.08 X0), and the weighting depends on the
+  track mix; cumulative increments from the start of the track would instead depend on the earlier material and on the start point.
+- Changed: `msLogWholePath` (and its extra path propagation) removed. `msLogMinX2X0`: the x/X0 in the log term is max(x/X0 of the scatterer,
+  msLogMinX2X0) (with `msLogX2X0` = 0). Scatterers thinner than the floor get the same log factor, so their variances add linearly in x/X0:
+  N thin pieces of a block of the floor's thickness give the Highland angle of that block, independent of how many there are, of the track type
+  and of the start point. 3e-3 keeps every ITS layer (>= 3.6e-3) at its own value; TPC pad rows (~3e-5) then get the factor of the gas as one
+  block (~0.78 instead of 0.60 per row). Lynch & Dahl fitted the formula down to 1e-3. Default 0 (no floor, as before).
