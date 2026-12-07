@@ -26,6 +26,7 @@ It must be run in the environment of the standalone build (`prepare.sh` sourced)
 Environment variables:
 - `BENCHMARK_QA_ARGUMENTS`: if set, its content (split like a shell command line) replaces the `ca options` for the QA run. If set but empty, the QA run gets no additional options.
 - `BENCHMARK_QA_RUNDIR`: if set, a second standalone folder (same requirements as `STANDALONE_DIR`, its `src` must point to the same sources) used for the QA run. It has its own `config.cmake` (e.g. CPU only, or other compile options), and both builds stay incremental.
+- `REDO_COMMITS`: comma-separated list of commits (any git revision) in the range, or `ALL` for all commits of the range, which are processed again like new commits even if they have results: their result folder is removed when the commit is processed. As in a normal run, a commit for which nothing was compiled is not benchmarked again (it gets `nochange.txt`, except for the first built commit of a run, which is always benchmarked).
 
 Recommended setup:
 - `STANDALONE_DIR`: an optimized build (`GPUCA_BUILD_DEBUG 0`) for the performance runs, with `GPUCA_RTC_NO_COMPILED_KERNELS 1` in its `config.cmake` to speed up the builds (the kernels are then only compiled at run time).
@@ -72,7 +73,7 @@ benchmarkAnalyze.py RESULT_DIR GIT_REPO FIRST_COMMIT LAST_COMMIT [OPTIONS]
 - matplotlib is required (available in the `prepare.sh` environment), the script exits with an error at the start without it.
 - `OPTIONS`: comma separated, no spaces:
   - `allcommits`: keep commits whose compilation failed or that compiled nothing (`nochange.txt`), both are dropped by default.
-  - `allsteps`: keep the `Total Wall` step and the steps whose maximum is below 1 % of the pipeline time per event (dropped by default).
+  - `allsteps`: keep the `Total Wall` and `Prepare` steps (`Prepare` is noisy) and the steps whose maximum is below 1 % of the pipeline time per event (dropped by default).
   - `allkernels`: keep the kernels whose maximum is below 0.1 % of the pipeline time per event (dropped by default).
   - `minKernelTime=n`: drop the kernels whose maximum is below n us instead.
   - `kernelFilter=xxx`: keep only kernels whose name contains xxx.
@@ -85,13 +86,16 @@ Values taken from the outputs:
 
 Output files in `RESULT_DIR`:
 - `benchmarkResults.csv`: one line per included commit with all parsed values. Step and kernel filters apply only to the HTML table and the plots.
-- `benchmarkResults.html`: table with one row per commit, column groups commit (number, message), physics (tracks of the pipelined run and of the QA run, QA), pipeline time, step times, kernel times (sorted by their time in the last commit). Hovering over a value shows the column name, the previous value and the change. Commit numbers in red mark failed builds or runs, except for a QA-only failure, which appears in the tooltip and CSV status. The last row shows the change between the first and the last commit (difference in percent points for percentages, relative change in percent otherwise).
-- `benchmarkPlots.html`: interactive plots of pipeline time, step times, the slowest kernels, QA efficiencies / rates and QA cluster fractions (the QA values as change relative to the first commit, curves offset by one grid line).
-- `benchmarkPlot_{pipeline,steps,kernels,qa_tracks,qa_clusters}.pdf`: the same plots. The PDF of a plot without data is removed.
+- `benchmarkResults.html`: table with one row per commit, column groups commit (number = position in the git history of the range, so it jumps over commits that are not shown; message), physics (tracks of the pipelined run and of the QA run, QA), pipeline time, step times, kernel times (sorted by their time in the last commit). Hovering over a value shows the column name, the previous value and the change. Commit numbers in red mark failed builds or runs, except for a QA-only failure, which appears in the tooltip and CSV status. The last row shows the change between the first and the last commit (difference in percent points for percentages, relative change in percent otherwise).
+- `benchmarkPlots.html`: interactive plots of the total wall time per event (the pipeline time, over the commit number and over the date), step times, the slowest kernels, QA efficiencies / rates and QA cluster fractions. The axis maxima are rounded up to at most 2 non-zero digits (e.g. 980). The x axis is the commit number in the git history; the date plot uses the author date of the first commit, then for each commit max(its author date, date of the previous commit + 1 h). The QA values are shown as change relative to the first commit, curve k starts on grid line k; the left axis has a fixed step per grid line, the step of the right axis (dashed curves) is the smallest value of 1, 1.5, 2, 3, ..., 9 times a power of 10 (at least 0.1 percent points) that fits all right curves into the range of the left axis.
+- `benchmarkPlot_{pipeline,pipeline_date,steps,kernels,qa_tracks,qa_clusters}.pdf`: the same plots. The PDF of a plot without data is removed.
 
 Marking of changes in the table (thresholds per category in `THRESHOLDS` at the top of the script, also printed in the HTML page):
 - Text in red / green (blue for columns without a preferred direction: the numbers of tracks and the clone rates): significant change to the previous commit with a value. Such a jump resets the trend detection.
 - Background in light red / green: gradual trend of at least `TREND_FACTOR` (2) times the threshold, relative to the lowest / highest value since the last reset. It is marked from the commit after that value on, until the first commit going in the other direction.
+- Time columns (pipeline time, steps, kernels) are also marked in red / green when the change to the previous commit exceeds `FLUCTUATION_FACTOR` (4) times the average fluctuation of the column and the `minAvg` of the category (100 us for kernels): the average fluctuation is the average absolute change of the previous changes that were not marked, used once more than `FLUCTUATION_MIN_N` (3) of them are averaged. Such a mark resets the trend like a threshold jump; the tooltip shows the average fluctuation and whether the value was marked by it.
+- Spikes: a marked increase of a time column (by threshold or fluctuation, of more than `minAvg`) whose next value is back at the level before is shown in orange. It is left out of the series, so the next value is compared to the value before the spike and not marked, and it does not reset the trend. Decreases get no special treatment (a run cannot be faster by chance).
+- `min` is the minimum absolute change for the relative threshold: a change is marked if it exceeds `rel` times the previous value and `min`, or `abs` (kernels: 5 % and at least 200 us, or 1000 us). This keeps small kernels and other small values from being marked for tiny absolute changes.
 - The last row is marked with the threshold criterion between first and last commit only.
 - The QA values (tracks of the QA run, efficiencies, clone / fake rates, cluster numbers and fractions) have no threshold: the QA is expected to be deterministic (see the recommended setup), so any change is marked.
 - Folders with `running.tmp` are ignored.
