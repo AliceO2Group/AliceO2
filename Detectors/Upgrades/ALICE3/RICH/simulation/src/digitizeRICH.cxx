@@ -339,7 +339,7 @@ DarkResponseLibrary loadLibrary(const fs::path& path, const std::string& key, do
   BIND("edgeParent", &pepar)
   BIND("edgeLeadingPrimary", &pel)
 #undef BIND
-      DarkResponseLibrary lib;
+  DarkResponseLibrary lib;
   lib.rateMHz = rate;
   lib.durationNs = duration;
   lib.histories.reserve(n);

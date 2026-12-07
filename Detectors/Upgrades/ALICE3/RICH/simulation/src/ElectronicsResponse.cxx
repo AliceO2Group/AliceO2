@@ -517,7 +517,7 @@ std::string analogDescription(const ElectronicsConfig& c)
   PARAM(tailConstants)
   PARAM(causal)
 #undef PARAM
-        return s.str();
+  return s.str();
 }
 namespace
 {
