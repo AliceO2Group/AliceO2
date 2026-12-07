@@ -1543,7 +1543,7 @@ bool AlignmentSpec::getTransportJacobian(const TrackD& track, double xTo, double
 double AlignmentSpec::getPathX2X0(const Track& resTrack, int ipStart, int eLossSign) const
 {
   auto prop = o2::base::PropagatorD::Instance();
-  TrackD trk = resTrack.track;
+  o2::track::TrackParD trk(resTrack.track); // no covariance needed
   track::TrackLTIntegral lt;
   lt.setTimeNotNeeded();
   bool first = true;
@@ -1561,7 +1561,7 @@ double AlignmentSpec::getPathX2X0(const Track& resTrack, int ipStart, int eLossS
       trk.invert();
       inverted = true;
     }
-    if (!prop->propagateToAlphaX(trk, nullptr, frame.alpha, frame.x, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), &lt, eLossSign)) {
+    if (!prop->propagateToAlphaX(trk, frame.alpha, frame.x, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), &lt, eLossSign)) {
       return -1.; // not available
     }
   }
