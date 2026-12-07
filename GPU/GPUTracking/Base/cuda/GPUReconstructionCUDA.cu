@@ -113,8 +113,6 @@ void GPUReconstructionCUDA::GetITSTraits(std::unique_ptr<o2::its::TrackerTraits<
 int32_t GPUReconstructionCUDA::InitDevice_Runtime()
 {
 #ifndef __HIPCC__ // CUDA
-  constexpr int32_t reqVerMaj = 2;
-  constexpr int32_t reqVerMin = 0;
   constexpr size_t defaultStackSize = 16 * 1024;
 #else
   constexpr size_t defaultStackSize = 0;
@@ -175,12 +173,6 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
       }
       int32_t deviceOK = true;
       [[maybe_unused]] const char* deviceFailure = "";
-#ifndef __HIPCC__
-      if (deviceProp.major < reqVerMaj || (deviceProp.major == reqVerMaj && deviceProp.minor < reqVerMin)) {
-        deviceOK = false;
-        deviceFailure = "Too low device revision";
-      }
-#endif
       if (free < std::max<size_t>(mDeviceMemorySize, REQUIRE_MIN_MEMORY)) {
         deviceOK = false;
         deviceFailure = "Insufficient GPU memory";
@@ -208,9 +200,6 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
     bool noDevice = false;
     if (bestDevice == -1) {
       GPUWarning("No %sCUDA Device available, aborting CUDA Initialization (Required mem: %ld, scanned %d devices)", count ? "appropriate " : "", (int64_t)mDeviceMemorySize, count);
-#ifndef __HIPCC__
-      GPUImportant("Requiring Revision %d.%d, Mem: %lu", reqVerMaj, reqVerMin, std::max<size_t>(mDeviceMemorySize, REQUIRE_MIN_MEMORY));
-#endif
       noDevice = true;
     } else if (GetProcessingSettings().deviceNum > -1) {
       if (GetProcessingSettings().deviceNum >= (signed)count) {
