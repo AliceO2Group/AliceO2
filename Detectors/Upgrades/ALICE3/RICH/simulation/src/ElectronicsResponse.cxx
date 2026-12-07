@@ -122,7 +122,7 @@ std::string electronicsDescription(const ElectronicsConfig& c)
   INT_PARAMS(WRITE)
   BOOL_PARAMS(WRITE)
 #undef WRITE
-    return s.str();
+  return s.str();
 }
 #undef REAL_PARAMS
 #undef INT_PARAMS
@@ -154,7 +154,8 @@ void ElectronicsStats::add(const ElectronicsStats& a)
 #define ADD(x) x += a.x;
   ADD(signal)
   ADD(dark)
-  ADD(secondary) ADD(signalEdges) ADD(darkEdges) ADD(signalRecorded) ADD(darkRecorded) ADD(signalMerged) ADD(darkMerged) ADD(signalNoEdge) ADD(darkNoEdge) ADD(signalTdcLost) ADD(darkTdcLost) ADD(signalVeto) ADD(darkVeto) ADD(edges) ADD(recorded)
+  ADD(secondary)
+  ADD(signalEdges) ADD(darkEdges) ADD(signalRecorded) ADD(darkRecorded) ADD(signalMerged) ADD(darkMerged) ADD(signalNoEdge) ADD(darkNoEdge) ADD(signalTdcLost) ADD(darkTdcLost) ADD(signalVeto) ADD(darkVeto) ADD(edges) ADD(recorded)
 #undef ADD
 }
 namespace
@@ -477,7 +478,8 @@ std::string analogDescription(const ElectronicsConfig& c)
 #define PARAM(x) s << ";" #x "=" << c.x;
   PARAM(slowNs)
   PARAM(fastNs)
-  PARAM(fastFraction) PARAM(responseSigmaNs) PARAM(gain) PARAM(gainSigma)
+  PARAM(fastFraction)
+  PARAM(responseSigmaNs) PARAM(gain) PARAM(gainSigma)
     PARAM(promptXT) PARAM(delayedXT) PARAM(delayedNs) PARAM(afterpulse) PARAM(afterpulseNs) PARAM(recoveryNs)
       PARAM(thresholdPE) PARAM(stepNs) PARAM(tailConstants) PARAM(causal)
 #undef PARAM

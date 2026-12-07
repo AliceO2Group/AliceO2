@@ -327,7 +327,8 @@ DarkResponseLibrary loadLibrary(const fs::path& path, const std::string& key, do
     throw std::runtime_error("Missing/invalid library branch " name);
   BIND("primaries", &primaries)
   BIND("noEdge", &noEdge)
-  BIND("avalancheTime", &pt) BIND("avalancheGain", &pg) BIND("parentTime", &ppt) BIND("parent", &pp) BIND("primary", &pprimary)
+  BIND("avalancheTime", &pt)
+  BIND("avalancheGain", &pg) BIND("parentTime", &ppt) BIND("parent", &pp) BIND("primary", &pprimary)
     BIND("rise", &pr) BIND("fall", &pf) BIND("charge", &pc) BIND("edgePrimaries", &pep) BIND("edgeParent", &pepar) BIND("edgeLeadingPrimary", &pel)
 #undef BIND
       DarkResponseLibrary lib;
