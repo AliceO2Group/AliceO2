@@ -193,11 +193,13 @@ void GPURecoWorkflowSpec::init(InitContext& ic)
     mConfig->configWorkflow.outputs.setBits(gpudatatypes::InOutType::TPCClusters, true);
   }
   if (mSpecConfig.decompressTPC) {
-    mConfig->configWorkflow.steps.setBits(gpudatatypes::RecoStep::TPCCompression, false);
     mConfig->configWorkflow.steps.setBits(gpudatatypes::RecoStep::TPCDecompression, true);
     mConfig->configWorkflow.inputs.set(gpudatatypes::InOutType::TPCCompressedClusters);
     mConfig->configWorkflow.outputs.setBits(gpudatatypes::InOutType::TPCClusters, true);
-    mConfig->configWorkflow.outputs.setBits(gpudatatypes::InOutType::TPCCompressedClusters, false);
+    if (!(mSpecConfig.outputCompClustersRoot || mSpecConfig.outputCompClustersFlat)) {
+      mConfig->configWorkflow.steps.setBits(gpudatatypes::RecoStep::TPCCompression, false);
+      mConfig->configWorkflow.outputs.setBits(gpudatatypes::InOutType::TPCCompressedClusters, false);
+    }
     if (mTPCSectorMask != 0xFFFFFFFFF) {
       throw std::invalid_argument("Cannot run TPC decompression with a sector mask");
     }
