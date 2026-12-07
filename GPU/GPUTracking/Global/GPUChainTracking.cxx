@@ -365,6 +365,10 @@ bool GPUChainTracking::ValidateSettings()
       return false;
     }
   }
+  if (GetProcessingSettings().tpcInputFilter && !GetProcessingSettings().tpcUseOldCPUDecoding) {
+    GPUError("CTF Skimming requires tpcUseOldCPUDecoding");
+    return false;
+  }
   return true;
 }
 
