@@ -118,7 +118,9 @@ of the measured point; the lab `Z` is `z`. `hasMeas()` and `hasKink()` test the 
 **Kinks.** The kink is the change of direction at the scatterer, which stands for the material crossed since the previous point
 (thin scatterer at the point). `kinkY` and `kinkZ` are the fitted values (not GBL's "residual", which has the opposite sign) along the
 `snp` and `tgl` of the tracking frame, in rad. They are expected to be zero on average and to have the width given by the
-multiple scattering of the crossed material. The pull should have unit RMS if the material and the cluster errors are right: a
+multiple scattering of the crossed material: θ0 = 0.0136/(βp)·|z|·√(x/X0)·(1 + 0.038 ln(x'·z²/β²)) (Highland, PDG form), x/X0 the material
+since the previous scatterer. In the log term x' is that x/X0 (default), max(x/X0, `AlignParams.msLogMinX2X0`), or a fixed
+`AlignParams.msLogX2X0` > 0; `msLogX2X0` < 0 drops the log term. The pull should have unit RMS if the material and the cluster errors are right: a
 pull RMS above 1 means that the scattering is underestimated or that the points around it are not well described. The pulls are
 given in the diagonal basis of the scatterer, which is the `snp`/`tgl` basis here.
 
