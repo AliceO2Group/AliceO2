@@ -158,9 +158,10 @@ class TRKOTLayer : public TRKSegmentedLayer
   ClassDefOverride(TRKOTLayer, 0);
 };
 
-// Simplified-realistic OT barrel: modules built from their real parts (FPC, cold plate,
-// connector, capacitors, brackets), two-row staves overlapping in phi, four quarter
-// barrels. Dimensions in constants::OT.
+// Simplified-realistic OT barrel: modules built from their real parts (FPC, grid cold plate with
+// its lugs, connector and capacitors with their solder joints), two-row staves overlapping in phi
+// on a triangular carbon fibre space frame, four quarter barrels. Outer dimensions of the parts in
+// constants::OT, their inner structure in TRKLayer.cxx.
 class TRKOTLayerRealistic : public TRKSegmentedLayer
 {
  public:
@@ -176,16 +177,38 @@ class TRKOTLayerRealistic : public TRKSegmentedLayer
 
  private:
   TGeoVolume* createFPC();
-  TGeoVolume* createColdPlate();
   TGeoVolume* createCoolingPipe();
   TGeoVolume* createEndOfStaveCard();
   TGeoVolume* createSupportRing(double rMin, double rMax, double phi1, double phi2, int id);
-  void addConnector(TGeoVolume* moduleVol, double rMid);
-  void addCapacitors(TGeoVolume* moduleVol, double rMid);
-  void addBrackets(TGeoVolume* moduleVol, double rMid);
+  TGeoVolume* makeCapacitor(const std::string& tag, double width, double length, double thickness, double jointLength, double jointThickness);
+
+  // Passive parts identical in every module or stave of the layer: built once, placed many times.
+  TGeoVolume* getColdPlate();         // carbon fibre grid
+  TGeoVolume* getCapacitor();         // 0402 ceramic body + its two solder joints
+  TGeoVolume* getSmallCapacitorRow(); // the 0201 capacitors of one chip, with their solder joints
+  TGeoVolume* getConnector();         // FPC connector body + soldered tail and fitting joints
+  TGeoVolume* getLug();               // clevis lug glued on the cold plate
+  TGeoVolume* getHolder();            // base bar + one clamp block per row
+  TGeoVolume* getSpaceFrame();        // chords + struts
+  TGeoVolume* getEndPiece();          // end plate + flange, with the pipe passage
 
   double getRowHalfLength() const; // z half-length of one module row (= one eta half-barrel)
   double getPipeTrim() const;      // z removed from the mid-rapidity pipe end to clear the support ring
+  double getPipeStart() const;     // local z of the two ends of the cooling pipe
+  double getPipeEnd() const;
+  double getChordLocalY() const;  // local r of the module-side chords of the space frame
+  double getPipeLocalY() const;   // local r of the cooling pipe axis (apex corner of the frame)
+  double getRingLocalY() const;   // local r of the support ring centre (middle of the frame)
+  double getSupportReach() const; // local r reached by the stave support, away from the modules
+
+  TGeoVolume* mColdPlateVol = nullptr;         //!
+  TGeoVolume* mCapacitorVol = nullptr;         //!
+  TGeoVolume* mSmallCapacitorRowVol = nullptr; //!
+  TGeoVolume* mConnectorVol = nullptr;         //!
+  TGeoVolume* mLugVol = nullptr;               //!
+  TGeoVolume* mHolderVol = nullptr;            //!
+  TGeoVolume* mSpaceFrameVol = nullptr;        //!
+  TGeoVolume* mEndPieceVol = nullptr;          //!
 
   std::pair<float, float> getBoundingRadii(double staveWidth) const override;
 
