@@ -53,7 +53,7 @@ GBL fit. It is the seed of the GBL linearization; the GBL correction is not appl
 | `tfCounter`, `firstTForbit`, `runNumber` | timing info of the TF |
 | `inputPar` | (`TrackPar`) the input track of the reconstruction before any refit, e.g. `t.inputPar.getPt()`; for cosmics the downward seed |
 | `kfInnerPar` | (`TrackPar`) the state after the inward KF refit, before the eventual vertex update; w/o vertex it equals the reference state. With `AlignParams.CollGBLSeedITSOnly` (collisions) this refit uses the ITS points only, starting from the outward refit state at the outermost ITS point, and `kfFit` counts only these points |
-| `gblRefCorr[5]` | the GBL correction to the reference state at the reference point, in the GBL order (q/pt, snp, tgl, Y, Z): the fitted q/pt is `t.getQ2Pt() + t.gblRefCorr[0]`; zero at B=0 (no curvature parameter) or if not available |
+| `gblRefCorr[5]` | the GBL correction to the reference state at the reference point, in the GBL order (q/pt, snp, tgl, Y, Z): the fitted q/pt is `t.getQ2Pt() + t.gblRefCorr[0]` (converted from GBL's curvature parameter q/p and tgl); zero at B=0 (no curvature parameter) or if not available |
 | `points` | `std::vector<DbgPoint>`, the points of the GBL trajectory in the order GBL sees them (from the innermost outward) |
 
 ## `DbgTrack::points`: `DbgPoint`

@@ -1508,6 +1508,21 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   `extraClsErrY/ZITS` 0.001 → 0.0003, `extraClsErrY/ZTRD` 0.05/1.5, `extraClsErrY/ZTOF` 0.5/0.5. Also changed: `extraClsErrY/ZTPC` 0 → 0.1,
   `CollGBLSeedITSOnly` true → false (no observation recorded for these two). Runs which relied on the old defaults must now set them.
 
+## 2026-12-02: q/p as the GBL curvature parameter
+
+- GBL keeps its curvature parameter continuous across a scatterer; the kinks act on the two direction parameters only. The
+  parametrisation inherited from the ITS3 alignment (`toGBLOrder`: q/pt, snp, tgl, Y, Z) therefore forbids the change of q/pt that
+  every scattering in tgl implies at fixed |p| (q/pt = q sqrt(1 + tgl²) / p, d(q/pt)/dtgl = (q/pt) tgl / (1 + tgl²)). The KF keeps it
+  (the cov(tgl, q/pt) term of `correctForMaterial`). On MC, q/pt(propagated) − q/pt(true) between the ITS and the TPC follows this
+  prediction from Δtgl with slope 1.01, largest at |tgl| ≳ 1 where the material is.
+- Changed: with field the GBL curvature parameter is q/p; the transport jacobians are transformed at both ends, D(to) J D(from)⁻¹ with
+  D = d(q/p, snp, tgl, Y, Z) / d(q/pt, snp, tgl, Y, Z) at the reference states. Scatterers, measurements and global derivatives are
+  unchanged (they act on the directions and offsets); `gblRefCorr[0]` of the debug output is converted back to q/pt. At B = 0 nothing changes.
+- Validation (no-distortion Pb-Pb MC, 161 k tracks with truth at the last ITS and the first TPC point): the fitted q/pt jump between the
+  two points minus the true one, regressed on the predicted coupling, slope −0.97 with q/pt → −0.04 with q/p; q/pt at the ITS end 10–21 %
+  sharper at |tgl| ≥ 0.9; TPC end, χ²/ndf and accepted tracks unchanged; mean unbiased TPC residuals per voxel change by ≤ 2 µm, ITS residual
+  means by ≤ 0.3 µm (widths ≤ 1 %). Cosmics (19 k, with the inversion step): χ²/ndf, kink pulls and acceptance identical, residual means ≤ 0.1 µm.
+
 ## 2026-12-06 … 12-07: logarithmic term of the scattering angle per GBL point
 
 - Seen: with `minMS` = 1e-6 rad nearly every TPC pad row gets its own scatterer (debug output of a Pb-Pb collision arm: 107 819 of 108 690
