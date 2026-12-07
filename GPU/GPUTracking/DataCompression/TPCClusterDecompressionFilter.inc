@@ -18,6 +18,7 @@
 #include "TPCClusterDecompressionCore.inc"
 #include "GPUTPCCompressionKernels.inc"
 #include "CommonDataFormat/InteractionRecord.h"
+#include "GPUCommonLogger.h"
 #include <vector>
 #include <utility>
 #include <functional>
@@ -163,6 +164,8 @@ struct TPCClusterDecompressionFilter {
     }
     clustersFiltered.timeDiffU = tmpBuffer[0].first.data();
     clustersFiltered.padDiffU = tmpBuffer[0].second.data();
+
+    LOG(info) << "TPC Skimming: Reduced " << (clusters.nAttachedClusters + clusters.nUnattachedClusters) << " clusters to " << (clustersFiltered.nAttachedClusters + clustersFiltered.nUnattachedClusters);
   }
 };
 } // namespace o2::gpu
