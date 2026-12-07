@@ -426,6 +426,7 @@ bool O2HitMerger::handleSimData(fair::mq::Parts& data, int /*index*/)
       if (mMergerIOThread.joinable()) {
         mMergerIOThread.join();
       }
+      writeOutputFiles();
 
       expectmore = false;
     }
@@ -809,6 +810,11 @@ bool O2HitMerger::mergeAndFlushData()
     cleanEvent(flusheventID);
     LOG(info) << "Merge/flush for event " << flusheventID << " took " << timer.RealTime();
   }
+  return true;
+}
+
+void O2HitMerger::writeOutputFiles()
+{
   if (mWriteToDisc && mOutFile) {
     LOG(info) << "Writing TTrees";
     std::vector<TFile*> files{mOutFile, mMCHeaderOnlyOutFile};
@@ -825,7 +831,6 @@ bool O2HitMerger::mergeAndFlushData()
       t.join();
     }
   }
-  return true;
 }
 
 void O2HitMerger::initHitFiles(std::string prefix)
