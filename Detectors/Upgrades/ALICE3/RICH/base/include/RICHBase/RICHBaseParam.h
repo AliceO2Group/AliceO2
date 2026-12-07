@@ -89,6 +89,14 @@ struct RICHBaseParam : public o2::conf::ConfigurableParamHelper<RICHBaseParam> {
   // Thickness of each insulating end cap along Z.
   double endCapThicknessZ = 2.0;
 
+  // Auxiliary truth reference surfaces for preliminary reconstruction (barrel only).
+  // Same materials as the enclosing aerogel and expansion gas, respectively.
+  bool enableAerogelTrackReference = false;
+  bool enablePhotoPlaneTrackReference = false;
+  double aerogelTrackReferenceThickness = 0.001;    // cm (10 um)
+  double photoPlaneTrackReferenceThickness = 0.001; // cm (10 um)
+  double trackReferenceMinMomentum = 0.010;         // GeV/c, strict lower bound
+
   // FWD and BWD RICH (legacy)
   bool enableFWDRich = false;
   bool enableBWDRich = false;

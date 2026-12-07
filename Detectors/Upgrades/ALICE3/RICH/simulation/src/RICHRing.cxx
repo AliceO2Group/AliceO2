@@ -112,6 +112,17 @@ Ring::Ring(int rPosId,
   const auto& richPars = RICHBaseParam::Instance();
 
   const bool useCylindricalAerogel = richPars.useCylindricalAerogel;
+  if (richPars.enableAerogelTrackReference &&
+      !(richPars.aerogelTrackReferenceThickness > 0. && richPars.aerogelTrackReferenceThickness < radThick)) {
+    LOGP(fatal, "RICH: aerogel reference thickness must be positive and smaller than the tile thickness");
+  }
+  if (richPars.enablePhotoPlaneTrackReference &&
+      !(richPars.photoPlaneTrackReferenceThickness > 0. && richPars.photoPlaneTrackReferenceThickness < 0.1)) {
+    LOGP(fatal, "RICH: photo-plane reference thickness must be positive and below 0.1 cm");
+  }
+  if (richPars.enablePhotoPlaneTrackReference && !richPars.useRectangularModules) {
+    LOGP(fatal, "RICH: auxiliary photo-plane reference currently requires rectangular-module geometry");
+  }
 
   TGeoMedium* medAerogel = gGeoManager->GetMedium("RCH_AEROGEL$");
   if (!medAerogel) {
@@ -321,6 +332,25 @@ Ring::Ring(int rPosId,
     radiatorTileVol->SetLineColor(kBlue - 9);
     radiatorTileVol->SetLineWidth(1);
 
+    if (richPars.enableAerogelTrackReference) {
+      // The daughter replaces exactly the same aerogel material in the mother.
+      // Interpolate each face in case the parent has different end footprints.
+      const double half = richPars.aerogelTrackReferenceThickness / 2.;
+      auto* shape = new TGeoArb8(half);
+      const auto* vertices = radiatorTile->GetVertices();
+      for (int face = 0; face < 2; ++face) {
+        const double fraction = 0.5 + (face == 0 ? -half : half) / radThick;
+        for (int i = 0; i < 4; ++i) {
+          const double x = vertices[2 * i] + fraction * (vertices[2 * (i + 4)] - vertices[2 * i]);
+          const double y = vertices[2 * i + 1] + fraction * (vertices[2 * (i + 4) + 1] - vertices[2 * i + 1]);
+          shape->SetVertex(4 * face + i, x, y);
+        }
+      }
+      auto* reference = new TGeoVolume(Form("RCHAerogelTrackRef_%d_%d", rPosId, radTileCount), shape, medAerogel);
+      reference->SetLineColor(kCyan + 2);
+      radiatorTileVol->AddNode(reference, 1, new TGeoTranslation(0., 0., 0.));
+    }
+
     // const double phiDeg = static_cast<double>(radTileCount) * deltaPhiDeg;
     // const double phiRad = static_cast<double>(radTileCount) * 2.0 * TMath::Pi() / static_cast<double>(nTilesPhi);
 
@@ -485,6 +515,15 @@ Ring::Ring(int rPosId,
       photoTileVol->SetLineWidth(1);
       auto* rotTransPhoto = new TGeoCombiTrans(photoCenterR * TMath::Cos(phiRad), photoCenterR * TMath::Sin(phiRad), photoCenterZ, makeProjectiveRotation("photoTile"));
       motherVolume->AddNode(photoTileVol, 1, rotTransPhoto);*/
+
+      if (richPars.enablePhotoPlaneTrackReference) {
+        // Thin layer of the existing expansion gas, ending at the upstream
+        // resin face. Reuse the entire trapezoidal frame (with its clearances),
+        // including the area outside the rectangular silicon.
+        const double thickness = richPars.photoPlaneTrackReferenceThickness;
+        const double centerOffset = siliconFrontSurfaceOffset - siliconeLayerThickness - thickness / 2.;
+        addReadoutLayer("RCHPhotoPlaneTrackRef", thickness, centerOffset, motherVolume->GetMedium(), kOrange + 7, false);
+      }
 
       // Silicone resin in front of SiPMs
       addReadoutLayer("siliconeLayer", siliconeLayerThickness, siliconeCenterOffset, medSilicone, kOrange + 2, useRectangularModules);
