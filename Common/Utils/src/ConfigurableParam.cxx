@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <compare>
 #include <cstdlib>
 #include <iomanip>
 #include <limits>
@@ -234,8 +235,8 @@ std::vector<std::string> split(const std::string& str, char delimiter)
 
 // Container members are read and written through the collection proxy of their ROOT dictionary (which a
 // member needs to be part of a ConfigurableParam at all), so no code is compiled per container type: the
-// elements are parsed and printed by one function per scalar type. Copies and comparisons go through the
-// text form, which prints floating-point values with enough digits to read back exactly.
+// elements are parsed, printed and compared by one function per scalar type. The text form is only for
+// parsing and printing: it does not quote strings, so copies and comparisons go element by element.
 enum class ScalarKind {
   Bool,
   Char,
@@ -543,6 +544,76 @@ void containerFromString(const ContainerLayout& layout, void* container, const s
   destroyStrings();
 }
 
+// Replaces the content of target with copies of the elements of source.
+void copyContainer(const ContainerLayout& layout, void* target, const void* source)
+{
+  if (target == source) {
+    return;
+  }
+  std::unique_ptr<TVirtualCollectionProxy> sourceProxy{layout.containerClass->GetCollectionProxy()->Generate()};
+  std::unique_ptr<TVirtualCollectionProxy> targetProxy{layout.containerClass->GetCollectionProxy()->Generate()};
+  TVirtualCollectionProxy::TPushPop pushedSource(sourceProxy.get(), const_cast<void*>(source));
+  {
+    TVirtualCollectionProxy::TPushPop pushedTarget(targetProxy.get(), target);
+    targetProxy->Clear();
+  }
+  for (UInt_t i = 0, size = sourceProxy->Size(); i < size; ++i) {
+    targetProxy->Insert(sourceProxy->At(i), target, 1);
+  }
+}
+
+bool scalarsEqual(ScalarKind kind, const void* lhs, const void* rhs)
+{
+  return withScalarType(kind, [lhs, rhs](auto type) {
+    using T = typename decltype(type)::type;
+    return *static_cast<const T*>(lhs) == *static_cast<const T*>(rhs);
+  });
+}
+
+// A total order (floating-point NaN included), so that sorting is defined for every value.
+bool scalarBefore(ScalarKind kind, const void* lhs, const void* rhs)
+{
+  return withScalarType(kind, [lhs, rhs](auto type) {
+    using T = typename decltype(type)::type;
+    return std::strong_order(*static_cast<const T*>(lhs), *static_cast<const T*>(rhs)) < 0;
+  });
+}
+
+// Equal as the containers' operator== has them: the same elements, in the same order unless unordered.
+bool containersEqual(const ContainerLayout& layout, const void* lhs, const void* rhs)
+{
+  std::unique_ptr<TVirtualCollectionProxy> lhsProxy{layout.containerClass->GetCollectionProxy()->Generate()};
+  std::unique_ptr<TVirtualCollectionProxy> rhsProxy{layout.containerClass->GetCollectionProxy()->Generate()};
+  TVirtualCollectionProxy::TPushPop pushedLhs(lhsProxy.get(), const_cast<void*>(lhs));
+  TVirtualCollectionProxy::TPushPop pushedRhs(rhsProxy.get(), const_cast<void*>(rhs));
+  const UInt_t size = lhsProxy->Size();
+  if (rhsProxy->Size() != size) {
+    return false;
+  }
+  const auto elementsEqual = [&layout](const char* a, const char* b) {
+    return scalarsEqual(layout.element, a, b) && (!layout.isMap || scalarsEqual(layout.mapped, a + layout.mappedOffset, b + layout.mappedOffset));
+  };
+  if (!layout.isUnordered) {
+    for (UInt_t i = 0; i < size; ++i) {
+      if (!elementsEqual(static_cast<const char*>(lhsProxy->At(i)), static_cast<const char*>(rhsProxy->At(i)))) {
+        return false;
+      }
+    }
+    return true;
+  }
+  // unordered containers iterate equal contents in any order: line both up by their unique elements or keys
+  // (At gives the address of the element in the container here, which stays valid)
+  std::vector<const char*> lhsElements(size), rhsElements(size);
+  for (UInt_t i = 0; i < size; ++i) {
+    lhsElements[i] = static_cast<const char*>(lhsProxy->At(i));
+    rhsElements[i] = static_cast<const char*>(rhsProxy->At(i));
+  }
+  const auto before = [&layout](const char* a, const char* b) { return scalarBefore(layout.element, a, b); };
+  std::sort(lhsElements.begin(), lhsElements.end(), before);
+  std::sort(rhsElements.begin(), rhsElements.end(), before);
+  return std::equal(lhsElements.begin(), lhsElements.end(), rhsElements.begin(), elementsEqual);
+}
+
 std::pair<std::string_view, std::string_view> splitConfigurableParamKey(std::string_view key)
 {
   const auto separator = key.find('.');
@@ -709,7 +780,7 @@ std::string ConfigurableParam::getRegisteredContainerType(const std::string& key
 bool ConfigurableParam::assignRegisteredContainer(const std::string& typeName, void* target, const void* source)
 {
   if (const auto layout = containerLayout(typeName)) {
-    containerFromString(*layout, target, containerAsString(*layout, source));
+    copyContainer(*layout, target, source);
     return true;
   }
   return false;
@@ -718,7 +789,7 @@ bool ConfigurableParam::assignRegisteredContainer(const std::string& typeName, v
 bool ConfigurableParam::areRegisteredContainersEqual(const std::string& typeName, const void* lhs, const void* rhs)
 {
   if (const auto layout = containerLayout(typeName)) {
-    return containerAsString(*layout, lhs) == containerAsString(*layout, rhs);
+    return containersEqual(*layout, lhs, rhs);
   }
   return false;
 }
