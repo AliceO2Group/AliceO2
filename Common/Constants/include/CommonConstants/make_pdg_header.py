@@ -122,6 +122,8 @@ class Pdg(Enum):
     kJPsi = 443
     kLambdaB0 = 5122
     kLambdaCPlus = 4122
+    kLambdaCPlus2595 = 14122
+    kLambdaCPlus2625 = 4124
     kLambdaCPlus2860 = 24124
     kLambdaCPlus2880 = 24126
     kLambdaCPlus2940 = 4125
@@ -130,8 +132,10 @@ class Pdg(Enum):
     kKPlusStar892 = 323
     kPhi = 333
     kSigmaC0 = 4112
+    kSigmaCPlus = 4212
     kSigmaCPlusPlus = 4222
     kSigmaCStar0 = 4114
+    kSigmaCStarPlus = 4214
     kSigmaCStarPlusPlus = 4224
     kX3872 = 9920443
     kXi0 = 3322

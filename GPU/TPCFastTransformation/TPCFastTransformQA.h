@@ -22,7 +22,6 @@
 #include "GPUCommonLogger.h"
 
 #include <cmath>
-#include <iostream>
 
 #include "Rtypes.h"
 #include "TString.h"

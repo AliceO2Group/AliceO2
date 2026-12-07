@@ -25,8 +25,7 @@
 #include "GPUO2InterfaceUtils.h"
 #include "GPUParam.h"
 #include "DataFormatsTPC/ClusterNative.h"
-#include "TPCClusterDecompressionCore.inc"
-#include "GPUTPCCompressionKernels.inc"
+#include "TPCClusterDecompressionFilter.inc"
 #include "TPCCalibration/VDriftHelper.h"
 #include "DetectorsBase/GRPGeomHelper.h"
 
@@ -127,7 +126,7 @@ void EntropyEncoderSpec::run(ProcessingContext& pc)
   auto& buffer = pc.outputs().make<std::vector<o2::ctf::BufferType>>(Output{"TPC", "CTFDATA", 0});
   std::vector<bool> rejectHits, rejectTracks, rejectTrackHits, rejectTrackHitsReduced;
   CompressedClusters clustersFiltered = clusters;
-  std::vector<std::pair<std::vector<unsigned int>, std::vector<unsigned short>>> tmpBuffer(std::max<int>(mNThreads, 1));
+  std::vector<std::pair<std::vector<unsigned int>, std::vector<unsigned short>>> tmpBuffer;
 
   // prepare trigger info
   trigComp.clear();
@@ -144,128 +143,10 @@ void EntropyEncoderSpec::run(ProcessingContext& pc)
   }
 
   if (mSelIR) {
-    if (clusters.nTracks && clusters.solenoidBz != -1e6f && clusters.solenoidBz != mParam->bzkG) {
-      throw std::runtime_error("Configured solenoid Bz does not match value used for track model encoding");
-    }
-    if (clusters.nTracks && clusters.maxTimeBin != -1e6 && clusters.maxTimeBin != mParam->continuousMaxTimeBin) {
-      throw std::runtime_error("Configured max time bin does not match value used for track model encoding");
-    }
     mCTFCoder.setSelectedIRFrames(pc.inputs().get<gsl::span<o2::dataformats::IRFrame>>("selIRFrames"));
-    rejectHits.resize(clusters.nUnattachedClusters);
-    rejectTracks.resize(clusters.nTracks);
-    rejectTrackHits.resize(clusters.nAttachedClusters);
-    rejectTrackHitsReduced.resize(clusters.nAttachedClustersReduced);
-
+    auto chkFunc = [&](const o2::InteractionRecord& chkVal, float chkExt) { return mCTFCoder.getIRFramesSelector().check(o2::dataformats::IRFrame(chkVal, chkVal + 1), chkExt, 0) < 0; };
     const auto& tinfo = pc.services().get<o2::framework::TimingInfo>();
-    const auto firstIR = o2::InteractionRecord(0, tinfo.firstTForbit);
-    const float totalT = std::max(mFastTransform->getMaxDriftTime(0), mFastTransform->getMaxDriftTime(GPUTPCGeometry::NSECTORS / 2));
-
-    unsigned int offset = 0, lasti = 0;
-    const unsigned int maxTime = (mParam->continuousMaxTimeBin + 1) * o2::tpc::ClusterNative::scaleTimePacked - 1;
-#ifdef WITH_OPENMP
-#pragma omp parallel for firstprivate(offset, lasti) num_threads(mNThreads)
-#endif
-    for (unsigned int i = 0; i < clusters.nTracks; i++) {
-      unsigned int tMinP = maxTime, tMaxP = 0;
-      auto checker = [&tMinP, &tMaxP](const o2::tpc::ClusterNative& cl, unsigned int offset) {
-        if (cl.getTimePacked() > tMaxP) {
-          tMaxP = cl.getTimePacked();
-        }
-        if (cl.getTimePacked() < tMinP) {
-          tMinP = cl.getTimePacked();
-        }
-      };
-      if (i < lasti) {
-        offset = lasti = 0; // dynamic OMP scheduling, need to reinitialize offset
-      }
-      while (lasti < i) {
-        offset += clusters.nTrackClusters[lasti++];
-      }
-      lasti++;
-      o2::gpu::TPCClusterDecompressionCore::decompressTrack(clusters, *mParam, maxTime, i, offset, checker);
-      const float tMin = o2::tpc::ClusterNative::unpackTime(tMinP), tMax = o2::tpc::ClusterNative::unpackTime(tMaxP);
-      const auto chkVal = firstIR + (tMin * constants::LHCBCPERTIMEBIN);
-      const auto chkExt = totalT > tMax - tMin ? ((totalT - (tMax - tMin)) * constants::LHCBCPERTIMEBIN + 1) : 0;
-      const bool reject = mCTFCoder.getIRFramesSelector().check(o2::dataformats::IRFrame(chkVal, chkVal + 1), chkExt, 0) < 0;
-      if (reject) {
-        for (unsigned int k = offset - clusters.nTrackClusters[i]; k < offset; k++) {
-          rejectTrackHits[k] = true;
-        }
-        for (unsigned int k = offset - clusters.nTrackClusters[i] - i; k < offset - i - 1; k++) {
-          rejectTrackHitsReduced[k] = true;
-        }
-        rejectTracks[i] = true;
-        static std::atomic_flag lock = ATOMIC_FLAG_INIT;
-        while (lock.test_and_set(std::memory_order_acquire)) {
-        }
-        clustersFiltered.nTracks--;
-        clustersFiltered.nAttachedClusters -= clusters.nTrackClusters[i];
-        clustersFiltered.nAttachedClustersReduced -= clusters.nTrackClusters[i] - 1;
-        lock.clear(std::memory_order_release);
-      }
-    }
-    offset = 0;
-    unsigned int offsets[GPUTPCGeometry::NSECTORS][GPUTPCGeometry::NROWS];
-    for (unsigned int i = 0; i < GPUTPCGeometry::NSECTORS; i++) {
-      for (unsigned int j = 0; j < GPUTPCGeometry::NROWS; j++) {
-        if (i * GPUTPCGeometry::NROWS + j >= clusters.nSliceRows) {
-          break;
-        }
-        offsets[i][j] = offset;
-        offset += (i * GPUTPCGeometry::NROWS + j >= clusters.nSliceRows) ? 0 : clusters.nSliceRowClusters[i * GPUTPCGeometry::NROWS + j];
-      }
-    }
-
-#ifdef WITH_OPENMP
-#pragma omp parallel for num_threads(mNThreads) schedule(static, (GPUTPCGeometry::NSECTORS + mNThreads - 1) / mNThreads) // Static round-robin scheduling with one chunk per thread to ensure correct order of the final vector
-#endif
-    for (unsigned int ii = 0; ii < clusters.nSliceRows; ii++) {
-      unsigned int i = ii / GPUTPCGeometry::NROWS;
-      unsigned int j = ii % GPUTPCGeometry::NROWS;
-      o2::tpc::ClusterNative preCl;
-#ifdef WITH_OPENMP
-      int myThread = omp_get_thread_num();
-#else
-      int myThread = 0;
-#endif
-      unsigned int count = 0;
-      const float x = GPUTPCGeometry::Row2X(j);
-      auto checker = [i, j, firstIR, totalT, x, this, &preCl, &count, &outBuffer = tmpBuffer[myThread], &rejectHits, &clustersFiltered](const o2::tpc::ClusterNative& cl, unsigned int k) {
-        const float y = GPUTPCGeometry::LinearPad2Y(i, j, cl.getPad());
-        const float r = sqrtf(x * x + y * y);
-        const float maxz = r * mEtaFactor + mMaxZ;
-        const unsigned int deltaBC = std::max<float>(0.f, totalT - mFastTransform->convDeltaZtoDeltaTimeInTimeFrameAbs(maxz)) * constants::LHCBCPERTIMEBIN;
-        const auto chkVal = firstIR + (cl.getTime() * constants::LHCBCPERTIMEBIN) - deltaBC;
-        const auto chkExt = totalT * constants::LHCBCPERTIMEBIN - deltaBC;
-        const bool reject = mCTFCoder.getIRFramesSelector().check(o2::dataformats::IRFrame(chkVal, chkVal + 1), chkExt, 0) < 0;
-        if (reject) {
-          rejectHits[k] = true;
-          clustersFiltered.nSliceRowClusters[i * GPUTPCGeometry::NROWS + j]--;
-          static std::atomic_flag lock = ATOMIC_FLAG_INIT;
-          while (lock.test_and_set(std::memory_order_acquire)) {
-          }
-          clustersFiltered.nUnattachedClusters--;
-          lock.clear(std::memory_order_release);
-        } else {
-          outBuffer.first.emplace_back(0);
-          outBuffer.second.emplace_back(0);
-          GPUTPCCompression_EncodeUnattached(clustersFiltered.nComppressionModes, cl, outBuffer.first.back(), outBuffer.second.back(), count++ ? &preCl : nullptr);
-          preCl = cl;
-        }
-      };
-      unsigned int end = offsets[i][j] + clusters.nSliceRowClusters[i * GPUTPCGeometry::NROWS + j];
-      o2::gpu::TPCClusterDecompressionCore::decompressHits(clusters, offsets[i][j], end, checker);
-    }
-    tmpBuffer[0].first.reserve(clustersFiltered.nUnattachedClusters);
-    tmpBuffer[0].second.reserve(clustersFiltered.nUnattachedClusters);
-    for (int i = 1; i < mNThreads; i++) {
-      tmpBuffer[0].first.insert(tmpBuffer[0].first.end(), tmpBuffer[i].first.begin(), tmpBuffer[i].first.end());
-      tmpBuffer[i].first.clear();
-      tmpBuffer[0].second.insert(tmpBuffer[0].second.end(), tmpBuffer[i].second.begin(), tmpBuffer[i].second.end());
-      tmpBuffer[i].second.clear();
-    }
-    clustersFiltered.timeDiffU = tmpBuffer[0].first.data();
-    clustersFiltered.padDiffU = tmpBuffer[0].second.data();
+    o2::gpu::TPCClusterDecompressionFilter::runFilter(*mParam, *mFastTransform, clusters, clustersFiltered, rejectHits, rejectTracks, rejectTrackHits, rejectTrackHitsReduced, tmpBuffer, mNThreads, tinfo.firstTForbit, chkFunc, mEtaFactor, mMaxZ);
   }
 
   // transform trigger info to differential form

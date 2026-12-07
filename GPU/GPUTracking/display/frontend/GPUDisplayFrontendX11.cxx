@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <mutex>
 
 #include <unistd.h>
 #include <X11/Xatom.h>
@@ -31,7 +32,7 @@
 #include <vulkan/vulkan_xlib.h>
 #endif
 
-typedef GLXContext (*glXCreateContextAttribsARBProc)(Display*, GLXFBConfig, GLXContext, Bool, const int32_t*);
+using glXCreateContextAttribsARBProc = GLXContext (*)(Display*, GLXFBConfig, GLXContext, Bool, const int32_t*);
 
 using namespace o2::gpu;
 
@@ -55,7 +56,7 @@ int32_t GPUDisplayFrontendX11::GetKey(int32_t key)
   if (key == 65513 || key == 65511) {
     return (KEY_ALT);
   }
-  if (key == 65027) {
+  if (key == 65027 || key == 65514) {
     return (KEY_RALT);
   }
   if (key == 65507) {
@@ -161,6 +162,9 @@ void GPUDisplayFrontendX11::GetKey(XEvent& event, int32_t& keyOut, int32_t& keyP
   }
   int32_t specialKey = GetKey(sym);
   int32_t localeKey = (uint8_t)tmpString[0];
+  if (localeKey && localeKey < 32 && sym >= 32 && sym < 256) {
+    localeKey = sym;
+  }
   // GPUInfo("Key: keycode %d -> sym %d (%c) key %d (%c) special %d (%c)", (int32_t)event.xkey.keycode, (int32_t)sym, (char)sym, (int32_t)localeKey, (char)localeKey, (int32_t)specialKey, (char)specialKey);
 
   if (specialKey) {
@@ -357,7 +361,7 @@ int32_t GPUDisplayFrontendX11::FrontendMain()
         case KeyPress: {
           int32_t handleKey = 0, keyPress = 0;
           GetKey(event, handleKey, keyPress);
-          mKeys[keyPress] = keyPress == KEY_SHIFT || !consoleShown(); // Held keys only without console, SHIFT also with it (scrolling)
+          keyPressed(event.xkey.keycode, keyPress);
           HandleKey(handleKey);
           break;
         }
@@ -365,7 +369,7 @@ int32_t GPUDisplayFrontendX11::FrontendMain()
         case KeyRelease: {
           int32_t handleKey = 0, keyPress = 0;
           GetKey(event, handleKey, keyPress);
-          mKeys[keyPress] = false;
+          keyReleased(event.xkey.keycode, keyPress);
           break;
         }
 

@@ -20,6 +20,7 @@
 #if !defined(GPUCA_GPUCODE) || defined(__CPUDEVICE__) // Could also enable custom search on the CPU, but it is not always faster, so we stick to std::sort
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <algorithm>
+#include <utility>
 #endif
 #define GPUCA_ALGORITHM_STD
 #endif
@@ -332,9 +333,7 @@ GPUdi() void GPUCommonAlgorithm::swap(T& a, T& b)
 }
 #endif
 
-// std::partition_point over the indices [first, first + count): the first index for which pred is false, pred being true on a prefix.
-// A lower bound of value in a sorted key(i) is pred(i) = key(i) < value, an upper bound pred(i) = !(value < key(i)).
-template <class I, class P>
+template <class I, class P> // std::partition_point over the indices [first, first + count): the first index for which pred is false, pred being true on a prefix. A lower bound of value in a sorted key(i) is pred(i) = key(i) < value, an upper bound pred(i) = !(value < key(i)).
 GPUhdi() I GPUCommonAlgorithm::partitionPoint(I first, I count, const P& pred)
 {
   while (count > 0) {
@@ -359,24 +358,14 @@ GPUhdi() I GPUCommonAlgorithm::partitionPoint(I first, I count, const P& pred)
 #pragma OPENCL EXTENSION cl_khr_subgroups : enable
 
 template <class T>
-GPUdi() T warp_scan_inclusive_add_FUNC(T v)
+GPUdi() auto warp_scan_inclusive_add_FUNC(T v) -> decltype(+v) // OpenCL has no 8 / 16 bit subgroup operations: widen, and return the sum promoted (callers pass !!pred, a bool would truncate it)
 {
-  return sub_group_scan_inclusive_add(v);
-}
-template <> // FIXME: It seems OpenCL does not support 8 and 16 bit subgroup operations
-GPUdi() uint8_t warp_scan_inclusive_add_FUNC<uint8_t>(uint8_t v)
-{
-  return sub_group_scan_inclusive_add((uint32_t)v);
+  return sub_group_scan_inclusive_add(+v);
 }
 template <class T>
 GPUdi() T warp_broadcast_FUNC(T v, int32_t i)
 {
-  return sub_group_broadcast(v, i);
-}
-template <>
-GPUdi() uint8_t warp_broadcast_FUNC<uint8_t>(uint8_t v, int32_t i)
-{
-  return sub_group_broadcast((uint32_t)v, i);
+  return (T)sub_group_broadcast(+v, i);
 }
 
 #define warp_scan_inclusive_add(v) warp_scan_inclusive_add_FUNC(v)
@@ -459,8 +448,6 @@ GPUdi() T warp_shuffle_xor(T v, int32_t laneMask)
 #endif
 }
 
-// Butterfly all-reduce over groups of Width lanes: every lane gets the result.
-// Width is a power of two and must not exceed the hardware warp size.
 template <int32_t Width, class T>
 GPUdi() T warp_reduce_add(T v)
 {
@@ -501,16 +488,8 @@ GPUdi() T warp_reduce_max(T v)
 }
 
 #elif defined(__METAL__)
-// MSL has SIMD-group collectives only, so the work-group ones scan within each
-// SIMD group and then across the group totals, which go through smem as with
-// cub. The thread index is a kernel parameter in MSL, so like smem it is taken
-// from the caller's scope. A 1D threadgroup is split into SIMD groups of
-// consecutive threads, of GPUCA_WARP_SIZE each. The SIMD scans take 32-bit
-// lanes; the narrower types are counts and are widened. Sums are returned
-// promoted, as v + 0 would be, since the callers pass !!pred: a bool would
-// truncate them to 0 / 1. They only exchange data through smem, so their
-// barriers fence threadgroup memory only: a device-memory fence, as
-// GPUbarrier() has, costs the stream compaction ~10%.
+// MSL has only SIMD-group collectives: work-group scans run per SIMD group (GPUCA_WARP_SIZE consecutive threads, 32-bit lanes, narrower counts widened), then across the group totals via smem; the thread index comes from the caller like smem.
+// Sums are returned promoted (callers pass !!pred, a bool would truncate them); barriers fence threadgroup memory only, a device-memory fence as in GPUbarrier() costs the stream compaction ~10%.
 
 template <class T>
 GPUdi() auto warp_scan_inclusive_add(T v) -> decltype(+v)

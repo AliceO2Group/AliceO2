@@ -181,7 +181,7 @@ void ransAccessHistogramBenchmark(benchmark::State& st, Args&&... args)
 #endif
   for (auto _ : st) {
     for (auto& symbol : inputData) {
-      const uint32_t t = hist[symbol];
+      uint32_t t = hist[symbol];
       benchmark::DoNotOptimize(t);
     }
   }

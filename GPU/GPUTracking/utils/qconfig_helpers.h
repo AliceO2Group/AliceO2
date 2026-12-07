@@ -33,34 +33,20 @@ namespace qConfig
 template <class T>
 inline std::string print_type(T val, bool precise = false)
 {
-  std::ostringstream s;
-  if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
-    if (precise) {
-      s << std::hexfloat;
+  if constexpr (std::is_same_v<T, bool>) {
+    return val ? "true" : "false";
+  } else if constexpr (std::is_same_v<T, char> || std::is_same_v<T, int8_t> || std::is_same_v<T, uint8_t>) {
+    return std::to_string(val);
+  } else {
+    std::ostringstream s;
+    if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
+      if (precise) {
+        s << std::hexfloat;
+      }
     }
+    s << val;
+    return s.str();
   }
-  s << val;
-  return s.str();
-};
-template <>
-inline std::string print_type<char>(char val, bool precise)
-{
-  return std::to_string(val);
-};
-template <>
-inline std::string print_type<int8_t>(int8_t val, bool precise)
-{
-  return std::to_string(val);
-};
-template <>
-inline std::string print_type<uint8_t>(uint8_t val, bool precise)
-{
-  return std::to_string(val);
-};
-template <>
-inline std::string print_type<bool>(bool val, bool precise)
-{
-  return val ? "true" : "false";
 };
 } // namespace qConfig
 

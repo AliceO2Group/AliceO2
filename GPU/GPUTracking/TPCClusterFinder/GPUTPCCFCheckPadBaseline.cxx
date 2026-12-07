@@ -902,10 +902,12 @@ GPUd() void GPUTPCCFHIPClusterizer::Thread<0>(int32_t nBlocks, int32_t nThreads,
       if (!onlyMC) {
         // Cut off clusters where the tail connection failed for some reason
         // TODO: Deduplicate with GPUTPCCFClusterizer::sortIntoBuckets (can't call cross-kernel).
-        // TODO: Add error reporting for row cluster overflow.
         index = CAMath::AtomicAdd(&clusterer.mPclusterInRow[row], 1u);
         if (index < clusterer.mNMaxClusterPerRow) {
           clusterer.mPclusterByRow[clusterer.mNMaxClusterPerRow * row + index] = cn;
+        } else {
+          clusterer.raiseError(GPUErrors::ERROR_CF_ROW_CLUSTER_OVERFLOW, clusterer.mISector * 1000 + row, index, clusterer.mNMaxClusterPerRow);
+          CAMath::AtomicExch(&clusterer.mPclusterInRow[row], clusterer.mNMaxClusterPerRow);
         }
         if (clusterPosInRow) {
           clusterPosInRow[iTail] = index;

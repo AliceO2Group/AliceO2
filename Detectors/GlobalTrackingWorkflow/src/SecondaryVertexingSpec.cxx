@@ -18,14 +18,9 @@
 #include "Framework/CCDBParamSpec.h"
 #include "ReconstructionDataFormats/Decay3Body.h"
 #include "DataFormatsGlobalTracking/RecoContainer.h"
-#include "ReconstructionDataFormats/TrackTPCITS.h"
 #include "ReconstructionDataFormats/GlobalTrackID.h"
-#include "DataFormatsTPC/TrackTPC.h"
-#include "DataFormatsITS/TrackITS.h"
 #include "DetectorsBase/Propagator.h"
-#include "DetectorsBase/GeometryManager.h"
 #include "GlobalTrackingWorkflow/SecondaryVertexingSpec.h"
-#include "SimulationDataFormat/MCEventLabel.h"
 #include "CommonUtils/NameConf.h"
 #include "DetectorsVertexing/SVertexer.h"
 #include "StrangenessTracking/StrangenessTracker.h"
@@ -75,6 +70,7 @@ class SecondaryVertexingSpec : public Task
   const o2::gpu::TPCFastTransformPOD* mTPCCorrMaps{nullptr};
   GTrackID::mask_t mSrc{};
   bool mEnableCCDBParams = false;
+  bool mInitOnceDone = false;
   bool mEnableCascades = false;
   bool mEnable3BodyVertices = false;
   bool mEnableStrangenessTracking = false;
@@ -121,10 +117,22 @@ void SecondaryVertexingSpec::run(ProcessingContext& pc)
   auto& poolRej = pc.outputs().make<std::vector<o2d::PoolRejRecord>>(Output{"GLO", "SVREJPOOL", 0}, rejMap.size());
   size_t irec = 0;
   for (const auto& [key, rej] : rejMap) {
-    auto [gid, iv] = o2::vertexing::SVertexer::rejectionKey2GidIv(key);
+    auto [gid, iv] = o2d::PoolRejRecord::rejectionKey2GidIv(key);
     auto& rec = poolRej[irec++];
     rec.gid = gid;
     rec.vtID = iv;
+    rec.rej = rej;
+  }
+
+  // V0 pairs rejection info (empty unless SVertexer was compiled with _FILL_SV_POOL_REJECTIONS_ and MC is used)
+  const auto& v0RejMap = mVertexer.getV0Rejections();
+  auto& v0Rej = pc.outputs().make<std::vector<o2d::V0RejRecord>>(Output{"GLO", "SVREJV0", 0}, v0RejMap.size());
+  irec = 0;
+  for (const auto& [key, rej] : v0RejMap) {
+    auto [gidP, gidN] = o2d::V0RejRecord::rejectionKey2GidPN(key);
+    auto& rec = v0Rej[irec++];
+    rec.gidP = gidP;
+    rec.gidN = gidN;
     rec.rej = rej;
   }
 
@@ -207,7 +215,7 @@ void SecondaryVertexingSpec::updateTimeDependentParams(ProcessingContext& pc)
     auto const& raw = pc.inputs().get<const char*>("corrMap");
     mTPCCorrMaps = &gpu::TPCFastTransformPOD::get(raw);
   }
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (!initOnceDone) { // this params need to be queried only once
     initOnceDone = true;
     mVertexer.init();
@@ -325,6 +333,7 @@ DataProcessorSpec getSecondaryVertexingSpec(GTrackID::mask_t src, bool enableCas
     }
   }
   outputs.emplace_back("GLO", "SVREJPOOL", 0, Lifetime::Timeframe); // track pool rejection records (filled only if SVertexer is built with _FILL_SV_POOL_REJECTIONS_)
+  outputs.emplace_back("GLO", "SVREJV0", 0, Lifetime::Timeframe);   // V0 pairs rejection records (MC, filled only if SVertexer is built with _FILL_SV_POOL_REJECTIONS_)
   outputs.emplace_back("META", "SVERTEXER", 0, Lifetime::Sporadic);
 
   return DataProcessorSpec{

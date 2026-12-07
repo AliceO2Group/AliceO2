@@ -19,8 +19,9 @@
 
 #if !defined(GPUCA_GPUCODE_DEVICE)
 #include <cstddef>
-#include <memory>
 #include <cstring>
+#include <algorithm>
+#include <string>
 #include <cassert>
 #endif
 
@@ -50,7 +51,7 @@ namespace gpu
 ///
 /// == Object construction.
 ///
-/// This base class performs some basic operations, like setting initialisation flags,
+/// This base class performs some basic operations, like setting initialization flags,
 /// allocating / releasing memory etc. As no virtual methods are involved,
 /// the rest should be done manually in daughter classes.
 ///

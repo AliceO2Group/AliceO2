@@ -22,6 +22,9 @@
 #include "GPUTPCGMMergedTrack.h"
 #include "GPUTPCGMTrackParam.h"
 #include "GPUTRDDef.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <array>
+#endif
 
 namespace o2::gpu
 {
@@ -112,30 +115,8 @@ class trackInterface<GPUTPCGMTrackParam> : public GPUTPCGMTrackParam
   };
   GPUdDefault() trackInterface(const trackInterface<GPUTPCGMTrackParam>& param) = default;
   GPUdDefault() trackInterface& operator=(const trackInterface<GPUTPCGMTrackParam>& param) = default;
-  GPUd() trackInterface(const o2::dataformats::TrackTPCITS& param) : GPUTPCGMTrackParam(), mAlpha(param.getParamOut().getAlpha())
-  {
-    SetX(param.getParamOut().getX());
-    SetPar(0, param.getParamOut().getY());
-    SetPar(1, param.getParamOut().getZ());
-    SetPar(2, param.getParamOut().getSnp());
-    SetPar(3, param.getParamOut().getTgl());
-    SetPar(4, param.getParamOut().getQ2Pt());
-    for (int32_t i = 0; i < 15; i++) {
-      SetCov(i, param.getParamOut().getCov()[i]);
-    }
-  }
-  GPUd() trackInterface(const o2::tpc::TrackTPC& param) : GPUTPCGMTrackParam(), mAlpha(param.getParamOut().getAlpha())
-  {
-    SetX(param.getParamOut().getX());
-    SetPar(0, param.getParamOut().getY());
-    SetPar(1, param.getParamOut().getZ());
-    SetPar(2, param.getParamOut().getSnp());
-    SetPar(3, param.getParamOut().getTgl());
-    SetPar(4, param.getParamOut().getQ2Pt());
-    for (int32_t i = 0; i < 15; i++) {
-      SetCov(i, param.getParamOut().getCov()[i]);
-    }
-  }
+  GPUd() trackInterface(const o2::dataformats::TrackTPCITS& param) : GPUTPCGMTrackParam() { setFromParamOut(param.getParamOut()); }
+  GPUd() trackInterface(const o2::tpc::TrackTPC& param) : GPUTPCGMTrackParam() { setFromParamOut(param.getParamOut()); }
 
   GPUd() float getX() const
   {
@@ -175,6 +156,20 @@ class trackInterface<GPUTPCGMTrackParam> : public GPUTPCGMTrackParam
   typedef GPUTPCGMTrackParam baseClass;
 
  private:
+  GPUd() void setFromParamOut(const o2::track::TrackParCov& p)
+  {
+    mAlpha = p.getAlpha();
+    SetX(p.getX());
+    SetPar(0, p.getY());
+    SetPar(1, p.getZ());
+    SetPar(2, p.getSnp());
+    SetPar(3, p.getTgl());
+    SetPar(4, p.getQ2Pt());
+    for (int32_t i = 0; i < 15; i++) {
+      SetCov(i, p.getCov()[i]);
+    }
+  }
+
   float mAlpha = 0.f; // rotation along phi wrt global coordinate system
 
   ClassDefNV(trackInterface, 1);
@@ -189,7 +184,6 @@ class propagatorInterface<GPUTPCGMPropagator> : public GPUTPCGMPropagator
   {
     this->SetMaterialTPC();
     this->SetPolynomialField(pField);
-    this->SetMaxSinPhi(constants::MAX_SIN_PHI);
     this->SetFitInProjections(0);
     this->SelectFieldRegion(GPUTPCGMPropagator::TRD);
   };
@@ -202,11 +196,7 @@ class propagatorInterface<GPUTPCGMPropagator> : public GPUTPCGMPropagator
   }
   GPUd() bool propagateToX(float x, float maxSnp, float maxStep)
   {
-    // bool ok = PropagateToXAlpha(x, GetAlpha(), true) == 0 ? true : false;
-    int32_t retVal = PropagateToXAlpha(x, GetAlpha(), true);
-    bool ok = (retVal == 0) ? true : false;
-    ok = mTrack->CheckNumericalQuality();
-    return ok;
+    return PropagateToXAlpha(x, GetAlpha(), true) == 0 && mTrack->CheckNumericalQuality();
   }
   GPUd() int32_t getPropagatedYZ(float x, float& projY, float& projZ) { return GetPropagatedYZ(x, projY, projZ); }
   GPUd() void setFitInProjections(bool flag) { SetFitInProjections(flag); }

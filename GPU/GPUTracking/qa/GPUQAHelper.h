@@ -16,6 +16,7 @@
 #define GPUQAHELPER_H
 
 #include <utility>
+#include <algorithm>
 #include <vector>
 #include <type_traits>
 
@@ -49,40 +50,29 @@ class GPUTPCTrkLbl
   inline void addLabel(uint32_t elementId)
   {
     if constexpr (std::is_same_v<T, AliHLTTPCClusterMCWeight>) {
-      for (uint32_t i = 0; i < sizeof(mClusterLabels[elementId]) / sizeof(mClusterLabels[elementId].fClusterID[0]); i++) {
-        const auto& element = mClusterLabels[elementId].fClusterID[i];
+      for (const auto& element : mClusterLabels[elementId].fClusterID) {
         if (element.fMCID >= 0) {
           if constexpr (WEIGHT) {
             mTotalWeight += element.fWeight;
           }
-          bool found = false;
-          for (uint32_t l = 0; l < mLabels.size(); l++) {
-            if (mLabels[l].first.fMCID == element.fMCID) {
-              mLabels[l].second++;
-              if constexpr (WEIGHT) {
-                mLabels[l].first.fWeight += element.fWeight;
-              }
-              found = true;
-              break;
+          const auto it = std::ranges::find(mLabels, element.fMCID, [](const auto& l) { return l.label.fMCID; });
+          if (it == mLabels.end()) {
+            mLabels.push_back({element, 1});
+          } else {
+            it->count++;
+            if constexpr (WEIGHT) {
+              it->label.fWeight += element.fWeight;
             }
-          }
-          if (!found) {
-            mLabels.emplace_back(element, 1);
           }
         }
       }
     } else {
       for (const auto& element : mClusterLabels->getLabels(elementId)) {
-        bool found = false;
-        for (uint32_t l = 0; l < mLabels.size(); l++) {
-          if (mLabels[l].first == element) {
-            mLabels[l].second++;
-            found = true;
-            break;
-          }
-        }
-        if (!found) {
-          mLabels.emplace_back(element, 1);
+        const auto it = std::ranges::find(mLabels, element, &labelCount::label);
+        if (it == mLabels.end()) {
+          mLabels.push_back({element, 1});
+        } else {
+          it->count++;
         }
       }
     }
@@ -93,14 +83,7 @@ class GPUTPCTrkLbl
     if (mLabels.size() == 0) {
       return U(); // default constructor creates NotSet label
     } else {
-      uint32_t bestLabelNum = 0, bestLabelCount = 0;
-      for (uint32_t j = 0; j < mLabels.size(); j++) {
-        if (mLabels[j].second > bestLabelCount) {
-          bestLabelNum = j;
-          bestLabelCount = mLabels[j].second;
-        }
-      }
-      auto& bestLabel = mLabels[bestLabelNum].first;
+      const auto& [bestLabel, bestLabelCount] = *std::ranges::max_element(mLabels, {}, &labelCount::count);
       if constexpr (std::is_same_v<T, AliHLTTPCClusterMCWeight> && WEIGHT) {
         *labelWeight = bestLabel.fWeight;
         *totalWeight = mTotalWeight;
@@ -115,8 +98,12 @@ class GPUTPCTrkLbl
   }
 
  private:
+  struct labelCount {
+    T label;
+    uint32_t count;
+  };
   const S* mClusterLabels;
-  std::vector<std::pair<T, uint32_t>> mLabels;
+  std::vector<labelCount> mLabels;
   const float mTrackMCMaxFake;
   uint32_t mNCl = 0;
   float mTotalWeight = 0.f;
@@ -127,7 +114,7 @@ struct GPUTPCTrkLbl_ret {
   int64_t id = -1;
   GPUTPCTrkLbl_ret() = default;
   template <class T>
-  GPUTPCTrkLbl_ret(T){};
+  GPUTPCTrkLbl_ret(T) {};
 #ifndef GPUCA_RUN2
   GPUTPCTrkLbl_ret(const MCCompLabel& a) : id(a.getTrackEventSourceID()) {};
 #endif
@@ -143,11 +130,7 @@ struct GPUTPCTrkLbl_ret {
 template <bool WEIGHT = false, class U = void, class T, template <class> class S, typename... Args>
 static inline auto GPUTPCTrkLbl(const S<T>* x, Args... args)
 {
-  if constexpr (std::is_same_v<U, void>) {
-    return internal::GPUTPCTrkLbl<WEIGHT, T, S<T>>(x, args...);
-  } else {
-    return internal::GPUTPCTrkLbl<WEIGHT, T, S<T>, U>(x, args...);
-  }
+  return internal::GPUTPCTrkLbl<WEIGHT, T, S<T>, std::conditional_t<std::is_void_v<U>, T, U>>(x, args...);
 }
 
 template <bool WEIGHT = false, class U = void, typename... Args>
@@ -155,22 +138,13 @@ static inline auto GPUTPCTrkLbl(const AliHLTTPCClusterMCLabel* x, Args... args)
 {
   using S = AliHLTTPCClusterMCLabel;
   using T = AliHLTTPCClusterMCWeight;
-  if constexpr (std::is_same_v<U, void>) {
-    return internal::GPUTPCTrkLbl<WEIGHT, T, S>(x, args...);
-  } else {
-    return internal::GPUTPCTrkLbl<WEIGHT, T, S, U>(x, args...);
-  }
+  return internal::GPUTPCTrkLbl<WEIGHT, T, S, std::conditional_t<std::is_void_v<U>, T, U>>(x, args...);
 }
 
 template <class T>
 static inline bool GPUTPCTrkLblSearch(const T& clusterLabels, const MCCompLabel& trkLabel)
 {
-  for (const auto& clLabel : clusterLabels) {
-    if (trkLabel.compare(clLabel) >= 0) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(clusterLabels, [&](const auto& clLabel) { return trkLabel.compare(clLabel) >= 0; });
 }
 
 } // namespace gpu

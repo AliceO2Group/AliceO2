@@ -126,7 +126,7 @@ void TRDTrackletTransformerSpec::run(o2::framework::ProcessingContext& pc)
 void TRDTrackletTransformerSpec::updateTimeDependentParams(ProcessingContext& pc)
 {
   o2::base::GRPGeomHelper::instance().checkUpdates(pc);
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (!initOnceDone) { // this params need to be queried only once
     initOnceDone = true;
     // init-once stuff

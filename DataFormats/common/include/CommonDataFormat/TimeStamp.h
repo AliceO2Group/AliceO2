@@ -14,6 +14,9 @@
 
 #include "GPUCommonRtypes.h"
 #include "GPUCommonDef.h"
+#ifndef GPUCA_GPUCODE
+#include <ostream>
+#endif
 
 namespace o2
 {

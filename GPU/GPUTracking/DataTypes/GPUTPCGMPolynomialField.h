@@ -57,9 +57,7 @@ class GPUTPCGMPolynomialField
   static GPUglobalconstexpr() const int32_t NTRDM = 20; // number of coefficients for the TRD field
   static GPUglobalconstexpr() const int32_t NITSM = 10; // number of coefficients for the ITS field
 
-  GPUd() static void GetPolynomsTpc(float x, float y, float z, float f[NTPCM]);
   GPUd() static void GetPolynomsTrd(float x, float y, float z, float f[NTRDM]);
-  GPUd() static void GetPolynomsIts(float x, float y, float z, float f[NITSM]);
 
   const float* GetCoefmTpcBx() const { return mTpcBx; }
   const float* GetCoefmTpcBy() const { return mTpcBy; }
@@ -139,20 +137,6 @@ inline void GPUTPCGMPolynomialField::SetFieldIts(const float* Bx, const float* B
       mItsBz[i] = Bz[i];
     }
   }
-}
-
-GPUdi() void GPUTPCGMPolynomialField::GetPolynomsTpc(float x, float y, float z, float f[NTPCM])
-{
-  f[0] = 1.f;
-  f[1] = x;
-  f[2] = y;
-  f[3] = z;
-  f[4] = x * x;
-  f[5] = x * y;
-  f[6] = x * z;
-  f[7] = y * y;
-  f[8] = y * z;
-  f[9] = z * z;
 }
 
 GPUdi() void GPUTPCGMPolynomialField::GetField(float x, float y, float z, float* B) const
@@ -235,26 +219,6 @@ GPUdi() float GPUTPCGMPolynomialField::GetFieldTrdBz(float x, float y, float z) 
     bz += mTrdBz[i] * f[i];
   }
   return bz;
-}
-
-GPUdi() void GPUTPCGMPolynomialField::GetPolynomsIts(float x, float y, float z, float f[NITSM])
-{
-  float xx = x * x, xy = x * y, xz = x * z, yy = y * y, yz = y * z, zz = z * z;
-  f[0] = 1.f;
-  f[1] = x;
-  f[2] = y;
-  f[3] = z;
-  f[4] = xx;
-  f[5] = xy;
-  f[6] = xz;
-  f[7] = yy;
-  f[8] = yz;
-  f[9] = zz;
-  /*
-        f[10]=x*xx; f[11]=x*xy; f[12]=x*xz; f[13]=x*yy; f[14]=x*yz; f[15]=x*zz;
-        f[16]=y*yy; f[17]=y*yz; f[18]=y*zz;
-        f[19]=z*zz;
-   */
 }
 
 GPUdi() void GPUTPCGMPolynomialField::GetFieldIts(float x, float y, float z, float* B) const

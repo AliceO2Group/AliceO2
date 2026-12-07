@@ -280,7 +280,7 @@ void MatchTPCITS::updateTimeDependentParams()
   mBz = o2::base::Propagator::Instance()->getNominalBz();
   mFieldON = std::abs(mBz) > 0.01;
 
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (!initOnceDone) {
     initOnceDone = true;
     if (mParams->runAfterBurner) {

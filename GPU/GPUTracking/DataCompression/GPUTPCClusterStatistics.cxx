@@ -20,6 +20,7 @@
 #include <map>
 #include <queue>
 #include <fstream>
+#include <vector>
 
 using namespace o2::gpu;
 
@@ -114,7 +115,7 @@ void GPUTPCClusterStatistics::RunStatistics(const o2::tpc::ClusterNativeAccess* 
   std::vector<o2::tpc::ClusterNative> clusterBuffer;
   GPUInfo("Compression statistics, decoding: %d attached (%d tracks), %d unattached", clustersCompressed->nAttachedClusters, clustersCompressed->nTracks, clustersCompressed->nUnattachedClusters);
   auto allocator = [&clusterBuffer](size_t size) {clusterBuffer.resize(size); return clusterBuffer.data(); };
-  mDecoder.decompress(clustersCompressed, clustersNativeDecoded, allocator, param, true);
+  mDecoder.decompress(*clustersCompressed, clustersNativeDecoded, allocator, param, true);
   std::vector<o2::tpc::ClusterNative> tmpClusters;
   if (param.rec.tpc.rejectionStrategy == GPUSettings::RejectionNone) { // verification does not make sense if we reject clusters during compression
     for (uint32_t i = 0; i < NSECTORS; i++) {
@@ -127,20 +128,13 @@ void GPUTPCClusterStatistics::RunStatistics(const o2::tpc::ClusterNativeAccess* 
         tmpClusters.resize(clustersNative->nClusters[i][j]);
         for (uint32_t k = 0; k < clustersNative->nClusters[i][j]; k++) {
           tmpClusters[k] = clustersNative->clusters[i][j][k];
-          if (param.rec.tpc.compressionTypeMask & GPUSettings::CompressionTruncate) {
-            GPUTPCCompression::truncateSignificantBitsChargeMax(tmpClusters[k].qMax, param);
-            GPUTPCCompression::truncateSignificantBitsWidth(tmpClusters[k].sigmaPadPacked, param);
-            if (!tmpClusters[k].isSaturated()) [[likely]] {
-              GPUTPCCompression::truncateSignificantBitsCharge(tmpClusters[k].qTotPacked, param);
-              GPUTPCCompression::truncateSignificantBitsWidth(tmpClusters[k].sigmaTimePacked, param);
-            }
-          }
+          GPUTPCCompression::truncateCluster(tmpClusters[k].qTotPacked, tmpClusters[k].qMax, tmpClusters[k].sigmaPadPacked, tmpClusters[k].sigmaTimePacked, tmpClusters[k].isSaturated(), param);
         }
         std::sort(tmpClusters.begin(), tmpClusters.end());
         for (uint32_t k = 0; k < clustersNative->nClusters[i][j]; k++) {
           const o2::tpc::ClusterNative& c1 = tmpClusters[k];
           const o2::tpc::ClusterNative& c2 = clustersNativeDecoded.clusters[i][j][k];
-          if (c1.timeFlagsPacked != c2.timeFlagsPacked || c1.padPacked != c2.padPacked || c1.sigmaTimePacked != c2.sigmaTimePacked || c1.sigmaPadPacked != c2.sigmaPadPacked || c1.qMax != c2.qMax || c1.qTotPacked != c2.qTotPacked) {
+          if (c1 != c2) {
             if (decodingErrors++ < 100) {
               GPUWarning("Cluster mismatch: sector %2u row %3u hit %5u: %6d %3d %4d %3d %3d %4d %4d", i, j, k, (int32_t)c1.getTimePacked(), (int32_t)c1.getFlags(), (int32_t)c1.padPacked, (int32_t)c1.sigmaTimePacked, (int32_t)c1.sigmaPadPacked, (int32_t)c1.qMax, (int32_t)c1.qTotPacked);
               GPUWarning("%45s %6d %3d %4d %3d %3d %4d %4d", "", (int32_t)c2.getTimePacked(), (int32_t)c2.getFlags(), (int32_t)c2.padPacked, (int32_t)c2.sigmaTimePacked, (int32_t)c2.sigmaPadPacked, (int32_t)c2.qMax, (int32_t)c2.qTotPacked);

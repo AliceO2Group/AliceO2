@@ -57,6 +57,7 @@ class TrackerDPL : public o2::framework::Task
   float mMFTROFrameLengthMUSInv = -1.; ///< MFT RO frame in \mus inverse
   bool mUseMC = false;
   bool mFieldOn = true;
+  bool mInitOnceDone = false;
   int mNThreads = 4;
   std::shared_ptr<o2::base::GRPGeomRequest> mGGCCDBRequest;
   const o2::itsmft::TopologyDictionary* mDict = nullptr;

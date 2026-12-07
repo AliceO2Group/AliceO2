@@ -60,6 +60,10 @@ struct GridReplica {
   std::string se;
 };
 
+/// Connects gGrid to AliEn, unless it is already, without going through
+/// ROOT's plugin manager when JAliEn-ROOT is linked.
+void connectToGrid();
+
 /// Asks the AliEn catalogue (through gGrid, connecting if needed) for the
 /// replicas to read @a lfn from, in the order it proposes. Empty if there are
 /// none, or for a file inside an archive (alien://...#member), which only ROOT reads.

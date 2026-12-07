@@ -231,7 +231,7 @@ std::unique_ptr<fair::mq::Message> FairMQDeviceProxy::createForwardMessage(Route
 void FairMQDeviceProxy::bind(std::vector<OutputRoute> const& outputs, std::vector<InputRoute> const& inputs,
                              std::vector<ForwardRoute> const& forwards,
                              std::function<fair::mq::Channel&(std::string const&)> bindChannelByName,
-                             std::function<bool(void)> newStatePending)
+                             std::function<bool()> newStatePending)
 {
   mOutputs.clear();
   mOutputRoutes.clear();

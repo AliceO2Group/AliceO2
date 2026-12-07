@@ -23,7 +23,9 @@
 #include <cstring>
 #include <stdexcept>
 #include <mutex>
-#include <condition_variable>
+#include <format>
+#include <algorithm>
+#include <cmath>
 
 #ifndef _WIN32
 #include "../utils/linux_helpers.h"
@@ -254,7 +256,7 @@ int32_t GPUDisplay::DrawGLScene(bool suspended)
 
 void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTime, float& mixSlaveImage, hmm_mat4& nextViewMatrix)
 {
-  HighResTimer timer(mUpdateVertexLists && mChain->GetProcessingSettings().debugLevel >= 2);
+  HighResTimer timer(mUpdateVertexLists && GetProcessingSettings().debugLevel >= 2);
   int32_t mMouseWheelTmp = mFrontend->mMouseWheel;
   if (mCfgC.showConsole && mMouseWheelTmp) { // Scrolls the console instead of zooming, one line per step (100)
     mFrontend->mConsole->scroll(mMouseWheelTmp / 100 ? mMouseWheelTmp / 100 : (mMouseWheelTmp > 0) - (mMouseWheelTmp < 0));
@@ -273,14 +275,7 @@ void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTim
     scalefactor *= 0.2f;
   }
   float* const mViewMatrixP = &mViewMatrix->Elements[0][0];
-  float sqrdist = sqrtf(sqrtf(mViewMatrixP[12] * mViewMatrixP[12] + mViewMatrixP[13] * mViewMatrixP[13] + mViewMatrixP[14] * mViewMatrixP[14]) * GL_SCALE_FACTOR) * 0.8f;
-  if (sqrdist < 0.2f) {
-    sqrdist = 0.2f;
-  }
-  if (sqrdist > 5.f) {
-    sqrdist = 5.f;
-  }
-  scalefactor *= sqrdist;
+  scalefactor *= std::clamp(sqrtf(sqrtf(mViewMatrixP[12] * mViewMatrixP[12] + mViewMatrixP[13] * mViewMatrixP[13] + mViewMatrixP[14] * mViewMatrixP[14]) * GL_SCALE_FACTOR) * 0.8f, 0.2f, 5.f);
 
   // Perform new rotation / translation / animation
 
@@ -296,8 +291,8 @@ void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTim
     mCfgL.lineWidth = 1.4f;
     mCfgL.drawSector = -1;
     mCfgL.showCollision = -1;
-    mCfgH.xzAdd = 0;
     mCfgR.camLookOrigin = mCfgR.camYUp = false;
+    mCfgR.cameraMode = 0;
     mAngleRollOrigin = -1e9f;
     mCfgR.fov = 45.f;
     mUpdateDrawCommands = true;
@@ -324,12 +319,7 @@ void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTim
     }
 
     if (mFrontend->keyMapDown(mFrontend->KEY_MAP_CHANGE_ANIMATION_INTERVAL)) {
-      mCfgO.animationDelay += moveX;
-      if (mCfgO.animationDelay < 0.05f) {
-        mCfgO.animationDelay = 0.05f;
-      } else if (mCfgO.animationDelay > 20.f) {
-        mCfgO.animationDelay = 20.f;
-      }
+      mCfgO.animationDelay = std::clamp(mCfgO.animationDelay + moveX, 0.05f, 20.f);
       moveX = 0.f;
       moveY = 0.f;
       SetInfo("Animation delay set to %1.2f", mCfgO.animationDelay);
@@ -338,12 +328,12 @@ void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTim
     if (yUp) {
       mAngleRollOrigin = 0;
     } else if (!lookOrigin) {
-      mAngleRollOrigin = -1e6;
+      mAngleRollOrigin = -1e9f;
     }
     if (lookOrigin) {
       if (!yUp) {
         if (mAngleRollOrigin < -1e6) {
-          mAngleRollOrigin = yUp ? 0.f : -mAngle[2];
+          mAngleRollOrigin = -mAngle[2] * 180.f / CAMath::Pi();
         }
         mAngleRollOrigin += rotRoll;
         nextViewMatrix = nextViewMatrix * HMM_Rotate(mAngleRollOrigin, {{0, 0, 1}});
@@ -408,20 +398,14 @@ void GPUDisplay::DrawGLScene_cameraAndAnimation(bool suspended, float animateTim
     // Graphichs Options
     float minSize = 0.4f / (mCfgR.drawQualityDownsampleFSAA > 1 ? mCfgR.drawQualityDownsampleFSAA : 1);
     int32_t deltaLine = (mFrontend->keyMapDown(mFrontend->KEY_MAP_INCREASE_WIDTH) - mFrontend->keyMapDown(mFrontend->KEY_MAP_DECREASE_WIDTH)) * mFrontend->mKeys[mFrontend->KEY_SHIFT];
-    mCfgL.lineWidth += (float)deltaLine * mFPSScale * 0.02f * mCfgL.lineWidth;
-    if (mCfgL.lineWidth < minSize) {
-      mCfgL.lineWidth = minSize;
-    }
+    mCfgL.lineWidth = std::max(mCfgL.lineWidth + (float)deltaLine * mFPSScale * 0.02f * mCfgL.lineWidth, minSize);
     if (deltaLine) {
       SetInfo("%s line width: %f", deltaLine > 0 ? "Increasing" : "Decreasing", mCfgL.lineWidth);
       mUpdateDrawCommands = true;
     }
     minSize *= 2;
     int32_t deltaPoint = (mFrontend->keyMapDown(mFrontend->KEY_MAP_INCREASE_WIDTH) - mFrontend->keyMapDown(mFrontend->KEY_MAP_DECREASE_WIDTH)) * !mFrontend->mKeys[mFrontend->KEY_SHIFT];
-    mCfgL.pointSize += (float)deltaPoint * mFPSScale * 0.02f * mCfgL.pointSize;
-    if (mCfgL.pointSize < minSize) {
-      mCfgL.pointSize = minSize;
-    }
+    mCfgL.pointSize = std::max(mCfgL.pointSize + (float)deltaPoint * mFPSScale * 0.02f * mCfgL.pointSize, minSize);
     if (deltaPoint) {
       SetInfo("%s point size: %f", deltaPoint > 0 ? "Increasing" : "Decreasing", mCfgL.pointSize);
       mUpdateDrawCommands = true;
@@ -482,13 +466,17 @@ void GPUDisplay::DrawGLScene_drawCommands()
       SetColorTOF();
       mBackend->pointSizeFactor(2);
       // LOOP_SECTOR LOOP_COLLISION_COL(drawVertices(mGlDLPoints[iSector][tTOFCLUSTER][iCol], GPUDisplayBackend::POINTS));
-      drawVertices(mGlDLPoints[0][tTOFCLUSTER][0], GPUDisplayBackend::POINTS);
+      if (mNCollissions) {
+        drawVertices(mGlDLPoints[0][tTOFCLUSTER][0], GPUDisplayBackend::POINTS);
+      }
       mBackend->pointSizeFactor(1);
     }
     if (mCfgL.drawITS) {
       SetColorITS();
       // LOOP_SECTOR LOOP_COLLISION_COL(drawVertices(mGlDLPoints[iSector][tITSCLUSTER][iCol], GPUDisplayBackend::POINTS));
-      drawVertices(mGlDLPoints[0][tITSCLUSTER][0], GPUDisplayBackend::POINTS);
+      if (mNCollissions) {
+        drawVertices(mGlDLPoints[0][tITSCLUSTER][0], GPUDisplayBackend::POINTS);
+      }
     }
     if (mCfgL.drawTPC) {
       SetColorClusters();
@@ -622,7 +610,7 @@ void GPUDisplay::DrawGLScene_drawCommands()
           drawVertices(mGlDLFinal[iSector][iCol][3], GPUDisplayBackend::LINE_STRIP);
         }
       }
-      if (mCfgH.drawTracksAndFilter ? (mCfgH.drawTPCTracks || mCfgH.drawTRDTracks || mCfgH.drawTOFTracks) : mCfgH.drawITSTracks) {
+      if (mCfgH.drawTracksAndFilter ? !(mCfgH.drawTPCTracks || mCfgH.drawTRDTracks || mCfgH.drawTOFTracks) : mCfgH.drawITSTracks) { // ITS standalone tracks have no other detector
         drawVertices(mGlDLFinalITS, GPUDisplayBackend::LINE_STRIP);
       }
     }
@@ -649,10 +637,13 @@ void GPUDisplay::DrawGLScene_internal(bool suspended, float animateTime, bool re
       mCfgO.animateScreenshot = 0;
     }
   }
-  const bool animateScreenshot = mCfgO.animateScreenshot && mAnimate;        // Copy, the animation resets animateScreenshot in its last frame
-  const bool screenshotFrame = mCfgC.requestScreenshot || animateScreenshot; // Also for the mix pass (animateTime >= 0), which must use the same render size
+  const bool animateScreenshot = mCfgO.animateScreenshot && mAnimate;
+  const bool screenshotFrame = mCfgC.requestScreenshot || animateScreenshot;
   const bool doScreenshot = screenshotFrame && animateTime < 0;
 
+  if (mCfgC.resetScene.load()) {
+    mCfgH.xzAdd = 0;
+  }
   updateOptions();
   if (animateTime < 0 && (mUpdateEventData || mCfgC.resetScene.load() || mUpdateVertexLists) && mIOPtrs) {
     disableUnsupportedOptions();
@@ -691,7 +682,7 @@ void GPUDisplay::DrawGLScene_internal(bool suspended, float animateTime, bool re
   // Draw Event
   nextViewMatrix = nextViewMatrix * *mModelMatrix;
   const float zFar = ((mParam->par.continuousTracking ? (mMaxClusterZ * GL_SCALE_FACTOR) : 8.f) + 50.f) * 2.f;
-  const float aspect = mBackend->mRenderHeight ? (float)mBackend->mRenderWidth / (float)mBackend->mRenderHeight : 1.f; // No render size with the None backend
+  const float aspect = mBackend->mRenderHeight ? (float)mBackend->mRenderWidth / (float)mBackend->mRenderHeight : 1.f;
   const hmm_mat4 proj = HMM_Perspective(mCfgR.fov, aspect, 0.1f, zFar);
   if (!mBackend->prepareDraw(proj, nextViewMatrix, screenshotFrame, renderToMixBuffer, mixSlaveImage)) {
     return; // No image available (e.g. hidden window), retry with the next frame
@@ -744,10 +735,10 @@ void GPUDisplay::DrawGLScene_internal(bool suspended, float animateTime, bool re
       showInfo(info);
     }
     if (consoleFraction > 0.f) {
-      const bool open = mCfgC.showConsole && mConsoleTimer.GetCurrentElapsedTime() >= mConfig.internal.consoleDelay; // Cursor only when fully open
+      const bool open = mCfgC.showConsole && mConsoleTimer.GetCurrentElapsedTime() >= mConfig.internal.consoleDelay;
       if (!open) {
         mConsoleCursorTimer.Reset();
-      } else if (!mConsoleCursorTimer.IsRunning() || mConsoleCursorPos != mFrontend->mConsole->mConsoleTextPos) { // Blinking restarts visible when the cursor moves
+      } else if (!mConsoleCursorTimer.IsRunning() || mConsoleCursorPos != mFrontend->mConsole->mConsoleTextPos) {
         mConsoleCursorTimer.ResetStart();
         mConsoleCursorPos = mFrontend->mConsole->mConsoleTextPos;
       }
@@ -765,11 +756,7 @@ void GPUDisplay::DrawGLScene_internal(bool suspended, float animateTime, bool re
   if (doScreenshot) {
     mCfgC.requestScreenshot = false;
     std::vector<char> pixels = mBackend->getPixels();
-    char tmpFileName[48];
-    if (animateScreenshot) {
-      snprintf(tmpFileName, 48, "%d_%05d.bmp", mAnimationExport, mAnimationFrame);
-    }
-    DoScreenshot(animateScreenshot ? (mCfgO.mscreenShotName + tmpFileName).c_str() : mScreenshotFile.c_str(), pixels);
+    DoScreenshot(animateScreenshot ? std::format("{}{}_{:05d}.bmp", mCfgO.mscreenShotName, mAnimationExport, mAnimationFrame).c_str() : mScreenshotFile.c_str(), pixels);
   }
 }
 
@@ -797,9 +784,7 @@ void GPUDisplay::UnblockDisplay()
 void GPUDisplay::WaitTillEventShown()
 {
   std::unique_lock<std::mutex> lock(mMutexLoadAndShowEvent);
-  while (mLoadAndShowEvent) {
-    mCVLoadAndShowEvent.wait(lock);
-  }
+  mCVLoadAndShowEvent.wait(lock, [this] { return !mLoadAndShowEvent; });
 }
 
 int32_t GPUDisplay::StartDisplay()

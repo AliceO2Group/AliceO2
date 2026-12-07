@@ -17,6 +17,7 @@
 #include "GPULogging.h"
 
 #include <random>
+#include <algorithm>
 
 using namespace o2::gpu;
 
@@ -29,6 +30,7 @@ void GPUMemorySizeScalers::rescaleMaxMem(size_t newAvailableMemory)
   }
   tpcMaxPeaks = (double)tmp.tpcMaxPeaks * scaleFactor;
   tpcMaxClusters = (double)tmp.tpcMaxClusters * scaleFactor;
+  tpcMaxSectorClusters = (double)tmp.tpcMaxSectorClusters * scaleFactor;
   tpcMaxStartHits = (double)tmp.tpcMaxStartHits * scaleFactor;
   tpcMaxRowStartHits = (double)tmp.tpcMaxRowStartHits * scaleFactor;
   tpcMaxTracklets = (double)tmp.tpcMaxTracklets * scaleFactor;

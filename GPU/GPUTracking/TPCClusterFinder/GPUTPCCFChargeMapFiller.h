@@ -41,7 +41,7 @@ class GPUTPCCFChargeMapFiller : public GPUKernelTemplate
     findFragmentStart,
   };
 
-  typedef GPUTPCClusterFinder processorType;
+  using processorType = GPUTPCClusterFinder;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
     return processors.tpcClusterer;

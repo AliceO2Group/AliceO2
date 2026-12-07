@@ -16,6 +16,11 @@
 #include <catch_amalgamated.hpp>
 #include <uv.h>
 
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <thread>
+
 using namespace o2::framework;
 
 enum TestMetricsId {
@@ -187,7 +192,7 @@ TEST_CASE("DataProcessingStatsOutOfOrder")
   };
   auto cpuTime = [](int64_t base, int64_t offset) -> int64_t {
     static int count = 0;
-    int64_t value[] = {0, 1000, 999, 998};
+    int64_t value[] = {0, 1000, 999, 998, 1100, 1050};
     return base + value[count++] - offset;
   };
   DataProcessingStats stats(realtimeTime, cpuTime, {});
@@ -205,6 +210,13 @@ TEST_CASE("DataProcessingStatsOutOfOrder")
   stats.updateStats({DummyMetric, DataProcessingStats::Op::Set, 3});
   stats.processCommandQueue();
   REQUIRE(stats.metrics[DummyMetric] == 2);
+
+  // The Add comes first in the queue, but the Set happened before it, so the
+  // Set must not be dropped as older than the Add.
+  stats.updateStats({DummyMetric, DataProcessingStats::Op::Add, 1});
+  stats.updateStats({DummyMetric, DataProcessingStats::Op::Set, 7});
+  stats.processCommandQueue();
+  REQUIRE(stats.metrics[DummyMetric] == 8);
 }
 
 /// We verify that the running average is correctly computed.
@@ -400,4 +412,41 @@ TEST_CASE("DataProcessingStatsPublishingRepeated")
   stats.flushChangedMetrics(simpleFlush);
   REQUIRE(updated.size() == 2);
   REQUIRE(count == 10);
+}
+
+TEST_CASE("DataProcessingStatsConcurrentUpdates")
+{
+  // With a thread pool, the loop and the pool threads update the same stats, so
+  // two of them regularly find the command queue full at once: one flushes it,
+  // the others have to wait for that and go on. Each thread adds 1 often enough
+  // to wrap the queue many times over, while one more flushes it directly, like
+  // the metrics flush on the loop; nothing may hang and nothing may be lost.
+  // Leaked and detached on purpose: if they hang, the test still fails in time.
+  auto* stats = new DataProcessingStats(TimingHelpers::defaultRealtimeBaseConfigurator(0, uv_default_loop()),
+                                        TimingHelpers::defaultCPUTimeConfigurator(uv_default_loop()), {});
+  stats->registerMetric({.name = "dummy_metric", .metricId = DummyMetric});
+  constexpr int THREADS = 4;
+  constexpr int UPDATES = 20000;
+  auto done = std::make_shared<std::atomic<int>>(0);
+  for (int t = 0; t < THREADS; ++t) {
+    std::thread([stats, done]() {
+      for (int i = 0; i < UPDATES; ++i) {
+        stats->updateStats({DummyMetric, DataProcessingStats::Op::Add, 1});
+      }
+      (*done)++;
+    }).detach();
+  }
+  std::thread([stats, done]() {
+    while (*done < THREADS) {
+      stats->processCommandQueue();
+    }
+    (*done)++;
+  }).detach();
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (*done <= THREADS && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  REQUIRE(*done == THREADS + 1);
+  stats->processCommandQueue();
+  CHECK(stats->metrics[DummyMetric] == THREADS * UPDATES);
 }

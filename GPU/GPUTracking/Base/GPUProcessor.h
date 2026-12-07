@@ -20,7 +20,6 @@
 
 #ifndef GPUCA_GPUCODE
 #include <cstddef>
-#include <algorithm>
 #endif
 
 namespace o2::gpu
@@ -48,8 +47,8 @@ class GPUProcessor
   GPUProcessor& operator=(const GPUProcessor&) = delete;
 #endif
 
-  GPUd() GPUconstantref() const GPUConstantMem* GetConstantMem() const; // Body in GPUConstantMem.h to avoid circular headers
-  GPUd() GPUconstantref() const GPUParam& Param() const;                // ...
+  GPUd() GPUCA_RTC_CONSTEXPR GPUconstantref() const GPUConstantMem* GetConstantMem() const; // Body in GPUConstantMem.h to avoid circular headers; constexpr in RTC, so that RTC-constexpr options can be read via Param()
+  GPUd() GPUCA_RTC_CONSTEXPR GPUconstantref() const GPUParam& Param() const;                // ...
   GPUd() void raiseError(uint32_t code, uint32_t param1 = 0, uint32_t param2 = 0, uint32_t param3 = 0) const;
   GPUd() bool IsDeviceProcessor() const { return mGPUProcessorType == PROCESSOR_TYPE_DEVICE; }
   const GPUReconstruction& GetRec() const { return *mRec; }

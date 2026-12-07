@@ -23,7 +23,7 @@ namespace o2::gpu
 {
 template <int32_t tmpMode>
 struct GPUTPCGMMergerRebuildTmpRows;
-using GPUTPCGMMergerRebuildTmp = GPUTPCGMMergerRebuildTmpRows<GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2 ? 2 : 0>;
+using GPUTPCGMMergerRebuildTmp = GPUTPCGMMergerRebuildTmpRows<GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY>;
 } // namespace o2::gpu
 
 namespace o2::gpu::gputpcgmmergertypes
@@ -51,13 +51,13 @@ struct InterpolationErrorHit {
 };
 
 struct InterpolationErrors {
-  enum : uint32_t { size = constants::MERGER_MAX_TRACK_CLUSTERS }; // Not a static data member: Metal and OpenCL allow program-scope variables only in the constant address space
+  enum : uint32_t { size = constants::MERGER_MAX_TRACK_CLUSTERS }; // FIXME: Not a static data member: Metal allow program-scope variables only in the constant address space
   InterpolationErrorHit hit[size];
 };
 
-struct GPUResolveSharedMemory : public GPUKernelTemplate::GPUSharedMemoryScan64<int16_t, GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCGMMergerResolve_step3)> {
-  int32_t iTrack1[GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCGMMergerResolve_step3)];
-  int32_t iTrack2[GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCGMMergerResolve_step3)];
+struct GPUResolveSharedMemory : public GPUKernelTemplate::GPUSharedMemoryScan64<int16_t, GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCGMMergerResolve_step4)> {
+  int32_t iTrack1[GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCGMMergerResolve_step4)];
+  int32_t iTrack2[GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCGMMergerResolve_step4)];
 };
 
 struct GPUTPCGMBorderRange {

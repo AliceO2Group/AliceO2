@@ -108,9 +108,9 @@ Created GPUReconstruction instance for device type CPUDEVICE (6) (slave)
 Read event settings from dir events/50kHz/ (solenoidBz: 5.006668, constBz 0, maxTimeBin 14257)
 Standalone Test Framework for CA Tracker - Using GPU
 Using RTC cache file rtc.cpudevice.cache.0854D04A70
-CPUDevice Initialisation successfull (32 blocks, 8 streams, 4294967296 / 12000000000 bytes host / device memory, Constant memory 26920)
-GPU Tracker initialization successfull
-CPUDevice Initialisation successfull (from master)
+CPUDevice Initialization successful (32 blocks, 8 streams, 4294967296 / 12000000000 bytes host / device memory, Constant memory 26920)
+GPU Tracker initialization successful
+CPUDevice Initialization successful (from master)
 Rescaling buffer size limits from 20500000000 to 12000000000 bytes of memory (factor 0.585366)
 Rescaling buffer size limits from 20500000000 to 11499264064 bytes of memory (factor 0.560940)
 Using random seed 95342693
@@ -153,8 +153,8 @@ $ ./ca -e 50kHz --benchmark sync-gpu-kernel --gpuType CPUDEVICE --runs 5
 Memory ptrs: Device (12000000000 bytes): 0x7f6703f4f040 - Host (2147483648 bytes): 0x7f6683f4e040
 Using RTC cache file rtc.cpudevice.cache.0854D04A70
 Loaded 104 CPUDevice RTC kernels from 104 libraries
-CPUDevice Initialisation successfull (32 blocks, 8 streams, 2147483648 / 12000000000 bytes host / device memory, Constant memory 26920)
-GPU Tracker initialization successfull
+CPUDevice Initialization successful (32 blocks, 8 streams, 2147483648 / 12000000000 bytes host / device memory, Constant memory 26920)
+GPU Tracker initialization successful
 Rescaling buffer size limits from 20500000000 to 12000000000 bytes of memory (factor 0.585366)
 Enabled Reconstruction Steps: 0x7ffffcef (on GPU: 0x7ffffcef) - TPC Transformation (G) - TPC Sector Tracking (G) - TPC Track Merging and Fit (G) - TPC Compression (G) - [...]
 Using random seed -473613791
@@ -294,6 +294,25 @@ What is measured:
 - The GPU must have at least `--memSize` of free memory, plus the memory of the runtime and, with RTC, of the loaded kernels.
 - Host memory: the input and output buffers (6 + 10 GB, 10 GB more for the second output buffer with double pipeline), the page-locked host memory pool of the reconstruction (1 GB per instance, 2 GB if the compression output is gathered on the host), and the loaded TFs (all of them with `--preloadEvents`; a 50 kHz TF with ZS raw data has about 2 GB).
 - CPUDevice (the CPU kernels run as if on a GPU device, for testing without a GPU) needs the same memory in host memory, and the CPU kernel parameters.
+
+## Multiple processes (`--multiProcess`)
+
+`--multiProcess N` runs the standalone benchmark in `N` processes in parallel, e.g. to measure the throughput of several reconstruction instances sharing one GPU (Linux only).
+
+- The first process forks `N - 1` times right after reading the configuration, before any initialization. Each process initializes its own reconstruction instance(s), loads the TFs and processes them independently, the child processes print nothing (stdout to `/dev/null`, `--debug -1`), errors still go to stderr.
+- `--preloadEvents` is required (at the moment the processes fork before loading, so each process preloads its own copy of the TFs). Multi-process mode rejects event dumps, debug levels 6 and above, `debugDumpFinal`, `promptOnExit`, the QA (`--qa`), the event display (`--display`) and `--PROCdebugCSV`, since all processes would write the same files or read the same input.
+- The processes synchronize at barriers: before the processing starts; with double pipeline also when the timed iterations start (both pipeline threads of every process) and when they end, so that the measured part runs in all processes at the same time; and at the end, where they send their time per TF to the first process.
+- The time per TF of each process is the pipeline time per TF with double pipeline, otherwise the `Total Wall Time`. The first process prints the average and maximum over the processes. With equal work per process, the maximum divided by `N` estimates the aggregate time per TF.
+  ```
+  Multi-process: 2 processes, average 10.500000, max 11.000000 s per event per process, estimated 5.500000 s per event in total
+  ```
+- Use `wall` timing: the exchanged time is always the wall time.
+- Each process allocates its full memory (`--memSize`, input / output buffers, host memory pool): the GPU and the host need it `N` times. All processes use the same GPU, and on the CPU backend all cores (`--PROCnHostThreads` limits the threads per process).
+- If a process fails or exits early, the barriers of all others fail, all processes end, and the first process reports the failed process and returns an error.
+- Example: two instances, each with double pipeline, on one GPU:
+  ```
+  ./ca -e <dataset> --benchmark sync-gpu-wall --runs 10 --preloadEvents --multiProcess 2 --gpuType CUDA
+  ```
 
 ## Notes
 

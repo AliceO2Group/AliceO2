@@ -188,13 +188,17 @@ struct DataProcessingStats {
   char const* findMetricNameById(ProcessingStatsId id) const;
   /// This will process the queue of commands required to update the stats.
   /// It is meant to be called periodically by a single thread.
-  void processCommandQueue();
+  /// With @a onlyIfFull, it does nothing if the queue is not full once it has the lock.
+  void processCommandQueue(bool onlyIfFull = false);
 
   void flushChangedMetrics(std::function<void(MetricSpec const&, int64_t, int64_t)> const& callback);
 
   std::atomic<size_t> statesSize = 0;
 
   std::array<Command, MAX_CMDS> cmds = {};
+  /// Held by processCommandQueue, so that the queue is flushed by one thread at a time,
+  /// and by flushChangedMetrics, which reads and resets what the flush updates.
+  std::mutex flushMutex;
   std::array<int64_t, MAX_METRICS> metrics = {};
   std::array<bool, MAX_METRICS> updated = {};
   std::array<std::string, MAX_METRICS> metricsNames = {};

@@ -12,6 +12,7 @@
 #include "GPUO2Interface.h"
 #if !defined(__CLING__) || defined(__ROOTCLING__)
 #include "DataFormatsTPC/TrackTPC.h"
+#include <vector>
 #endif
 
 namespace o2::gpu

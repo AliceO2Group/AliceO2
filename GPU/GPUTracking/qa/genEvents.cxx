@@ -27,6 +27,7 @@
 #include <iostream>
 #include <iomanip>
 #include <limits>
+#include <format>
 
 #include "genEvents.h"
 #include "GPUTPCClusterData.h"
@@ -105,17 +106,12 @@ void genEvents::InitEventGenerator(const std::string& dir)
 {
   for (int32_t i = 0; i < 3; i++) {
     for (int32_t j = 0; j < 2; j++) {
-      char name[1024], title[1024];
-
-      snprintf(name, 1024, "clError%s%d", (j == 0 ? "Y" : "Z"), i);
-
-      snprintf(title, 1024, "Cluster %s Error for row region %d", (j == 0 ? "Y" : "Z"), i);
-
-      mClusterError[i][j] = new TH1F(name, title, 1000, 0., .7);
+      const char* yz = j == 0 ? "Y" : "Z";
+      mClusterError[i][j] = new TH1F(std::format("clError{}{}", yz, i).c_str(), std::format("Cluster {} Error for row region {}", yz, i).c_str(), 1000, 0., .7);
       mClusterError[i][j]->GetXaxis()->SetTitle("Cluster Error [cm]");
     }
   }
-  mRec->rec()->DumpSettings(dir.c_str()); // the chain's own override does not write settings.dump
+  mRec->rec()->DumpSettings(dir.c_str());
 }
 
 void genEvents::FinishEventGenerator()
@@ -163,7 +159,6 @@ int32_t genEvents::GenerateEvent(const GPUParam& param, const char* filename)
   int32_t nTracks = configStandalone.EG.numberOfTracks; // Number of MC tracks, must be at least as large as the largest fMCID assigned above
   cout << "NTracks " << nTracks << endl;
   std::vector<GPUTPCMCInfo> mcInfo(nTracks);
-  memset(mcInfo.data(), 0, nTracks * sizeof(mcInfo[0]));
 
   // double Bz = param.ConstBz();
   // std::cout<<"Bz[kG] = "<<param.BzkG()<<std::endl;
@@ -203,14 +198,12 @@ int32_t genEvents::GenerateEvent(const GPUParam& param, const char* filename)
 
     double theta = 2 * std::atan(1. / exp(eta));
     double lambda = theta - CAMath::Pi() / 2;
-    // double theta = gRandom->Uniform(-60,60)*CAMath::Pi()/180.;
     double pt = .08 * std::pow(10, gRandom->Uniform(0, 2.2));
 
     double q = 1.;
     int32_t iSector = GetSector(phi);
     phi = phi - GetSectorAngle(iSector);
 
-    // std::cout<<"phi = "<<phi<<std::endl;
     double x0 = cosf(phi);
     double y0 = sinf(phi);
     double z0 = tanf(lambda);
@@ -218,7 +211,6 @@ int32_t genEvents::GenerateEvent(const GPUParam& param, const char* filename)
 
     if (RecalculateSector(t, iSector) != 0) {
       std::cout << "Initial sector wrong!!!" << std::endl;
-      // exit(0);
     }
 
     for (uint32_t iRow = 0; iRow < GPUTPCGeometry::NROWS; iRow++) {
@@ -247,7 +239,7 @@ int32_t genEvents::GenerateEvent(const GPUParam& param, const char* filename)
         if (!isNewSector) {
           break;
         } else {
-          std::cout << "track " << itr << ": new sector " << iSector << " at row " << iRow << std::endl;
+          std::cout << std::format("track {}: new sector {} at row {}", itr, iSector, iRow) << std::endl;
         }
       }
       if (err) {
@@ -279,7 +271,7 @@ int32_t genEvents::GenerateEvent(const GPUParam& param, const char* filename)
       float sigmaZ = 0.5;
       const int32_t rowType = iRow < 64 ? 0 : (iRow < 128 ? 2 : 1);
       t.UpdateValues();
-      param.GetClusterErrors2(iSector, rowType, t.GetZ(), t.GetSinPhi(), t.GetDzDs(), -1.f, 0.f, 0.f, sigmaY, sigmaZ);
+      param.GetClusterErrors2(iSector, iRow, t.GetZ(), t.GetSinPhi(), t.GetDzDs(), -1.f, 0.f, 0.f, sigmaY, sigmaZ);
       sigmaY = std::sqrt(sigmaY);
       sigmaZ = std::sqrt(sigmaZ);
       mClusterError[rowType][0]->Fill(sigmaY);
@@ -365,7 +357,7 @@ void genEvents::RunEventGenerator(GPUChainTracking* rec, const std::string& dir)
 
   for (int32_t i = 0; i < (configStandalone.nEvents == -1 ? 10 : configStandalone.nEvents); i++) {
     GPUInfo("Generating event %d/%d", i, configStandalone.nEvents == -1 ? 10 : configStandalone.nEvents);
-    gen->GenerateEvent(rec->GetParam(), (dir + GPUCA_EVDUMP_FILE "." + std::to_string(i) + ".dump").c_str());
+    gen->GenerateEvent(rec->GetParam(), std::format("{}" GPUCA_EVDUMP_FILE ".{}.dump", dir, i).c_str());
   }
   gen->FinishEventGenerator();
 }

@@ -18,12 +18,17 @@
 #include "GPUChainTracking.h"
 #include "GPULogging.h"
 #include "GPUParam.h"
+#include "utils/unique_file.h"
 
 #ifndef _WIN32
 #include "bitmapfile.h"
 #endif
 
 #include "oneapi/tbb.h"
+#include <format>
+#include <algorithm>
+#include <string>
+#include <vector>
 
 using namespace o2::gpu;
 
@@ -60,7 +65,7 @@ void GPUDisplay::takeScreenshot()
 {
   static int32_t nScreenshot = 1;
   mCfgC.requestScreenshot = true;
-  mScreenshotFile = mCfgO.mscreenShotName + std::to_string(nScreenshot++) + ".bmp";
+  mScreenshotFile = std::format("{}{}.bmp", mCfgO.mscreenShotName, nScreenshot++);
 }
 
 void GPUDisplay::SaveGLPos()
@@ -79,16 +84,16 @@ void GPUDisplay::SaveGLPos()
 void GPUDisplay::LoadGLPos()
 {
   const char* file = mCfgO.glPosFile.c_str();
-  FILE* ftmp = fopen(file, "rb");
+  unique_file ftmp(fopen(file, "rb"));
   if (!ftmp) {
     SetInfo("Error opening file %s", file);
     return;
   }
   hmm_mat4 matrix;
-  const bool ok = fread(&matrix, sizeof(matrix), 1, ftmp) == 1;
-  fclose(ftmp);
+  const bool ok = fread(&matrix, sizeof(matrix), 1, ftmp.get()) == 1;
   if (ok) {
     *mViewMatrix = matrix;
+    calcXYZ(&mViewMatrix->Elements[0][0]);
   }
   SetInfo(ok ? "Camera position loaded from file %s" : "Error reading camera position from file %s", file);
 }
@@ -113,25 +118,25 @@ void GPUDisplay::LoadGLAnimation()
 {
   StopAnimation();
   const char* file = mCfgO.glAnimationFile.c_str();
-  FILE* ftmp = fopen(file, "rb");
+  unique_file ftmp(fopen(file, "rb"));
   if (!ftmp) {
     SetInfo("Error opening file %s", file);
     return;
   }
   GPUSettingsDisplayLight cfg;
   int32_t size = 0;
-  bool ok = fread(&cfg, sizeof(cfg), 1, ftmp) == 1 && fread(&size, sizeof(size), 1, ftmp) == 1 && size >= 0;
-  if (ok) { // Check the file size before allocating memory or changing anything
-    const long start = ftell(ftmp);
-    fseek(ftmp, 0, SEEK_END);
-    ok = (size_t)ftell(ftmp) == start + (size_t)size * (sizeof(float) + sizeof(animationVector));
-    fseek(ftmp, start, SEEK_SET);
+  bool ok = fread(&cfg, sizeof(cfg), 1, ftmp.get()) == 1 && fread(&size, sizeof(size), 1, ftmp.get()) == 1 && size >= 0;
+  if (ok) {
+    const long start = ftell(ftmp.get());
+    fseek(ftmp.get(), 0, SEEK_END);
+    ok = (size_t)ftell(ftmp.get()) == start + (size_t)size * (sizeof(float) + sizeof(animationVector));
+    fseek(ftmp.get(), start, SEEK_SET);
   }
   if (ok) {
     mCfgC.animationPoints.values.resize(size);
     mAnimationVectors.resize(size);
-    ok = ok && fread(mCfgC.animationPoints.values.data(), sizeof(float), size, ftmp) == (size_t)size;
-    ok = ok && fread(mAnimationVectors.data(), sizeof(mAnimationVectors[0]), size, ftmp) == (size_t)size;
+    ok = ok && fread(mCfgC.animationPoints.values.data(), sizeof(float), size, ftmp.get()) == (size_t)size;
+    ok = ok && fread(mAnimationVectors.data(), sizeof(mAnimationVectors[0]), size, ftmp.get()) == (size_t)size;
     mCfgC.animationPoints.selected = -1;
     if (ok) {
       mCfgL = cfg;
@@ -140,7 +145,6 @@ void GPUDisplay::LoadGLAnimation()
       resetAnimation(); // Read error after the size check: no incomplete path
     }
   }
-  fclose(ftmp);
   SetInfo(ok ? "Animation path loaded from file %s" : "Error reading animation path from file %s", file);
 }
 
@@ -163,8 +167,8 @@ void GPUDisplay::DoScreenshot(const char* filename, std::vector<char>& pixels, f
   }
 
   if (filename) {
-    FILE* fp = fopen(filename, "w+b");
-    if (fp == nullptr) {
+    unique_file fp(fopen(filename, "w+b"));
+    if (!fp) {
       GPUError("Error opening screenshot file %s", filename);
       return;
     }
@@ -188,10 +192,9 @@ void GPUDisplay::DoScreenshot(const char* filename, std::vector<char>& pixels, f
     bmpIH.biXPelsPerMeter = 5670;
     bmpIH.biYPelsPerMeter = 5670;
 
-    fwrite(&bmpFH, 1, sizeof(bmpFH), fp);
-    fwrite(&bmpIH, 1, sizeof(bmpIH), fp);
-    fwrite(pixels.data(), 1, size, fp);
-    fclose(fp);
+    fwrite(&bmpFH, 1, sizeof(bmpFH), fp.get());
+    fwrite(&bmpIH, 1, sizeof(bmpIH), fp.get());
+    fwrite(pixels.data(), 1, size, fp.get());
   }
 }
 

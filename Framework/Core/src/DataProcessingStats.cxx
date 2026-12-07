@@ -57,29 +57,21 @@ void DataProcessingStats::updateStats(CommandSpec cmd)
   pendingCmds++;
   // Add a static mutex to protect the queue
   // Get the next available operation in an atomic way.
-  auto idx = nextCmd.fetch_add(1, std::memory_order_relaxed);
-  if (idx == cmds.size()) {
-    // We abort this command
+  // Sequentially consistent, like the increment of pendingCmds above and, in
+  // processCommandQueue, the close of the queue and the read of pendingCmds which
+  // follows: either the flush sees this command pending and waits for it, or this
+  // thread sees the queue closed. It also acquires the release which reopens the
+  // queue, so that a command taken from a fresh queue is counted after
+  // insertedCmds was reset.
+  auto idx = nextCmd.fetch_add(1);
+  while (idx >= cmds.size()) {
+    // Full, or being flushed. Flush it, unless whoever was flushing it already
+    // has reopened it by the time we get the lock, and go round again. Not
+    // pending meanwhile: the flush waits for every pending command.
     pendingCmds--;
-    while (pendingCmds.load(std::memory_order_relaxed) > 0) {
-      // We need to wait for all the pending commands to be processed.
-      // This is needed because we are going to flush the queue.
-      // We cannot flush the queue while there are pending commands
-      // as we might end up with a command being processed twice.
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    processCommandQueue();
-    insertedCmds.store(0, std::memory_order_relaxed);
-    nextCmd.store(0, std::memory_order_relaxed);
+    processCommandQueue(true);
     pendingCmds++;
-    idx = nextCmd.fetch_add(1, std::memory_order_relaxed);
-  } else if (idx > cmds.size()) {
-    while (cmds.size()) {
-      // We need to wait for the flushing of the queue
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      idx = nextCmd.load(std::memory_order_relaxed);
-    }
-    return updateStats(cmd);
+    idx = nextCmd.fetch_add(1);
   }
   // Save the command.
   assert(idx < cmds.size());
@@ -91,12 +83,34 @@ void DataProcessingStats::updateStats(CommandSpec cmd)
   updatedMetricsLapse++;
 }
 
-void DataProcessingStats::processCommandQueue()
+void DataProcessingStats::processCommandQueue(bool onlyIfFull)
 {
+  // With a thread pool, commands are added while this runs, and more than one
+  // thread may want to flush. So one flush at a time, and close the queue first:
+  // whoever takes a command from now on finds it full and waits here, while
+  // those who took one already finish writing it.
+  std::scoped_lock lock(flushMutex);
+  if (onlyIfFull && nextCmd.load() < cmds.size()) {
+    return;
+  }
+  nextCmd.exchange(cmds.size());
+  while (pendingCmds.load() > 0) {
+    std::this_thread::yield();
+  }
+  // Reopen in this order, so that nothing counted in the new queue is lost, and
+  // also if a command throws.
+  struct Reopen {
+    DataProcessingStats& stats;
+    ~Reopen()
+    {
+      stats.insertedCmds.store(0, std::memory_order_relaxed);
+      stats.nextCmd.store(0, std::memory_order_release);
+    }
+  } reopen{*this};
   std::array<char, MAX_CMDS> order;
   // The range cannot be larger than the number of commands we have.
   auto range = insertedCmds.load(std::memory_order_relaxed);
-  if (insertedCmds.load(std::memory_order_relaxed) == 0) {
+  if (range == 0) {
     return;
   }
 
@@ -110,7 +124,7 @@ void DataProcessingStats::processCommandQueue()
 
   // Process the commands in the order we have just computed.
   for (int i = 0; i < range; ++i) {
-    auto& cmd = cmds[i];
+    auto& cmd = cmds[order[i]];
     assert(cmd.id < updateInfos.size());
     auto& update = updateInfos[cmd.id];
     switch (cmd.op) {
@@ -196,12 +210,12 @@ void DataProcessingStats::processCommandQueue()
   }
   // No one should have tried to insert more commands while processing.
   assert(range == insertedCmds.load(std::memory_order_relaxed));
-  nextCmd.store(0, std::memory_order_relaxed);
-  insertedCmds.store(0, std::memory_order_relaxed);
 }
 
 void DataProcessingStats::flushChangedMetrics(std::function<void(DataProcessingStats::MetricSpec const&, int64_t, int64_t)> const& callback)
 {
+  // Pool threads flushing the command queue write the same metrics.
+  std::scoped_lock lock(flushMutex);
   publishingInvokedTotal++;
   bool publish = false;
   auto currentTimestamp = getTimestamp(realTimeBase, initialTimeOffset);

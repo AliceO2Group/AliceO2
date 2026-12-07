@@ -22,7 +22,7 @@
 
 // This is a temporary workaround required for clang (with c++20), until we can go to C++23 with P2280R4, which allows getting constexpr static values from references
 
-#if defined(GPUCA_GPUCODE_GENRTC) && __cplusplus >= 202002L && __cplusplus < 202302L
+#if defined(GPUCA_GPUCODE_GENRTC) && (!defined(GPUCA_HAS_GLOBAL_SYMBOL_CONSTANT_MEM) || __cplusplus < 202302L || defined(__NVCC__))
 
 namespace o2::gpu::internal
 {
@@ -30,37 +30,34 @@ namespace o2::gpu::internal
 #define GPUCA_GET_CONSTEXPR(obj, val) ( \
   std::is_member_pointer_v<decltype(&std::remove_reference_t<decltype(obj)>::val)> ? o2::gpu::internal::getConstexpr(&std::remove_reference_t<decltype(obj)>::val, o2::gpu::internal::getConstexprHelper<decltype(&std::remove_reference_t<decltype(obj)>::val), decltype(&obj)>(&obj).value) : o2::gpu::internal::getConstexpr(&std::remove_reference_t<decltype(obj)>::val, o2::gpu::internal::getConstexprHelper<decltype(&std::remove_reference_t<decltype(obj)>::val), decltype(&obj)>().value))
 
-template <class T, class S>
-struct getConstexprHelper;
-
-template <class T, class S>
-  requires(!std::is_member_pointer_v<T>)
-struct getConstexprHelper<T, S> {
+template <class T, class S, bool = std::is_member_pointer_v<T>> // FIXME: C++17 not C++20 for OpenCL, fix once OpenCL can do C++20
+struct getConstexprHelper {
   GPUdi() constexpr getConstexprHelper(const void* = nullptr) {}
   static constexpr const void* value = nullptr;
 };
 
 template <class T, class S>
-  requires(std::is_member_pointer_v<T>)
-struct getConstexprHelper<T, S> {
+struct getConstexprHelper<T, S, true> {
   GPUdi() constexpr getConstexprHelper(const S& v) : value(v) {}
   GPUdDefault() constexpr getConstexprHelper() = default;
   const S value = nullptr;
 };
 
-GPUdi() constexpr auto getConstexpr(const auto* v, const void* = nullptr)
+template <class T>
+GPUdi() constexpr auto getConstexpr(const T* v, const void* = nullptr)
 {
   return *v;
 }
 
-GPUdi() constexpr auto getConstexpr(const auto v, const auto w)
+template <class T, class S>
+GPUdi() constexpr auto getConstexpr(const T v, const S w)
 {
   return w->*v;
 }
 
 } // namespace o2::gpu::internal
 
-#else // GPUCA_GPUCODE_GENRTC
+#else
 
 #define GPUCA_GET_CONSTEXPR(obj, val) (obj).val
 

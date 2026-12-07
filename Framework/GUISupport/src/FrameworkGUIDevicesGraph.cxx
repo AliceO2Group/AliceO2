@@ -468,7 +468,7 @@ bool exportTopologyDOT(const char* filename,
 /// Helper to draw metrics
 template <typename RECORD, typename ITEM, typename CONTEXT>
 struct MetricsPainter {
-  using NumRecordsCallback = std::function<size_t(void)>;
+  using NumRecordsCallback = std::function<size_t()>;
   using RecordCallback = std::function<RECORD(size_t)>;
   using NumItemsCallback = std::function<size_t(RECORD const&)>;
   using ItemCallback = std::function<ITEM const&(RECORD const&, size_t)>;

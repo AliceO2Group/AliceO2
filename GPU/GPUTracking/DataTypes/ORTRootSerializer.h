@@ -18,7 +18,6 @@
 
 #include "GPUCommonRtypes.h"
 #include <vector>
-#include <string>
 
 namespace o2::tpc
 {

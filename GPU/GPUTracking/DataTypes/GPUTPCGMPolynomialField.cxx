@@ -31,99 +31,24 @@ void GPUTPCGMPolynomialField::Print() const
   cout << " nominal field " << mNominalBz << " [kG * (2.99792458E-4 GeV/c/kG/cm)]"
        << " == " << mNominalBz / kCLight << " [kG]" << endl;
 
-  cout << " TpcBx[NTPCM] = { ";
-  for (int32_t i = 0; i < NTPCM; i++) {
-    cout << mTpcBx[i];
-    if (i < NTPCM - 1) {
-      cout << ", ";
-    } else {
-      cout << " };" << endl;
+  auto printArray = [](const char* name, const float* v, int32_t n) {
+    cout << " " << name << " = { ";
+    for (int32_t i = 0; i < n; i++) {
+      cout << v[i] << (i < n - 1 ? ", " : " };");
     }
-  }
-
-  cout << " TpcBy[NTPCM] = { ";
-  for (int32_t i = 0; i < NTPCM; i++) {
-    cout << mTpcBy[i];
-    if (i < NTPCM - 1) {
-      cout << ", ";
-    } else {
-      cout << " };" << endl;
-    }
-  }
-
-  cout << " TpcBz[NTPCM] = { ";
-  for (int32_t i = 0; i < NTPCM; i++) {
-    cout << mTpcBz[i];
-    if (i < NTPCM - 1) {
-      cout << ", ";
-    } else {
-      cout << " };" << endl;
-    }
-  }
-
+    cout << endl;
+  };
+  printArray("TpcBx[NTPCM]", mTpcBx, NTPCM);
+  printArray("TpcBy[NTPCM]", mTpcBy, NTPCM);
+  printArray("TpcBz[NTPCM]", mTpcBz, NTPCM);
   cout << "TRD field: \n"
        << endl;
-
-  cout << " TrdBx[NTRDM] = { ";
-  for (int32_t i = 0; i < NTRDM; i++) {
-    cout << mTrdBx[i];
-    if (i < NTRDM - 1) {
-      cout << ", ";
-    } else {
-      cout << " };" << endl;
-    }
-  }
-
-  cout << " TrdBy[NTRDM] = { ";
-  for (int32_t i = 0; i < NTRDM; i++) {
-    cout << mTrdBy[i];
-    if (i < NTRDM - 1) {
-      cout << ", ";
-    } else {
-      cout << " };" << endl;
-    }
-  }
-
-  cout << " TrdBz[NTRDM] = { ";
-  for (int32_t i = 0; i < NTRDM; i++) {
-    cout << mTrdBz[i];
-    if (i < NTRDM - 1) {
-      cout << ", ";
-    } else {
-      cout << " };" << endl;
-    }
-  }
-
+  printArray("TrdBx[NTRDM]", mTrdBx, NTRDM);
+  printArray("TrdBy[NTRDM]", mTrdBy, NTRDM);
+  printArray("TrdBz[NTRDM]", mTrdBz, NTRDM);
   cout << "ITS field: \n"
        << endl;
-
-  cout << " ItsBx[NITSM] = { ";
-  for (int32_t i = 0; i < NITSM; i++) {
-    cout << mItsBx[i];
-    if (i < NITSM - 1) {
-      cout << ", ";
-    } else {
-      cout << " };" << endl;
-    }
-  }
-
-  cout << " ItsBy[NITSM] = { ";
-  for (int32_t i = 0; i < NITSM; i++) {
-    cout << mItsBy[i];
-    if (i < NITSM - 1) {
-      cout << ", ";
-    } else {
-      cout << " };" << endl;
-    }
-  }
-
-  cout << " ItsBz[NITSM] = { ";
-  for (int32_t i = 0; i < NITSM; i++) {
-    cout << mItsBz[i];
-    if (i < NITSM - 1) {
-      cout << ", ";
-    } else {
-      cout << " };" << endl;
-    }
-  }
+  printArray("ItsBx[NITSM]", mItsBx, NITSM);
+  printArray("ItsBy[NITSM]", mItsBy, NITSM);
+  printArray("ItsBz[NITSM]", mItsBz, NITSM);
 }

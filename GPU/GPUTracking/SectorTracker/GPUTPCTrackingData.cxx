@@ -34,7 +34,7 @@ using namespace o2::gpu;
 
 void GPUTPCTrackingData::InitializeRows(const GPUParam& p)
 {
-  // initialisation of rows
+  // initialization of rows
   for (uint32_t i = 0; i < GPUTPCGeometry::NROWS + 1; i++) {
     new (&mRows[i]) GPUTPCRow;
   }
@@ -117,30 +117,22 @@ GPUdi() void GPUTPCTrackingData::CreateGrid(GPUconstantref() const GPUConstantMe
     tfFactor = dz / GPUTPCGeometry::TPCLength();
     dz = GPUTPCGeometry::TPCLength();
   }
-  const float norm = CAMath::InvSqrt(row->mNHits / tfFactor);
+  const float norm = CAMath::FastInvSqrt(row->mNHits / tfFactor);
   float sy = CAMath::Min(CAMath::Max((yMax - yMin) * norm, constants::GRID_MIN_BIN_SIZE), constants::GRID_MAX_BIN_SIZE);
   float sz = CAMath::Min(CAMath::Max(dz * norm, constants::GRID_MIN_BIN_SIZE), constants::GRID_MAX_BIN_SIZE);
   int32_t maxy, maxz;
   GetMaxNBins(mem, row, maxy, maxz);
-  int32_t ny = CAMath::Max(1, CAMath::Min<int32_t>(maxy, (yMax - yMin) / sy + 1));
-  int32_t nz = CAMath::Max(1, CAMath::Min<int32_t>(maxz, (zMax - zMin) / sz + 1));
+  int32_t ny = CAMath::Clamp<int32_t>((yMax - yMin) / sy + 1, 1, maxy);
+  int32_t nz = CAMath::Clamp<int32_t>((zMax - zMin) / sz + 1, 1, maxz);
   row->mGrid.Create(yMin, yMax, zMin, zMax, ny, nz);
 }
 
 GPUdi() static void UpdateMinMaxYZ(float& yMin, float& yMax, float& zMin, float& zMax, float y, float z)
 {
-  if (yMax < y) {
-    yMax = y;
-  }
-  if (yMin > y) {
-    yMin = y;
-  }
-  if (zMax < z) {
-    zMax = z;
-  }
-  if (zMin > z) {
-    zMin = z;
-  }
+  yMax = CAMath::Max(yMax, y);
+  yMin = CAMath::Min(yMin, y);
+  zMax = CAMath::Max(zMax, z);
+  zMin = CAMath::Min(zMin, z);
 }
 
 GPUdii() void GPUTPCTrackingData::SetRowGridEmpty(GPUTPCRow& GPUrestrict() row)
@@ -230,18 +222,10 @@ GPUdii() int32_t GPUTPCTrackingData::InitFromClusterData(int32_t nBlocks, int32_
     for (int32_t i = 0; i < nThreads; i++) {
       GPUbarrier();
       if (iThread == i) {
-        if (tmpMinMax[0] > yMin) {
-          tmpMinMax[0] = yMin;
-        }
-        if (tmpMinMax[1] < yMax) {
-          tmpMinMax[1] = yMax;
-        }
-        if (tmpMinMax[2] > zMin) {
-          tmpMinMax[2] = zMin;
-        }
-        if (tmpMinMax[3] < zMax) {
-          tmpMinMax[3] = zMax;
-        }
+        tmpMinMax[0] = CAMath::Min(tmpMinMax[0], yMin);
+        tmpMinMax[1] = CAMath::Max(tmpMinMax[1], yMax);
+        tmpMinMax[2] = CAMath::Min(tmpMinMax[2], zMin);
+        tmpMinMax[3] = CAMath::Max(tmpMinMax[3], zMax);
       }
     }
 #endif

@@ -16,7 +16,6 @@
 #define TPCCLUSTERDECOMPRESSOR_H
 
 #include "GPUTPCCompression.h"
-#include <vector>
 #include <functional>
 
 namespace o2::tpc
@@ -33,8 +32,7 @@ class TPCClusterDecompressor
 {
  public:
   static constexpr uint32_t NSECTORS = GPUTPCGeometry::NSECTORS;
-  static int32_t decompress(const o2::tpc::CompressedClustersFlat* clustersCompressed, o2::tpc::ClusterNativeAccess& clustersNative, std::function<o2::tpc::ClusterNative*(size_t)> allocator, const GPUParam& param, bool deterministicRec);
-  static int32_t decompress(const o2::tpc::CompressedClusters* clustersCompressed, o2::tpc::ClusterNativeAccess& clustersNative, std::function<o2::tpc::ClusterNative*(size_t)> allocator, const GPUParam& param, bool deterministicRec);
+  static int32_t decompress(const o2::tpc::CompressedClusters& clustersCompressed, o2::tpc::ClusterNativeAccess& clustersNative, const std::function<o2::tpc::ClusterNative*(size_t)>& allocator, const GPUParam& param, bool deterministicRec);
 };
 } // namespace o2::gpu
 

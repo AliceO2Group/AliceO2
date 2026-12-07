@@ -21,14 +21,14 @@
 #include "Framework/Task.h"
 #include "Framework/ConcreteDataMatcher.h"
 #include "Framework/InitContext.h"
-#include "Framework/CompletionPolicy.h"
 #include "GPUCommonAlignedAlloc.h"
 #include <string>
 #include <array>
 #include <vector>
-#include <mutex>
 #include <functional>
 #include <queue>
+#include <map>
+#include <memory>
 
 class TStopwatch;
 namespace fair::mq
@@ -95,6 +95,7 @@ namespace gpurecoworkflow_internals
 {
 struct GPURecoWorkflowSpec_TPCZSBuffers;
 struct GPURecoWorkflowSpec_PipelineInternals;
+struct GPURecoWorkflowSpec_CTFFilter;
 struct GPURecoWorkflow_QueueObject;
 } // namespace gpurecoworkflow_internals
 
@@ -111,6 +112,7 @@ class GPURecoWorkflowSpec : public o2::framework::Task
     bool tpcUseMCTimeGain = false; // use time gain calibration for MC (true) or from data (false)
     bool decompressTPC = false;
     bool decompressTPCFromROOT = false;
+    bool tpcSelIRFrames = false; // filter the TPC compressed clusters input by the selected IR frames
     bool caClusterer = false;
     bool zsDecoder = false;
     bool zsOnTheFly = false;
@@ -154,7 +156,11 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   void deinitialize();
 
  private:
-  struct calibObjectStruct {
+  struct calibObjectStructTPC {
+    calibObjectStructTPC();
+    calibObjectStructTPC(calibObjectStructTPC&&);
+    ~calibObjectStructTPC();
+
     std::vector<char> mUpdatedTransformBuffer;
     std::unique_ptr<TPCPadGainCalib> mTPCPadGainCalib;
     std::unique_ptr<o2::tpc::CalibdEdxContainer> mdEdxCalibContainer;
@@ -163,21 +169,24 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   };
 
   void storeConfigs(o2::framework::ProcessingContext& pc);
+  o2::header::DataDescription filteredDesc(const std::string& name) const; // Output data description, with "F" appended for the filtered output specs
 
   /// initialize TPC options from command line
   void initFunctionTPCCalib(o2::framework::InitContext& ic);
   void initFunctionITS(o2::framework::InitContext& ic);
+  void initFunctionCTFFilter(o2::framework::InitContext& ic);
+  void setCTFFilterIRFrames(o2::framework::ProcessingContext* pc); // nullptr to clear
   /// storing new calib objects in buffer
   void finaliseCCDBTPC(o2::framework::ConcreteDataMatcher& matcher, void* obj);
   void finaliseCCDBITS(o2::framework::ConcreteDataMatcher& matcher, void* obj);
   /// asking for newer calib objects
   template <class T>
-  bool fetchCalibsCCDBTPC(o2::framework::ProcessingContext& pc, T& newCalibObjects, calibObjectStruct& oldCalibObjects);
+  bool fetchCalibsCCDBTPC(o2::framework::ProcessingContext& pc, T& newCalibObjects, calibObjectStructTPC& oldCalibObjects);
   bool fetchCalibsCCDBITS(o2::framework::ProcessingContext& pc);
   /// delete old calib objects no longer needed
-  void cleanOldCalibsTPCPtrs(calibObjectStruct& oldCalibObjects);
+  void cleanOldCalibsTPCPtrs(calibObjectStructTPC& oldCalibObjects);
 
-  void doCalibUpdates(o2::framework::ProcessingContext& pc, calibObjectStruct& oldCalibObjects);
+  void doCalibUpdates(o2::framework::ProcessingContext& pc, calibObjectStructTPC& oldCalibObjects);
 
   void doTrackTuneTPC(GPUTrackingInOutPointers& ptrs, char* buffout);
 
@@ -186,6 +195,7 @@ class GPURecoWorkflowSpec : public o2::framework::Task
 
   int32_t runMain(o2::framework::ProcessingContext* pc, GPUTrackingInOutPointers* ptrs, GPUInterfaceOutputs* outputRegions, int32_t threadIndex = 0, GPUInterfaceInputUpdate* inputUpdateCallback = nullptr);
   int32_t runITSTracking(o2::framework::ProcessingContext& pc);
+  void endOfStreamITS();
 
   int32_t handlePipeline(o2::framework::ProcessingContext& pc, GPUTrackingInOutPointers& ptrs, gpurecoworkflow_internals::GPURecoWorkflowSpec_TPCZSBuffers& tpcZSmeta, o2::gpu::GPUTrackingInOutZS& tpcZS, std::unique_ptr<gpurecoworkflow_internals::GPURecoWorkflow_QueueObject>& context);
   void RunReceiveThread();
@@ -202,12 +212,13 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   std::function<bool(o2::framework::DataProcessingHeader::StartTime)> mPolicyOrder;
   std::unique_ptr<GPUO2Interface> mGPUReco;
   std::unique_ptr<GPUDisplayFrontendInterface> mDisplayFrontend;
+  std::shared_ptr<gpurecoworkflow_internals::GPURecoWorkflowSpec_CTFFilter> mCTFFilter;
 
-  calibObjectStruct mCalibObjects;
+  calibObjectStructTPC mCalibObjects;
   std::unique_ptr<o2::tpc::DeadChannelMapCreator> mTPCDeadChannelMapCreator;
   std::unique_ptr<o2::tpc::CalibdEdxContainer> mdEdxCalibContainerBufferNew;
   std::unique_ptr<TPCPadGainCalib> mTPCPadGainCalibBufferNew;
-  std::queue<calibObjectStruct> mOldCalibObjects;
+  std::queue<calibObjectStructTPC> mOldCalibObjects;
   std::unique_ptr<TPCZSLinkMapping> mTPCZSLinkMapping;
   std::unique_ptr<o2::tpc::VDriftHelper> mTPCVDriftHelper;
   std::unique_ptr<o2::trd::GeometryFlat> mTRDGeometry;
@@ -220,7 +231,7 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   std::unique_ptr<GPUO2InterfaceQA> mQA;
   std::vector<int32_t> mClusterOutputIds;
   std::vector<int32_t> mTPCSectors;
-  std::unique_ptr<o2::its::ITSTrackingInterface> mITSTrackingInterface;
+  std::shared_ptr<o2::its::ITSTrackingInterface> mITSTrackingInterface; // shared_ptr, such that only GPUWorkflowITS.cxx needs the full type
   std::unique_ptr<gpurecoworkflow_internals::GPURecoWorkflowSpec_PipelineInternals> mPipeline;
   o2::its::TimeFrame<7>* mITSTimeFrame = nullptr;
   std::vector<fair::mq::RegionInfo> mRegionInfos;

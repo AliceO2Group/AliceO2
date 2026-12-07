@@ -23,7 +23,7 @@
 #pragma link C++ class o2::fit::Triggers + ;
 #pragma link C++ class vector < o2::fit::Triggers> + ;
 
-#pragma link C++ std::vector < std::pair < uint64_t, int>> + ;
+#pragma link C++ class std::vector < std::pair < uint64_t, int>> + ;
 #pragma link C++ struct o2::fit::DCSDPValues + ;
 /*
 #include "DetectorsCommonDataFormats/DetID.h"

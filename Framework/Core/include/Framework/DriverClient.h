@@ -53,7 +53,7 @@ class DriverClient
   /// Note: this must be guaranteed to be called from the main thread,
   /// because the libuv backend cannot queue write operations on a thread
   /// which is not the main one. In order to do this, one should
-  /// have assert(mainTreadRef.isMainThread()) in the implementation.
+  /// have assert(mainTreadRef.isGlobalContext()) in the implementation.
   /// Notice also that if you want to use uv_async_send, you must make
   /// sure that you do not rely on having as many events as the times
   /// you called uv_async_send, because this is not guaranteed.

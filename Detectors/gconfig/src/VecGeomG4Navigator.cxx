@@ -66,7 +66,8 @@ VecGeomG4Navigator::~VecGeomG4Navigator()
   LOG(info) << "VecGeom navigation: zero steps " << mZeroStepCount << ", stuck pushes " << mStuckPushCount
             << ", abandoned " << mAbandonCount << ", negative safeties " << mNegativeSafetyCount
             << ", unmappable touchables " << mUnmappableHistoryCount << ", relocated resumes "
-            << mRelocatedResumeCount << ", missing exit normals " << mNoNormalCount;
+            << mRelocatedResumeCount << ", missing exit normals " << mNoNormalCount << ", crossings restepped "
+            << mCrossingRestepCount;
   if (mParallelWorld != nullptr) {
     LOG(info) << "VecGeom parallel world: " << mParallelEntries << " steps ended on a node, " << mParallelRelocated
               << " locates overridden";
@@ -115,6 +116,14 @@ double VecGeomG4Navigator::boundaryPush(const V3& point, const V3& dir)
   return std::max(rounding, std::min(mPushDepth / cosn, kMaxPush));
 }
 
+double VecGeomG4Navigator::distanceToCurrentVolume(const V3& point, const V3& dir) const
+{
+  vecgeom::Transformation3D m;
+  mCurState.TopMatrix(m);
+  return mCurState.Top()->GetUnplacedVolume()->DistanceToIn(m.Transform(point), m.TransformDirection(dir),
+                                                            vecgeom::kInfLength);
+}
+
 G4double VecGeomG4Navigator::ComputeStep(const G4ThreeVector& globalPoint, const G4ThreeVector& direction,
                                          const G4double proposedStepLength, G4double& newSafety)
 {
@@ -161,6 +170,27 @@ G4double VecGeomG4Navigator::ComputeStep(const G4ThreeVector& globalPoint, const
   double safety = 0.;
   double vgStep = navigator->ComputeStepAndSafety(toVG(globalPoint), toDir(direction), limit, mStepState, calcSafety,
                                                   safety, true);
+  // Under a field a step can end a little short of the face it crosses. The volume the lean locate found from the
+  // pushed point then does not hold the point and VecGeom gives a zero step out of it. If the direction reaches the
+  // volume just ahead, that exit is spurious: step from where the direction enters it.
+  if (vgStep < 0.05 * kCarTolerance * kG4ToVG && mLeanLocate && samePoint(globalPoint, mPushedFrom) &&
+      mStepState.GetCurrentLevel() <= mCurState.GetCurrentLevel()) {
+    const V3 p = toVG(globalPoint), dir = toDir(direction);
+    const double toFace = distanceToCurrentVolume(p, dir);
+    if (toFace >= 0. && toFace < std::min(kMaxFaceShortfall, limit)) {
+      mPathScratch = mStepState;
+      mStepState = mCurState;
+      double unused = 0.;
+      const double across =
+        navigator->ComputeStepAndSafety(p + toFace * dir, dir, limit - toFace, mStepState, false, unused, true);
+      if (across > 0.) {
+        vgStep = toFace + across;
+        ++mCrossingRestepCount;
+      } else {
+        mStepState = mPathScratch;
+      }
+    }
+  }
   // Outside the parallel world its nodes limit the step and the safety like daughters of every volume;
   // inside a node they are not seen, as in TGeo. A node at the distance of the main boundary is left to
   // the main hierarchy, which is safe because the locate descends from what was entered and then asks the
@@ -379,6 +409,8 @@ G4VPhysicalVolume* VecGeomG4Navigator::LocateGlobalPointAndSetup(const G4ThreeVe
   mLocatedOnBoundary = false;
   mLastLocatedPoint = point;
   mLastLocatedDir = direction != nullptr ? *direction : G4ThreeVector(0., 0., 0.);
+  // Kept by a locate within the volume, which the field propagator makes at this point before its chords.
+  mPushedFrom = push > 0. ? point : kNoPoint;
   mSafetyOrig = kNoPoint;
   clearLastExited();
 
@@ -516,6 +548,7 @@ G4VPhysicalVolume* VecGeomG4Navigator::ResetHierarchyAndLocate(const G4ThreeVect
   mLocatedOnBoundary = false;
   mLastLocatedPoint = point;
   mLastLocatedDir = direction;
+  mPushedFrom = kNoPoint;
   mSafetyOrig = kNoPoint;
   resetZeroSteps();
   fHistory = *history.GetHistory();
@@ -592,8 +625,8 @@ G4double VecGeomG4Navigator::ComputeSafety(const G4ThreeVector& globalPoint, con
   }
   double safety = boundedSafety(mCurState, globalPoint, proposedMaxLength);
   if (mParallelWorld != nullptr && !mInParallelNode && safety > 0.) {
-    // Up to the caller's bound only; the bound returned for a farther node is a valid lower bound.
-    safety = mParallelWorld->safetyToIn(toVG(globalPoint), std::min(safety, proposedMaxLength) * kG4ToVG) * kVGToG4;
+    // Up to the full safety, so that a node farther away leaves it as it is without the parallel world.
+    safety = mParallelWorld->safetyToIn(toVG(globalPoint), safety * kG4ToVG) * kVGToG4;
   }
   if (safety < 0.) {
     ++mNegativeSafetyCount;

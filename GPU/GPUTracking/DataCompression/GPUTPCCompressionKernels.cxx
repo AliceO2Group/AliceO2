@@ -20,6 +20,9 @@
 #include "GPUTPCCompressionTrackModel.h"
 #include "GPUTPCClusterRejection.h"
 #include "GPUTPCCompressionKernels.inc"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <type_traits>
+#endif
 
 using namespace o2::gpu;
 using namespace o2::tpc;
@@ -28,6 +31,9 @@ static_assert(GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCompressionGatherKernels_unb
 static_assert(GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCompressionGatherKernels_unbuffered) == GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCompressionGatherKernels_buffered64));
 static_assert(GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCompressionGatherKernels_unbuffered) == GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCompressionGatherKernels_buffered128));
 static_assert(GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCompressionGatherKernels_unbuffered) == GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCompressionGatherKernels_multiBlock));
+#ifdef __OPENCL__ // OpenCL does not guarantee a sub-group size of GPUCA_WARP_SIZE: the buffered / multi-block gather kernels split the work per warp around warp barriers, which is only uniform with one warp per work-group
+static_assert(GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCompressionGatherKernels_multiBlock) == GPUCA_WARP_SIZE);
+#endif
 
 template <>
 GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step0attached>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& processors)
@@ -39,7 +45,7 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step0at
 
   int32_t myTrack = 0;
   for (uint32_t i = get_global_id(0); i < ioPtrs.nMergedTracks; i += get_global_size(0)) {
-    GPUbarrierWarp();
+    GPUbarrierWarpAlive();
     const GPUTPCGMMergedTrack& GPUrestrict() trk = ioPtrs.mergedTracks[i];
     if (!trk.OK()) {
       continue;
@@ -78,7 +84,7 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step0at
       float y = track.LinearPad2Y(hit.sector, orgCl.getPad(), geo.PadWidth(hit.row), geo.NPads(hit.row));
       float z = geo.LinearTime2Z(hit.sector, orgCl.getTime());
       if (nClustersStored) {
-        if ((hit.sector < GPUTPCGeometry::NSECTORS) ^ (lastSector < GPUTPCGeometry::NSECTORS)) {
+        if ((hit.sector < GPUTPCGeometry::NSECTORS / 2) ^ (lastSector < GPUTPCGeometry::NSECTORS / 2)) { // Do not continue the track model across the central electrode
           break;
         }
         if (track.Propagate(geo.Row2X(hit.row), GPUTPCGeometry::SectorAlpha(hit.sector))) {
@@ -117,21 +123,14 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step0at
         }
         c.rowDiffA[cidx] = row;
         c.sliceLegDiffA[cidx] = sector;
-        float pad = CAMath::Max(0.f, CAMath::Min((float)geo.NPads(GPUTPCGeometry::NROWS - 1), track.LinearY2Pad(hit.sector, track.Y(), geo.PadWidth(hit.row), geo.NPads(hit.row))));
+        float pad = CAMath::Max(0.f, CAMath::Min((float)geo.NPads(GPUTPCGeometry::NROWS - 1), track.LinearY2Pad(hit.sector, track.Y(), geo.PadWidth(hit.row), geo.NPads(hit.row)))); // Not Clamp: NaN must yield NPads on all backends, as in the decoder
         c.padResA[cidx] = orgCl.padPacked - orgCl.packPad(pad);
         float time = CAMath::Max(0.f, geo.LinearZ2Time(hit.sector, track.Z() + zOffset));
         c.timeResA[cidx] = (orgCl.getTimePacked() - orgCl.packTime(time)) & 0xFFFFFF;
       }
       uint16_t qtot = orgCl.qTotPacked, qmax = orgCl.qMax;
       uint8_t sigmapad = orgCl.sigmaPadPacked, sigmatime = orgCl.sigmaTimePacked;
-      if (param.rec.tpc.compressionTypeMask & GPUSettings::CompressionTruncate) {
-        compressor.truncateSignificantBitsChargeMax(qmax, param);
-        compressor.truncateSignificantBitsWidth(sigmapad, param);
-        if (!orgCl.isSaturated()) [[likely]] {
-          compressor.truncateSignificantBitsCharge(qtot, param);
-          compressor.truncateSignificantBitsWidth(sigmatime, param);
-        }
-      }
+      compressor.truncateCluster(qtot, qmax, sigmapad, sigmatime, orgCl.isSaturated(), param);
       c.qTotA[cidx] = qtot;
       c.qMaxA[cidx] = qmax;
       c.sigmaPadA[cidx] = sigmapad;
@@ -150,46 +149,25 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step0at
   }
 }
 
-template <>
-GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<GPUSettings::SortTime>::operator()(uint32_t a, uint32_t b) const
+template <int32_t I>
+GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<I>::operator()(uint32_t a, uint32_t b) const
 {
-  return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
-}
-
-template <>
-GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<GPUSettings::SortPad>::operator()(uint32_t a, uint32_t b) const
-{
-  return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
-}
-
-template <>
-GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<GPUSettings::SortZTimePad>::operator()(uint32_t a, uint32_t b) const
-{
-  if (mClsPtr[a].getTimePacked() >> 3 == mClsPtr[b].getTimePacked() >> 3) {
+  if constexpr (I == GPUSettings::SortTime) {
+    return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
+  } else if constexpr (I == GPUSettings::SortPad) {
+    return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
+  } else if constexpr (I == GPUSettings::SortZTimePad) {
+    if (mClsPtr[a].getTimePacked() >> 3 == mClsPtr[b].getTimePacked() >> 3) {
+      return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
+    }
+    return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
+  } else {
+    static_assert(I == GPUSettings::SortZPadTime);
+    if (mClsPtr[a].padPacked >> 3 == mClsPtr[b].padPacked >> 3) {
+      return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
+    }
     return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
   }
-  return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
-}
-
-template <>
-GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<GPUSettings::SortZPadTime>::operator()(uint32_t a, uint32_t b) const
-{
-  if (mClsPtr[a].padPacked >> 3 == mClsPtr[b].padPacked >> 3) {
-    return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
-  }
-  return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
-}
-
-template <> // Deterministic comparison
-GPUd() bool GPUTPCCompressionKernels::GPUTPCCompressionKernels_Compare<4>::operator()(uint32_t a, uint32_t b) const
-{
-  if (mClsPtr[a].getTimePacked() != mClsPtr[b].getTimePacked()) {
-    return mClsPtr[a].getTimePacked() < mClsPtr[b].getTimePacked();
-  }
-  if (mClsPtr[a].padPacked != mClsPtr[b].padPacked) {
-    return mClsPtr[a].padPacked < mClsPtr[b].padPacked;
-  }
-  return mClsPtr[a].qTotPacked < mClsPtr[b].qTotPacked;
 }
 
 GPUd() bool GPUTPCCompression::rejectCluster(int32_t idx, const GPUParam& GPUrestrict() param, const GPUTrackingInOutPointers& GPUrestrict() ioPtrs) const
@@ -305,14 +283,7 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step1un
 
         uint16_t qtot = orgCl.qTotPacked, qmax = orgCl.qMax;
         uint8_t sigmapad = orgCl.sigmaPadPacked, sigmatime = orgCl.sigmaTimePacked;
-        if (param.rec.tpc.compressionTypeMask & GPUSettings::CompressionTruncate) {
-          compressor.truncateSignificantBitsChargeMax(qmax, param);
-          compressor.truncateSignificantBitsWidth(sigmapad, param);
-          if (!orgCl.isSaturated()) [[likely]] {
-            compressor.truncateSignificantBitsCharge(qtot, param);
-            compressor.truncateSignificantBitsWidth(sigmatime, param);
-          }
-        }
+        compressor.truncateCluster(qtot, qmax, sigmapad, sigmatime, orgCl.isSaturated(), param);
         c.qTotU[outidx] = qtot;
         c.qMaxU[outidx] = qmax;
         c.sigmaPadU[outidx] = sigmapad;
@@ -339,22 +310,17 @@ GPUdii() void GPUTPCCompressionKernels::Thread<GPUTPCCompressionKernels::step1un
   }
 }
 
-template <>
-GPUdi() GPUTPCCompressionGatherKernels::Vec32* GPUTPCCompressionGatherKernels::GPUSharedMemory::getBuffer<GPUTPCCompressionGatherKernels::Vec32>(int32_t iWarp)
+template <typename V>
+GPUdi() V* GPUTPCCompressionGatherKernels::GPUSharedMemory::getBuffer(int32_t iWarp)
 {
-  return buf32[iWarp];
-}
-
-template <>
-GPUdi() GPUTPCCompressionGatherKernels::Vec64* GPUTPCCompressionGatherKernels::GPUSharedMemory::getBuffer<GPUTPCCompressionGatherKernels::Vec64>(int32_t iWarp)
-{
-  return buf64[iWarp];
-}
-
-template <>
-GPUdi() GPUTPCCompressionGatherKernels::Vec128* GPUTPCCompressionGatherKernels::GPUSharedMemory::getBuffer<GPUTPCCompressionGatherKernels::Vec128>(int32_t iWarp)
-{
-  return buf128[iWarp];
+  if constexpr (std::is_same_v<V, Vec32>) {
+    return buf32[iWarp];
+  } else if constexpr (std::is_same_v<V, Vec64>) {
+    return buf64[iWarp];
+  } else {
+    static_assert(std::is_same_v<V, Vec128>);
+    return buf128[iWarp];
+  }
 }
 
 template <typename T, typename S>
@@ -368,58 +334,26 @@ GPUdi() bool GPUTPCCompressionGatherKernels::isAlignedTo(const S* ptr)
   }
 }
 
-template <>
-GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpy<uint8_t>(uint8_t* GPUrestrict() dst, const uint8_t* GPUrestrict() src, uint32_t size, int32_t nThreads, int32_t iThread)
+template <typename T, typename V, typename... Vs>
+GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpyVec(T* GPUrestrict() dst, const T* GPUrestrict() src, uint32_t size, int32_t nThreads, int32_t iThread)
 {
-  constexpr const int32_t vec128Elems = CpyVector<uint8_t, Vec128>::Size;
-  constexpr const int32_t vec64Elems = CpyVector<uint8_t, Vec64>::Size;
-  constexpr const int32_t vec32Elems = CpyVector<uint8_t, Vec32>::Size;
-  constexpr const int32_t vec16Elems = CpyVector<uint8_t, Vec16>::Size;
-
-  if (size >= uint32_t(nThreads * vec128Elems)) {
-    compressorMemcpyVectorised<uint8_t, Vec128>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec64Elems)) {
-    compressorMemcpyVectorised<uint8_t, Vec64>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec32Elems)) {
-    compressorMemcpyVectorised<uint8_t, Vec32>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec16Elems)) {
-    compressorMemcpyVectorised<uint8_t, Vec16>(dst, src, size, nThreads, iThread);
+  if constexpr (sizeof(V) > sizeof(T)) {
+    if (size >= uint32_t(nThreads * CpyVector<T, V>::Size)) {
+      compressorMemcpyVectorised<T, V>(dst, src, size, nThreads, iThread);
+      return;
+    }
+  }
+  if constexpr (sizeof...(Vs) > 0) {
+    compressorMemcpyVec<T, Vs...>(dst, src, size, nThreads, iThread);
   } else {
     compressorMemcpyBasic(dst, src, size, nThreads, iThread);
   }
 }
 
-template <>
-GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpy<uint16_t>(uint16_t* GPUrestrict() dst, const uint16_t* GPUrestrict() src, uint32_t size, int32_t nThreads, int32_t iThread)
+template <typename T>
+GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpy(GPUgeneric() T* GPUrestrict() dst, GPUgeneric() const T* GPUrestrict() src, uint32_t size, int32_t nThreads, int32_t iThread)
 {
-  constexpr const int32_t vec128Elems = CpyVector<uint16_t, Vec128>::Size;
-  constexpr const int32_t vec64Elems = CpyVector<uint16_t, Vec64>::Size;
-  constexpr const int32_t vec32Elems = CpyVector<uint16_t, Vec32>::Size;
-
-  if (size >= uint32_t(nThreads * vec128Elems)) {
-    compressorMemcpyVectorised<uint16_t, Vec128>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec64Elems)) {
-    compressorMemcpyVectorised<uint16_t, Vec64>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec32Elems)) {
-    compressorMemcpyVectorised<uint16_t, Vec32>(dst, src, size, nThreads, iThread);
-  } else {
-    compressorMemcpyBasic(dst, src, size, nThreads, iThread);
-  }
-}
-
-template <>
-GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpy<uint32_t>(uint32_t* GPUrestrict() dst, const uint32_t* GPUrestrict() src, uint32_t size, int32_t nThreads, int32_t iThread)
-{
-  constexpr const int32_t vec128Elems = CpyVector<uint32_t, Vec128>::Size;
-  constexpr const int32_t vec64Elems = CpyVector<uint32_t, Vec64>::Size;
-
-  if (size >= uint32_t(nThreads * vec128Elems)) {
-    compressorMemcpyVectorised<uint32_t, Vec128>(dst, src, size, nThreads, iThread);
-  } else if (size >= uint32_t(nThreads * vec64Elems)) {
-    compressorMemcpyVectorised<uint32_t, Vec64>(dst, src, size, nThreads, iThread);
-  } else {
-    compressorMemcpyBasic(dst, src, size, nThreads, iThread);
-  }
+  compressorMemcpyVec<T, Vec128, Vec64, Vec32, Vec16>(dst, src, size, nThreads, iThread);
 }
 
 template <typename Scalar, typename BaseVector>
@@ -480,7 +414,7 @@ GPUdi() void GPUTPCCompressionGatherKernels::compressorMemcpyBuffered(V* buf, T*
   for (uint32_t i = 0; i < nEntries; i++) {
     uint32_t srcPos = 0;
     uint32_t srcOffset = (srcOffsets[i] * scaleBase1024 / 1024) + diff;
-    uint32_t srcSize = nums[i] - diff;
+    uint32_t srcSize = (uint32_t)nums[i] > (uint32_t)diff ? nums[i] - diff : 0;
 
     if (dstAligned == nullptr) {
       if (not isAlignedTo<V>(dst)) {
@@ -544,6 +478,69 @@ GPUdi() uint32_t GPUTPCCompressionGatherKernels::calculateWarpOffsets(GPUSharedM
   return offset + blockOffset;
 }
 
+GPUdi() void GPUTPCCompressionGatherKernels::warpRange(uint32_t n, uint32_t nWarps, uint32_t iWarp, uint32_t& start, uint32_t& end)
+{
+  const uint32_t perWarp = (n + nWarps - 1) / nWarps;
+  start = perWarp * iWarp;
+  end = CAMath::Min(n, start + perWarp);
+  if (start >= n) {
+    start = 0;
+    end = 0;
+  }
+}
+
+GPUdi() void GPUTPCCompressionGatherKernels::gatherTrackArraysBasic(GPUTPCCompression& GPUrestrict() compressor, int32_t nThreads, int32_t iThread)
+{
+  const auto& input = compressor.mPtrs;
+  auto* output = compressor.mOutput;
+  compressorMemcpyBasic(output->nSliceRowClusters, input.nSliceRowClusters, compressor.NSECTORS * GPUTPCGeometry::NROWS, nThreads, iThread);
+  compressorMemcpyBasic(output->nTrackClusters, input.nTrackClusters, compressor.mMemory->nStoredTracks, nThreads, iThread);
+  compressorMemcpyBasic(output->qPtA, input.qPtA, compressor.mMemory->nStoredTracks, nThreads, iThread);
+  compressorMemcpyBasic(output->rowA, input.rowA, compressor.mMemory->nStoredTracks, nThreads, iThread);
+  compressorMemcpyBasic(output->sliceA, input.sliceA, compressor.mMemory->nStoredTracks, nThreads, iThread);
+  compressorMemcpyBasic(output->timeA, input.timeA, compressor.mMemory->nStoredTracks, nThreads, iThread);
+  compressorMemcpyBasic(output->padA, input.padA, compressor.mMemory->nStoredTracks, nThreads, iThread);
+}
+
+template <typename V>
+GPUdi() void GPUTPCCompressionGatherKernels::gatherUnattachedBuffered(V* buf, GPUTPCCompression& GPUrestrict() compressor, const o2::tpc::ClusterNativeAccess* GPUrestrict() clusters, uint32_t rowStart, uint32_t rowEnd, uint32_t rowsOffset, int32_t nLanes, int32_t iLane)
+{
+  const auto& input = compressor.mPtrs;
+  auto* output = compressor.mOutput;
+  const uint32_t* clusterOffsets = &clusters->clusterOffset[0][0] + rowStart;
+  const uint32_t* nSectorRowClusters = input.nSliceRowClusters + rowStart;
+  const uint32_t nRows = rowEnd - rowStart;
+  compressorMemcpyBuffered(buf, output->qTotU + rowsOffset, input.qTotU, nSectorRowClusters, clusterOffsets, nRows, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
+  compressorMemcpyBuffered(buf, output->qMaxU + rowsOffset, input.qMaxU, nSectorRowClusters, clusterOffsets, nRows, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
+  compressorMemcpyBuffered(buf, output->flagsU + rowsOffset, input.flagsU, nSectorRowClusters, clusterOffsets, nRows, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
+  compressorMemcpyBuffered(buf, output->padDiffU + rowsOffset, input.padDiffU, nSectorRowClusters, clusterOffsets, nRows, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
+  compressorMemcpyBuffered(buf, output->timeDiffU + rowsOffset, input.timeDiffU, nSectorRowClusters, clusterOffsets, nRows, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
+  compressorMemcpyBuffered(buf, output->sigmaPadU + rowsOffset, input.sigmaPadU, nSectorRowClusters, clusterOffsets, nRows, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
+  compressorMemcpyBuffered(buf, output->sigmaTimeU + rowsOffset, input.sigmaTimeU, nSectorRowClusters, clusterOffsets, nRows, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
+}
+
+template <typename V>
+GPUdi() void GPUTPCCompressionGatherKernels::gatherAttachedBuffered(V* buf, GPUTPCCompression& GPUrestrict() compressor, uint32_t trackStart, uint32_t trackEnd, uint32_t tracksOffset, int32_t nLanes, int32_t iLane)
+{
+  const auto& input = compressor.mPtrs;
+  auto* output = compressor.mOutput;
+  const uint16_t* nTrackClustersPtr = input.nTrackClusters + trackStart;
+  const uint32_t* aClsFstIdx = compressor.mAttachedClusterFirstIndex + trackStart;
+  const uint32_t nTracks = trackEnd - trackStart;
+  compressorMemcpyBuffered(buf, output->qTotA + tracksOffset, input.qTotA, nTrackClustersPtr, aClsFstIdx, nTracks, nLanes, iLane, 0);
+  compressorMemcpyBuffered(buf, output->qMaxA + tracksOffset, input.qMaxA, nTrackClustersPtr, aClsFstIdx, nTracks, nLanes, iLane, 0);
+  compressorMemcpyBuffered(buf, output->flagsA + tracksOffset, input.flagsA, nTrackClustersPtr, aClsFstIdx, nTracks, nLanes, iLane, 0);
+  compressorMemcpyBuffered(buf, output->sigmaPadA + tracksOffset, input.sigmaPadA, nTrackClustersPtr, aClsFstIdx, nTracks, nLanes, iLane, 0);
+  compressorMemcpyBuffered(buf, output->sigmaTimeA + tracksOffset, input.sigmaTimeA, nTrackClustersPtr, aClsFstIdx, nTracks, nLanes, iLane, 0);
+
+  // First index stored with track
+  const uint32_t tracksOffsetDiff = tracksOffset - trackStart;
+  compressorMemcpyBuffered(buf, output->rowDiffA + tracksOffsetDiff, input.rowDiffA, nTrackClustersPtr, aClsFstIdx, nTracks, nLanes, iLane, 1);
+  compressorMemcpyBuffered(buf, output->sliceLegDiffA + tracksOffsetDiff, input.sliceLegDiffA, nTrackClustersPtr, aClsFstIdx, nTracks, nLanes, iLane, 1);
+  compressorMemcpyBuffered(buf, output->padResA + tracksOffsetDiff, input.padResA, nTrackClustersPtr, aClsFstIdx, nTracks, nLanes, iLane, 1);
+  compressorMemcpyBuffered(buf, output->timeResA + tracksOffsetDiff, input.timeResA, nTrackClustersPtr, aClsFstIdx, nTracks, nLanes, iLane, 1);
+}
+
 template <>
 GPUdii() void GPUTPCCompressionGatherKernels::Thread<GPUTPCCompressionGatherKernels::unbuffered>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors)
 {
@@ -558,14 +555,8 @@ GPUdii() void GPUTPCCompressionGatherKernels::Thread<GPUTPCCompressionGatherKern
 
   if (iBlock == 0) {
 
-    uint32_t nRows = compressor.NSECTORS * GPUTPCGeometry::NROWS;
-    uint32_t rowsPerWarp = (nRows + nWarps - 1) / nWarps;
-    uint32_t rowStart = rowsPerWarp * iWarp;
-    uint32_t rowEnd = CAMath::Min(nRows, rowStart + rowsPerWarp);
-    if (rowStart >= nRows) {
-      rowStart = 0;
-      rowEnd = 0;
-    }
+    uint32_t rowStart, rowEnd;
+    warpRange(compressor.NSECTORS * GPUTPCGeometry::NROWS, nWarps, iWarp, rowStart, rowEnd);
 
     uint32_t rowsOffset = calculateWarpOffsets(smem, compressor.mPtrs.nSliceRowClusters, rowStart, rowEnd, nWarps, iWarp, nLanes, iLane);
 
@@ -600,17 +591,14 @@ GPUdii() void GPUTPCCompressionGatherKernels::Thread<GPUTPCCompressionGatherKern
   }
 
   if (iBlock == 1) {
-    uint32_t tracksPerWarp = (compressor.mMemory->nStoredTracks + nWarps - 1) / nWarps;
-    uint32_t trackStart = tracksPerWarp * iWarp;
-    uint32_t trackEnd = CAMath::Min(compressor.mMemory->nStoredTracks, trackStart + tracksPerWarp);
-    if (trackStart >= compressor.mMemory->nStoredTracks) {
-      trackStart = 0;
-      trackEnd = 0;
-    }
+    const uint32_t tracksPerWarp = (compressor.mMemory->nStoredTracks + nWarps - 1) / nWarps; // Loop bound, the same for all warps of the block for the barriers
+    uint32_t trackStart, trackEnd;
+    warpRange(compressor.mMemory->nStoredTracks, nWarps, iWarp, trackStart, trackEnd);
 
     uint32_t tracksOffset = calculateWarpOffsets(smem, compressor.mPtrs.nTrackClusters, trackStart, trackEnd, nWarps, iWarp, nLanes, iLane);
 
-    for (uint32_t i = trackStart; i < trackEnd; i += nLanes) {
+    for (uint32_t iTrk = 0; iTrk < tracksPerWarp; iTrk += nLanes) {
+      const uint32_t i = trackStart + iTrk;
       uint32_t nTrackClusters = 0;
       uint32_t srcOffset = 0;
 
@@ -620,8 +608,9 @@ GPUdii() void GPUTPCCompressionGatherKernels::Thread<GPUTPCCompressionGatherKern
       }
       smem.unbuffered.sizes[iWarp][iLane] = nTrackClusters;
       smem.unbuffered.srcOffsets[iWarp][iLane] = srcOffset;
+      GPUbarrierWarp();
 
-      uint32_t elems = (i + nLanes < trackEnd) ? nLanes : (trackEnd - i);
+      uint32_t elems = i < trackEnd ? CAMath::Min<uint32_t>(nLanes, trackEnd - i) : 0;
 
       for (uint32_t j = 0; j < elems; j++) {
         nTrackClusters = smem.unbuffered.sizes[iWarp][j];
@@ -634,13 +623,15 @@ GPUdii() void GPUTPCCompressionGatherKernels::Thread<GPUTPCCompressionGatherKern
         compressorMemcpy(compressor.mOutput->sigmaTimeA + tracksOffset, compressor.mPtrs.sigmaTimeA + srcOffset, nTrackClusters, nLanes, iLane);
 
         // First index stored with track
-        compressorMemcpy(compressor.mOutput->rowDiffA + tracksOffset - idx, compressor.mPtrs.rowDiffA + srcOffset + 1, (nTrackClusters - 1), nLanes, iLane);
-        compressorMemcpy(compressor.mOutput->sliceLegDiffA + tracksOffset - idx, compressor.mPtrs.sliceLegDiffA + srcOffset + 1, (nTrackClusters - 1), nLanes, iLane);
-        compressorMemcpy(compressor.mOutput->padResA + tracksOffset - idx, compressor.mPtrs.padResA + srcOffset + 1, (nTrackClusters - 1), nLanes, iLane);
-        compressorMemcpy(compressor.mOutput->timeResA + tracksOffset - idx, compressor.mPtrs.timeResA + srcOffset + 1, (nTrackClusters - 1), nLanes, iLane);
+        const uint32_t nTrackClustersReduced = nTrackClusters ? nTrackClusters - 1 : 0;
+        compressorMemcpy(compressor.mOutput->rowDiffA + tracksOffset - idx, compressor.mPtrs.rowDiffA + srcOffset + 1, nTrackClustersReduced, nLanes, iLane);
+        compressorMemcpy(compressor.mOutput->sliceLegDiffA + tracksOffset - idx, compressor.mPtrs.sliceLegDiffA + srcOffset + 1, nTrackClustersReduced, nLanes, iLane);
+        compressorMemcpy(compressor.mOutput->padResA + tracksOffset - idx, compressor.mPtrs.padResA + srcOffset + 1, nTrackClustersReduced, nLanes, iLane);
+        compressorMemcpy(compressor.mOutput->timeResA + tracksOffset - idx, compressor.mPtrs.timeResA + srcOffset + 1, nTrackClustersReduced, nLanes, iLane);
 
         tracksOffset += nTrackClusters;
       }
+      GPUbarrierWarp();
     }
   }
 }
@@ -661,80 +652,25 @@ GPUdii() void GPUTPCCompressionGatherKernels::gatherBuffered(int32_t nBlocks, in
   int32_t nLanes = GPUCA_WARP_SIZE;
   int32_t iLane = iThread % GPUCA_WARP_SIZE;
 
-  auto& input = compressor.mPtrs;
-  auto* output = compressor.mOutput;
-
-  uint32_t nRows = compressor.NSECTORS * GPUTPCGeometry::NROWS;
-  uint32_t rowsPerWarp = (nRows + nGlobalWarps - 1) / nGlobalWarps;
-  uint32_t rowStart = rowsPerWarp * iGlobalWarp;
-  uint32_t rowEnd = CAMath::Min(nRows, rowStart + rowsPerWarp);
-  if (rowStart >= nRows) {
-    rowStart = 0;
-    rowEnd = 0;
-  }
-  rowsPerWarp = rowEnd - rowStart;
-
-  uint32_t rowsOffset = calculateWarpOffsets(smem, input.nSliceRowClusters, rowStart, rowEnd, nWarps, iWarp, nLanes, iLane);
-
-  uint32_t nStoredTracks = compressor.mMemory->nStoredTracks;
-  uint32_t tracksPerWarp = (nStoredTracks + nGlobalWarps - 1) / nGlobalWarps;
-  uint32_t trackStart = tracksPerWarp * iGlobalWarp;
-  uint32_t trackEnd = CAMath::Min(nStoredTracks, trackStart + tracksPerWarp);
-  if (trackStart >= nStoredTracks) {
-    trackStart = 0;
-    trackEnd = 0;
-  }
-  tracksPerWarp = trackEnd - trackStart;
-
-  uint32_t tracksOffset = calculateWarpOffsets(smem, input.nTrackClusters, trackStart, trackEnd, nWarps, iWarp, nLanes, iLane);
+  uint32_t rowStart, rowEnd, trackStart, trackEnd;
+  warpRange(compressor.NSECTORS * GPUTPCGeometry::NROWS, nGlobalWarps, iGlobalWarp, rowStart, rowEnd);
+  const uint32_t rowsOffset = calculateWarpOffsets(smem, compressor.mPtrs.nSliceRowClusters, rowStart, rowEnd, nWarps, iWarp, nLanes, iLane);
+  warpRange(compressor.mMemory->nStoredTracks, nGlobalWarps, iGlobalWarp, trackStart, trackEnd);
+  const uint32_t tracksOffset = calculateWarpOffsets(smem, compressor.mPtrs.nTrackClusters, trackStart, trackEnd, nWarps, iWarp, nLanes, iLane);
 
   if (iBlock == 0) {
-    compressorMemcpyBasic(output->nSliceRowClusters, input.nSliceRowClusters, compressor.NSECTORS * GPUTPCGeometry::NROWS, nThreads, iThread);
-    compressorMemcpyBasic(output->nTrackClusters, input.nTrackClusters, compressor.mMemory->nStoredTracks, nThreads, iThread);
-    compressorMemcpyBasic(output->qPtA, input.qPtA, compressor.mMemory->nStoredTracks, nThreads, iThread);
-    compressorMemcpyBasic(output->rowA, input.rowA, compressor.mMemory->nStoredTracks, nThreads, iThread);
-    compressorMemcpyBasic(output->sliceA, input.sliceA, compressor.mMemory->nStoredTracks, nThreads, iThread);
-    compressorMemcpyBasic(output->timeA, input.timeA, compressor.mMemory->nStoredTracks, nThreads, iThread);
-    compressorMemcpyBasic(output->padA, input.padA, compressor.mMemory->nStoredTracks, nThreads, iThread);
+    gatherTrackArraysBasic(compressor, nThreads, iThread);
   }
 
-  const uint32_t* clusterOffsets = &clusters->clusterOffset[0][0] + rowStart;
-  const uint32_t* nSectorRowClusters = input.nSliceRowClusters + rowStart;
-
   auto* buf = smem.getBuffer<V>(iWarp);
-
-  compressorMemcpyBuffered(buf, output->qTotU + rowsOffset, input.qTotU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-  compressorMemcpyBuffered(buf, output->qMaxU + rowsOffset, input.qMaxU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-  compressorMemcpyBuffered(buf, output->flagsU + rowsOffset, input.flagsU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-  compressorMemcpyBuffered(buf, output->padDiffU + rowsOffset, input.padDiffU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-  compressorMemcpyBuffered(buf, output->timeDiffU + rowsOffset, input.timeDiffU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-  compressorMemcpyBuffered(buf, output->sigmaPadU + rowsOffset, input.sigmaPadU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-  compressorMemcpyBuffered(buf, output->sigmaTimeU + rowsOffset, input.sigmaTimeU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-
-  const uint16_t* nTrackClustersPtr = input.nTrackClusters + trackStart;
-  const uint32_t* aClsFstIdx = compressor.mAttachedClusterFirstIndex + trackStart;
-
-  compressorMemcpyBuffered(buf, output->qTotA + tracksOffset, input.qTotA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 0);
-  compressorMemcpyBuffered(buf, output->qMaxA + tracksOffset, input.qMaxA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 0);
-  compressorMemcpyBuffered(buf, output->flagsA + tracksOffset, input.flagsA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 0);
-  compressorMemcpyBuffered(buf, output->sigmaPadA + tracksOffset, input.sigmaPadA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 0);
-  compressorMemcpyBuffered(buf, output->sigmaTimeA + tracksOffset, input.sigmaTimeA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 0);
-
-  // First index stored with track
-  uint32_t tracksOffsetDiff = tracksOffset - trackStart;
-  compressorMemcpyBuffered(buf, output->rowDiffA + tracksOffsetDiff, input.rowDiffA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 1);
-  compressorMemcpyBuffered(buf, output->sliceLegDiffA + tracksOffsetDiff, input.sliceLegDiffA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 1);
-  compressorMemcpyBuffered(buf, output->padResA + tracksOffsetDiff, input.padResA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 1);
-  compressorMemcpyBuffered(buf, output->timeResA + tracksOffsetDiff, input.timeResA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 1);
+  gatherUnattachedBuffered(buf, compressor, clusters, rowStart, rowEnd, rowsOffset, nLanes, iLane);
+  gatherAttachedBuffered(buf, compressor, trackStart, trackEnd, tracksOffset, nLanes, iLane);
 }
 
 GPUdii() void GPUTPCCompressionGatherKernels::gatherMulti(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() processors)
 {
   GPUTPCCompression& GPUrestrict() compressor = processors.tpcCompressor;
   const o2::tpc::ClusterNativeAccess* GPUrestrict() clusters = processors.ioPtrs.clustersNative;
-  const auto& input = compressor.mPtrs;
-  auto* output = compressor.mOutput;
-
   const int32_t nWarps = nThreads / GPUCA_WARP_SIZE;
   const int32_t iWarp = iThread / GPUCA_WARP_SIZE;
   const int32_t nLanes = GPUCA_WARP_SIZE;
@@ -742,68 +678,17 @@ GPUdii() void GPUTPCCompressionGatherKernels::gatherMulti(int32_t nBlocks, int32
   auto* buf = smem.getBuffer<Vec128>(iWarp);
 
   if (iBlock == 0) {
-    compressorMemcpyBasic(output->nSliceRowClusters, input.nSliceRowClusters, compressor.NSECTORS * GPUTPCGeometry::NROWS, nThreads, iThread);
-    compressorMemcpyBasic(output->nTrackClusters, input.nTrackClusters, compressor.mMemory->nStoredTracks, nThreads, iThread);
-    compressorMemcpyBasic(output->qPtA, input.qPtA, compressor.mMemory->nStoredTracks, nThreads, iThread);
-    compressorMemcpyBasic(output->rowA, input.rowA, compressor.mMemory->nStoredTracks, nThreads, iThread);
-    compressorMemcpyBasic(output->sliceA, input.sliceA, compressor.mMemory->nStoredTracks, nThreads, iThread);
-    compressorMemcpyBasic(output->timeA, input.timeA, compressor.mMemory->nStoredTracks, nThreads, iThread);
-    compressorMemcpyBasic(output->padA, input.padA, compressor.mMemory->nStoredTracks, nThreads, iThread);
+    gatherTrackArraysBasic(compressor, nThreads, iThread);
   } else if (iBlock & 1) {
-    const uint32_t nGlobalWarps = nWarps * (nBlocks - 1) / 2;
-    const uint32_t iGlobalWarp = nWarps * (iBlock - 1) / 2 + iWarp;
-
-    const uint32_t nRows = compressor.NSECTORS * GPUTPCGeometry::NROWS;
-    uint32_t rowsPerWarp = (nRows + nGlobalWarps - 1) / nGlobalWarps;
-    uint32_t rowStart = rowsPerWarp * iGlobalWarp;
-    uint32_t rowEnd = CAMath::Min(nRows, rowStart + rowsPerWarp);
-    if (rowStart >= nRows) {
-      rowStart = 0;
-      rowEnd = 0;
-    }
-    rowsPerWarp = rowEnd - rowStart;
-
-    const uint32_t rowsOffset = calculateWarpOffsets(smem, input.nSliceRowClusters, rowStart, rowEnd, nWarps, iWarp, nLanes, iLane);
-    const uint32_t* clusterOffsets = &clusters->clusterOffset[0][0] + rowStart;
-    const uint32_t* nSectorRowClusters = input.nSliceRowClusters + rowStart;
-
-    compressorMemcpyBuffered(buf, output->qTotU + rowsOffset, input.qTotU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-    compressorMemcpyBuffered(buf, output->qMaxU + rowsOffset, input.qMaxU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-    compressorMemcpyBuffered(buf, output->flagsU + rowsOffset, input.flagsU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-    compressorMemcpyBuffered(buf, output->padDiffU + rowsOffset, input.padDiffU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-    compressorMemcpyBuffered(buf, output->timeDiffU + rowsOffset, input.timeDiffU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-    compressorMemcpyBuffered(buf, output->sigmaPadU + rowsOffset, input.sigmaPadU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
-    compressorMemcpyBuffered(buf, output->sigmaTimeU + rowsOffset, input.sigmaTimeU, nSectorRowClusters, clusterOffsets, rowsPerWarp, nLanes, iLane, 0, compressor.mMaxClusterFactorBase1024);
+    uint32_t rowStart, rowEnd;
+    warpRange(compressor.NSECTORS * GPUTPCGeometry::NROWS, nWarps * (nBlocks - 1) / 2, nWarps * (iBlock - 1) / 2 + iWarp, rowStart, rowEnd);
+    const uint32_t rowsOffset = calculateWarpOffsets(smem, compressor.mPtrs.nSliceRowClusters, rowStart, rowEnd, nWarps, iWarp, nLanes, iLane);
+    gatherUnattachedBuffered(buf, compressor, clusters, rowStart, rowEnd, rowsOffset, nLanes, iLane);
   } else {
-    const uint32_t nGlobalWarps = nWarps * (nBlocks - 1) / 2;
-    const uint32_t iGlobalWarp = nWarps * (iBlock / 2 - 1) + iWarp;
-
-    const uint32_t nStoredTracks = compressor.mMemory->nStoredTracks;
-    uint32_t tracksPerWarp = (nStoredTracks + nGlobalWarps - 1) / nGlobalWarps;
-    uint32_t trackStart = tracksPerWarp * iGlobalWarp;
-    uint32_t trackEnd = CAMath::Min(nStoredTracks, trackStart + tracksPerWarp);
-    if (trackStart >= nStoredTracks) {
-      trackStart = 0;
-      trackEnd = 0;
-    }
-    tracksPerWarp = trackEnd - trackStart;
-
-    const uint32_t tracksOffset = calculateWarpOffsets(smem, input.nTrackClusters, trackStart, trackEnd, nWarps, iWarp, nLanes, iLane);
-    const uint16_t* nTrackClustersPtr = input.nTrackClusters + trackStart;
-    const uint32_t* aClsFstIdx = compressor.mAttachedClusterFirstIndex + trackStart;
-
-    compressorMemcpyBuffered(buf, output->qTotA + tracksOffset, input.qTotA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 0);
-    compressorMemcpyBuffered(buf, output->qMaxA + tracksOffset, input.qMaxA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 0);
-    compressorMemcpyBuffered(buf, output->flagsA + tracksOffset, input.flagsA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 0);
-    compressorMemcpyBuffered(buf, output->sigmaPadA + tracksOffset, input.sigmaPadA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 0);
-    compressorMemcpyBuffered(buf, output->sigmaTimeA + tracksOffset, input.sigmaTimeA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 0);
-
-    // First index stored with track
-    uint32_t tracksOffsetDiff = tracksOffset - trackStart;
-    compressorMemcpyBuffered(buf, output->rowDiffA + tracksOffsetDiff, input.rowDiffA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 1);
-    compressorMemcpyBuffered(buf, output->sliceLegDiffA + tracksOffsetDiff, input.sliceLegDiffA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 1);
-    compressorMemcpyBuffered(buf, output->padResA + tracksOffsetDiff, input.padResA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 1);
-    compressorMemcpyBuffered(buf, output->timeResA + tracksOffsetDiff, input.timeResA, nTrackClustersPtr, aClsFstIdx, tracksPerWarp, nLanes, iLane, 1);
+    uint32_t trackStart, trackEnd;
+    warpRange(compressor.mMemory->nStoredTracks, nWarps * (nBlocks - 1) / 2, nWarps * (iBlock / 2 - 1) + iWarp, trackStart, trackEnd);
+    const uint32_t tracksOffset = calculateWarpOffsets(smem, compressor.mPtrs.nTrackClusters, trackStart, trackEnd, nWarps, iWarp, nLanes, iLane);
+    gatherAttachedBuffered(buf, compressor, trackStart, trackEnd, tracksOffset, nLanes, iLane);
   }
 }
 

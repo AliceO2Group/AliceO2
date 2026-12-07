@@ -13,6 +13,7 @@
 /// \author Sergey Gorbunov, David Rohr
 
 #include "GPUTPCGMPropagator.h"
+#include "GPUTPCGMPropagator.inc"
 #include "GPUTPCGMPhysicalTrackModel.h"
 #include "GPUParam.h"
 #include "GPUTPCGMMergedTrackHit.h"
@@ -88,7 +89,7 @@ GPUd() int32_t GPUTPCGMPropagator::RotateToAlpha(float newAlpha)
   float py0 = mT0.Py();
   // float pt0 = mT0.GetPt();
 
-  if (CAMath::Abs(mT->GetSinPhi()) >= mMaxSinPhi || CAMath::Abs(px0) < (1 - mMaxSinPhi)) {
+  if (CAMath::Abs(mT->GetSinPhi()) >= constants::MAX_SIN_PHI || CAMath::Abs(px0) < (1 - constants::MAX_SIN_PHI)) {
     return -1;
   }
 
@@ -104,7 +105,7 @@ GPUd() int32_t GPUTPCGMPropagator::RotateToAlpha(float newAlpha)
     t0.UpdateValues();
   }
 
-  if (CAMath::Abs(py1) > mMaxSinPhi * mT0.GetPt() || CAMath::Abs(px1) < (1 - mMaxSinPhi)) {
+  if (CAMath::Abs(py1) > constants::MAX_SIN_PHI * mT0.GetPt() || CAMath::Abs(px1) < (1 - constants::MAX_SIN_PHI)) {
     return -1;
   }
 
@@ -128,7 +129,7 @@ GPUd() int32_t GPUTPCGMPropagator::RotateToAlpha(float newAlpha)
     }
   }
 
-  if (CAMath::Abs(t0.SinPhi()) >= mMaxSinPhi) {
+  if (CAMath::Abs(t0.SinPhi()) >= constants::MAX_SIN_PHI) {
     return -1;
   }
 
@@ -269,7 +270,7 @@ GPUd() int32_t GPUTPCGMPropagator::PropagateToXAlpha(float posX, float posAlpha,
     return 1;
   }
 
-  if (CAMath::Abs(t0e.SinPhi()) >= mMaxSinPhi) {
+  if (CAMath::Abs(t0e.SinPhi()) >= constants::MAX_SIN_PHI) {
     return -3;
   }
 
@@ -298,7 +299,7 @@ GPUd() int32_t GPUTPCGMPropagator::PropagateToXAlphaBz(float posX, float posAlph
     return 1;
   }
 
-  if (CAMath::Abs(t0e.SinPhi()) >= mMaxSinPhi) {
+  if (CAMath::Abs(t0e.SinPhi()) >= constants::MAX_SIN_PHI) {
     return -3;
   }
 
@@ -588,7 +589,7 @@ GPUd() float GPUTPCGMPropagator::PredictChi2(float posY, float posZ, float err2Y
   const float z0 = posY - mP[0];
   const float z1 = posZ - mP[1];
 
-  if (!mFitInProjections || mT->NDF() <= 0) {
+  if (mFitInProjections || mT->NDF() <= 0) {
     const float w0 = 1.f / (err2Y + mC[0]);
     const float w2 = 1.f / (err2Z + mC[2]);
     return w0 * z0 * z0 + w2 * z1 * z1;
@@ -686,7 +687,7 @@ GPUd() int32_t GPUTPCGMPropagator::Update(float posY, float posZ, int16_t cluste
   }
   float dChi2 = chi2Y + chi2Z;
   // GPUInfo("hits %d chi2 %f, new %f %f (dy %f dz %f)", N, mChi2, chi2Y, chi2Z, z0, z1);
-  if (rejectChi2 && RejectCluster(chi2Y * param->rec.tpc.clusterRejectChi2TolleranceY, chi2Z * param->rec.tpc.clusterRejectChi2TolleranceZ, clusterState)) {
+  if (rejectChi2 && RejectCluster(chi2Y * param->rec.tpc.clusterRejectChi2TolleranceY, chi2Z * param->rec.tpc.clusterRejectChi2TolleranceZ, clusterState, *param)) {
     return updateErrorClusterRejectedInUpdate;
   }
   mT->Chi2() += dChi2;
@@ -815,7 +816,7 @@ GPUd() void GPUTPCGMPropagator::CalculateMaterialCorrection()
   float beta2 = w2 / (w2 + mass2 * pti2);
 
   float p2 = w2 / pti2; // impuls 2
-  float betheRho = ApproximateBetheBloch(p2 / mass2) * mMaterial.rho;
+  float betheRho = ApproximateBetheBloch(beta2) * mMaterial.rho;
   float E = CAMath::Sqrt(p2 + mass2);
   float theta2 = (14.1f * 14.1f / 1.e6f) / (beta2 * p2) * mMaterial.radLenInv;
 
@@ -862,10 +863,10 @@ GPUd() void GPUTPCGMPropagator::Rotate180()
   mSinAlpha = -mSinAlpha;
 
   float* c = mT->Cov();
-  c[6] = -c[6];
+  c[1] = -c[1];
+  c[3] = -c[3];
   c[7] = -c[7];
   c[8] = -c[8];
-  c[10] = -c[10];
   c[11] = -c[11];
   c[12] = -c[12];
 }

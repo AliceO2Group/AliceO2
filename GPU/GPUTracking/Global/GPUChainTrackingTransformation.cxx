@@ -26,9 +26,23 @@
 #include "DataFormatsTPC/ZeroSuppression.h"
 #include "CommonDataFormat/InteractionRecord.h"
 #include "utils/strtag.h"
+#include <stdexcept>
+#include <vector>
 
 using namespace o2::gpu;
 using namespace o2::tpc;
+
+void GPUChainTracking::SetupClustersNativeOnGPU(RecoStep step, const o2::tpc::ClusterNativeAccess& clusters, bool setGPUBuffer, int32_t stream, deviceEvent* ev)
+{
+  processorsShadow()->ioPtrs.clustersNative = mInputsShadow->mPclusterNativeAccess;
+  WriteToConstantMemory(step, &GPUConstantMem::ioPtrs, processorsShadow()->ioPtrs, stream);
+  *mInputsHost->mPclusterNativeAccess = clusters;
+  if (setGPUBuffer) {
+    mInputsHost->mPclusterNativeAccess->clustersLinear = mInputsShadow->mPclusterNativeBuffer;
+    mInputsHost->mPclusterNativeAccess->setOffsetPtrs();
+  }
+  TransferMemoryResourceLinkToGPU(step, mInputsHost->mResourceClusterNativeAccess, stream, ev);
+}
 
 bool GPUChainTracking::NeedTPCClustersOnGPU()
 {
@@ -44,13 +58,8 @@ int32_t GPUChainTracking::ConvertNativeToClusterData()
   if (mRec->IsGPU() && !(mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCClusterFinding) && NeedTPCClustersOnGPU()) {
     mInputsHost->mNClusterNative = mInputsShadow->mNClusterNative = mIOPtrs.clustersNative->nClustersTotal;
     AllocateRegisteredMemory(mInputsHost->mResourceClusterNativeBuffer);
-    processorsShadow()->ioPtrs.clustersNative = mInputsShadow->mPclusterNativeAccess;
-    WriteToConstantMemory(RecoStep::TPCConversion, (char*)&processors()->ioPtrs - (char*)processors(), &processorsShadow()->ioPtrs, sizeof(processorsShadow()->ioPtrs), 0);
-    *mInputsHost->mPclusterNativeAccess = *mIOPtrs.clustersNative;
-    mInputsHost->mPclusterNativeAccess->clustersLinear = mInputsShadow->mPclusterNativeBuffer;
-    mInputsHost->mPclusterNativeAccess->setOffsetPtrs();
     GPUMemCpy(RecoStep::TPCConversion, mInputsShadow->mPclusterNativeBuffer, mIOPtrs.clustersNative->clustersLinear, sizeof(mIOPtrs.clustersNative->clustersLinear[0]) * mIOPtrs.clustersNative->nClustersTotal, 0, true);
-    TransferMemoryResourceLinkToGPU(RecoStep::TPCConversion, mInputsHost->mResourceClusterNativeAccess, 0);
+    SetupClustersNativeOnGPU(RecoStep::TPCConversion, *mIOPtrs.clustersNative, true, 0);
     transferClusters = true;
   }
   if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent) {
@@ -83,8 +92,8 @@ void GPUChainTracking::ConvertRun2RawToNative()
 
 void GPUChainTracking::ConvertZSEncoder(int32_t version)
 {
-  mIOMem.tpcZSmeta2.reset(new GPUTrackingInOutZS::GPUTrackingInOutZSMeta);
-  mIOMem.tpcZSmeta.reset(new GPUTrackingInOutZS);
+  mIOMem.tpcZSmeta2 = std::make_unique<GPUTrackingInOutZS::GPUTrackingInOutZSMeta>();
+  mIOMem.tpcZSmeta = std::make_unique<GPUTrackingInOutZS>();
   o2::InteractionRecord ir{0, mIOPtrs.settingsTF && mIOPtrs.settingsTF->hasTfStartOrbit ? mIOPtrs.settingsTF->tfStartOrbit : 0u};
   GPUReconstructionConvert::RunZSEncoder(*mIOPtrs.tpcPackedDigits, &mIOMem.tpcZSpages, &mIOMem.tpcZSmeta2->n[0][0], nullptr, &ir, param(), version, true);
   GPUReconstructionConvert::RunZSEncoderCreateMeta(mIOMem.tpcZSpages.get(), &mIOMem.tpcZSmeta2->n[0][0], &mIOMem.tpcZSmeta2->ptr[0][0], mIOMem.tpcZSmeta.get());
@@ -130,7 +139,7 @@ int32_t GPUChainTracking::ForwardTPCDigits()
       }
     }
   }
-  mIOMem.clustersNative.reset(new ClusterNative[nTotal]);
+  mIOMem.clustersNative = std::make_unique_for_overwrite<ClusterNative[]>(nTotal);
   nTotal = 0;
   mClusterNativeAccess->clustersLinear = mIOMem.clustersNative.get();
   for (uint32_t i = 0; i < NSECTORS; i++) {

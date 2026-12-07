@@ -16,6 +16,8 @@
 #define QONMODULE_VECPOD_H
 
 #include <vector>
+#include <cstddef>
+#include <memory>
 
 template <class T>
 struct vecpod_allocator {
@@ -24,7 +26,7 @@ struct vecpod_allocator {
   T* allocate(std::size_t n) { return std::allocator<T>().allocate(n); }
   void deallocate(T* p, std::size_t n) { std::allocator<T>().deallocate(p, n); }
   static void construct(T*) {}
-  bool operator==(const vecpod_allocator&) const { return true; } // Stateless (no member, so std::vector does not store it), needed e.g. for the move assignment of std::vector
+  bool operator==(const vecpod_allocator&) const { return true; }
 };
 
 template <class T>

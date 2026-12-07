@@ -21,6 +21,9 @@
 #include <vector>
 #include <unordered_map>
 #include <mutex>
+#include <array>
+#include <memory>
+#include <string>
 #include <utils/vecpod.h>
 
 namespace o2::gpu
@@ -155,7 +158,7 @@ class GPUDisplayBackendVulkan : public GPUDisplayBackend
   vk::SwapchainKHR mSwapChain;
   bool mMustUpdateSwapChain = false;
   uint8_t mSwapChainSuboptimal = 0; // Bitmask if last acquire / present / ... returned SUBOPTIMAL: recreate only on the first one
-  bool mFrameSkipped = false;       // No image acquired in this frame (timeout)
+  bool mFrameSkipped = false;
   void handleSwapChainResult(vk::Result retVal, uint8_t suboptimalBit);
   std::vector<vk::Image> mSwapChainImages;
   std::vector<vk::ImageView> mSwapChainImageViews;
@@ -230,6 +233,7 @@ class GPUDisplayBackendVulkan : public GPUDisplayBackend
   uint64_t mLastPresentId = 0;            // Last present ID of the current swapchain, 0 = none
   bool mDownsampleFSAA = false;
   bool mMixingSupported = 0;
+  bool mOffscreenForScreenshot = false; // Downsample images created with transfer source usage for screenshots
 
   VulkanBuffer mMixingTextureVertexArray;
 };

@@ -19,6 +19,8 @@ if(GPUCA_DETERMINISTIC_MODE GREATER_EQUAL ${GPUCA_DETERMINISTIC_MODE_MAP_NO_FAST
 elseif(NOT CMAKE_BUILD_TYPE_UPPER STREQUAL "DEBUG")
   if(GPUCA_DETERMINISTIC_MODE GREATER_EQUAL ${GPUCA_DETERMINISTIC_MODE_MAP_OPTO2})
     set(CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UPPER} "${CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UPPER}} -O2")
+  elseif(GPUCA_BUILD_OPT_LEVEL) # Standalone build only, host code only
+    set(CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UPPER} "${CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UPPER}} -${GPUCA_BUILD_OPT_LEVEL} -ffast-math")
   else()
     set(CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UPPER} "${CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UPPER}} -O3 -ffast-math")
   endif()
@@ -135,6 +137,7 @@ set(HDRS_INSTALL
     DataCompression/GPUTPCClusterRejection.h
     DataCompression/GPUTPCCompressionKernels.inc
     DataCompression/TPCClusterDecompressionCore.inc
+    DataCompression/TPCClusterDecompressionFilter.inc
     DataTypes/GPUdEdxInfo.h
     DataTypes/GPUHostDataTypes.h
     DataTypes/GPUO2DataTypes.h
@@ -163,6 +166,7 @@ set(HDRS_INSTALL
     SectorTracker/GPUTPCBaseTrackParam.h
     SectorTracker/GPUTPCClusterData.h
     SectorTracker/GPUTPCDef.h
+    SectorTracker/GPUTPCExtrapolationCandidate.h
     SectorTracker/GPUTPCHit.h
     SectorTracker/GPUTPCHitId.h
     SectorTracker/GPUTPCMCInfo.h
@@ -172,11 +176,8 @@ set(HDRS_INSTALL
     TPCConvert/GPUTPCConvertImpl.h
     TRDTracking/GPUTRDGeometry.h
     TRDTracking/GPUTRDSpacePoint.h
-    TRDTracking/GPUTRDTrackData.h
     TRDTracking/GPUTRDTrackerDebug.h
     TRDTracking/GPUTRDTrackletLabels.h
-    TRDTracking/GPUTRDTrackPoint.h
-    TRDTracking/GPUTRDTrackPoint.h
     DataTypes/GPUTPCGMPolynomialField.h
     DataTypes/GPUSettingsParam.h
 )
@@ -497,7 +498,7 @@ endif()
 if(METAL_ENABLED)
   add_subdirectory(Base/metal)
 elseif(CUDA_ENABLED OR OPENCL_ENABLED OR HIP_ENABLED)
-  make_directory(${CMAKE_CURRENT_BINARY_DIR}/genGPUArch)
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/genGPUArch)
   set(GPU_CONST_PARAM_FILES)
   foreach(GPU_ARCH ${GPU_CONST_PARAM_ARCHITECTUES})
     set(PARAMFILE ${CMAKE_CURRENT_BINARY_DIR}/genGPUArch/gpu_const_param_${GPU_ARCH}.par)

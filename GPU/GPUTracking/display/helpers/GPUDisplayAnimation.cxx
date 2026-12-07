@@ -19,6 +19,11 @@
 
 #include <algorithm>
 #include <numeric>
+#include <array>
+#include <cmath>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace o2::gpu;
 
@@ -37,7 +42,7 @@ void GPUDisplay::setAnimationPoint()
 {
   StopAnimation();
   auto& times = mCfgC.animationPoints.values;
-  times.emplace_back(times.size() ? times.back() + ((int32_t)(mCfgO.animationDelay * 20)) / 20.f : 0.f);
+  times.emplace_back(times.size() ? times.back() + std::max(0.001f, mCfgO.animationDelay) : 0.f);
   mAnimationVectors.push_back({{mXYZ[0], mXYZ[1], mXYZ[2], mAngle[0], mAngle[1], mAngle[2]}, mCfgL});
   mCfgC.animationPoints.selected = -1;
 }
@@ -150,7 +155,7 @@ void GPUDisplay::removeAnimationPoint(int32_t i)
   auto& times = mCfgC.animationPoints.values;
   mAnimationVectors.erase(mAnimationVectors.begin() + i);
   times.erase(times.begin() + i);
-  if (i == 0 && times.size()) { // The first point stays at time 0
+  if (i == 0 && times.size()) {
     const float t0 = times[0];
     for (float& t : times) {
       t -= t0;
@@ -178,9 +183,9 @@ void GPUDisplay::StopAnimation()
     return;
   }
   mAnimate = mCfgO.animateScreenshot = 0;
-  mAnimationMixBase = -1; // Camera and settings stay as they are
+  mAnimationMixBase = -1;
   mUpdateDrawCommands = true;
-  SetInfo("Animation stopped", 1);
+  SetInfo("Animation stopped");
 }
 
 void GPUDisplay::setAnimationPointsFromGUI(const GPUDisplayMultiSliderValue& points)
@@ -190,7 +195,7 @@ void GPUDisplay::setAnimationPointsFromGUI(const GPUDisplayMultiSliderValue& poi
   }
   std::vector<uint32_t> order(points.values.size());
   std::iota(order.begin(), order.end(), 0);
-  std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return points.values[a] < points.values[b]; });
+  std::ranges::stable_sort(order, {}, [&](uint32_t i) { return points.values[i]; });
   for (uint32_t i = 1; i < order.size(); i++) {
     if (!(points.values[order[i]] > points.values[order[i - 1]])) { // Points must have different times, the GUI prevents this
       return;
@@ -217,8 +222,8 @@ void GPUDisplay::setAnimationPointsFromGUI(const GPUDisplayMultiSliderValue& poi
 void GPUDisplay::updateAnimationPointsGUI()
 {
   auto& gui = mCfgC.animationPoints;
-  gui.progress = mAnimate ? gui.progress : 0;                                                             // Set by animateCamera while the animation runs
-  gui.max = (gui.values.size() ? gui.values.back() : 0.) + ((int32_t)(mCfgO.animationDelay * 20)) / 20.f; // Room for the next point
+  gui.progress = mAnimate ? gui.progress : 0;
+  gui.max = (gui.values.size() ? gui.values.back() : 0.) + std::max(0.001f, mCfgO.animationDelay);
 }
 
 void GPUDisplay::runAnimation()
@@ -228,9 +233,9 @@ void GPUDisplay::runAnimation()
       mAnimationExport++;
     }
     startAnimation();
-    SetInfo("Starting Animation", 1);
+    SetInfo("Starting Animation");
   } else {
-    SetInfo("Insufficient Animation points to start Animation", 1);
+    SetInfo("Insufficient Animation points to start Animation");
   }
 }
 
@@ -344,11 +349,11 @@ int32_t GPUDisplay::animateCamera(bool suspended, float& animateTime, float& mix
     const float sign = qA[0] * qB[0] + qA[1] * qB[1] + qA[2] * qB[2] + qA[3] * qB[3] < 0 ? -1.f : 1.f;                                                                               // Shorter way
     auto position = [](const hmm_mat4& m, int32_t i) { return -(m.Elements[i][0] * m.Elements[3][0] + m.Elements[i][1] * m.Elements[3][1] + m.Elements[i][2] * m.Elements[3][2]); }; // Camera position, as calcXYZ
     for (int32_t i = 0; i < 3; i++) {
-      vals[i] = (1 - w) * position(viewA, i) + w * position(viewB, i);
+      vals[i] = std::lerp(position(viewA, i), position(viewB, i), w);
     }
     vals[3] = 0;
     for (int32_t i = 0; i < 4; i++) {
-      vals[4 + i] = (1 - w) * qA[i] + w * sign * qB[i]; // Normalized by animationViewMatrix
+      vals[4 + i] = std::lerp(qA[i], sign * qB[i], w); // Normalized by animationViewMatrix
     }
     animationViewMatrix(vals, 0, nextViewMatrix); // Mode 0: Cartesian position, quaternion
   }

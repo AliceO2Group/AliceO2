@@ -18,14 +18,11 @@
 #include "GPUCommonDef.h"
 #include "GPUDataTypesConfig.h"
 #include "GPUTPCGMMergedTrackHit.h"
-#ifndef GPUCA_GPUCODE_DEVICE
-#include <vector>
-#include <string>
-#endif
 
 namespace o2::gpu
 {
 class GPUDisplayFrontendInterface;
+struct GPUTPCClusterInputFilter;
 class GPUReconstruction;
 
 class GPUSettings

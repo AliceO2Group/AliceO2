@@ -29,7 +29,11 @@ using namespace o2::gpu;
 #include "TMethodCall.h"
 #include "TInterpreter.h"
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <string>
+#include <utility>
+#include <vector>
 #include <unistd.h>
 
 int32_t GPUDisplay::buildTrackFilter()
@@ -46,7 +50,7 @@ int32_t GPUDisplay::buildTrackFilter()
         return 1;
       }
       static uint32_t nCustomMacro = 0;
-      name = (std::filesystem::temp_directory_path() / ("o2_gpu_display_track_filter_" + std::to_string(getpid()) + "_" + std::to_string(nCustomMacro++) + ".C")).string();
+      name = (std::filesystem::temp_directory_path() / std::format("o2_gpu_display_track_filter_{}_{}.C", getpid(), nCustomMacro++)).string();
       std::ofstream(name) << mCfgO.filterMacroCustom << "\n";
     }
     if (!mTrackFilterMacroLoaded.empty()) {                                    // All macros define gpuDisplayTrackFilter, the previous one must be unloaded
@@ -69,18 +73,14 @@ int32_t GPUDisplay::buildTrackFilter()
       GPUError("Error loading trackFilter macro %s", name.c_str());
       return 1;
     }
-    mTrackFilterMacroLoaded = name;
+    mTrackFilterMacroLoaded = std::move(name);
   }
   TMethodCall call;
   call.InitWithPrototype("gpuDisplayTrackFilter", "std::vector<bool>*, const o2::gpu::GPUTrackingInOutPointers*, const o2::gpu::GPUConstantMem*");
-  const void* args[3];
   std::vector<bool>* arg0 = &mTrackFilter;
-  args[0] = &arg0;
-  args[1] = &mIOPtrs;
   const GPUConstantMem* arg2 = mChain ? mChain->GetProcessors() : nullptr;
-  args[2] = &arg2;
-
-  call.Execute(nullptr, args, sizeof(args) / sizeof(args[0]), nullptr);
+  const void* args[] = {&arg0, &mIOPtrs, &arg2};
+  call.Execute(nullptr, args, std::size(args), nullptr);
   return 0;
 }
 

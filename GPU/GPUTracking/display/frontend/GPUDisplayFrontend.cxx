@@ -46,6 +46,13 @@ GPUDisplayFrontend* createGPUDisplayFrontendWayland();
 #include <algorithm>
 #include <iterator>
 #include <utility>
+#include <chrono>
+#include <cmath>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
 
 #ifdef GPUCA_BUILD_EVENT_DISPLAY_QT
 #include "GPUDisplayGUIWrapper.h"
@@ -63,8 +70,9 @@ using namespace o2::gpu;
 GPUDisplayFrontend::GPUDisplayFrontend() : mConsole(std::make_unique<GPUDisplayConsole>(std::string(DISPLAY_WINDOW_NAME) + " Console")) {}
 GPUDisplayFrontend::~GPUDisplayFrontend()
 {
-  if (mFrontendThread.joinable()) { // Started but not stopped, as the detached thread before
-    mFrontendThread.detach();
+  if (mFrontendThread.joinable()) {
+    GPUError("Display frontend destroyed while the frontend thread is running, StopDisplay() must be called before");
+    std::terminate();
   }
 }
 
@@ -272,36 +280,37 @@ bool GPUDisplayFrontend::isGUIRunning()
 
 GPUDisplayFrontend* GPUDisplayFrontend::getFrontend(const char* type)
 { // clang-format off
+  const std::string_view t = type;
 #if !defined(GPUCA_STANDALONE) && defined(GPUCA_BUILD_EVENT_DISPLAY_GLFW)
-  if (strcmp(type, "glfw") == 0 || strcmp(type, "auto") == 0) {
+  if (t == "glfw" || t == "auto") {
     return new GPUDisplayFrontendGlfw;
   } else
 #endif
 #ifdef _WIN32
-  if (strcmp(type, "windows") == 0 || strcmp(type, "auto") == 0) {
+  if (t == "windows" || t == "auto") {
     return new GPUDisplayFrontendWindows;
   } else
 #elif defined(GPUCA_BUILD_EVENT_DISPLAY_X11)
-  if (strcmp(type, "x11") == 0 || strcmp(type, "auto") == 0) {
+  if (t == "x11" || t == "auto") {
     return new GPUDisplayFrontendX11;
   } else
 #endif
 #if defined(GPUCA_STANDALONE) && defined(GPUCA_BUILD_EVENT_DISPLAY_GLFW)
-  if (strcmp(type, "glfw") == 0 || strcmp(type, "auto") == 0) {
+  if (t == "glfw" || t == "auto") {
     return new GPUDisplayFrontendGlfw;
   } else
 #endif
 #ifdef GPUCA_BUILD_EVENT_DISPLAY_WAYLAND
-  if (strcmp(type, "wayland") == 0 || (strcmp(type, "auto") == 0 && getenv("XDG_SESSION_TYPE") && strcmp(getenv("XDG_SESSION_TYPE"), "wayland") == 0)) {
+  if (t == "wayland" || (t == "auto" && getenv("XDG_SESSION_TYPE") && strcmp(getenv("XDG_SESSION_TYPE"), "wayland") == 0)) {
     return createGPUDisplayFrontendWayland();
   } else
 #endif
 #ifdef GPUCA_BUILD_EVENT_DISPLAY_GLUT
-  if (strcmp(type, "glut") == 0 || strcmp(type, "auto") == 0) {
+  if (t == "glut" || t == "auto") {
     return new GPUDisplayFrontendGlut;
   } else
 #endif
-  if (strcmp(type, "none") == 0) {
+  if (t == "none") {
     return new GPUDisplayFrontendNone;
   } else {
     GPUError("Requested frontend not available");
@@ -336,7 +345,7 @@ void GPUDisplayFrontend::requestMaximized(bool set)
 
 void GPUDisplayFrontend::focusLost()
 {
-  std::fill(std::begin(mKeys), std::end(mKeys), false);
+  std::ranges::fill(mKeys, false);
   mMouseDn = mMouseDnR = mMouseDnM = false;
 }
 

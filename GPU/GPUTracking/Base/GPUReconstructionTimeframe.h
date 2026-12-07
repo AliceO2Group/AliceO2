@@ -20,7 +20,6 @@
 #include "GPUTPCGeometry.h"
 #include <vector>
 #include <random>
-#include <tuple>
 
 namespace o2::tpc
 {
@@ -69,7 +68,12 @@ class GPUReconstructionTimeframe
   int64_t mEventStride;
   int32_t mSimBunchNoRepeatEvent;
   std::vector<int8_t> mEventUsed;
-  std::vector<std::tuple<GPUTrackingInOutPointers, GPUChainTracking::InOutMemory, o2::tpc::ClusterNativeAccess>> mShiftedEvents;
+  struct ShiftedEvent {
+    GPUTrackingInOutPointers ptrs;
+    GPUChainTracking::InOutMemory mem; // keeps the buffers ptrs points to
+    o2::tpc::ClusterNativeAccess clustersNative;
+  };
+  std::vector<ShiftedEvent> mShiftedEvents;
 };
 } // namespace o2::gpu
 

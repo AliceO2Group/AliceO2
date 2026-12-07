@@ -26,44 +26,8 @@ void GPUTPCDecompression::InitializeProcessor() {}
 
 void* GPUTPCDecompression::SetPointersInputGPU(void* mem)
 {
-  SetPointersCompressedClusters(mem, mInputGPU, mInputGPU.nAttachedClusters, mInputGPU.nTracks, mInputGPU.nUnattachedClusters, true);
+  GPUTPCCompression::SetPointersCompressedClusters(mem, mInputGPU, mInputGPU.nAttachedClusters, mInputGPU.nTracks, mInputGPU.nUnattachedClusters, true, mInputGPU.nComppressionModes & GPUSettings::CompressionTrackModel);
   return mem;
-}
-
-template <class T>
-void GPUTPCDecompression::SetPointersCompressedClusters(void*& mem, T& c, uint32_t nClA, uint32_t nTr, uint32_t nClU, bool reducedClA)
-{
-  computePointerWithAlignment(mem, c.qTotU, nClU); // Do not reorder, qTotU ist used as first address in GPUChainTracking::RunTPCCompression
-  computePointerWithAlignment(mem, c.qMaxU, nClU);
-  computePointerWithAlignment(mem, c.flagsU, nClU);
-  computePointerWithAlignment(mem, c.padDiffU, nClU);
-  computePointerWithAlignment(mem, c.timeDiffU, nClU);
-  computePointerWithAlignment(mem, c.sigmaPadU, nClU);
-  computePointerWithAlignment(mem, c.sigmaTimeU, nClU);
-  computePointerWithAlignment(mem, c.nSliceRowClusters, GPUTPCGeometry::NROWS * NSECTORS);
-
-  uint32_t nClAreduced = reducedClA ? nClA - nTr : nClA;
-
-  if (!(c.nComppressionModes & GPUSettings::CompressionTrackModel)) {
-    return; // Track model disabled, do not allocate memory
-  }
-  computePointerWithAlignment(mem, c.qTotA, nClA);
-  computePointerWithAlignment(mem, c.qMaxA, nClA);
-  computePointerWithAlignment(mem, c.flagsA, nClA);
-  computePointerWithAlignment(mem, c.rowDiffA, nClAreduced);
-  computePointerWithAlignment(mem, c.sliceLegDiffA, nClAreduced);
-  computePointerWithAlignment(mem, c.padResA, nClAreduced);
-  computePointerWithAlignment(mem, c.timeResA, nClAreduced);
-  computePointerWithAlignment(mem, c.sigmaPadA, nClA);
-  computePointerWithAlignment(mem, c.sigmaTimeA, nClA);
-
-  computePointerWithAlignment(mem, c.qPtA, nTr);
-  computePointerWithAlignment(mem, c.rowA, nTr);
-  computePointerWithAlignment(mem, c.sliceA, nTr);
-  computePointerWithAlignment(mem, c.timeA, nTr);
-  computePointerWithAlignment(mem, c.padA, nTr);
-
-  computePointerWithAlignment(mem, c.nTrackClusters, nTr);
 }
 
 void* GPUTPCDecompression::SetPointersTmpNativeBuffersGPU(void* mem)

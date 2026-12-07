@@ -52,6 +52,7 @@ class TRDTrackBasedCalibDevice : public Task
 
   bool mDoGainCalib{false};
   bool mDoVdExBCalib{false};
+  bool mInitOnceDone = false;
 
   std::shared_ptr<DataRequest> mDataRequest;
   std::shared_ptr<o2::base::GRPGeomRequest> mGGCCDBRequest;
@@ -99,7 +100,7 @@ void TRDTrackBasedCalibDevice::updateTimeDependentParams(ProcessingContext& pc)
   if (mDoGainCalib) {
     pc.inputs().get<o2::trd::LocalGainFactor*>("localgainfactors"); // just to trigger the finaliseCCDB
   }
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (!initOnceDone) { // this params need to be queried only once
     initOnceDone = true;
     // init-once stuff

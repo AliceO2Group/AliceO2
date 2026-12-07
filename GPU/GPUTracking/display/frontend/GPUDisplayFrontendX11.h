@@ -45,7 +45,7 @@ class GPUDisplayFrontendX11 : public GPUDisplayFrontend
   Display* mXDisplay = nullptr;
   Window mWindow;
   void updateWindowState();
-  float mScale = 1.f; // From the Xft.dpi X resource (desktop scaling, e.g. KDE with "Apply scaling themselves" for X11 apps)
+  float mScale = 1.f;
 
   PFNGLXSWAPINTERVALEXTPROC mGlXSwapIntervalEXT = nullptr;
   bool vsync_supported = false;

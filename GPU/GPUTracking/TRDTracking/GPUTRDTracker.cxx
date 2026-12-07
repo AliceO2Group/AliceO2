@@ -13,8 +13,8 @@
 /// \author Ole Schmidt
 
 // #define ENABLE_GPUTRDDEBUG
-#define ENABLE_WARNING 0
-#define ENABLE_INFO 0
+enum : bool { ENABLE_WARNING = false,
+              ENABLE_INFO = false }; // Debug output; // FIXME: Use enum for Metal
 
 #include "GPUTRDTracker.h"
 #include "GPUTRDTrackletWord.h"
@@ -24,6 +24,10 @@
 #include "GPUCommonAlgorithm.h"
 #include "GPUConstantMem.h"
 #include "GPUTRDRecoParam.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <algorithm>
+#include <type_traits>
+#endif
 
 using namespace o2::gpu;
 
@@ -32,15 +36,13 @@ class GPUTPCGMPolynomialField;
 #ifndef GPUCA_GPUCODE
 #include "GPUMemoryResource.h"
 #include "GPUReconstruction.h"
-#include <chrono>
-#include <vector>
 
 #include "GPUChainTracking.h"
 
 template <class TRDTRK, class PROP>
 void GPUTRDTracker_t<TRDTRK, PROP>::SetMaxData(const GPUTrackingInOutPointers& io)
 {
-  mNMaxTracks = std::max(std::max(io.nOutputTracksTPCO2, io.nTracksTPCITSO2), std::max(io.nMergedTracks, io.nOutputTracksTPCO2)); // TODO: This is a bit stupid, we should just take the correct number, not the max of all
+  mNMaxTracks = std::max(std::max(io.nOutputTracksTPCO2, io.nTracksTPCITSO2), io.nMergedTracks); // TODO: This is a bit stupid, we should just take the correct number, not the max of all
   mNMaxSpacePoints = io.nTRDTracklets;
   mNMaxCollisions = io.nTRDTriggerRecords;
 }
@@ -50,8 +52,8 @@ void GPUTRDTracker_t<TRDTRK, PROP>::RegisterMemoryAllocation()
 {
   AllocateAndInitializeLate();
   mMemoryPermanent = mRec->RegisterMemoryAllocation(this, &GPUTRDTracker_t<TRDTRK, PROP>::SetPointersBase, GPUMemoryResource::MEMORY_PERMANENT, "TRDInitialize");
-  mMemoryTracklets = mRec->RegisterMemoryAllocation(this, &GPUTRDTracker_t<TRDTRK, PROP>::SetPointersTracklets, GPUMemoryResource::MEMORY_INPUT, "TRDTracklets");
-  mMemoryTracks = mRec->RegisterMemoryAllocation(this, &GPUTRDTracker_t<TRDTRK, PROP>::SetPointersTracks, GPUMemoryResource::MEMORY_INOUT, "TRDTracks");
+  mRec->RegisterMemoryAllocation(this, &GPUTRDTracker_t<TRDTRK, PROP>::SetPointersTracklets, GPUMemoryResource::MEMORY_INPUT, "TRDTracklets");
+  mRec->RegisterMemoryAllocation(this, &GPUTRDTracker_t<TRDTRK, PROP>::SetPointersTracks, GPUMemoryResource::MEMORY_INOUT, "TRDTracks");
 }
 
 template <class TRDTRK, class PROP>
@@ -60,7 +62,7 @@ void* GPUTRDTracker_t<TRDTRK, PROP>::SetPointersBase(void* base)
   //--------------------------------------------------------------------
   // Allocate memory for fixed size objects (needs to be done only once)
   //--------------------------------------------------------------------
-  mMaxBackendThreads = mRec->GetMaxBackendThreads();
+  mMaxBackendThreads = mRec->GetMaxBackendThreads(); // TODO: Per-thread scratch for the maximum number of backend threads, often much more than the TRD kernel needs: size it to the TRD kernel grid, or reduce the per-thread memory
   computePointerWithAlignment(base, mR, kNChambers);
   computePointerWithAlignment(base, mHypothesis, mNCandidates * mMaxBackendThreads);
   computePointerWithAlignment(base, mCandidates, mNCandidates * 2 * mMaxBackendThreads);
@@ -93,7 +95,7 @@ void* GPUTRDTracker_t<TRDTRK, PROP>::SetPointersTracks(void* base)
 }
 
 template <class TRDTRK, class PROP>
-GPUTRDTracker_t<TRDTRK, PROP>::GPUTRDTracker_t() : mR(nullptr), mIsInitialized(false), mGenerateSpacePoints(false), mProcessPerTimeFrame(false), mNAngleHistogramBins(25), mAngleHistogramRange(50), mMemoryPermanent(-1), mMemoryTracklets(-1), mMemoryTracks(-1), mNMaxCollisions(0), mNMaxTracks(0), mNMaxSpacePoints(0), mTracks(nullptr), mTrackAttribs(nullptr), mNCandidates(1), mNTracks(0), mNEvents(0), mMaxBackendThreads(100), mTrackletIndexArray(nullptr), mFT0TriggeredBC(nullptr), mNFT0BC(0), mHypothesis(nullptr), mCandidates(nullptr), mSpacePoints(nullptr), mGeo(nullptr), mRecoParam(nullptr), mDebugOutput(false), mMaxEta(0.84f), mRoadZ(18.f), mTPCVdrift(2.58f), mTPCTDriftOffset(0.f), mDebug(new GPUTRDTrackerDebug<TRDTRK>())
+GPUTRDTracker_t<TRDTRK, PROP>::GPUTRDTracker_t() : mDebug(new GPUTRDTrackerDebug<TRDTRK>())
 {
   //--------------------------------------------------------------------
   // Default constructor
@@ -193,7 +195,7 @@ void GPUTRDTracker_t<TRDTRK, PROP>::PrepareTracking(GPUChainTracking* chainTrack
       }
       ++trkltCounter;
     }
-    for (int32_t iDet = currDet; iDet <= kNChambers; ++iDet) {
+    for (int32_t iDet = currDet; iDet < kNChambers; ++iDet) {
       trkltIndexArray[iDet] = trkltCounter;
     }
     if (mGenerateSpacePoints) {
@@ -243,16 +245,16 @@ void GPUTRDTracker_t<TRDTRK, PROP>::StartDebugging()
 
 #endif //! GPUCA_GPUCODE
 
-template <>
-GPUdi() const GPUTRDPropagatorGPU::propagatorParam* GPUTRDTracker_t<GPUTRDTrackGPU, GPUTRDPropagatorGPU>::getPropagatorParam()
-{
-  return &Param().polynomialField;
-}
-
 template <class TRDTRK, class PROP>
 GPUdi() const typename PROP::propagatorParam* GPUTRDTracker_t<TRDTRK, PROP>::getPropagatorParam()
 {
-  return GetConstantMem()->calibObjects.o2Propagator;
+  if constexpr (std::is_same_v<PROP, GPUTRDPropagatorGPU>) {
+    return &Param().polynomialField;
+  } else if constexpr (std::is_same_v<PROP, GPUTRDPropagator>) {
+    return GetConstantMem()->calibObjects.o2Propagator;
+  } else {
+    static_assert(sizeof(PROP) == 0, "Invalid template");
+  }
 }
 
 template <class TRDTRK, class PROP>
@@ -342,7 +344,7 @@ GPUd() void GPUTRDTracker_t<TRDTRK, PROP>::DoTrackingThread(int32_t iTrk, int32_
   if (mProcessPerTimeFrame) {
     nCollisionIds = GetCollisionIDs(iTrk, collisionIds);
     if (nCollisionIds == 0) {
-      if (ENABLE_INFO) {
+      if constexpr (ENABLE_INFO) {
         GPUInfo("Did not find TRD data for track %i with t=%f. tMin(%f), tMax(%f)", iTrk, mTrackAttribs[iTrk].mTime, mTrackAttribs[iTrk].GetTimeMin(), mTrackAttribs[iTrk].GetTimeMax());
       }
       // no TRD data available for the bunch crossing this track originates from
@@ -423,6 +425,42 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::CalculateSpacePoints(int32_t iCollisi
 }
 
 template <class TRDTRK, class PROP>
+GPUd() typename GPUTRDTracker_t<TRDTRK, PROP>::PileUpCorrection GPUTRDTracker_t<TRDTRK, PROP>::GetPileUpCorrection(const GPUTRDTrackletWord& trklt, int32_t nIdxBCMin, int32_t nIdxBCMax, int32_t collisionId, int32_t iTrk) const
+{
+  // If the track comes from a pile-up event, it should not be extrapolated to the anode plane at t=0,
+  // contrary to the assumption when tracklet is reconstructed, so we cancel this extrapolation.
+  // The correction is extracted from the most probable trigger. There is also an additional error depending on all the compatible triggers
+  PileUpCorrection c;
+  if (nIdxBCMax - nIdxBCMin >= 2) {
+    float maxProb = 0.f;
+    // The uncertainty is the RMS wrt the default correction of all possible corrections weighted by their probability
+    float sumCorr = 0.f;
+    float sumCorr2 = 0.f;
+    float sumProb = 0.f;
+    // conversion from slope in pad per time bin to slope in cm per BC = tracklets[trkltIdx].getSlopeFloat() * padWidth / BCperTimeBin
+    float slopeFactor = trklt.GetSlopeFloat() * mGeo->GetPadPlaneWidthIPad(trklt.GetDetector()) / 4.f;
+    for (int32_t iBC = nIdxBCMin; iBC < nIdxBCMax; iBC++) {
+      int32_t deltaBC = CAMath::Round(mFT0TriggeredBC[iBC] - GetConstantMem()->ioPtrs.trdTriggerTimes[collisionId] / o2::constants::lhc::LHCBunchSpacingMUS);
+      float probBC = mRecoParam->getPileUpProbTracklet(deltaBC, true, (trklt.GetQ0() != 0), (trklt.GetQ1() != 0));
+      sumCorr += probBC * slopeFactor * deltaBC;
+      sumCorr2 += probBC * slopeFactor * deltaBC * slopeFactor * deltaBC;
+      sumProb += probBC;
+      c.yCorrWeightedMean -= slopeFactor * deltaBC * probBC;
+      if (probBC > maxProb) {
+        maxProb = probBC;
+        c.yCorr = -slopeFactor * deltaBC;
+        c.zShiftTrk = -deltaBC * o2::constants::lhc::LHCBunchSpacingMUS * mTPCVdrift * mTrackAttribs[iTrk].mSide;
+      }
+    }
+    if (sumProb > 1e-6f) {
+      c.yAddErr2 = sumCorr2 / sumProb - 2 * c.yCorr * sumCorr / sumProb + c.yCorr * c.yCorr;
+      c.yCorrWeightedMean /= sumProb;
+    }
+  }
+  return c;
+}
+
+template <class TRDTRK, class PROP>
 GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK* t, int32_t iTrk, int32_t threadId, int32_t collisionId)
 {
   //--------------------------------------------------------------------
@@ -432,7 +470,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
   //    or track does not fullfill threshold conditions
   //--------------------------------------------------------------------
 
-  if (ENABLE_INFO) {
+  if constexpr (ENABLE_INFO) {
     GPUInfo("Start track following for track %i at x=%f with pt=%f", t->getRefGlobalTrackIdRaw(), t->getX(), t->getPt());
   }
   mDebug->Reset();
@@ -521,7 +559,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       }
 
       if (trkWork->getIsStopped()) {
-        Hypothesis hypo(trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2());
+        Hypothesis hypo{trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2()};
         InsertHypothesis(hypo, nCurrHypothesis, hypothesisIdxOffset);
         isOK = true;
         continue;
@@ -529,7 +567,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
 
       // propagate track to average radius of TRD layer iLayer (sector 0, stack 2 is chosen as a reference)
       if (!prop->propagateToX(mR[2 * kNLayers + iLayer], .8f, 2.f)) {
-        if (ENABLE_INFO) {
+        if constexpr (ENABLE_INFO) {
           GPUInfo("Track propagation failed for track %i candidate %i in layer %i (pt=%f, x=%f, mR[layer]=%f)", iTrk, iCandidate, iLayer, trkWork->getPt(), trkWork->getX(), mR[2 * kNLayers + iLayer]);
         }
         continue;
@@ -537,7 +575,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
 
       // rotate track in new sector in case of sector crossing
       if (!AdjustSector(prop, trkWork)) {
-        if (ENABLE_INFO) {
+        if constexpr (ENABLE_INFO) {
           GPUInfo("Adjusting sector failed for track %i candidate %i in layer %i", iTrk, iCandidate, iLayer);
         }
         continue;
@@ -554,7 +592,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       roadZ = mRoadZ + Param().rec.trd.extraRoadZ; // simply twice the longest pad length -> efficiency 99.996%
       //
       if (CAMath::Abs(trkWork->getZ() + zShiftTrk) - roadZ >= zMaxTRD) {
-        if (ENABLE_INFO) {
+        if constexpr (ENABLE_INFO) {
           GPUInfo("Track out of TRD acceptance with z=%f in layer %i (eta=%f)", trkWork->getZ() + zShiftTrk, iLayer, trkWork->getEta());
         }
         continue;
@@ -573,10 +611,10 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
           continue;
         }
         pad = mGeo->GetPadPlane(currDet);
-        int32_t currSec = mGeo->GetSector(currDet);
+        uint32_t currSec = mGeo->GetSector(currDet);
         if (currSec != GetSector(prop->getAlpha())) {
           if (!prop->rotate(GetAlphaOfSector(currSec))) {
-            if (ENABLE_WARNING) {
+            if constexpr (ENABLE_WARNING) {
               GPUWarning("Track could not be rotated in tracklet coordinate system");
             }
             break;
@@ -588,7 +626,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         }
         // propagate track to radius of chamber
         if (!prop->propagateToX(mR[currDet], .8f, .2f)) {
-          if (ENABLE_WARNING) {
+          if constexpr (ENABLE_WARNING) {
             GPUWarning("Track parameter for track %i, x=%f at chamber %i x=%f in layer %i cannot be retrieved", iTrk, trkWork->getX(), currDet, mR[currDet], iLayer);
           }
         }
@@ -611,40 +649,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
             dyTiltCorr = 0.f;
           }
 
-          // Correction for pile-up: if the track comes from a pile-up event, it should not be extrapolated to the anode plane at t=0,
-          // contrary to the assumption when tracklet is reconstructed, so we cancel this extrapolation.
-          // The correction is extracted from the most probable trigger. There is also an additional error depending on all the compatible triggers
-          float yCorrPileUp = 0.f;
-          float yCorrPileUp_weightedMean = 0.f;
-          float yAddErrPileUp2 = 0.f;
-          // additional zshiftTrk for TPC only tracks due to pile-up
-          float zShiftTrkPileUp = 0.f;
-          if (nIdxBCMax - nIdxBCMin >= 2) {
-            float maxProb = 0.f;
-            // The uncertainty is the RMS wrt the default correction of all possible corrections weighted by their probability
-            float sumCorr = 0.f;
-            float sumCorr2 = 0.f;
-            float sumProb = 0.f;
-            // conversion from slope in pad per time bin to slope in cm per BC = tracklets[trkltIdx].getSlopeFloat() * padWidth / BCperTimeBin
-            float slopeFactor = tracklets[trkltIdx].GetSlopeFloat() * mGeo->GetPadPlaneWidthIPad(tracklets[trkltIdx].GetDetector()) / 4.f;
-            for (int32_t iBC = nIdxBCMin; iBC < nIdxBCMax; iBC++) {
-              int32_t deltaBC = CAMath::Round(mFT0TriggeredBC[iBC] - GetConstantMem()->ioPtrs.trdTriggerTimes[collisionId] / o2::constants::lhc::LHCBunchSpacingMUS);
-              float probBC = mRecoParam->getPileUpProbTracklet(deltaBC, true, (tracklets[trkltIdx].GetQ0() != 0), (tracklets[trkltIdx].GetQ1() != 0));
-              sumCorr += probBC * slopeFactor * deltaBC;
-              sumCorr2 += probBC * slopeFactor * deltaBC * slopeFactor * deltaBC;
-              sumProb += probBC;
-              yCorrPileUp_weightedMean -= slopeFactor * deltaBC * probBC;
-              if (probBC > maxProb) {
-                maxProb = probBC;
-                yCorrPileUp = -slopeFactor * deltaBC;
-                zShiftTrkPileUp = -deltaBC * o2::constants::lhc::LHCBunchSpacingMUS * mTPCVdrift * mTrackAttribs[iTrk].mSide;
-              }
-            }
-            if (sumProb > 1e-6f) {
-              yAddErrPileUp2 = sumCorr2 / sumProb - 2 * yCorrPileUp * sumCorr / sumProb + yCorrPileUp * yCorrPileUp;
-              yCorrPileUp_weightedMean /= sumProb;
-            }
-          }
+          const auto pileUp = GetPileUpCorrection(tracklets[trkltIdx], nIdxBCMin, nIdxBCMax, collisionId, iTrk); // Correction for pile-up
 
           // number of tracklets within the chamber is the current TRD occupancy estimator
           int nTrackletsChamber = mTrackletIndexArray[trkltIdxOffset + currDet + 1] - mTrackletIndexArray[trkltIdxOffset + currDet];
@@ -652,9 +657,9 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
 
           // correction for mean z position of tracklet (is not the center of the pad if track eta != 0)
           float zPosCorr = spacePoints[trkltIdx].getZ() + mRecoParam->getZCorrCoeffNRC() * trkWork->getTgl();
-          // float yPosCorr = spacePoints[trkltIdx].getY() - tiltCorr + yCorrPileUp;
-          float yPosCorr = spacePoints[trkltIdx].getY() - tiltCorr + yCorrPileUp_weightedMean;
-          zPosCorr -= zShiftTrk + zShiftTrkPileUp; // shift tracklet instead of track in order to avoid having to do a re-fit for each collision
+          // float yPosCorr = spacePoints[trkltIdx].getY() - tiltCorr + pileUp.yCorr;
+          float yPosCorr = spacePoints[trkltIdx].getY() - tiltCorr + pileUp.yCorrWeightedMean;
+          zPosCorr -= zShiftTrk + pileUp.zShiftTrk; // shift tracklet instead of track in order to avoid having to do a re-fit for each collision
 
           // Correction of y position based on angular pull
           if (Param().rec.trd.useAngularPull == 3 || Param().rec.trd.useAngularPull == 4) {
@@ -669,8 +674,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
           float trkltCovTmp[3] = {0.f};
           if ((CAMath::Abs(deltaY) < roadY) && (CAMath::Abs(deltaZ) < roadZ)) { // TODO: check if this is still necessary after the cut before propagation of track
             // tracklet is in window: get predicted chi2 for update and store tracklet index if best guess
-            RecalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[trkltIdx].GetZbin()), (Param().rec.trd.useAngularPull == 2 || Param().rec.trd.useAngularPull == 4 ? angularPull : 0.f), nTrackletsChamber, trkltCovTmp);
-            trkltCovTmp[0] += yAddErrPileUp2;
+            mRecoParam->recalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[trkltIdx].GetZbin()), trkltCovTmp, (Param().rec.trd.useAngularPull == 2 || Param().rec.trd.useAngularPull == 4 ? angularPull : 0.f), nTrackletsChamber);
+            trkltCovTmp[0] += pileUp.yAddErr2;
             float chi2 = prop->getPredictedChi2(trkltPosTmpYZ, trkltCovTmp);
 
             if (Param().rec.trd.addDeflectionInChi2 >= 1 && (trkWork->getSnp() < 1.f - 1e-6f) && (trkWork->getSnp() > -1.f + 1e-6f)) {
@@ -721,14 +726,14 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
             if ((chi2 > Param().rec.trd.maxChi2) || (Param().rec.trd.applyDeflectionCut && CAMath::Abs(angularPull) > 4)) {
               continue;
             }
-            Hypothesis hypo(trkWork->getNlayersFindable(), iCandidate, trkltIdx, trkWork->getChi2() + chi2);
+            Hypothesis hypo{trkWork->getNlayersFindable(), iCandidate, trkltIdx, trkWork->getChi2() + chi2};
             InsertHypothesis(hypo, nCurrHypothesis, hypothesisIdxOffset);
           } // end tracklet in window
         } // tracklet loop
       } // chamber loop
 
       // add no update to hypothesis list
-      Hypothesis hypoNoUpdate(trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2() + Param().rec.trd.penaltyChi2);
+      Hypothesis hypoNoUpdate{trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2() + Param().rec.trd.penaltyChi2};
       InsertHypothesis(hypoNoUpdate, nCurrHypothesis, hypothesisIdxOffset);
       isOK = true;
     } // end candidate loop
@@ -759,7 +764,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       if (mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId == -1) {
         // no matching tracklet found
         if (trkWork->getIsFindable(iLayer)) {
-          if (trkWork->getNmissingConsecLayers(iLayer) > Param().rec.trd.stopTrkAfterNMissLy) {
+          if (trkWork->getNmissingConsecLayers(iLayer) >= Param().rec.trd.stopTrkAfterNMissLy) {
             trkWork->setIsStopped();
           }
           trkWork->setChi2(trkWork->getChi2() + Param().rec.trd.penaltyChi2);
@@ -773,13 +778,13 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       if (mNCandidates > 1) {
         prop->setTrack(trkWork);
       }
-      int32_t trkltSec = mGeo->GetSector(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetDetector());
+      uint32_t trkltSec = mGeo->GetSector(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetDetector());
       if (trkltSec != GetSector(prop->getAlpha())) {
         // if after a matching tracklet was found another sector was searched for tracklets the track needs to be rotated back
         prop->rotate(GetAlphaOfSector(trkltSec));
       }
       if (!prop->propagateToX(spacePoints[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].getX(), .8f, 2.f)) {
-        if (ENABLE_WARNING) {
+        if constexpr (ENABLE_WARNING) {
           GPUWarning("Final track propagation for track %i update %i in layer %i failed", iTrk, iUpdate, iLayer);
         }
         trkWork->setChi2(trkWork->getChi2() + Param().rec.trd.penaltyChi2);
@@ -808,43 +813,10 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         dyTiltCorr = 0.f;
       }
 
-      // Correction for pile-up: if the track comes from a pile-up event, it should not be extrapolated to the anode plane at t=0,
-      // contrary to the assumption when tracklet is reconstructed, so we cancel this extrapolation.
-      // The correction is extracted from the most probable trigger. There is also an additional error depending on all the compatible triggers
-      float yCorrPileUp = 0.f;
-      float yCorrPileUp_weightedMean = 0.f;
-      float yAddErrPileUp2 = 0.f;
-      float zShiftTrkPileUp = 0.f;
-      if (nIdxBCMax - nIdxBCMin >= 2) {
-        float maxProb = 0.f;
-        // The uncertainty is the RMS wrt the default correction of all possible corrections weighted by their probability
-        float sumCorr = 0.f;
-        float sumCorr2 = 0.f;
-        float sumProb = 0.f;
-        // conversion from slope in pad per time bin to slope in cm per BC = tracklets[trkltIdx].getSlopeFloat() * padWidth / BCperTimeBin
-        float slopeFactor = tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetSlopeFloat() * mGeo->GetPadPlaneWidthIPad(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetDetector()) / 4.f;
-        for (int32_t iBC = nIdxBCMin; iBC < nIdxBCMax; iBC++) {
-          int32_t deltaBC = CAMath::Round(mFT0TriggeredBC[iBC] - GetConstantMem()->ioPtrs.trdTriggerTimes[collisionId] / o2::constants::lhc::LHCBunchSpacingMUS);
-          float probBC = mRecoParam->getPileUpProbTracklet(deltaBC, true, (tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ0() != 0), (tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ1() != 0));
-          sumCorr += probBC * slopeFactor * deltaBC;
-          sumCorr2 += probBC * slopeFactor * deltaBC * slopeFactor * deltaBC;
-          sumProb += probBC;
-          yCorrPileUp_weightedMean -= slopeFactor * deltaBC * probBC;
-          if (probBC > maxProb) {
-            maxProb = probBC;
-            yCorrPileUp = -slopeFactor * deltaBC;
-            zShiftTrkPileUp = -deltaBC * o2::constants::lhc::LHCBunchSpacingMUS * mTPCVdrift * mTrackAttribs[iTrk].mSide;
-          }
-        }
-        if (sumProb > 1e-6f) {
-          yAddErrPileUp2 = sumCorr2 / sumProb - 2 * yCorrPileUp * sumCorr / sumProb + yCorrPileUp * yCorrPileUp;
-          yCorrPileUp_weightedMean /= sumProb;
-        }
-      }
-
-      zPosCorrUp -= zShiftTrkPileUp;
-      // yPosCorrUp += yCorrPileUp;
-      yPosCorrUp += yCorrPileUp_weightedMean;
+      const auto pileUp = GetPileUpCorrection(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId], nIdxBCMin, nIdxBCMax, collisionId, iTrk); // Correction for pile-up
+      zPosCorrUp -= pileUp.zShiftTrk;
+      // yPosCorrUp += pileUp.yCorr;
+      yPosCorrUp += pileUp.yCorrWeightedMean;
 
       const auto currDet = tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetDetector();
       int nTrackletsChamber = mTrackletIndexArray[trkltIdxOffset + currDet + 1] - mTrackletIndexArray[trkltIdxOffset + currDet];
@@ -858,8 +830,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
 
       float trkltPosUp[2] = {yPosCorrUp, zPosCorrUp};
       float trkltCovUp[3] = {0.f};
-      RecalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetZbin()), ((Param().rec.trd.useAngularPull != 0) ? angularPull : 0.f), nTrackletsChamber, trkltCovUp);
-      trkltCovUp[0] += yAddErrPileUp2;
+      mRecoParam->recalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetZbin()), trkltCovUp, ((Param().rec.trd.useAngularPull != 0) ? angularPull : 0.f), nTrackletsChamber);
+      trkltCovUp[0] += pileUp.yAddErr2;
 
 #ifdef ENABLE_GPUTRDDEBUG
       prop->setTrack(&trackNoUp);
@@ -882,7 +854,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       }
 
       if (!prop->update(trkltPosUp, trkltCovUp)) {
-        if (ENABLE_WARNING) {
+        if constexpr (ENABLE_WARNING) {
           GPUWarning("Failed to update track %i with space point in layer %i", iTrk, iLayer);
         }
         trkWork->setChi2(trkWork->getChi2() + Param().rec.trd.penaltyChi2);
@@ -897,7 +869,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         continue;
       }
       if (!trkWork->CheckNumericalQuality()) {
-        if (ENABLE_INFO) {
+        if constexpr (ENABLE_INFO) {
           GPUInfo("Track %i has invalid covariance matrix. Aborting track following\n", iTrk);
         }
         return false;
@@ -915,8 +887,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       // properly handling Tracklets that hit a different Pad but still get
       // attached to the Track. It is estimated that the probability for
       // this is low.
-      const auto padrowEntry = pad->GetPadRowNumber(projZEntry);
-      const auto padrowExit = pad->GetPadRowNumber(trkWork->getZ());
+      const auto padrowEntry = pad->GetPadRowNumber(projZEntry + zShiftTrk + pileUp.zShiftTrk);
+      const auto padrowExit = pad->GetPadRowNumber(trkWork->getZ() + zShiftTrk + pileUp.zShiftTrk);
       if (padrowEntry != padrowExit) {
         trkWork->setIsCrossingNeighbor(iLayer);
         trkWork->setHasPadrowCrossing();
@@ -942,7 +914,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
     } // end update loop
 
     if (!isOK) {
-      if (ENABLE_INFO) {
+      if constexpr (ENABLE_INFO) {
         GPUInfo("Track %i cannot be followed. Stopped in layer %i", iTrk, iLayer);
       }
       return false;
@@ -957,7 +929,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
     mDebug->SetTrack(*t);
     mDebug->Output();
   }
-  if (ENABLE_INFO) {
+  if constexpr (ENABLE_INFO) {
     GPUInfo("Ended track following for track %i at x=%f with pt=%f. Attached %i tracklets", t->getRefGlobalTrackIdRaw(), t->getX(), t->getPt(), t->getNtracklets());
   }
   if (nCurrHypothesis > 1) {
@@ -1043,7 +1015,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::AdjustSector(PROP* prop, TRDTRK* t) c
   float alphaCurr = t->getAlpha();
 
   if (CAMath::Abs(y) > 2.f * yMax) {
-    if (ENABLE_INFO) {
+    if constexpr (ENABLE_INFO) {
       GPUInfo("AdjustSector: Track %i with pT = %f crossing two sector boundaries at x = %f", t->getRefGlobalTrackIdRaw(), t->getPt(), t->getX());
     }
     return false;
@@ -1074,7 +1046,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::AdjustSector(PROP* prop, TRDTRK* t) c
 }
 
 template <class TRDTRK, class PROP>
-GPUd() int32_t GPUTRDTracker_t<TRDTRK, PROP>::GetSector(float alpha) const
+GPUd() uint32_t GPUTRDTracker_t<TRDTRK, PROP>::GetSector(float alpha) const
 {
   //--------------------------------------------------------------------
   // TRD sector number for reference system alpha
@@ -1084,7 +1056,8 @@ GPUd() int32_t GPUTRDTracker_t<TRDTRK, PROP>::GetSector(float alpha) const
   } else if (alpha >= 2.f * CAMath::Pi()) {
     alpha -= 2.f * CAMath::Pi();
   }
-  return (int32_t)(alpha * (float)kNSectors / (2.f * CAMath::Pi()));
+  const uint32_t sector = (uint32_t)(alpha * (float)kNSectors / (2.f * CAMath::Pi()));
+  return sector < kNSectors ? sector : 0;
 }
 
 template <class TRDTRK, class PROP>
@@ -1098,22 +1071,6 @@ GPUd() float GPUTRDTracker_t<TRDTRK, PROP>::GetAlphaOfSector(const int32_t sec) 
     alpha -= 2 * CAMath::Pi();
   }
   return alpha;
-}
-
-template <class TRDTRK, class PROP>
-GPUd() void GPUTRDTracker_t<TRDTRK, PROP>::RecalcTrkltCov(const float tilt, const float snp, const float rowSize, const float pull, const int occupancy, float (&cov)[3])
-{
-  //--------------------------------------------------------------------
-  // recalculate tracklet covariance taking track phi angle into account
-  // store the new values in cov
-  //--------------------------------------------------------------------
-  float t2 = tilt * tilt;      // tan^2 (tilt)
-  float c2 = 1.f / (1.f + t2); // cos^2 (tilt)
-  float sy2 = mRecoParam->getRPhiRes(snp, CAMath::Abs(pull), occupancy);
-  float sz2 = rowSize * rowSize / 12.f;
-  cov[0] = c2 * (sy2 + t2 * sz2);
-  cov[1] = c2 * tilt * (sz2 - sy2);
-  cov[2] = c2 * (t2 * sy2 + sz2);
 }
 
 template <class TRDTRK, class PROP>
@@ -1212,7 +1169,7 @@ GPUd() void GPUTRDTracker_t<TRDTRK, PROP>::FindChambersInRoad(const TRDTRK* t, c
   float zTrk = t->getZ() + zShiftTrk;
 
   int32_t currStack = mGeo->GetStack(zTrk, iLayer);
-  int32_t currSec = GetSector(alpha);
+  uint32_t currSec = GetSector(alpha);
   int32_t currDet;
 
   int32_t nDets = 0;

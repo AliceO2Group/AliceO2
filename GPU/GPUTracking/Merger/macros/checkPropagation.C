@@ -18,6 +18,9 @@
 #include "GPUCommonConstants.h"
 #include "GPUO2Interface.h"
 #include "GPUTPCGMPhysicalTrackModel.h"
+#include <cmath>
+#include <iostream>
+#include <ostream>
 #endif
 
 using namespace o2::gpu;

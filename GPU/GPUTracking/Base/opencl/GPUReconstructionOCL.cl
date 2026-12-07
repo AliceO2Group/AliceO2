@@ -22,6 +22,9 @@
   #endif
   #pragma OPENCL EXTENSION cl_khr_fp64 : enable // Allow double precision variables
   #pragma OPENCL EXTENSION cl_khr_fp16 : enable // Allow half precision
+  #ifdef GPUCA_DETERMINISTIC_MODE
+    #pragma OPENCL FP_CONTRACT OFF // OpenCL contracts a * b + c to FMA by default, which changes the rounding
+  #endif
   #ifdef __clang__
     #pragma OPENCL EXTENSION cl_clang_storage_class_specifiers : enable          //
     #pragma OPENCL EXTENSION __cl_clang_function_pointers : enable               // Allow function pointers
