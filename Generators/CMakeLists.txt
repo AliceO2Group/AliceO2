@@ -141,6 +141,14 @@ if(doBuildSimulation)
               LABELS generator
               PUBLIC_LINK_LIBRARIES O2::Generators)
 
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    o2_add_test(GeneratorFileOrCmd NAME test_Generator_test_GeneratorFileOrCmd
+                SOURCES test/test_GeneratorFileOrCmd.cxx
+                COMPONENT_NAME Generator
+                LABELS generator
+                PUBLIC_LINK_LIBRARIES O2::Generators)
+  endif()
+
   if(HepMC3_FOUND)
     o2_add_test(GeneratorHepMCIndexed NAME test_Generator_test_GeneratorHepMCIndexed
                 SOURCES test/test_GeneratorHepMCIndexed.cxx
