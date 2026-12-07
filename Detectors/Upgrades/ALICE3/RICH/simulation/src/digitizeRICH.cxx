@@ -100,84 +100,88 @@ Options parse(int argc, char** argv)
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
     auto value = [&]() -> std::string {
-      if (++i >= argc)
+      if (++i >= argc) {
         throw std::runtime_error("Missing value for " + a);
+      }
       return argv[i];
     };
     auto number = [&]() {
       auto v = value();
       size_t n = 0;
       double x = std::stod(v, &n);
-      if (n != v.size() || !std::isfinite(x))
+      if (n != v.size() || !std::isfinite(x)) {
         throw std::runtime_error("Invalid number: " + v);
+      }
       return x;
     };
-    if (a == "--input-dir")
+    if (a == "--input-dir") {
       o.dir = value();
-    else if (a == "--prefix")
+    } else if (a == "--prefix") {
       o.prefix = value();
-    else if (a == "--geometry")
+    } else if (a == "--geometry") {
       o.geometry = value();
-    else if (a == "--output")
+    } else if (a == "--output") {
       o.output = value();
-    else if (a == "--pde-file")
+    } else if (a == "--pde-file") {
       o.config.pdeFile = value();
-    else if (a == "--no-pde")
+    } else if (a == "--no-pde") {
       o.config.usePDE = false;
-    else if (a == "--no-dead-regions")
+    } else if (a == "--no-dead-regions") {
       o.config.useDeadRegions = false;
-    else if (a == "--no-smearing")
+    } else if (a == "--no-smearing") {
       o.config.useTimeSmearing = false;
-    else if (a == "--keep-reentries")
+    } else if (a == "--keep-reentries") {
       o.config.rejectPhotonReentries = false;
-    else if (a == "--photons-only")
+    } else if (a == "--photons-only") {
       o.config.photonsOnly = true;
-    else if (a == "--sptr-ns")
+    } else if (a == "--sptr-ns") {
       o.config.sptrNs = number();
-    else if (a == "--mip-ns")
+    } else if (a == "--mip-ns") {
       o.config.mipNs = number();
-    else if (a == "--min-wavelength-nm")
+    } else if (a == "--min-wavelength-nm") {
       o.config.minWavelengthNm = number();
-    else if (a == "--sptr-file" || a == "--single-photon-time-resolution-file")
+    } else if (a == "--sptr-file" || a == "--single-photon-time-resolution-file") {
       o.sptrFile = value();
-    else if (a == "--pulse-mode")
+    } else if (a == "--pulse-mode") {
       o.advanced = true;
-    else if (a == "--continuous")
+    } else if (a == "--continuous") {
       o.readout.continuous = true;
-    else if (a == "--dcr-mhz")
+    } else if (a == "--dcr-mhz") {
       o.readout.dcr = number();
-    else if (a == "--dcr-mhz-mm2") {
+    } else if (a == "--dcr-mhz-mm2") {
       o.readout.dcr = number() * 100 * Segmentation::Active * Segmentation::Active;
       std::cerr << "[RICH] Legacy density input converted to total MHz per SiPM\n";
-    } else if (a == "--response-model")
+    } else if (a == "--response-model") {
       o.electronics.model = value();
-    else if (a == "--waveform-method")
+    } else if (a == "--waveform-method") {
       o.electronics.waveformMethod = value();
-    else if (a == "--response-library-dir")
+    } else if (a == "--response-library-dir") {
       o.libraryDir = value();
-    else if (a == "--trigger-mode")
+    } else if (a == "--trigger-mode") {
       o.electronics.trigger = value();
-    else if (a == "--electronics-config")
+    } else if (a == "--electronics-config") {
       loadElectronicsConfig(o.electronics, value());
-    else if (a == "--electronics-param") {
+    } else if (a == "--electronics-param") {
       auto v = value();
       auto eq = v.find('=');
-      if (eq == std::string::npos)
+      if (eq == std::string::npos) {
         throw std::runtime_error("Expected electronics key=value");
+      }
       setElectronicsParameter(o.electronics, v.substr(0, eq), v.substr(eq + 1));
-    } else if (a == "--sipm-on-ns" || a == "--integration-ns")
+    } else if (a == "--sipm-on-ns" || a == "--integration-ns") {
       throw std::runtime_error("Fixed channel busy/integration model removed; use --response-model and electronics configuration");
-    else if (a == "--gate-width-ns")
+    } else if (a == "--gate-width-ns") {
       o.readout.gate = number();
-    else if (a == "--gate-offset-ns")
+    } else if (a == "--gate-offset-ns") {
       o.readout.offset = number();
-    else if (a == "--gate-pre-fraction") {
+    } else if (a == "--gate-pre-fraction") {
       o.gatePreFraction = number();
-      if (o.gatePreFraction < 0. || o.gatePreFraction > 1.)
+      if (o.gatePreFraction < 0. || o.gatePreFraction > 1.) {
         throw std::runtime_error("Invalid gate pre-fraction (expected 0..1)");
-    } else if (a == "--no-continuous")
+      }
+    } else if (a == "--no-continuous") {
       o.readout.continuous = false;
-    else if (a == "--no-dcr") {
+    } else if (a == "--no-dcr") {
       o.readout.dcr = 0.;
       o.dcrFile.clear();
       o.densityFile = false;
@@ -186,18 +190,20 @@ Options parse(int argc, char** argv)
       o.densityFile = a == "--dcr-density-file";
     } else if (a == "--trigger-width-ns") {
       o.triggerWidth = number();
-      if (o.triggerWidth < 0)
+      if (o.triggerWidth < 0) {
         throw std::runtime_error("Invalid trigger width");
-    } else if (a == "--trigger-offset-ns")
+      }
+    } else if (a == "--trigger-offset-ns") {
       o.triggerOffset = number();
-    else if (a == "--trigger-width-file")
+    } else if (a == "--trigger-width-file") {
       o.triggerWidthFile = value();
-    else if (a == "--trigger-offset-file")
+    } else if (a == "--trigger-offset-file") {
       o.triggerOffsetFile = value();
-    else if (a == "--gate-mode") {
+    } else if (a == "--gate-mode") {
       auto m = value();
-      if (m != "leading-edge" && m != "overlap")
+      if (m != "leading-edge" && m != "overlap") {
         throw std::runtime_error("Invalid gate mode");
+      }
       o.readout.overlap = m == "overlap";
     } else if (a == "--no-sipm-response") {
       o.electronics.model = "off";
@@ -208,86 +214,103 @@ Options parse(int argc, char** argv)
       o.gateFile.clear();
       o.readout.overlap = false;
       o.electronics.trigger = "continuous";
-    } else if (a == "--save-pulse-stream")
+    } else if (a == "--save-pulse-stream") {
       o.saveStream = true;
-    else if (a == "--gate-offset-file")
+    } else if (a == "--gate-offset-file") {
       o.offsetFile = value();
-    else if (a == "--legacy-probability-file")
+    } else if (a == "--legacy-probability-file") {
       o.probabilityFile = value();
-    else if (a == "--legacy-recovery-ns") {
+    } else if (a == "--legacy-recovery-ns") {
       auto n = number();
-      if (n < 1 || n > 1000 || n != int(n))
+      if (n < 1 || n > 1000 || n != int(n)) {
         throw std::runtime_error("Invalid legacy recovery");
+      }
       o.legacyRecovery = int(n);
     } else if (a == "--legacy-response-ps") {
       auto n = number();
-      if (n < 1 || n > 1000 || n != int(n))
+      if (n < 1 || n > 1000 || n != int(n)) {
         throw std::runtime_error("Invalid legacy response");
+      }
       o.legacyResponse = int(n);
-    } else if (a == "--gate-width-file")
+    } else if (a == "--gate-width-file") {
       o.gateFile = value();
-    else if (a == "--collision-spacing-ns")
+    } else if (a == "--collision-spacing-ns") {
       o.readout.spacing = number();
-    else if (a == "--collision-rate-mhz")
+    } else if (a == "--collision-rate-mhz") {
       o.rateMHz = number();
-    else if (a == "--collision-times-file")
+    } else if (a == "--collision-times-file") {
       o.collisionFile = value();
-    else if (a == "--prehistory-ns")
+    } else if (a == "--prehistory-ns") {
       o.readout.prehistory = number();
-    else if (a == "--event-tail-ns")
+    } else if (a == "--event-tail-ns") {
       o.readout.tail = number();
-    else if (a == "--max-pulses") {
+    } else if (a == "--max-pulses") {
       auto n = number();
-      if (n < 1 || n > 100000000 || std::floor(n) != n)
+      if (n < 1 || n > 100000000 || std::floor(n) != n) {
         throw std::runtime_error("Invalid max-pulses");
+      }
       o.readout.maxPulses = size_t(n);
     } else if (a == "--seed") {
       auto v = value();
       size_t n = 0;
-      if (v.empty() || v.front() == '-')
+      if (v.empty() || v.front() == '-') {
         throw std::runtime_error("Invalid seed");
+      }
       o.config.seed = std::stoull(v, &n);
-      if (n != v.size())
+      if (n != v.size()) {
         throw std::runtime_error("Invalid seed");
-    } else
+      }
+    } else {
       throw std::runtime_error("Unknown option: " + a);
+    }
   }
   validateReadout(o.readout);
   validateElectronics(o.electronics);
-  if (o.readout.overlap && o.electronics.model != "sipm" && o.electronics.model != "sipm_plus_alcor")
+  if (o.readout.overlap && o.electronics.model != "sipm" && o.electronics.model != "sipm_plus_alcor") {
     throw std::runtime_error("Overlap gate requires a waveform model");
-  if (o.electronics.trigger != "continuous" && o.electronics.model == "off")
+  }
+  if (o.electronics.trigger != "continuous" && o.electronics.model == "off") {
     throw std::runtime_error("Trigger veto/reset requires electronics response");
-  if (o.electronics.trigger != "continuous" && o.readout.overlap)
+  }
+  if (o.electronics.trigger != "continuous" && o.readout.overlap) {
     throw std::runtime_error("Overlap readout cannot be combined with trigger veto/reset");
-  if (o.rateMHz < 0 || (!o.collisionFile.empty() && o.rateMHz > 0) || (!o.readout.continuous && (o.rateMHz > 0 || !o.collisionFile.empty())))
+  }
+  if (o.rateMHz < 0 || (!o.collisionFile.empty() && o.rateMHz > 0) || (!o.readout.continuous && (o.rateMHz > 0 || !o.collisionFile.empty()))) {
     throw std::runtime_error("Collision rate/file requires continuous mode; choose only one");
+  }
   o.advanced = o.advanced || o.readout.continuous || o.readout.dcr > 0 || o.electronics.model != "off" || o.readout.gate > 0 || !o.gateFile.empty() || !o.dcrFile.empty();
-  if (!o.probabilityFile.empty() && (o.readout.continuous || o.electronics.model != "off" || !o.dcrFile.empty()))
+  if (!o.probabilityFile.empty() && (o.readout.continuous || o.electronics.model != "off" || !o.dcrFile.empty())) {
     throw std::runtime_error("Legacy probability model requires isolated events, no waveform/TDC response");
+  }
   o.advanced = o.advanced || !o.probabilityFile.empty() || o.saveStream;
   o.config.separatePulses = o.advanced && o.probabilityFile.empty();
-  if (o.geometry.empty())
+  if (o.geometry.empty()) {
     o.geometry = o.dir / (o.prefix + "_geometry.root");
-  if (o.output.empty())
+  }
+  if (o.output.empty()) {
     o.output = o.dir / (o.prefix + "_digitsRCH.root");
-  if (o.libraryDir.empty())
-    if (const char* dir = std::getenv("RICH_RESPONSE_LIBRARY_DIR"))
+  }
+  if (o.libraryDir.empty()) {
+    if (const char* dir = std::getenv("RICH_RESPONSE_LIBRARY_DIR")) {
       o.libraryDir = dir;
+    }
+  }
   return o;
 }
 std::unique_ptr<TFile> openInput(const fs::path& p)
 {
   std::unique_ptr<TFile> f(TFile::Open(p.c_str(), "READ"));
-  if (!f || f->IsZombie())
+  if (!f || f->IsZombie()) {
     throw std::runtime_error("Cannot read " + p.string());
+  }
   return f;
 }
 TTree* tree(TFile& f)
 {
   auto* t = f.Get<TTree>("o2sim");
-  if (!t)
+  if (!t) {
     throw std::runtime_error(std::string("Missing o2sim tree in ") + f.GetName());
+  }
   return t;
 }
 // ROOT is used only for persistence; replay never reads a tree per channel.
@@ -315,8 +338,9 @@ DarkResponseLibrary loadLibrary(const fs::path& path, const std::string& key, do
   auto f = openInput(path);
   auto* meta = f->Get<TNamed>("RCHDarkLibraryConfig");
   auto* t = f->Get<TTree>("RCHDarkHistories");
-  if (!meta || key != meta->GetTitle() || !t || t->GetEntries() != Long64_t(n))
+  if (!meta || key != meta->GetTitle() || !t || t->GetEntries() != Long64_t(n)) {
     throw std::runtime_error("Incompatible response library: " + path.string());
+  }
   ULong64_t primaries = 0, noEdge = 0;
   std::vector<double> time, gain, parentTime, rise, fall;
   std::vector<unsigned> parent, primary, charge, edgePrimaries, edgeParent, edgeLeading;
@@ -345,11 +369,13 @@ DarkResponseLibrary loadLibrary(const fs::path& path, const std::string& key, do
   lib.histories.reserve(n);
   size_t total = 0;
   for (Long64_t i = 0; i < t->GetEntries(); ++i) {
-    if (t->GetEntry(i) <= 0 || !pt || !pg || !ppt || !pp || !pprimary || !pr || !pf || !pc || !pep || !pepar || !pel)
+    if (t->GetEntry(i) <= 0 || !pt || !pg || !ppt || !pp || !pprimary || !pr || !pf || !pc || !pep || !pepar || !pel) {
       throw std::runtime_error("Unreadable response history");
+    }
     size_t na = pt->size(), ne = pr->size();
-    if (na > 5000000 - total || !primaries || primaries > na || noEdge > primaries || pg->size() != na || ppt->size() != na || pp->size() != na || pprimary->size() != na || pf->size() != ne || pc->size() != ne || pep->size() != ne || pepar->size() != ne || pel->size() != ne)
+    if (na > 5000000 - total || !primaries || primaries > na || noEdge > primaries || pg->size() != na || ppt->size() != na || pp->size() != na || pprimary->size() != na || pf->size() != ne || pc->size() != ne || pep->size() != ne || pepar->size() != ne || pel->size() != ne) {
       throw std::runtime_error("Invalid response history vector sizes");
+    }
     total += na;
     DarkHistory h;
     h.primaries = primaries;
@@ -361,8 +387,9 @@ DarkResponseLibrary loadLibrary(const fs::path& path, const std::string& key, do
     for (size_t j = 0; j < na; ++j) {
       double a = pt->at(j), g = pg->at(j), p = ppt->at(j);
       unsigned id = pp->at(j), isPrimary = pprimary->at(j);
-      if (!std::isfinite(a) || !std::isfinite(g) || !std::isfinite(p) || p < 0 || p >= duration || a < p || g < 0 || id >= primaries || isPrimary > 1 || (j && a < pt->at(j - 1)) || (isPrimary && (a != p || seen[id])))
+      if (!std::isfinite(a) || !std::isfinite(g) || !std::isfinite(p) || p < 0 || p >= duration || a < p || g < 0 || id >= primaries || isPrimary > 1 || (j && a < pt->at(j - 1)) || (isPrimary && (a != p || seen[id]))) {
         throw std::runtime_error("Invalid library avalanche");
+      }
       if (isPrimary) {
         ++counted;
         seen[id] = true;
@@ -372,13 +399,15 @@ DarkResponseLibrary loadLibrary(const fs::path& path, const std::string& key, do
     for (size_t j = 0; j < ne; ++j) {
       double a = pr->at(j), b = pf->at(j);
       unsigned q = pc->at(j), p = pep->at(j), id = pepar->at(j), lead = pel->at(j);
-      if (!std::isfinite(a) || !std::isfinite(b) || a < 0 || b < a || (j && a < pf->at(j - 1)) || p > q || q > na || lead > 1 || lead > p || (q && id >= primaries))
+      if (!std::isfinite(a) || !std::isfinite(b) || a < 0 || b < a || (j && a < pf->at(j - 1)) || p > q || q > na || lead > 1 || lead > p || (q && id >= primaries)) {
         throw std::runtime_error("Invalid library excursion");
+      }
       classified += p;
       h.edges.push_back({a, b, q, p, id, bool(lead)});
     }
-    if (counted != primaries || classified != primaries)
+    if (counted != primaries || classified != primaries) {
       throw std::runtime_error("Invalid library primary accounting");
+    }
     lib.histories.push_back(std::move(h));
   }
   t->ResetBranchAddresses();
@@ -394,11 +423,13 @@ void writeLibrary(const fs::path& path, const std::string& key, const DarkRespon
   try {
     {
       TFile f(tmp.c_str(), "CREATE");
-      if (f.IsZombie() || !f.IsWritable())
+      if (f.IsZombie() || !f.IsWritable()) {
         throw std::runtime_error("Cannot create response library " + tmp.string());
+      }
       TNamed config("RCHDarkLibraryConfig", key.c_str());
-      if (config.Write() <= 0)
+      if (config.Write() <= 0) {
         throw std::runtime_error("Cannot write library configuration");
+      }
       TTree t("RCHDarkHistories", "Precomputed finite nonempty single-SiPM dark histories");
       ULong64_t primaries = 0, noEdge = 0;
       std::vector<double> time, gain, parentTime, rise, fall;
@@ -445,14 +476,17 @@ void writeLibrary(const fs::path& path, const std::string& key, const DarkRespon
           edgeParent.push_back(e.parent);
           edgeLeading.push_back(e.leadingPrimary);
         }
-        if (t.Fill() < 0)
+        if (t.Fill() < 0) {
           throw std::runtime_error("Cannot write response history");
+        }
       }
-      if (t.Write() <= 0)
+      if (t.Write() <= 0) {
         throw std::runtime_error("Cannot write response library tree");
+      }
       f.Flush();
-      if (f.TestBit(TFile::kWriteError))
+      if (f.TestBit(TFile::kWriteError)) {
         throw std::runtime_error("Response library write error");
+      }
     }
     fs::rename(tmp, path);
   } catch (...) {
@@ -473,13 +507,15 @@ class LibraryCache
     double length = mNominal;
     while (length < duration) {
       length *= 2.;
-      if (!std::isfinite(length))
+      if (!std::isfinite(length)) {
         throw std::runtime_error("Invalid library duration");
+      }
     }
     auto id = std::make_pair(rate, length);
     auto it = mBanks.find(id);
-    if (it != mBanks.end())
+    if (it != mBanks.end()) {
       return *it->second;
+    }
     // Bound the in-memory bank and prefix caches. Persisted files remain reusable.
     if (mBanks.size() >= 8) {
       mFrames.clear();
@@ -489,14 +525,17 @@ class LibraryCache
     // Long late-hit windows may need a larger bank. Bound the total number
     // of stored avalanches without changing the requested physical frame.
     double mean = rate * .001 * length;
-    if (!std::isfinite(mean) || mean <= 0)
+    if (!std::isfinite(mean) || mean <= 0) {
       throw std::runtime_error("Invalid library DCR/length");
+    }
     double expectedPerHistory = mean / (-std::expm1(-mean)) * (1. + mConfig.promptXT / (1. - mConfig.promptXT) + mConfig.delayedXT / (1. - mConfig.delayedXT) + mConfig.afterpulse);
-    if (expectedPerHistory > 3000000.)
+    if (expectedPerHistory > 3000000.) {
       throw std::runtime_error("Single response history exceeds library memory budget");
+    }
     size_t histories = std::min<size_t>(mConfig.libraryHistories, std::max<size_t>(1, size_t(3000000. / expectedPerHistory)));
-    if (histories < mConfig.libraryHistories)
+    if (histories < mConfig.libraryHistories) {
       std::cout << "[RICH library] Long frame: using " << histories << " of " << mConfig.libraryHistories << " requested histories to bound memory; test convergence" << std::endl;
+    }
     fs::create_directories(mDir);
     auto key = libraryKey(rate, length, mConfig, mSeed, histories);
     std::ostringstream name;
@@ -512,15 +551,17 @@ class LibraryCache
       // Independent, deterministic RNG per configuration; no change to the
       // signal or dark selection RNG streams during cache generation/loading.
       lib = generateDarkLibrary(rate, length, histories, mConfig, mSeed ^ std::stoull(keyHash(key), nullptr, 16), mCap, [](size_t i, size_t n) {
-        if (i == n || i % 1000 == 0)
+        if (i == n || i % 1000 == 0) {
           std::cout << "[RICH library] Histories " << i << "/" << n << std::endl;
+        }
       });
       writeLibrary(path, key, lib);
       std::cout << "[RICH library] Saved " << path << std::endl;
     }
     size_t stored = 0;
-    for (const auto& h : lib.histories)
+    for (const auto& h : lib.histories) {
       stored += h.avalanches.size();
+    }
     if (mStored + stored > 5000000) {
       mFrames.clear();
       mBanks.clear();
@@ -535,10 +576,12 @@ class LibraryCache
     auto& b = bank(rate, duration);
     auto id = std::make_tuple(rate, b.durationNs, duration);
     auto it = mFrames.find(id);
-    if (it != mFrames.end())
+    if (it != mFrames.end()) {
       return *it->second;
-    if (mFrames.size() >= 8)
+    }
+    if (mFrames.size() >= 8) {
       mFrames.clear();
+    }
     auto inserted = mFrames.emplace(id, std::make_unique<DarkLibraryFrame>(b, duration, mConfig));
     return *inserted.first->second;
   }
@@ -559,13 +602,16 @@ class LibraryCache
 void run(const Options& o, const fs::path& temporary)
 {
   // Force the native dictionaries to be linked, rather than asking Cling to parse O2 headers.
-  if (!o2::itsmft::Hit::Class() || !o2::MCTrack::Class() || !Digit::Class() || !Truth::Class())
+  if (!o2::itsmft::Hit::Class() || !o2::MCTrack::Class() || !Digit::Class() || !Truth::Class()) {
     throw std::runtime_error("Missing native ROOT dictionary");
-  if (!fs::is_regular_file(o.geometry))
+  }
+  if (!fs::is_regular_file(o.geometry)) {
     throw std::runtime_error("Missing simulation geometry: " + o.geometry.string());
+  }
   auto* gm = TGeoManager::Import(o.geometry.c_str());
-  if (!gm)
+  if (!gm) {
     throw std::runtime_error("Could not import geometry");
+  }
   DigitizationGeometry geometry(*gm);
   auto dc = o.config;
   auto rc = o.readout;
@@ -578,23 +624,29 @@ void run(const Options& o, const fs::path& temporary)
     // Convert the before-arrival fraction into a centre shift for this module width.
     const double gateBaseOffset = gateOffsets.get(m.ring, m.tile, o.readout.offset);
     offsets.push_back(gateBaseOffset + (0.5 - o.gatePreFraction) * widths.back());
-    if (!o.dcrFile.empty())
+    if (!o.dcrFile.empty()) {
       rc.moduleDCR.push_back(dcrRates.get(m.ring, m.tile, rc.dcr) * (o.densityFile ? 100 * Segmentation::Active * Segmentation::Active : 1.));
+    }
     triggerWidths.push_back(triggerWidthTable.get(m.ring, m.tile, o.triggerWidth < 0 ? widths.back() : o.triggerWidth));
     // Inherit only the base offset, not the already shifted acquisition centre.
     const double triggerBaseOffset = triggerOffsetTable.get(m.ring, m.tile, std::isfinite(o.triggerOffset) ? o.triggerOffset : gateBaseOffset);
     triggerOffsets.push_back(triggerBaseOffset + (0.5 - o.gatePreFraction) * triggerWidths.back());
-    if (!o.sptrFile.empty())
+    if (!o.sptrFile.empty()) {
       dc.moduleSPTR.push_back(sptr.get(m.ring, m.tile, dc.sptrNs));
+    }
   }
-  if (o.electronics.trigger != "continuous" && std::none_of(triggerWidths.begin(), triggerWidths.end(), [](double w) { return w > 0; }))
+  if (o.electronics.trigger != "continuous" && std::none_of(triggerWidths.begin(), triggerWidths.end(), [](double w) { return w > 0; })) {
     throw std::runtime_error("Trigger veto/reset requires a positive trigger gate width");
-  if (o.readout.overlap && std::none_of(widths.begin(), widths.end(), [](double w) { return w > 0; }))
+  }
+  if (o.readout.overlap && std::none_of(widths.begin(), widths.end(), [](double w) { return w > 0; })) {
     throw std::runtime_error("Overlap gate requires an enabled acquisition gate");
-  if (!o.probabilityFile.empty() && std::any_of(widths.begin(), widths.end(), [](double w) { return w <= 0; }))
+  }
+  if (!o.probabilityFile.empty() && std::any_of(widths.begin(), widths.end(), [](double w) { return w <= 0; })) {
     throw std::runtime_error("Legacy probability model requires positive gate widths in all modules");
-  if (o.electronics.model != "off" && (rc.dcr > 0 || !rc.moduleDCR.empty()) && o.readout.prehistory < 10 * o.electronics.slowNs + o.electronics.clockNs * (1.5 * o.electronics.interpolation + o.electronics.conversionOverhead))
+  }
+  if (o.electronics.model != "off" && (rc.dcr > 0 || !rc.moduleDCR.empty()) && o.readout.prehistory < 10 * o.electronics.slowNs + o.electronics.clockNs * (1.5 * o.electronics.interpolation + o.electronics.conversionOverhead)) {
     std::cerr << "[RICH WARNING] Short DCR prehistory: discriminator/TDC initial state may not be stationary; test prehistory convergence.\n";
+  }
   Digitizer digitizer(dc);
   std::mt19937_64 electronicsRng(dc.seed ^ 0x94d049bb133111ebULL), darkRng(dc.seed ^ 0x9e3779b97f4a7c15ULL), collisionRng(dc.seed ^ 0xd1b54a32d192ed03ULL);
   std::cout << "[RICH] Modules: " << geometry.modules().size() << "; channels: " << geometry.modules().size() * Segmentation::NChannels << std::endl;
@@ -602,25 +654,33 @@ void run(const Options& o, const fs::path& temporary)
   auto fk = openInput(o.dir / (o.prefix + "_Kine.root"));
   auto* th = tree(*fh);
   auto* tk = tree(*fk);
-  if (th->GetEntries() != tk->GetEntries())
+  if (th->GetEntries() != tk->GetEntries()) {
     throw std::runtime_error("Hits and kinematics event counts differ");
+  }
   const auto nEvents = th->GetEntries();
   std::vector<double> times(nEvents, 0.);
   if (o.readout.continuous) {
     if (!o.collisionFile.empty()) {
       std::ifstream in(o.collisionFile);
-      for (auto& t : times)
-        if (!(in >> t) || !std::isfinite(t))
+      for (auto& t : times) {
+        if (!(in >> t) || !std::isfinite(t)) {
           throw std::runtime_error("Invalid collision time file (one absolute ns time per event)");
+        }
+      }
       std::string extra;
-      if (in >> extra)
+      if (in >> extra) {
         throw std::runtime_error("Extra collision time rows");
-    } else
-      for (size_t i = 1; i < times.size(); ++i)
+      }
+    } else {
+      for (size_t i = 1; i < times.size(); ++i) {
         times[i] = times[i - 1] + (o.rateMHz > 0 ? std::exponential_distribution<double>(o.rateMHz / 1000.)(collisionRng) : o.readout.spacing);
-    for (size_t i = 1; i < times.size(); ++i)
-      if (!(times[i] > times[i - 1]))
+      }
+    }
+    for (size_t i = 1; i < times.size(); ++i) {
+      if (!(times[i] > times[i - 1])) {
         throw std::runtime_error("Collision times must increase strictly");
+      }
+    }
   }
   const bool useLibrary = o.electronics.waveformMethod == "library_hybrid" && (o.electronics.model == "sipm" || o.electronics.model == "sipm_plus_alcor");
   std::unique_ptr<LibraryCache> library;
@@ -628,8 +688,9 @@ void run(const Options& o, const fs::path& temporary)
     std::set<double> rates;
     for (size_t m = 0; m < centres.size(); ++m) {
       double rate = rc.moduleDCR.empty() ? rc.dcr : rc.moduleDCR[m];
-      if (rate > 0)
+      if (rate > 0) {
         rates.insert(rate);
+      }
     }
     if (!rates.empty()) {
       double lo = times.front() - o.readout.prehistory, hi = times.back() + o.readout.tail;
@@ -647,14 +708,16 @@ void run(const Options& o, const fs::path& temporary)
       library = std::make_unique<LibraryCache>(dir, o.electronics, dc.seed, o.readout.maxPulses, hi - lo);
       std::cout << "[RICH] Waveform method: library_hybrid; cache " << dir << std::endl;
       for (double rate : rates) {
-        if (rate * .001 * Segmentation::NChannels * (hi - lo) > double(o.readout.maxPulses))
+        if (rate * .001 * Segmentation::NChannels * (hi - lo) > double(o.readout.maxPulses)) {
           throw std::runtime_error("Nominal module DCR interval exceeds --max-pulses; reduce event batch or rate");
+        }
         library->bank(rate, hi - lo);
       }
     }
   }
-  if (!library && (o.electronics.model == "sipm" || o.electronics.model == "sipm_plus_alcor"))
+  if (!library && (o.electronics.model == "sipm" || o.electronics.model == "sipm_plus_alcor")) {
     std::cout << "[RICH] Waveform method: full (explicit full mode or no dark noise)" << std::endl;
+  }
   // Use user-owned vectors, as in normal O2 ROOT readers.
   std::vector<o2::itsmft::Hit> hv;
   auto* hits = &hv;
@@ -664,17 +727,20 @@ void run(const Options& o, const fs::path& temporary)
   th->SetBranchStatus("RCHHit*", 1);
   tk->SetBranchStatus("*", 0);
   tk->SetBranchStatus("MCTrack*", 1);
-  if (th->SetBranchAddress("RCHHit", &hits) < 0 || tk->SetBranchAddress("MCTrack", &tracks) < 0)
+  if (th->SetBranchAddress("RCHHit", &hits) < 0 || tk->SetBranchAddress("MCTrack", &tracks) < 0) {
     throw std::runtime_error("Cannot bind RCHHit or MCTrack");
+  }
   TFile out(temporary.c_str(), "CREATE");
-  if (out.IsZombie() || !out.IsWritable())
+  if (out.IsZombie() || !out.IsWritable()) {
     throw std::runtime_error("Cannot create output");
+  }
   out.cd();
   std::vector<Digit> digits;
   Truth parents, direct;
   TTree digitsTree("o2sim", "RICH digits, one entry per simulated event");
-  if (!digitsTree.Branch("RCHDigit", &digits) || !digitsTree.Branch("RCHDigitMCTruth", &parents, 32000, 0) || !digitsTree.Branch("RCHDigitHitTruth", &direct, 32000, 0))
+  if (!digitsTree.Branch("RCHDigit", &digits) || !digitsTree.Branch("RCHDigitMCTruth", &parents, 32000, 0) || !digitsTree.Branch("RCHDigitHitTruth", &direct, 32000, 0)) {
     throw std::runtime_error("Cannot create output branches");
+  }
   std::vector<ULong64_t> pulseIDs;
   std::vector<unsigned> darkCounts;
   if (o.advanced) {
@@ -699,10 +765,12 @@ void run(const Options& o, const fs::path& temporary)
     path = m.path;
     volumeNumber = m.volumeNumber;
     halfThickness = m.halfThickness;
-    for (int j = 0; j < 3; ++j)
+    for (int j = 0; j < 3; ++j) {
       translation[j] = m.l2g.GetTranslation()[j];
-    for (int j = 0; j < 9; ++j)
+    }
+    for (int j = 0; j < 9; ++j) {
       rotation[j] = m.l2g.GetRotationMatrix()[j];
+    }
     modules.Fill();
     ++module;
   }
@@ -773,22 +841,25 @@ void run(const Options& o, const fs::path& temporary)
     auto suffix = "Nphotons0Recovery" + std::to_string(o.legacyRecovery) + "nsSigmaResponse" + std::to_string(o.legacyResponse) + "ps";
     auto evaluate = [&](const std::string& name) {
       auto* g = graphFile->Get<TGraph>(name.c_str());
-      if (!g || g->GetN() < 2)
+      if (!g || g->GetN() < 2) {
         throw std::runtime_error("Missing probability graph " + name);
+      }
       double x = o.readout.dcr * 1000. / (100 * Segmentation::Active * Segmentation::Active);
       auto range = std::minmax_element(g->GetX(), g->GetX() + g->GetN());
-      if (x < *range.first || x > *range.second)
+      if (x < *range.first || x > *range.second) {
         throw std::runtime_error("DCR outside supplied graph range (kHz/mm2)");
+      }
       double v = g->Eval(x);
-      if (!std::isfinite(v) || v < 0 || v > 1)
+      if (!std::isfinite(v) || v < 0 || v > 1) {
         throw std::runtime_error("Invalid probability graph value");
+      }
       return v;
     };
     lostProbability = evaluate("gAlreadyFiredSignals" + suffix);
     noiseProbability = evaluate("gOnSignals" + suffix);
     out.cd();
   }
-  auto savePulses = [&](const std::vector<Pulse>& pulses) {for(const auto& q:pulses){if(!o.saveStream)break;
+  auto savePulses = [&](const std::vector<Pulse>& pulses) {for(const auto& q:pulses){if (!o.saveStream) { break; }
       const auto& c=q.channel;
       pid=q.id;
       originEvent=q.event;
@@ -808,7 +879,7 @@ void run(const Options& o, const fs::path& temporary)
         originTracks.push_back(id);
       }for(auto [ev,id]:q.directExtra){originEvents.push_back(ev);
         originTracks.push_back(id);
-      }if(pulseTree.Fill()<0)throw std::runtime_error("Cannot write pre-gate pulse");
+      }if (pulseTree.Fill() < 0) { throw std::runtime_error("Cannot write pre-gate pulse"); }
     } };
   auto emit = [&](const Pulse& q, double t0) {
     const auto& c = q.channel;
@@ -816,16 +887,20 @@ void run(const Options& o, const fs::path& temporary)
     unsigned idx = digits.size();
     digits.emplace_back(c.module, c.row, c.column, c.charge, c.timeNs - t0, xyz[0], xyz[1], xyz[2]);
     std::set<std::pair<int, int>> pp(q.parentExtra.begin(), q.parentExtra.end()), hh(q.directExtra.begin(), q.directExtra.end());
-    for (int id : c.parentTracks)
+    for (int id : c.parentTracks) {
       pp.emplace(q.event, id);
-    for (int id : c.hitTracks)
+    }
+    for (int id : c.hitTracks) {
       hh.emplace(q.event, id);
+    }
     parents.addNoLabelIndex(idx);
     direct.addNoLabelIndex(idx);
-    for (auto [ev, id] : pp)
+    for (auto [ev, id] : pp) {
       parents.addElement(idx, o2::MCCompLabel(id, ev, 0));
-    for (auto [ev, id] : hh)
+    }
+    for (auto [ev, id] : hh) {
       direct.addElement(idx, o2::MCCompLabel(id, ev, 0));
+    }
     ++acquiredCopies;
     pulseIDs.push_back(q.id);
     darkCounts.push_back(q.dark);
@@ -846,7 +921,7 @@ void run(const Options& o, const fs::path& temporary)
     busyTree.Branch("endNs", &be, "endNs/D");
   }
   std::function<void(const BusyInterval&)> saveBusy;
-  if (o.saveStream && o.electronics.model != "off")
+  if (o.saveStream && o.electronics.model != "off") {
     saveBusy = [&](const BusyInterval& b) {
       bm = b.module;
       br = b.row;
@@ -855,20 +930,26 @@ void run(const Options& o, const fs::path& temporary)
       reason = b.reason;
       bs = b.start;
       be = b.end;
-      if (busyTree.Fill() < 0)
+      if (busyTree.Fill() < 0) {
         throw std::runtime_error("Cannot write busy interval");
+      }
     };
+  }
   std::vector<std::vector<TriggerGate>> triggerGates(centres.size());
-  if (o.electronics.trigger != "continuous")
-    for (size_t m = 0; m < centres.size(); ++m)
+  if (o.electronics.trigger != "continuous") {
+    for (size_t m = 0; m < centres.size(); ++m) {
       if (triggerWidths[m] > 0) {
         auto& g = triggerGates[m];
         if (o.readout.continuous) {
-          for (double t : times)
+          for (double t : times) {
             g.push_back({t + centres[m] + triggerOffsets[m] - triggerWidths[m] / 2, t + centres[m] + triggerOffsets[m] + triggerWidths[m] / 2});
-        } else
+          }
+        } else {
           g.push_back({centres[m] + triggerOffsets[m] - triggerWidths[m] / 2, centres[m] + triggerOffsets[m] + triggerWidths[m] / 2});
+        }
       }
+    }
+  }
   auto gate = [&](const Pulse& q, double t0) {
     int m = q.channel.module;
     return acquired(q.channel.timeNs, t0, centres[m], widths[m], offsets[m], q.highUntilNs - q.channel.trueTimeNs, o.readout.overlap);
@@ -885,11 +966,13 @@ void run(const Options& o, const fs::path& temporary)
     // Process a whole time history for each independent module. This is NOT a
     // reset at collisions or time blocks; TDC/SiPM state survives every collision.
     std::vector<std::vector<Pulse>> perModule(centres.size());
-    for (auto& q : pulses)
+    for (auto& q : pulses) {
       perModule.at(q.channel.module).push_back(std::move(q));
+    }
     pulses.clear();
-    if (spool)
+    if (spool) {
       std::vector<Pulse>().swap(pulses);
+    }
     for (size_t m = 0; m < perModule.size(); ++m) {
       auto& v = perModule[m];
       double lo = begin, hi = end;
@@ -903,8 +986,9 @@ void run(const Options& o, const fs::path& temporary)
       };
       double rate = rc.moduleDCR.empty() ? rc.dcr : rc.moduleDCR[m];
       if (library && rate > 0 && hi > lo) {
-        if (rate * .001 * Segmentation::NChannels * (hi - lo) > double(o.readout.maxPulses))
+        if (rate * .001 * Segmentation::NChannels * (hi - lo) > double(o.readout.maxPulses)) {
           throw std::runtime_error("Module DCR interval exceeds --max-pulses; reduce event batch or rate");
+        }
         auto& frame = library->frame(rate, hi - lo);
         ElectronicsStats local;
         std::function<bool(const Pulse&)> keep;
@@ -913,11 +997,12 @@ void run(const Options& o, const fs::path& temporary)
           keep = keepPulse;
           // Only dark-only output allocation/jitter is skipped here. Every rising
           // edge has already updated the discriminator/TDC state and counters.
-          if (widths[m] > 0)
+          if (widths[m] > 0) {
             candidate = [&, m](double rise, double fall, double bound) {
               double width = widths[m] + 2 * bound, duration = fall - rise;
               return o.readout.continuous ? anyCollisionGate(rise, duration, times, centres[m], width, offsets[m], o.readout.overlap) : acquired(rise, 0., centres[m], width, offsets[m], duration, o.readout.overlap);
             };
+          }
         }
         simulateLibraryModule(v, int(m), lo, frame, o.electronics, dc, darkRng, electronicsRng, o.readout.maxPulses, lookup, local, saveBusy, keep, candidate);
         generatedDark += local.dark;
@@ -932,8 +1017,9 @@ void run(const Options& o, const fs::path& temporary)
       }
       // Save pre-gate output if requested, but retain in RAM only pulses that
       // can be acquired by at least one event. Secondary tails may extend beyond hi.
-      for (auto& q : v)
+      for (auto& q : v) {
         q.id = pulseID++;
+      }
       savePulses(v);
       if (spool) {
         v.erase(std::remove_if(v.begin(), v.end(), [&](const Pulse& q) {
@@ -944,8 +1030,9 @@ void run(const Options& o, const fs::path& temporary)
       } else {
         for (auto& q : v) {
           if (keepPulse(q)) {
-            if (pulses.size() >= o.readout.maxPulses)
+            if (pulses.size() >= o.readout.maxPulses) {
               throw std::runtime_error("Retained pulse limit exceeded; shorten collision batch or use a gate");
+            }
             pulses.push_back(std::move(q));
           }
         }
@@ -957,35 +1044,41 @@ void run(const Options& o, const fs::path& temporary)
         lastProgress = now;
       }
     }
-    if (!spool)
+    if (!spool) {
       std::stable_sort(pulses.begin(), pulses.end(), [](auto& a, auto& b) {
         return a.channel.timeNs < b.channel.timeNs;
       });
+    }
     lostBusy = breakdown.signalNoEdge + breakdown.darkNoEdge + breakdown.signalTdcLost + breakdown.darkTdcLost;
   };
   auto fillAdvanced = [&]() {
     s.digits = digits.size();
-    if (digitsTree.Fill() < 0 || statsTree.Fill() < 0)
+    if (digitsTree.Fill() < 0 || statsTree.Fill() < 0) {
       throw std::runtime_error("Failed writing advanced event");
+    }
   };
   uint64_t totalInput = 0, totalAccepted = 0, totalDigits = 0, totalOptical = 0, totalAcceptedOptical = 0;
   for (event = 0; event < th->GetEntries(); ++event) {
-    if (event > o2::MCCompLabel::maxEventID())
+    if (event > o2::MCCompLabel::maxEventID()) {
       throw std::runtime_error("Event ID exceeds MCCompLabel capacity");
-    if (th->GetEntry(event) <= 0 || tk->GetEntry(event) <= 0 || !hits || !tracks)
+    }
+    if (th->GetEntry(event) <= 0 || tk->GetEntry(event) <= 0 || !hits || !tracks) {
       throw std::runtime_error("Cannot read event " + std::to_string(event));
+    }
     std::vector<ResponseHit> response;
     response.reserve(hits->size());
     for (size_t i = 0; i < hits->size(); ++i) {
       const auto& h = hits->at(i);
       int tid = h.GetTrackID();
-      if (tid < 0 || size_t(tid) >= tracks->size() || tid > o2::MCCompLabel::maxTrackID())
+      if (tid < 0 || size_t(tid) >= tracks->size() || tid > o2::MCCompLabel::maxTrackID()) {
         throw std::runtime_error("Invalid hit track ID at event " + std::to_string(event));
+      }
       const auto& tr = tracks->at(tid);
       bool optical = tr.GetPdgCode() == 50000050;
       int parent = optical ? tr.getMotherTrackId() : tid;
-      if (parent >= 0 && (size_t(parent) >= tracks->size() || parent > o2::MCCompLabel::maxTrackID()))
+      if (parent >= 0 && (size_t(parent) >= tracks->size() || parent > o2::MCCompLabel::maxTrackID())) {
         throw std::runtime_error("Invalid optical parent track ID");
+      }
       const std::array<double, 3> xyz{h.GetX(), h.GetY(), h.GetZ()};
       auto m = geometry.locate(h.GetDetectorID(), xyz);
       if (m.module < 0) {
@@ -1004,10 +1097,12 @@ void run(const Options& o, const fs::path& temporary)
     digits.clear();
     parents.clear();
     direct.clear();
-    for (double l : result.activeWavelengths)
+    for (double l : result.activeWavelengths) {
       before.Fill(l);
-    for (double l : result.acceptedWavelengths)
+    }
+    for (double l : result.acceptedWavelengths) {
       after.Fill(l);
+    }
     if (o.advanced) {
       double t0 = times.at(event);
       collisionTime = t0;
@@ -1022,41 +1117,47 @@ void run(const Options& o, const fs::path& temporary)
         q.event = int(event);
         pulses.push_back(std::move(q));
       }
-      if (pulses.size() > o.readout.maxPulses)
+      if (pulses.size() > o.readout.maxPulses) {
         throw std::runtime_error("Signal pulse limit exceeded");
+      }
       totalInput += s.input;
       totalOptical += s.optical;
       totalAccepted += s.accepted;
       totalAcceptedOptical += s.acceptedOptical;
       if (o.readout.continuous) {
-        if (pulses.size() > o.readout.maxPulses - stream.size())
+        if (pulses.size() > o.readout.maxPulses - stream.size()) {
           throw std::runtime_error("Continuous pulse limit exceeded");
-        for (auto& q : pulses)
+        }
+        for (auto& q : pulses) {
           stream.push_back(std::move(q));
+        }
         storedStats.push_back(s);
       } else {
         double begin = -o.readout.prehistory, end = o.readout.tail;
-        for (size_t m = 0; m < widths.size(); ++m)
+        for (size_t m = 0; m < widths.size(); ++m) {
           if (widths[m] > 0) {
             begin = std::min(begin, centres[m] + offsets[m] - widths[m] / 2 - o.readout.prehistory);
             end = std::max(end, centres[m] + offsets[m] + widths[m] / 2);
           }
+        }
         for (auto& q : pulses) {
           begin = std::min(begin, q.channel.trueTimeNs - o.readout.prehistory);
           end = std::max(end, q.channel.trueTimeNs);
         }
-        if (o.probabilityFile.empty())
+        if (o.probabilityFile.empty()) {
           darkAndResponse(pulses, begin, end);
-        else {
+        } else {
           // Legacy independent probabilities: signal channels are reserved even when lost;
           // at most one noise pulse per remaining channel. No time-domain recovery claim.
           std::vector<std::set<int>> occupied(centres.size());
-          for (auto& q : pulses)
+          for (auto& q : pulses) {
             occupied[q.channel.module].insert(Segmentation::channel(q.channel.row, q.channel.column));
+          }
           std::uniform_real_distribution<double> uniform(0., 1.);
           pulses.erase(std::remove_if(pulses.begin(), pulses.end(), [&](const Pulse& q) {
-                         if (uniform(darkRng) >= lostProbability)
+                         if (uniform(darkRng) >= lostProbability) {
                            return false;
+                         }
                          lostBusy += q.channel.charge;
                          breakdown.signalNoEdge += q.channel.charge;
                          return true;
@@ -1064,16 +1165,19 @@ void run(const Options& o, const fs::path& temporary)
                        pulses.end());
           for (size_t m = 0; m < centres.size(); ++m) {
             double prob = std::min(1., widths[m] * noiseProbability);
-            if (prob == 0)
+            if (prob == 0) {
               continue;
+            }
             int free = Segmentation::NChannels - int(occupied[m].size());
             int n = std::binomial_distribution<int>(free, prob)(darkRng);
-            if (size_t(n) > o.readout.maxPulses - pulses.size())
+            if (size_t(n) > o.readout.maxPulses - pulses.size()) {
               throw std::runtime_error("Legacy noise pulse limit exceeded");
+            }
             // uniform subset without replacement of non-reserved channels
             for (int k = 0; k < Segmentation::NChannels && n > 0; ++k) {
-              if (occupied[m].count(k))
+              if (occupied[m].count(k)) {
                 continue;
+              }
               if (uniform(darkRng) < double(n) / free) {
                 Pulse q;
                 q.dark = 1;
@@ -1090,21 +1194,25 @@ void run(const Options& o, const fs::path& temporary)
             }
           }
           sortPulses(pulses);
-          for (auto& q : pulses)
+          for (auto& q : pulses) {
             q.id = pulseID++;
+          }
           savePulses(pulses);
         }
         pulseIDs.clear();
         darkCounts.clear();
-        for (const auto& q : pulses)
-          if (gate(q, 0.) && (widths[q.channel.module] > 0 || q.event >= 0 || q.channel.timeNs >= 0.))
+        for (const auto& q : pulses) {
+          if (gate(q, 0.) && (widths[q.channel.module] > 0 || q.event >= 0 || q.channel.timeNs >= 0.)) {
             emit(q, 0.);
+          }
+        }
         fillAdvanced();
         totalDigits += s.digits;
       }
       std::cout << "[RICH progress] Event " << event + 1 << "/" << nEvents << (o.readout.continuous ? " collected" : " digitized") << ": hits=" << s.input << ", accepted=" << s.accepted;
-      if (!o.readout.continuous)
+      if (!o.readout.continuous) {
         std::cout << ", digits=" << s.digits << ", cumulative dark primaries=" << generatedDark;
+      }
       std::cout << ", elapsed=" << elapsedSeconds() << " s" << std::endl;
       continue;
     }
@@ -1112,16 +1220,19 @@ void run(const Options& o, const fs::path& temporary)
       auto xyz = geometry.global(c.module, digitizer.segmentation().columnCenter(c.column), digitizer.segmentation().rowCenter(c.row));
       unsigned idx = digits.size();
       digits.emplace_back(c.module, c.row, c.column, c.charge, c.timeNs, xyz[0], xyz[1], xyz[2]);
-      for (int tid : c.parentTracks)
+      for (int tid : c.parentTracks) {
         parents.addElement(idx, o2::MCCompLabel(tid, int(event), 0));
-      for (int tid : c.hitTracks)
+      }
+      for (int tid : c.hitTracks) {
         direct.addElement(idx, o2::MCCompLabel(tid, int(event), 0));
+      }
       residual.Fill(c.timeNs - c.trueTimeNs);
       time.Fill(c.timeNs);
       charge.Fill(c.charge);
     }
-    if (digitsTree.Fill() < 0 || statsTree.Fill() < 0)
+    if (digitsTree.Fill() < 0 || statsTree.Fill() < 0) {
       throw std::runtime_error("Failed writing event");
+    }
     totalInput += s.input;
     totalOptical += s.optical;
     totalAccepted += s.accepted;
@@ -1133,11 +1244,12 @@ void run(const Options& o, const fs::path& temporary)
     std::cout << "[RICH progress] Processing continuous timeline for " << nEvents << " events" << std::endl;
     double begin = times.front() - o.readout.prehistory, end = times.back() + o.readout.tail;
     double minGate = 0., maxGate = 0.;
-    for (size_t m = 0; m < widths.size(); ++m)
+    for (size_t m = 0; m < widths.size(); ++m) {
       if (widths[m] > 0) {
         minGate = std::min(minGate, centres[m] + offsets[m] - widths[m] / 2);
         maxGate = std::max(maxGate, centres[m] + offsets[m] + widths[m] / 2);
       }
+    }
     begin = std::min(begin, times.front() + minGate - o.readout.prehistory);
     end = std::max(end, times.back() + maxGate);
     for (const auto& q : stream) {
@@ -1147,8 +1259,9 @@ void run(const Options& o, const fs::path& temporary)
     // Module electronics still run over the full timeline, without resetting
     // at collisions. Buffer only acquired digital pulses on disk, by event.
     fs::path scratch = fs::absolute(temporary).parent_path();
-    if (const char* dir = std::getenv("RICH_PULSE_SPOOL_DIR"); dir && *dir)
+    if (const char* dir = std::getenv("RICH_PULSE_SPOOL_DIR"); dir && *dir) {
       scratch = fs::absolute(dir);
+    }
     std::cout << "[RICH] Continuous pulse scratch directory: " << scratch << std::endl;
     ContinuousPulseSpool spool(scratch, times.size(), o.readout.maxPulses);
     darkAndResponse(stream, begin, end, &spool, minGate, maxGate);
@@ -1165,22 +1278,25 @@ void run(const Options& o, const fs::path& temporary)
       pulseIDs.clear();
       darkCounts.clear();
       auto recorded = spool.readEvent(size_t(event));
-      for (const auto& q : recorded)
+      for (const auto& q : recorded) {
         emit(q, t0);
+      }
       fillAdvanced();
       totalDigits += s.digits;
       std::cout << "[RICH progress] Continuous event " << event + 1 << "/" << nEvents << " written: digits=" << s.digits << std::endl;
     }
-    if (acquiredCopies != spool.copies())
+    if (acquiredCopies != spool.copies()) {
       throw std::runtime_error("Continuous pulse spool output count mismatch");
+    }
   }
   out.cd();
   if (o.advanced) {
     timeline.Write();
     if (o.saveStream) {
       pulseTree.Write();
-      if (o.electronics.model != "off")
+      if (o.electronics.model != "off") {
         busyTree.Write();
+      }
     }
     TTree summary("RCHReadoutSummary", "Job-level response statistics");
     ULong64_t np = pulseID + discardedLibraryPulses, signalLost = breakdown.signalNoEdge + breakdown.signalTdcLost, darkLost = breakdown.darkNoEdge + breakdown.darkTdcLost, integrated = breakdown.signalMerged + breakdown.darkMerged;
@@ -1248,25 +1364,31 @@ void run(const Options& o, const fs::path& temporary)
   TGraph pde;
   pde.SetName("gPDE");
   pde.SetTitle("Input PDE;Wavelength [nm];PDE");
-  for (auto [x, y] : digitizer.pdeTable())
+  for (auto [x, y] : digitizer.pdeTable()) {
     pde.SetPoint(pde.GetN(), x, y);
+  }
   std::ostringstream cfg;
   cfg << "geometry=" << o.geometry << "; seed=" << o.config.seed << "; PDE=" << o.config.usePDE << "; dead=" << o.config.useDeadRegions << "; smearing=" << o.config.useTimeSmearing << "; rejectReentries=" << o.config.rejectPhotonReentries << "; photonsOnly=" << o.config.photonsOnly << "; sptrNs=" << o.config.sptrNs << "; mipNs=" << o.config.mipNs << "; minWavelengthNm=" << o.config.minWavelengthNm << "; PDE file=" << o.config.pdeFile;
-  if (o.advanced || !o.sptrFile.empty())
+  if (o.advanced || !o.sptrFile.empty()) {
     cfg << "; pulseMode=" << o.advanced << "; continuous=" << o.readout.continuous << "; dcrMHzPerSiPM=" << o.readout.dcr << "; " << electronicsDescription(o.electronics) << "; gateWidthNs=" << o.readout.gate << "; gateOffsetNs=" << o.readout.offset << "; gatePreFraction=" << o.gatePreFraction << "; gateFile=" << o.gateFile << "; sptrFile=" << o.sptrFile << "; spacingNs=" << o.readout.spacing << "; rateMHz=" << o.rateMHz << "; collisionFile=" << o.collisionFile << "; prehistoryNs=" << o.readout.prehistory << "; tailNs=" << o.readout.tail << "; offsetFile=" << o.offsetFile << "; legacyProbabilityFile=" << o.probabilityFile << "; legacyRecoveryNs=" << o.legacyRecovery << "; legacyResponsePs=" << o.legacyResponse << "; savePulseStream=" << o.saveStream << "; dcrFile=" << o.dcrFile << "; dcrDensityFile=" << o.densityFile << "; triggerWidthNs=" << o.triggerWidth << "; triggerOffsetNs=" << o.triggerOffset << "; triggerWidthFile=" << o.triggerWidthFile << "; triggerOffsetFile=" << o.triggerOffsetFile << "; gateMode=" << (o.readout.overlap ? "overlap" : "leading-edge");
-  if (o.electronics.model == "sipm" || o.electronics.model == "sipm_plus_alcor")
+  }
+  if (o.electronics.model == "sipm" || o.electronics.model == "sipm_plus_alcor") {
     cfg << "; waveformMethod=" << (library ? "library_hybrid" : "full");
+  }
   if (library) {
     cfg << "; libraryHistories=" << o.electronics.libraryHistories << "; responseLibraryDir=" << library->directory() << "; responseLibraryFiles=";
-    for (const auto& file : library->files())
+    for (const auto& file : library->files()) {
       cfg << file << ",";
+    }
   }
   TNamed settings("RCHDigitizerConfig", cfg.str().c_str());
-  if (digitsTree.Write() <= 0 || modules.Write() <= 0 || statsTree.Write() <= 0 || before.Write() <= 0 || after.Write() <= 0 || residual.Write() <= 0 || time.Write() <= 0 || charge.Write() <= 0 || rawTime.Write() <= 0 || pde.Write() <= 0 || settings.Write() <= 0)
+  if (digitsTree.Write() <= 0 || modules.Write() <= 0 || statsTree.Write() <= 0 || before.Write() <= 0 || after.Write() <= 0 || residual.Write() <= 0 || time.Write() <= 0 || charge.Write() <= 0 || rawTime.Write() <= 0 || pde.Write() <= 0 || settings.Write() <= 0) {
     throw std::runtime_error("Failed writing output objects");
+  }
   out.Flush();
-  if (out.TestBit(TFile::kWriteError))
+  if (out.TestBit(TFile::kWriteError)) {
     throw std::runtime_error("ROOT output write error");
+  }
   th->ResetBranchAddresses();
   tk->ResetBranchAddresses();
   std::cout << "[RICH] Total: hits=" << totalInput << " optical=" << totalOptical << " accepted optical=" << totalAcceptedOptical << " accepted=" << totalAccepted << " digits=" << totalDigits << "\n";
@@ -1282,16 +1404,19 @@ int main(int argc, char** argv)
   bool ownTemp = false;
   try {
     auto o = parse(argc, argv);
-    if (fs::exists(o.output))
+    if (fs::exists(o.output)) {
       throw std::runtime_error("Output already exists: " + o.output.string());
+    }
     temp = o.output;
     temp += ".partial";
-    if (fs::exists(temp))
+    if (fs::exists(temp)) {
       throw std::runtime_error("Partial file already exists: " + temp.string());
+    }
     ownTemp = true;
     run(o, temp);
-    if (fs::exists(o.output))
+    if (fs::exists(o.output)) {
       throw std::runtime_error("Output appeared during processing; refusing overwrite");
+    }
     fs::rename(temp, o.output);
     ownTemp = false;
     std::cout << "[RICH] Output: " << o.output << '\n';

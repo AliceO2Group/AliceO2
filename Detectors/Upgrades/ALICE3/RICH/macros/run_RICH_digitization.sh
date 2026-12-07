@@ -1,9 +1,56 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# Portable entry point, following the ALICE3 Fluence shell conventions.
+# Execute directly or with sh/bash; source from bash, zsh or ksh93.
+# The implementation uses Bash 3.2+ (including the macOS system Bash).
+# For other sourcing shells, set RICH_SCRIPT_PATH to this file's full path.
+# Only exported environment settings are passed to the workflow.
+(
+  set -eu
+  _rich_script_path=${RICH_SCRIPT_PATH:-}
+  if [ -z "$_rich_script_path" ]; then
+    if [ -n "${BASH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${BASH_SOURCE[0]}"')
+    elif [ -n "${ZSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${(%):-%x}"')
+    elif [ -n "${KSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${.sh.file}"' 2>/dev/null || true)
+      [ -n "$_rich_script_path" ] || _rich_script_path=$0
+    else
+      _rich_script_path=$0
+    fi
+  fi
+  case "$_rich_script_path" in
+    */*) ;;
+    *)
+      if [ -f "$_rich_script_path" ]; then
+        _rich_script_path=./$_rich_script_path
+      else
+        _rich_script_path=$(command -v "$_rich_script_path" 2>/dev/null || true)
+      fi;;
+  esac
+  # In a generic POSIX shell, $0 is not the sourced filename.
+  case "${_rich_script_path##*/}" in
+    sh|-sh|dash|-dash|ash|-ash|bash|-bash|zsh|-zsh|ksh|-ksh|ksh93|-ksh93) _rich_script_path=;;
+  esac
+  [ -f "$_rich_script_path" ] || _rich_script_path=
+  if [ -z "$_rich_script_path" ]; then
+    printf '%s\n' 'ERROR: cannot locate this RICH script; execute it or set RICH_SCRIPT_PATH to its full path.' >&2
+    exit 1
+  fi
+  # Do not propagate the explicit override to nested RICH scripts.
+  unset RICH_SCRIPT_PATH
+  if ! command -v bash >/dev/null 2>&1; then
+    printf '%s\n' 'ERROR: Bash 3.2 or newer is required.' >&2
+    exit 1
+  fi
+  # Feed the implementation through a separate descriptor, preserving stdin
+  # and avoiding command-line length limits for embedded C++/Python code.
+  exec bash -c 'source /dev/fd/3' "$_rich_script_path" "$@" 3<<'RICH_BASH_BODY'
 set -Eeuo pipefail
 
 # Usage: ./run_RICH_digitization.sh [--force|-f] [simulation_directory]
 # Run inside the O2 environment. Relative paths are relative to the working directory.
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 FORCE=false
 SIM_DIR=""
 TRACK_ARGS=()
@@ -74,7 +121,7 @@ done
 # Protect the new auxiliary outputs as well, before starting any test.
 TRACK_OUTPUTS=(o2sim_RCHTracksAerogel.root o2sim_RCHTracksPhotoPlane.root digitization_tracks.log)
 if [[ "$RUN_TRACKS" == true ]]; then
-    for file in "${TRACK_OUTPUTS[@]}"; do
+    for file in ${TRACK_OUTPUTS[@]+"${TRACK_OUTPUTS[@]}"}; do
         if [[ -e "$file" || -L "$file" ]]; then
             [[ "$FORCE" == true ]] || { echo "ERROR: $file already exists. Move it or rerun with --force." >&2; exit 1; }
             [[ ! -d "$file" || -L "$file" ]] || { echo "ERROR: $file is a directory." >&2; exit 1; }
@@ -129,8 +176,8 @@ o2-rich-digitize \
 
 if [[ "$RUN_TRACKS" == true ]]; then
     echo '[Auxiliary] Track reference digitization (aerogel and photoplane)'
-    if [[ "$FORCE" == true ]]; then rm -f -- "${TRACK_OUTPUTS[@]}"; fi
-    o2-rich-track-digitize "${TRACK_ARGS[@]}" 2>&1 | tee digitization_tracks.log
+    if [[ "$FORCE" == true ]]; then rm -f -- ${TRACK_OUTPUTS[@]+"${TRACK_OUTPUTS[@]}"}; fi
+    o2-rich-track-digitize ${TRACK_ARGS[@]+"${TRACK_ARGS[@]}"} 2>&1 | tee digitization_tracks.log
 fi
 
 printf '\n=== Digitization summaries ===\n'
@@ -146,3 +193,5 @@ if [[ "$RUN_TRACKS" == true ]]; then
     grep -E '^\[RICH tracks\]' digitization_tracks.log
     ls -lh o2sim_RCHTracksAerogel.root o2sim_RCHTracksPhotoPlane.root
 fi
+RICH_BASH_BODY
+)

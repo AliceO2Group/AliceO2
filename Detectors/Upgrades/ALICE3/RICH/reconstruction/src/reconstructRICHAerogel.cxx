@@ -105,21 +105,21 @@ Options parse(int argc, char** argv)
       require(used == s.size() && std::isfinite(x), "Invalid number: " + s);
       return x;
     };
-    if (a == "--input-dir")
+    if (a == "--input-dir") {
       o.dir = val();
-    else if (a == "--clusters")
+    } else if (a == "--clusters") {
       o.clusters = val();
-    else if (a == "--geometry")
+    } else if (a == "--geometry") {
       o.geometry = val();
-    else if (a == "--kine")
+    } else if (a == "--kine") {
       o.kine = val();
-    else if (a == "--output")
+    } else if (a == "--output") {
       o.output = val();
-    else if (a == "--aerogel-tracks")
+    } else if (a == "--aerogel-tracks") {
       o.aerogel = val();
-    else if (a == "--photoplane-tracks")
+    } else if (a == "--photoplane-tracks") {
       o.photo = val();
-    else if (a == "--association") {
+    } else if (a == "--association") {
       auto s = val();
       require(s == "truth" || s == "geometric", "Unknown association: " + s);
       o.truth = s == "truth";
@@ -127,11 +127,11 @@ Options parse(int argc, char** argv)
       auto s = val();
       require(s == "true" || s == "false", "Expected true or false for both references");
       o.requireBothReferences = (s == "true");
-    } else if (a == "--keep-dcr-in-truth")
+    } else if (a == "--keep-dcr-in-truth") {
       o.keepDCRInTruth = true;
-    else if (a == "--hough-unique-channels")
+    } else if (a == "--hough-unique-channels") {
       o.uniqueChannels = true;
-    else if (a == "--emission") {
+    } else if (a == "--emission") {
       auto s = val();
       require(s == "midpoint" || s == "true", "Unknown emission option: " + s);
       o.trueVertex = s == "true";
@@ -139,65 +139,72 @@ Options parse(int argc, char** argv)
       auto s = val();
       require(s == "true" || s == "false", "Expected true or false for Hough preselection");
       o.houghPreselection = s == "true";
-    } else if (a == "--hough-coarse-xy-cm")
+    } else if (a == "--hough-coarse-xy-cm") {
       o.houghCoarse.xy = num();
-    else if (a == "--hough-coarse-z-cm")
+    } else if (a == "--hough-coarse-z-cm") {
       o.houghCoarse.z = num();
-    else if (a == "--hough-coarse-time-ns")
+    } else if (a == "--hough-coarse-time-ns") {
       o.houghCoarse.time = num();
-    else if (a == "--hough-max-angle-mrad")
+    } else if (a == "--hough-max-angle-mrad") {
       o.houghMaxAngle = num() / 1000.;
-    else if (a == "--hough-time-nsigma")
+    } else if (a == "--hough-time-nsigma") {
       o.houghTimeNSigma = num();
-    else if (a == "--ml-envelope-xy-cm")
+    } else if (a == "--ml-envelope-xy-cm") {
       o.mlEnvelope.xy = num();
-    else if (a == "--ml-envelope-z-cm")
+    } else if (a == "--ml-envelope-z-cm") {
       o.mlEnvelope.z = num();
-    else if (a == "--ml-envelope-time-ns")
+    } else if (a == "--ml-envelope-time-ns") {
       o.mlEnvelope.time = num();
-    else if (a == "--single-photon-resolution-mrad")
+    } else if (a == "--single-photon-resolution-mrad") {
       o.hough.sigma = num() / 1000;
-    else if (a == "--single-photon-resolution-file")
+    } else if (a == "--single-photon-resolution-file") {
       o.angularFile = val();
-    else if (a == "--association-nsigma")
+    } else if (a == "--association-nsigma") {
       o.associationSigma = num();
-    else if (a == "--hough-width-sigma")
+    } else if (a == "--hough-width-sigma") {
       o.hough.widthSigma = num();
-    else if (a == "--hough-step-mrad")
+    } else if (a == "--hough-step-mrad") {
       o.hough.step = num() / 1000;
-    else if (a == "--hough-min-mrad")
+    } else if (a == "--hough-min-mrad") {
       o.hough.minEdge = num() / 1000;
-    else if (a == "--hough-max-mrad")
+    } else if (a == "--hough-max-mrad") {
       o.hough.maxEdge = num() / 1000;
-    else if (a == "--n-aerogel")
+    } else if (a == "--n-aerogel") {
       o.optics.aerogel = num();
-    else if (a == "--n-gas")
+    } else if (a == "--n-gas") {
       o.optics.gas = num();
-    else if (a == "--n-resin")
+    } else if (a == "--n-resin") {
       o.optics.resin = num();
-    else if (a == "--max-events") {
+    } else if (a == "--max-events") {
       auto s = val();
       require(!s.empty() && s.find_first_not_of("0123456789") == std::string::npos, "Invalid event limit");
       o.maxEvents = std::stoll(s);
-    } else
+    } else {
       throw std::runtime_error("Unknown option: " + a);
+    }
   }
   require(o.houghCoarse.xy >= 0 && o.houghCoarse.z >= 0 && o.houghCoarse.time >= 0 && o.mlEnvelope.xy >= 0 && o.mlEnvelope.z >= 0 && o.mlEnvelope.time >= 0 && o.houghMaxAngle >= 0 && o.houghTimeNSigma >= 0, "Invalid Hough/ML preselection parameter");
   require(!o.trueVertex || (o.truth && !o.keepDCRInTruth), "True emission vertex requires truth association without DCR candidates");
   require(o.associationSigma >= 0 && o.optics.aerogel > 1 && o.optics.gas >= 1 && o.optics.resin >= 1, "Invalid optical or association parameters");
   (void)hough({}, o.hough);
-  if (o.clusters.empty())
+  if (o.clusters.empty()) {
     o.clusters = o.dir / "o2sim_clustersRCH.root";
-  if (o.aerogel.empty())
+  }
+  if (o.aerogel.empty()) {
     o.aerogel = o.dir / "o2sim_RCHTracksAerogel.root";
-  if (o.photo.empty())
+  }
+  if (o.photo.empty()) {
     o.photo = o.dir / "o2sim_RCHTracksPhotoPlane.root";
-  if (o.geometry.empty())
+  }
+  if (o.geometry.empty()) {
     o.geometry = o.dir / "o2sim_geometry.root";
-  if (o.kine.empty())
+  }
+  if (o.kine.empty()) {
     o.kine = o.dir / "o2sim_Kine.root";
-  if (o.output.empty())
+  }
+  if (o.output.empty()) {
     o.output = o.dir / "o2sim_recoRCH_aerogel.root";
+  }
   return o;
 }
 struct Tile {
@@ -228,8 +235,9 @@ struct Tile {
   bool onFace(const Vec& xyz, double z) const
   {
     auto l = local(xyz);
-    if (std::abs(l[2] - z) > 1e-5)
+    if (std::abs(l[2] - z) > 1e-5) {
       return false;
+    }
     l[2] = std::clamp(l[2], -half + 1e-8, half - 1e-8);
     return shape->Contains(l.data());
   }
@@ -249,10 +257,12 @@ std::string parentPath(const std::string& s)
 }
 void verifyMatrix(const Tile& t, const double* tr, const double* rot)
 {
-  for (int i = 0; i < 3; ++i)
+  for (int i = 0; i < 3; ++i) {
     require(std::abs(t.matrix.GetTranslation()[i] - tr[i]) < 1e-7, "Geometry translation differs from input metadata");
-  for (int i = 0; i < 9; ++i)
+  }
+  for (int i = 0; i < 9; ++i) {
     require(std::abs(t.matrix.GetRotationMatrix()[i] - rot[i]) < 1e-9, "Geometry rotation differs from input metadata");
+  }
 }
 using TileMap = std::map<std::pair<int, int>, Tile>;
 TileMap radiatorTiles(TGeoManager& gm, TFile& trackFile)
@@ -477,8 +487,9 @@ struct Hist {
   void candidateMap(const std::string& base, int sp, double p, double a)
   {
     candidateMaps.at(base + "All")->Fill(p, a);
-    if (sp >= 0)
+    if (sp >= 0) {
       candidateMaps.at(base + std::to_string(species[sp]))->Fill(p, a);
+    }
   }
   TH1D status{"hTrackStatus", ";Reconstruction status;Tracks", 3, -.5, 2.5};
   TH2D truthVsP{"hSinglePhotonTruthResidualVsP", ";Momentum [GeV/c];Single-cluster residual [mrad]", 100, 0, 20, 200, -50, 50};
@@ -513,15 +524,17 @@ struct Hist {
   }
   void write()
   {
-    for (TH1* h : std::vector<TH1*>{&candidates, &selected, &theta, &truthResidual, &cleanTruthResidual, &trackResidual, &trackRMS, &inclusiveTruth, &inclusiveTrack, &timing, &timingBackground, &timingHTMTruth, &timingHTMBackground, &purity, &purityP, &purityEta, &status, &truthVsP, &truthVsEta, &cleanVsP, &cleanVsEta, &trackVsP, &trackVsEta, &nVsP})
+    for (TH1* h : std::vector<TH1*>{&candidates, &selected, &theta, &truthResidual, &cleanTruthResidual, &trackResidual, &trackRMS, &inclusiveTruth, &inclusiveTrack, &timing, &timingBackground, &timingHTMTruth, &timingHTMBackground, &purity, &purityP, &purityEta, &status, &truthVsP, &truthVsEta, &cleanVsP, &cleanVsEta, &trackVsP, &trackVsEta, &nVsP}) {
       h->Write();
+    }
     for (int k = 0; k < 5; ++k) {
       angleVsP[k]->Write();
       singleVsP[k]->Write();
       ringResVsP[k]->Write();
     }
-    for (auto& [name, h] : candidateMaps)
+    for (auto& [name, h] : candidateMaps) {
       h->Write();
+    }
   }
 };
 } // namespace
@@ -560,11 +573,14 @@ int main(int argc, char** argv)
     auto sensors = sensorTiles(*gm, geo, *cf);
     const double trackSigma = readTrackTimeSigma(*af);
     auto timing = readCalibration(*cf, geo.modules());
-    if (!photonTimeSmearing(*cf))
-      for (auto& m : timing)
+    if (!photonTimeSmearing(*cf)) {
+      for (auto& m : timing) {
         m.sptr = 0.;
-    for (const auto& m : timing)
+      }
+    }
+    for (const auto& m : timing) {
       require(std::isfinite(m.sptr) && m.sptr >= 0, "Invalid photon timing resolution");
+    }
     const auto common = o.houghPreselection ? enclosingCuts(o.houghCoarse, o.mlEnvelope) : CoarseCuts{0., 0., 0.};
     std::cout << "[RICH reco] Hough preselection=" << o.houghPreselection << ", max angle=" << o.houghMaxAngle * 1000 << " mrad, timing=" << o.houghTimeNSigma << " sigma, track sigma=" << trackSigma * 1000 << " ps; common coarse xy/z/time=" << common.xy << "/" << common.z << "/" << common.time << " (cm/cm/ns)\n";
     std::vector<Cluster> cv;
@@ -636,14 +652,17 @@ int main(int argc, char** argv)
             int id = l.getTrackID();
             const auto& m = foreign.get(l, event, *mc);
             ++nLabels[j];
-            if (l.getEventID() != event)
+            if (l.getEventID() != event) {
               continue;
+            }
             labels[j].push_back(id);
-            if (m.GetPdgCode() == 50000050 && int(m.getProcess()) == 37 && m.getMotherTrackId() >= 0)
+            if (m.GetPdgCode() == 50000050 && int(m.getProcess()) == 37 && m.getMotherTrackId() >= 0) {
               parents.insert(m.getMotherTrackId());
+            }
           }
-          for (int p : parents)
+          for (int p : parents) {
             parentIndex[p].push_back(j);
+          }
         }
         std::set<int> seen;
         for (int i = 0; i < tc.n; ++i) {
@@ -687,14 +706,17 @@ int main(int argc, char** argv)
           auto centre = rad.face(0);
           double den = dot(unit(momentum), centre.normal);
           Vec midpoint = position;
-          if (std::abs(den) > 1e-8)
+          if (std::abs(den) > 1e-8) {
             midpoint = add(position, scale(unit(momentum), -loc[2] / den));
+          }
           bool validMid = rad.contains(midpoint);
           int sp = speciesIndex(tr.pdg);
-          for (double m : masses)
+          for (double m : masses) {
             tr.expectedHypotheses.push_back(expectedAngle(tr.p, m, o.optics.aerogel));
-          if (sp >= 0)
+          }
+          if (sp >= 0) {
             tr.expected = tr.expectedHypotheses[sp];
+          }
           std::vector<PhotonRow> rows;
           std::vector<double> angles;
           std::vector<unsigned> candidateRows;
@@ -705,19 +727,24 @@ int main(int argc, char** argv)
             std::vector<int> match;
             for (int id : labels[j]) {
               const auto& m = mc->at(id);
-              if (m.GetPdgCode() == 50000050 && int(m.getProcess()) == 37 && m.getMotherTrackId() == tr.label && rad.contains({m.Vx(), m.Vy(), m.Vz()}))
+              if (m.GetPdgCode() == 50000050 && int(m.getProcess()) == 37 && m.getMotherTrackId() == tr.label && rad.contains({m.Vx(), m.Vy(), m.Vz()})) {
                 match.push_back(id);
+              }
             }
-            if (!match.empty())
+            if (!match.empty()) {
               ++tr.nTruthAvailable;
-            if (o.truth && match.empty() && !(o.keepDCRInTruth && nLabels[j] == 0))
+            }
+            if (o.truth && match.empty() && !(o.keepDCRInTruth && nLabels[j] == 0)) {
               return;
-            if (o.trueVertex && match.size() != 1)
+            }
+            if (o.trueVertex && match.size() != 1) {
               return;
+            }
             if (!common.accepts(s, c.getTime(), position, tr.t)) {
               ++tr.nCoarseRejected;
-              if (!match.empty())
+              if (!match.empty()) {
                 ++tr.nTruthCoarseRejected;
+              }
               return;
             }
             const bool houghCoarseOK = !o.houghPreselection || o.houghCoarse.accepts(s, c.getTime(), position, tr.t);
@@ -763,9 +790,11 @@ int main(int argc, char** argv)
             q.emissionTime = q.time - q.photonTime;
             q.timeResidual = q.emissionTime - tr.t;
             bool compatible = o.truth || o.associationSigma == 0;
-            for (double exp : tr.expectedHypotheses)
-              if (std::isfinite(exp) && std::abs(a - exp) < o.associationSigma * trackHough.sigma)
+            for (double exp : tr.expectedHypotheses) {
+              if (std::isfinite(exp) && std::abs(a - exp) < o.associationSigma * trackHough.sigma) {
                 compatible = true;
+              }
+            }
             q.angleCompatible = compatible;
             q.photonSigmaNs = timing[c.getModule()].sptr;
             q.timeSigmaNs = deltaTimeSigma(q.photonSigmaNs, trackSigma);
@@ -777,9 +806,9 @@ int main(int argc, char** argv)
             }
             if (q.houghCompatible) {
               hist.candidateMap("hSinglePhotonAngleVsP_HTMCompatible_", sp, tr.p, a * 1000);
-              if (match.empty())
+              if (match.empty()) {
                 hist.timingHTMBackground.Fill(q.timeResidual * 1000);
-              else {
+              } else {
                 ++tr.nTruthHoughCompatible;
                 hist.timingHTMTruth.Fill(q.timeResidual * 1000);
               }
@@ -787,8 +816,9 @@ int main(int argc, char** argv)
             hist.theta.Fill(a * 1000);
             if (!match.empty()) {
               hist.inclusiveTruth.Fill(tr.p, a * 1000);
-              if (sp >= 0)
+              if (sp >= 0) {
                 hist.singleVsP[sp]->Fill(tr.p, a * 1000);
+              }
               if (std::isfinite(q.residual)) {
                 hist.truthResidual.Fill(q.residual * 1000);
                 if (match.size() == 1 && nLabels[j] == 1) {
@@ -809,12 +839,16 @@ int main(int argc, char** argv)
           };
           if (o.truth && !o.keepDCRInTruth) {
             auto it = parentIndex.find(tr.label);
-            if (it != parentIndex.end())
-              for (unsigned j : it->second)
+            if (it != parentIndex.end()) {
+              for (unsigned j : it->second) {
                 process(j);
-          } else
-            for (unsigned j = 0; j < clusters->size(); ++j)
+              }
+            }
+          } else {
+            for (unsigned j = 0; j < clusters->size(); ++j) {
               process(j);
+            }
+          }
           if (o.uniqueChannels) {
             std::map<std::tuple<int, int, int>, unsigned> best;
             for (auto k : candidateRows) {
@@ -822,16 +856,19 @@ int main(int argc, char** argv)
               const auto& c = clusters->at(q.cluster);
               auto key = std::make_tuple(c.getModule(), c.getRow(), c.getColumn());
               auto [it, inserted] = best.emplace(key, k);
-              if (!inserted && std::abs(q.timeResidual) < std::abs(rows[it->second].timeResidual))
+              if (!inserted && std::abs(q.timeResidual) < std::abs(rows[it->second].timeResidual)) {
                 it->second = k;
+              }
             }
             candidateRows.clear();
             angles.clear();
-            for (const auto& [key, k] : best)
+            for (const auto& [key, k] : best) {
               candidateRows.push_back(k);
+            }
             std::sort(candidateRows.begin(), candidateRows.end());
-            for (auto k : candidateRows)
+            for (auto k : candidateRows) {
               angles.push_back(rows[k].theta);
+            }
           }
           auto h = hough(angles, trackHough);
           tr.nCandidates = angles.size();
@@ -858,20 +895,23 @@ int main(int argc, char** argv)
             hist.purity.Fill(purity);
             hist.purityP.Fill(tr.p, purity);
             hist.purityEta.Fill(tr.eta, purity);
-            if (sp >= 0)
+            if (sp >= 0) {
               hist.candidateMaps.at("hHoughPurityVsP_" + std::to_string(species[sp]))->Fill(tr.p, purity);
+            }
             tr.ringTime = sumTime / tr.nPhotons;
             ++nRings;
             hist.inclusiveTrack.Fill(tr.p, tr.theta * 1000);
             hist.trackRMS.Fill(tr.rms * 1000);
-            if (sp >= 0)
+            if (sp >= 0) {
               hist.angleVsP[sp]->Fill(tr.p, tr.theta * 1000);
+            }
             if (std::isfinite(tr.residual)) {
               hist.trackResidual.Fill(tr.residual * 1000);
               hist.trackVsP.Fill(tr.p, tr.residual * 1000);
               hist.trackVsEta.Fill(tr.eta, tr.residual * 1000);
-              if (sp >= 0)
+              if (sp >= 0) {
                 hist.ringResVsP[sp]->Fill(tr.p, tr.residual * 1000);
+              }
             }
           }
           hist.candidates.Fill(tr.nCandidates);
@@ -892,18 +932,21 @@ int main(int argc, char** argv)
         totalTracks += nTracks;
         totalRings += nRings;
         totalCandidates += nCandidates;
-        if (event < 5 || event % 100 == 0 || event + 1 == ne)
+        if (event < 5 || event % 100 == 0 || event + 1 == ne) {
           std::cout << "[RICH reco] event " << event << ": " << nTracks << " tracks, " << nClusters << " clusters, " << nRings << " Hough peaks\n";
+        }
       }
       out.file().cd();
       require(tracks.Write() > 0 && photons.Write() > 0 && events.Write() > 0, "Cannot write reconstruction trees");
       hist.write();
       std::ostringstream cfg;
       cfg << std::setprecision(16) << "association=" << (o.truth ? "truth" : "geometric") << "; emission=" << (o.trueVertex ? "true" : "midpoint") << "; nAerogel=" << o.optics.aerogel << "; nGas=" << o.optics.gas << "; nResin=" << o.optics.resin << "; sigmaRad=" << o.hough.sigma << "; associationNSigma=" << o.associationSigma << "; HoughWidthSigma=" << o.hough.widthSigma << "; HoughStepRad=" << o.hough.step << "; HoughMinEdgeRad=" << o.hough.minEdge << "; HoughMaxEdgeRad=" << o.hough.maxEdge << "; processedEvents=" << ne;
-      if (o.uniqueChannels || o.keepDCRInTruth)
+      if (o.uniqueChannels || o.keepDCRInTruth) {
         cfg << "; uniqueHoughChannels=" << o.uniqueChannels << "; keepDCRInTruth=" << o.keepDCRInTruth;
-      if (!o.angularFile.empty())
+      }
+      if (!o.angularFile.empty()) {
         cfg << "; angularResolutionFile=" << o.angularFile;
+      }
       cfg << "; trackTimeResolutionPs=" << trackSigma * 1000 << "; timeSigmaModel=combined; houghPreselection=" << o.houghPreselection << "; houghCoarseXYCm=" << o.houghCoarse.xy << "; houghCoarseZCm=" << o.houghCoarse.z << "; houghCoarseTimeNs=" << o.houghCoarse.time << "; houghMaxAngleRad=" << o.houghMaxAngle << "; houghTimeNSigma=" << o.houghTimeNSigma << "; candidateCoarseXYCm=" << common.xy << "; candidateCoarseZCm=" << common.z << "; candidateCoarseTimeNs=" << common.time;
       cfg << "; requireBothReferences=" << o.requireBothReferences;
       TNamed("RCHAerogelReconstructionConfig", cfg.str().c_str()).Write();
@@ -913,8 +956,9 @@ int main(int argc, char** argv)
     ct->ResetBranchAddresses();
     at->ResetBranchAddresses();
     kt->ResetBranchAddresses();
-    if (pt)
+    if (pt) {
       pt->ResetBranchAddresses();
+    }
     out.finish();
     std::cout << "[RICH reco] " << ne << " events, " << totalTracks << " tracks, " << totalCandidates << " candidates, " << totalRings << " Hough peaks, " << totalSelected << " selected clusters. Output: " << o.output << '\n';
     return 0;

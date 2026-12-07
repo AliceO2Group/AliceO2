@@ -1,4 +1,51 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# Portable entry point, following the ALICE3 Fluence shell conventions.
+# Execute directly or with sh/bash; source from bash, zsh or ksh93.
+# The implementation uses Bash 3.2+ (including the macOS system Bash).
+# For other sourcing shells, set RICH_SCRIPT_PATH to this file's full path.
+# Only exported environment settings are passed to the workflow.
+(
+  set -eu
+  _rich_script_path=${RICH_SCRIPT_PATH:-}
+  if [ -z "$_rich_script_path" ]; then
+    if [ -n "${BASH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${BASH_SOURCE[0]}"')
+    elif [ -n "${ZSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${(%):-%x}"')
+    elif [ -n "${KSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${.sh.file}"' 2>/dev/null || true)
+      [ -n "$_rich_script_path" ] || _rich_script_path=$0
+    else
+      _rich_script_path=$0
+    fi
+  fi
+  case "$_rich_script_path" in
+    */*) ;;
+    *)
+      if [ -f "$_rich_script_path" ]; then
+        _rich_script_path=./$_rich_script_path
+      else
+        _rich_script_path=$(command -v "$_rich_script_path" 2>/dev/null || true)
+      fi;;
+  esac
+  # In a generic POSIX shell, $0 is not the sourced filename.
+  case "${_rich_script_path##*/}" in
+    sh|-sh|dash|-dash|ash|-ash|bash|-bash|zsh|-zsh|ksh|-ksh|ksh93|-ksh93) _rich_script_path=;;
+  esac
+  [ -f "$_rich_script_path" ] || _rich_script_path=
+  if [ -z "$_rich_script_path" ]; then
+    printf '%s\n' 'ERROR: cannot locate this RICH script; execute it or set RICH_SCRIPT_PATH to its full path.' >&2
+    exit 1
+  fi
+  # Do not propagate the explicit override to nested RICH scripts.
+  unset RICH_SCRIPT_PATH
+  if ! command -v bash >/dev/null 2>&1; then
+    printf '%s\n' 'ERROR: Bash 3.2 or newer is required.' >&2
+    exit 1
+  fi
+  # Feed the implementation through a separate descriptor, preserving stdin
+  # and avoiding command-line length limits for embedded C++/Python code.
+  exec bash -c 'source /dev/fd/3' "$_rich_script_path" "$@" 3<<'RICH_BASH_BODY'
 set -Eeuo pipefail
 # Standalone ROOT reconstruction diagnostics. Reads existing reconstruction files only.
 # ==================== USER PLOT CONFIGURATION ====================
@@ -16,7 +63,7 @@ PDF=1                        # 1 = PDF, 0 = PNG
 # Other histogram axis options are in the AXIS_RULES block below.
 # By default, non-momentum axes retain the ranges/bins from the stored templates.
 # ================================================================
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SIM_DIR=""; OUT=""; TAG=""; MODE=both
 fail(){ echo "ERROR: $*" >&2; exit 1; }
 usage(){ cat <<EOF
@@ -66,7 +113,7 @@ for n in "$AERO_P_MAX" "$GAS_P_MAX"; do [[ $n =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)
 SIM_DIR=${SIM_DIR:-${RICH_SIM_DIR:-alice3_rich_test_generation}}
 [[ $SIM_DIR == /* ]] || SIM_DIR="$PWD/$SIM_DIR"
 [[ -d $SIM_DIR ]] || fail "Missing simulation directory: $SIM_DIR"
-SIM_DIR=$(cd -- "$SIM_DIR" && pwd -P)
+SIM_DIR=$(CDPATH= cd -- "$SIM_DIR" && pwd -P)
 SUFFIX=${TAG:+_$TAG}
 AERO="$SIM_DIR/o2sim_recoRCH_aerogel${SUFFIX}.root"; GAS="$SIM_DIR/o2sim_recoRCH_gas${SUFFIX}.root"
 if [[ $MODE != gas ]]; then [[ -s $AERO ]] || fail "Missing $AERO"; fi
@@ -82,7 +129,7 @@ if [[ -z $OUT ]]; then
 else [[ $OUT == /* ]] || OUT="$PWD/$OUT"; fi
 [[ ! -e $OUT && ! -L $OUT ]] || fail "Output already exists: $OUT"
 mkdir -p -- "$(dirname -- "$OUT")"; mkdir -- "$OUT"
-OUT=$(cd -- "$OUT" && pwd -P)
+OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/rich-reco-debug.XXXXXXXX")
 trap 'rm -rf -- "$TMP"' EXIT
 # ==================== HISTOGRAM AXIS OVERRIDES ====================
@@ -370,6 +417,8 @@ printf '[debug] Minimum Hough-selected clusters for aerogel track angle: %s\n' "
 read -r -a RCFLAGS <<< "$(root-config --cflags)"
 read -r -a RLIBS <<< "$(root-config --libs)"
 echo '[debug] Compiling temporary standalone ROOT program (no O2 rebuild)'
-"$CXX_BIN" "${RCFLAGS[@]}" -std=c++20 -O2 "$TMP/debug_RICH_reconstruction.cxx" -o "$TMP/debug_RICH_reconstruction" "${RLIBS[@]}" 2>&1 | tee "$OUT/compilation.log"
+"$CXX_BIN" ${RCFLAGS[@]+"${RCFLAGS[@]}"} -std=c++20 -O2 "$TMP/debug_RICH_reconstruction.cxx" -o "$TMP/debug_RICH_reconstruction" ${RLIBS[@]+"${RLIBS[@]}"} 2>&1 | tee "$OUT/compilation.log"
 "$TMP/debug_RICH_reconstruction" "$AERO" "$GAS" "$OUT" "$MODE" "$MAX_EVENTS" "$MIN_ENTRIES_RMS" "$CANVAS_WIDTH" "$CANVAS_HEIGHT" "$TITLE_SIZE" "$LABEL_SIZE" "$Y_TITLE_OFFSET" "$LEFT_MARGIN" "$RIGHT_MARGIN_1D" "$RIGHT_MARGIN_2D" "$BOTTOM_MARGIN" "$TOP_MARGIN" "$LINE_WIDTH" "$PALETTE" "$PDF" "$MIN_HOUGH_PHOTONS" 2>&1 | tee "$OUT/debug.log"
 printf '\n[debug] Results: %s\n' "$OUT"
+RICH_BASH_BODY
+)

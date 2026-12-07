@@ -23,46 +23,54 @@ namespace o2::rich
 {
 Digitizer::Digitizer(DigitizerConfig config) : mConfig(std::move(config)), mRng(mConfig.seed)
 {
-  if (!std::isfinite(mConfig.sptrNs) || !std::isfinite(mConfig.mipNs) || !std::isfinite(mConfig.minWavelengthNm) || mConfig.sptrNs < 0 || mConfig.mipNs < 0 || mConfig.minWavelengthNm < 0)
+  if (!std::isfinite(mConfig.sptrNs) || !std::isfinite(mConfig.mipNs) || !std::isfinite(mConfig.minWavelengthNm) || mConfig.sptrNs < 0 || mConfig.mipNs < 0 || mConfig.minWavelengthNm < 0) {
     throw std::invalid_argument("Invalid digitizer resolution or wavelength cut");
+  }
   if (mConfig.pdeFile.empty()) {
     mPDE = {
 #include "DefaultPDE.inc"
     };
   } else {
     std::ifstream in(mConfig.pdeFile);
-    if (!in)
+    if (!in) {
       throw std::runtime_error("Cannot open PDE table: " + mConfig.pdeFile);
+    }
     std::string line;
     while (std::getline(in, line)) {
       auto first = line.find_first_not_of(" \t\r");
-      if (first == std::string::npos || line[first] == '#')
+      if (first == std::string::npos || line[first] == '#') {
         continue;
+      }
       std::istringstream row(line);
       double x, y;
-      if (!(row >> x >> y))
+      if (!(row >> x >> y)) {
         throw std::runtime_error("Invalid PDE row: " + line);
+      }
       mPDE.emplace_back(x, y / 100.);
     }
   }
   std::sort(mPDE.begin(), mPDE.end());
-  if (mPDE.size() < 2)
+  if (mPDE.size() < 2) {
     throw std::runtime_error("PDE needs at least two points");
+  }
   for (size_t i = 0; i < mPDE.size(); ++i) {
     auto [x, y] = mPDE[i];
-    if (!std::isfinite(x) || !std::isfinite(y) || x <= 0 || y < 0 || y > 1 || (i && x <= mPDE[i - 1].first))
+    if (!std::isfinite(x) || !std::isfinite(y) || x <= 0 || y < 0 || y > 1 || (i && x <= mPDE[i - 1].first)) {
       throw std::runtime_error("Invalid or repeated PDE point");
+    }
   }
 }
 double Digitizer::pde(double wavelengthNm) const
 {
-  if (!std::isfinite(wavelengthNm) || wavelengthNm < mPDE.front().first || wavelengthNm > mPDE.back().first)
+  if (!std::isfinite(wavelengthNm) || wavelengthNm < mPDE.front().first || wavelengthNm > mPDE.back().first) {
     return 0.;
+  }
   auto hi = std::lower_bound(mPDE.begin(), mPDE.end(), wavelengthNm, [](const auto& a, double x) {
     return a.first < x;
   });
-  if (hi == mPDE.begin() || hi->first == wavelengthNm)
+  if (hi == mPDE.begin() || hi->first == wavelengthNm) {
     return hi->second;
+  }
   auto lo = hi - 1;
   return lo->second + (hi->second - lo->second) * (wavelengthNm - lo->first) / (hi->first - lo->first);
 }
@@ -74,8 +82,9 @@ DigitizationResult Digitizer::process(const std::vector<ResponseHit>& hits)
   std::vector<size_t> order(hits.size());
   std::iota(order.begin(), order.end(), 0);
   for (const auto& h : hits) {
-    if (h.module < 0 || h.track < 0 || !std::isfinite(h.timeNs))
+    if (h.module < 0 || h.track < 0 || !std::isfinite(h.timeNs)) {
       throw std::runtime_error("Invalid mapped hit");
+    }
   }
   // Earliest silicon entrance for a photon is the one detection opportunity.
   std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
@@ -155,8 +164,9 @@ DigitizationResult Digitizer::process(const std::vector<ResponseHit>& hits)
   for (auto& c : result.channels) {
     c.timeNs = c.trueTimeNs;
     double sigma = c.earliestOptical ? (mConfig.moduleSPTR.empty() ? mConfig.sptrNs : mConfig.moduleSPTR.at(c.module)) : mConfig.mipNs;
-    if (mConfig.useTimeSmearing && sigma > 0.)
+    if (mConfig.useTimeSmearing && sigma > 0.) {
       c.timeNs += std::normal_distribution<double>(0., sigma)(mRng);
+    }
     auto unique = [](auto& v) {
       std::sort(v.begin(), v.end());
       v.erase(std::unique(v.begin(), v.end()), v.end());

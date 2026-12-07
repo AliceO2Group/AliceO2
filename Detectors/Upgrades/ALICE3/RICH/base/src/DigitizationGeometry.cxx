@@ -27,15 +27,18 @@ namespace o2::rich
 DigitizationGeometry::DigitizationGeometry(TGeoManager& geometry)
 {
   auto* top = geometry.GetTopNode();
-  if (!top)
+  if (!top) {
     throw std::runtime_error("Missing top geometry node");
+  }
   std::unordered_map<const TGeoVolume*, bool> memo;
   std::function<bool(TGeoVolume*)> containsRICH = [&](TGeoVolume* v) {
-    if (auto it = memo.find(v); it != memo.end())
+    if (auto it = memo.find(v); it != memo.end()) {
       return it->second;
+    }
     bool found = std::string(v->GetName()) == "RICHV";
-    for (int i = 0; !found && i < v->GetNdaughters(); ++i)
+    for (int i = 0; !found && i < v->GetNdaughters(); ++i) {
       found = containsRICH(v->GetNode(i)->GetVolume());
+    }
     memo[v] = found;
     return found;
   };
@@ -43,8 +46,9 @@ DigitizationGeometry::DigitizationGeometry(TGeoManager& geometry)
   walk = [&](TGeoNode* node, const TGeoHMatrix& parent, const std::string& prefix, bool inRICH) {
     auto* v = node->GetVolume();
     inRICH = inRICH || std::string(v->GetName()) == "RICHV";
-    if (!inRICH && !containsRICH(v))
+    if (!inRICH && !containsRICH(v)) {
       return;
+    }
     TGeoHMatrix matrix(parent);
     matrix.Multiply(node->GetMatrix());
     const std::string path = prefix + "/" + node->GetName();
@@ -52,8 +56,9 @@ DigitizationGeometry::DigitizationGeometry(TGeoManager& geometry)
     const std::string name = v->GetName();
     if (inRICH && std::sscanf(name.c_str(), "RICHPhotoTile_%d_%d%n", &ring, &tile, &consumed) == 2 && consumed == int(name.size())) {
       auto* shape = dynamic_cast<TGeoArb8*>(v->GetShape());
-      if (!shape || shape->GetDz() <= 0.)
+      if (!shape || shape->GetDz() <= 0.) {
         throw std::runtime_error("Unsupported sensitive volume shape: " + name);
+      }
       const auto* vertices = shape->GetVertices();
       for (int i = 0; i < 8; ++i) {
         if (std::abs(std::abs(vertices[2 * i]) - Segmentation::Width / 2.) > 1.e-5 ||
@@ -64,18 +69,21 @@ DigitizationGeometry::DigitizationGeometry(TGeoManager& geometry)
       mModules.push_back({ring, tile, v->GetNumber(), shape->GetDz(), path, matrix});
       return;
     }
-    for (int i = 0; i < v->GetNdaughters(); ++i)
+    for (int i = 0; i < v->GetNdaughters(); ++i) {
       walk(v->GetNode(i), matrix, path, inRICH);
+    }
   };
   walk(top, TGeoHMatrix{}, "", false);
-  if (mModules.empty())
+  if (mModules.empty()) {
     throw std::runtime_error("No barrel RICHPhotoTile modules found");
+  }
   std::sort(mModules.begin(), mModules.end(), [](const Module& a, const Module& b) {
     return std::tie(a.ring, a.tile) < std::tie(b.ring, b.tile);
   });
   for (size_t i = 1; i < mModules.size(); ++i) {
-    if (mModules[i].ring == mModules[i - 1].ring && mModules[i].tile == mModules[i - 1].tile)
+    if (mModules[i].ring == mModules[i - 1].ring && mModules[i].tile == mModules[i - 1].tile) {
       throw std::runtime_error("Duplicate ring/tile geometry placement");
+    }
   }
 }
 DigitizationGeometry::Match DigitizationGeometry::locate(int rawID, const std::array<double, 3>& global)
@@ -92,20 +100,24 @@ DigitizationGeometry::Match DigitizationGeometry::locate(int rawID, const std::a
   };
   if (auto it = mHints.find(rawID); it != mHints.end()) {
     auto m = match(it->second);
-    if (m.module >= 0)
+    if (m.module >= 0) {
       return m;
+    }
   }
   Match best;
   for (int i = 0; i < int(mModules.size()); ++i) {
     auto m = match(i);
-    if (m.module < 0)
+    if (m.module < 0) {
       continue;
-    if (best.module >= 0)
+    }
+    if (best.module >= 0) {
       throw std::runtime_error("Ambiguous sensitive module for hit position");
+    }
     best = m;
   }
-  if (best.module >= 0)
+  if (best.module >= 0) {
     mHints[rawID] = best.module;
+  }
   return best;
 }
 std::array<double, 3> DigitizationGeometry::global(int module, double x, double y, double z) const

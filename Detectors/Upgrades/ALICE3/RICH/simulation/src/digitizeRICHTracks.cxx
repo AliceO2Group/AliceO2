@@ -87,40 +87,43 @@ Options parse(int argc, char** argv)
       require(n == s.size() && std::isfinite(x) && x >= 0., "Invalid resolution: " + s);
       return x;
     };
-    if (a == "--input-dir")
+    if (a == "--input-dir") {
       o.dir = value();
-    else if (a == "--prefix")
+    } else if (a == "--prefix") {
       o.prefix = value();
-    else if (a == "--geometry")
+    } else if (a == "--geometry") {
       o.geometry = value();
-    else if (a == "--output-aerogel")
+    } else if (a == "--output-aerogel") {
       o.outputs[0] = value();
-    else if (a == "--output-photoplane")
+    } else if (a == "--output-photoplane") {
       o.outputs[1] = value();
-    else if (a == "--track-time-resolution-ps") {
+    } else if (a == "--track-time-resolution-ps") {
       double s = number();
       o.sigmaPs = {s, s};
-    } else if (a == "--aerogel-time-resolution-ps")
+    } else if (a == "--aerogel-time-resolution-ps") {
       o.sigmaPs[0] = number();
-    else if (a == "--photoplane-time-resolution-ps")
+    } else if (a == "--photoplane-time-resolution-ps") {
       o.sigmaPs[1] = number();
-    else if (a == "--no-smearing")
+    } else if (a == "--no-smearing") {
       o.smear = false;
-    else if (a == "--seed") {
+    } else if (a == "--seed") {
       auto s = value();
       size_t n = 0;
       require(!s.empty() && s.find_first_not_of("0123456789") == std::string::npos, "Invalid seed");
       o.seed = std::stoull(s, &n);
       require(n == s.size(), "Invalid seed");
-    } else
+    } else {
       throw std::runtime_error("Unknown option: " + a);
+    }
   }
   require(fs::is_directory(o.dir), "Missing input directory: " + o.dir.string());
-  if (o.geometry.empty())
+  if (o.geometry.empty()) {
     o.geometry = o.dir / (o.prefix + "_geometry.root");
+  }
   for (int k = 0; k < 2; ++k) {
-    if (o.outputs[k].empty())
+    if (o.outputs[k].empty()) {
       o.outputs[k] = o.dir / (o.prefix + outputSuffixes[k]);
+    }
     o.outputs[k] = fs::weakly_canonical(fs::absolute(o.outputs[k]));
     require(fs::is_directory(o.outputs[k].parent_path()), "Missing output directory: " + o.outputs[k].parent_path().string());
   }
@@ -152,11 +155,13 @@ std::array<RefMap, 2> referenceGeometry(TGeoManager& gm)
   int nTiles = 0;
   std::unordered_map<const TGeoVolume*, bool> memo;
   std::function<bool(TGeoVolume*)> containsRICH = [&](TGeoVolume* v) {
-    if (auto i = memo.find(v); i != memo.end())
+    if (auto i = memo.find(v); i != memo.end()) {
       return i->second;
+    }
     bool found = std::string(v->GetName()) == "RICHV";
-    for (int i = 0; !found && i < v->GetNdaughters(); ++i)
+    for (int i = 0; !found && i < v->GetNdaughters(); ++i) {
       found = containsRICH(v->GetNode(i)->GetVolume());
+    }
     memo[v] = found;
     return found;
   };
@@ -165,14 +170,16 @@ std::array<RefMap, 2> referenceGeometry(TGeoManager& gm)
     auto* v = node->GetVolume();
     const std::string name = v->GetName();
     inRICH = inRICH || name == "RICHV";
-    if (!inRICH && !containsRICH(v))
+    if (!inRICH && !containsRICH(v)) {
       return;
+    }
     TGeoHMatrix matrix(parent);
     matrix.Multiply(node->GetMatrix());
     std::string path = prefix + "/" + node->GetName();
     int ring = -1, tile = -1, used = 0;
-    if (inRICH && std::sscanf(name.c_str(), "RICHPhotoTile_%d_%d%n", &ring, &tile, &used) == 2 && used == int(name.size()))
+    if (inRICH && std::sscanf(name.c_str(), "RICHPhotoTile_%d_%d%n", &ring, &tile, &used) == 2 && used == int(name.size())) {
       nTiles = std::max(nTiles, tile + 1);
+    }
     for (int k = 0; k < 2; ++k) {
       ring = tile = -1;
       used = 0;
@@ -183,20 +190,22 @@ std::array<RefMap, 2> referenceGeometry(TGeoManager& gm)
         refs[k].push_back({ring, tile, shape->GetDz(), matrix, path});
       }
     }
-    for (int i = 0; i < v->GetNdaughters(); ++i)
+    for (int i = 0; i < v->GetNdaughters(); ++i) {
       walk(v->GetNode(i), matrix, path, inRICH);
+    }
   };
   require(gm.GetTopNode(), "Missing geometry top node");
   walk(gm.GetTopNode(), TGeoHMatrix{}, "", false);
   require(nTiles > 0, "No barrel RICH sensor tiles in geometry");
   std::array<RefMap, 2> result;
-  for (int k = 0; k < 2; ++k)
+  for (int k = 0; k < 2; ++k) {
     for (const auto& r : refs[k]) {
       require(r.ring >= 0 && r.tile >= 0 && r.tile < nTiles, "Invalid reference ring/tile");
       const long long sector = static_cast<long long>(r.ring) * nTiles + r.tile;
       require(sector <= 65535, "Reference sector exceeds Hit detector-ID range");
       require(result[k].emplace(int(sector), r).second, "Duplicate reference sector");
     }
+  }
   return result;
 }
 // PDG database charges use units of e/3. Fall back to the nuclear PDG Z
@@ -204,11 +213,13 @@ std::array<RefMap, 2> referenceGeometry(TGeoManager& gm)
 // selection itself is always the actual transport charge, in ProcessHits.
 double chargeInE(int pdg)
 {
-  if (auto* particle = o2::O2DatabasePDG::Instance()->GetParticle(pdg))
+  if (auto* particle = o2::O2DatabasePDG::Instance()->GetParticle(pdg)) {
     return particle->Charge() / 3.;
+  }
   const auto code = std::abs(static_cast<long long>(pdg));
-  if (code >= 1000000000LL && code <= 1099999999LL)
+  if (code >= 1000000000LL && code <= 1099999999LL) {
     return (pdg < 0 ? -1. : 1.) * ((code / 10000) % 1000);
+  }
   return std::numeric_limits<double>::quiet_NaN();
 }
 struct TrackColumns {
@@ -353,8 +364,9 @@ void processSurface(const Options& o, int k, const RefMap& refs, TTree& ht, TTre
         auto [it, inserted] = first.emplace(h.GetTrackID(), &h);
         if (!inserted) {
           ++duplicates;
-          if (h.GetTime() < it->second->GetTime())
+          if (h.GetTime() < it->second->GetTime()) {
             it->second = &h;
+          }
         }
       }
       for (const auto& [id, ptr] : first) {
@@ -375,8 +387,9 @@ void processSurface(const Options& o, int k, const RefMap& refs, TTree& ht, TTre
         const double t = double(h.GetTime()) * 1.e9; // VMC seconds -> ns, as in o2-rich-digitize.
         const double dt = sigmaPs > 0. ? standardNormal(rng) * sigmaPs : 0.;
         const double q = chargeInE(mc.GetPdgCode());
-        if (!std::isfinite(q))
+        if (!std::isfinite(q)) {
           ++unknownCharges;
+        }
         c.label.push_back(id);
         c.pdg.push_back(mc.GetPdgCode());
         c.mother.push_back(mc.getMotherTrackId());
@@ -413,8 +426,9 @@ void processSurface(const Options& o, int k, const RefMap& refs, TTree& ht, TTre
       }
       total += c.n;
       require(tr.Fill() >= 0, "Cannot write track event");
-      if (c.event < 5 || c.event % 100 == 0 || c.event + 1 == ht.GetEntries())
+      if (c.event < 5 || c.event % 100 == 0 || c.event + 1 == ht.GetEntries()) {
         std::cout << "[RICH tracks] " << branches[k] << " event " << c.event << ": " << hits->size() << " input, " << c.n << " tracks\n";
+      }
     }
     out.cd();
     require(tr.Write() > 0, "Cannot write tracks tree");
@@ -425,12 +439,14 @@ void processSurface(const Options& o, int k, const RefMap& refs, TTree& ht, TTre
     TNamed("RCHTrackReferenceSource", branches[k]).Write();
     TNamed("RCHTrackUnits", "position=cm;momentum=GeV/c;time=ns;charge=e (PDG charge, not ion charge state);sector=ring*nTiles+tile;position=entrance state").Write();
     TParameter<double>("trackTimeResolutionPs", sigmaPs).Write();
-    if (total)
+    if (total) {
       TParameter<double>("minimumObservedMomentumGeV", minMomentum).Write();
+    }
     TNamed("RCHTrackSeed", std::to_string(o.seed).c_str()).Write();
     std::cout << "[RICH tracks] " << branches[k] << ": " << total << " tracks, " << duplicates << " duplicate entries removed, " << unknownCharges << " unknown PDG charges; time residual RMS = " << residual.GetStdDev() << " ps\n";
-    if (total)
+    if (total) {
       std::cout << "[RICH tracks] Minimum observed crossing momentum: " << minMomentum << " GeV/c\n";
+    }
   }
   writeGeometry(out, refs);
   out.Close();
@@ -462,8 +478,9 @@ int main(int argc, char** argv)
     auto* ht = tree(*hf);
     auto* kt = tree(*kf);
     require(ht->GetEntries() == kt->GetEntries(), "Hits and kinematics event counts differ");
-    for (auto* b : branches)
+    for (auto* b : branches) {
       require(ht->GetBranch(b), std::string("Missing branch ") + b + "; rerun simulation with updated RICH");
+    }
     require(fs::is_regular_file(o.geometry), "Missing simulation geometry: " + o.geometry.string());
     auto* gm = TGeoManager::Import(o.geometry.c_str());
     require(gm, "Cannot import geometry");
@@ -479,17 +496,20 @@ int main(int argc, char** argv)
       ownTemp[k] = false;
       published[k] = true;
     }
-    for (const auto& p : outputs)
+    for (const auto& p : outputs) {
       std::cout << "[RICH tracks] Output: " << p << '\n';
+    }
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "[RICH tracks ERROR] " << e.what() << '\n';
     for (int k = 0; k < 2; ++k) {
       std::error_code ec;
-      if (ownTemp[k])
+      if (ownTemp[k]) {
         fs::remove(temporary[k], ec);
-      if (published[k])
+      }
+      if (published[k]) {
         fs::remove(outputs[k], ec);
+      }
     }
     return 1;
   }

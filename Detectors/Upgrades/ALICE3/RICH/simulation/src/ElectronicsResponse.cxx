@@ -25,14 +25,16 @@ namespace
 std::string trim(std::string x)
 {
   auto a = x.find_first_not_of(" \t\r\n");
-  if (a == std::string::npos)
+  if (a == std::string::npos) {
     return {};
+  }
   return x.substr(a, x.find_last_not_of(" \t\r\n") - a + 1);
 }
 void check(bool b, const std::string& m)
 {
-  if (!b)
+  if (!b) {
     throw std::invalid_argument(m);
+  }
 }
 double number(const std::string& s)
 {
@@ -97,8 +99,9 @@ void loadElectronicsConfig(ElectronicsConfig& c, const std::string& filename)
   while (std::getline(f, line)) {
     ++n;
     line = trim(line.substr(0, line.find('#')));
-    if (line.empty())
+    if (line.empty()) {
       continue;
+    }
     auto eq = line.find('=');
     check(eq != std::string::npos, "Expected key=value in " + filename + ":" + std::to_string(n));
     setElectronicsParameter(c, trim(line.substr(0, eq)), trim(line.substr(eq + 1)));
@@ -113,12 +116,15 @@ void validateElectronics(const ElectronicsConfig& c)
 #define FIN(x) check(std::isfinite(c.x), "Invalid " #x);
   REAL_PARAMS(FIN)
 #undef FIN
-  for (double x : {c.slowNs, c.fastNs, c.gain, c.delayedNs, c.afterpulseNs, c.recoveryNs, c.stepNs, c.clockNs})
+  for (double x : {c.slowNs, c.fastNs, c.gain, c.delayedNs, c.afterpulseNs, c.recoveryNs, c.stepNs, c.clockNs}) {
     check(x > 0, "Electronics time constants/gain must be positive");
-  for (double x : {c.fastFraction, c.afterpulse})
+  }
+  for (double x : {c.fastFraction, c.afterpulse}) {
     check(x >= 0 && x <= 1, "Invalid electronics fraction");
-  for (double x : {c.promptXT, c.delayedXT})
+  }
+  for (double x : {c.promptXT, c.delayedXT}) {
     check(x >= 0 && x < 1, "Borel branching mean must be in [0,1)");
+  }
   check(c.responseSigmaNs >= 0 && c.gainSigma >= 0 && c.thresholdPE > 0 && c.tailConstants >= 10 && c.tailConstants <= 100 && c.tdcCount > 0 && c.tdcCount <= 64 && c.interpolation > 0 && c.interpolation <= 4096 && c.conversionOverhead >= 0, "Invalid electronics configuration");
   check(c.causal || c.responseSigmaNs == 0, "Only the causal efficient-macro convention is supported (causal=true)");
   check(c.responseSigmaNs / std::min(c.slowNs, c.fastFraction > 0 ? c.fastNs : c.slowNs) < 10, "Response sigma too large for supported pulse-shape calculation");
@@ -143,16 +149,18 @@ double conversionTime(double t, const ElectronicsConfig& c)
 {
   double phase = (t + c.clockPhaseNs) / c.clockNs;
   double delta = (std::floor(phase) + 1. - phase) * c.clockNs;
-  if (delta < c.clockNs / 2)
+  if (delta < c.clockNs / 2) {
     delta += c.clockNs;
+  }
   double fine = std::floor(delta / c.clockNs * c.interpolation);
   return (fine + c.conversionOverhead) * c.clockNs;
 }
 // Same causal Gaussian-convolved two-exponential shape as the efficient ROOT macro.
 double singleAvalancheShape(double t, const ElectronicsConfig& c)
 {
-  if (t < 0)
+  if (t < 0) {
     return 0;
+  }
   auto term = [&](double tau) {
     double r = c.responseSigmaNs / tau;
     double smooth = r > 0 ? .5 * std::exp(.5 * r * r) * std::erfc((r - t / c.responseSigmaNs) / std::sqrt(2.)) : 1.;
@@ -195,8 +203,9 @@ double waveformThreshold(const ElectronicsConfig& c)
   double stop = 10 * c.responseSigmaNs;
   size_t samples = size_t(std::ceil(stop / c.stepNs));
   check(samples < 100000, "Too many pulse-shape samples");
-  for (size_t j = 0; j <= samples; ++j)
+  for (size_t j = 0; j <= samples; ++j) {
     peak = std::max(peak, singleAvalancheShape(std::min(stop, j * c.stepNs), c));
+  }
   double threshold = c.thresholdPE * c.gain * peak;
   check(threshold > 0, "Zero threshold");
   return threshold;
@@ -222,8 +231,9 @@ std::vector<Excursion> excursions(const std::vector<Avalanche>& a, const Electro
     for (size_t j = end; j > 0;) {
       --j;
       double dt = t - a[j].q.channel.trueTimeNs;
-      if (dt > horizon)
+      if (dt > horizon) {
         break;
+      }
       sum += a[j].gain * singleAvalancheShape(dt, c);
     }
     return sum;
@@ -231,58 +241,68 @@ std::vector<Excursion> excursions(const std::vector<Avalanche>& a, const Electro
   auto crossing = [&](size_t n, double l, double r, bool up) {
     for (int j = 0; j < 35; ++j) {
       double m = (l + r) / 2;
-      if ((eval(n, m) >= threshold) == up)
+      if ((eval(n, m) >= threshold) == up) {
         r = m;
-      else
+      } else {
         l = m;
+      }
     }
     return (l + r) / 2;
   };
   auto transition = [&](bool now, double t) {
-    if (now == high)
+    if (now == high) {
       return;
-    if (now)
+    }
+    if (now) {
       rise = t;
-    else
+    } else {
       out.push_back({rise, t, {}});
+    }
     high = now;
   };
   for (size_t i = 0; i < a.size();) {
     double t = a[i].q.channel.trueTimeNs;
     size_t n = i + 1;
-    while (n < a.size() && a[n].q.channel.trueTimeNs == t)
+    while (n < a.size() && a[n].q.channel.trueTimeNs == t) {
       ++n;
+    }
     double next = n < a.size() ? a[n].q.channel.trueTimeNs : t + horizon + 1.;
     transition(eval(n, t) >= threshold, t);
     double r = std::min(next, t + riseLength), l = t;
     while (l < r) {
       double z = std::min(r, l + c.stepNs);
-      if (z <= l)
+      if (z <= l) {
         throw std::runtime_error("Electronics time precision exhausted");
+      }
       bool now = eval(n, z) >= threshold;
-      if (now != high)
+      if (now != high) {
         transition(now, crossing(n, l, z, now));
+      }
       l = z;
     }
     if (next > r) {
       bool now = eval(n, next) >= threshold;
-      if (now != high)
+      if (now != high) {
         transition(now, crossing(n, r, next, now));
+      }
     }
     i = n;
   }
-  if (high)
+  if (high) {
     throw std::runtime_error("Waveform did not fall within configured tail");
+  }
   // Assign to the first excursion whose falling edge is after the avalanche.
   // Subthreshold precursors within the rise interval can contribute; older tails
   // influence the threshold but are not given a new truth label or charge.
   size_t e = 0;
   for (size_t j = 0; j < a.size(); ++j) {
     double t = a[j].q.channel.trueTimeNs;
-    while (e < out.size() && out[e].fall <= t)
+    while (e < out.size() && out[e].fall <= t) {
       ++e;
-    if (e < out.size() && t >= out[e].rise - riseLength - 1e-8)
+    }
+    if (e < out.size() && t >= out[e].rise - riseLength - 1e-8) {
       out[e].members.push_back(j);
+    }
   }
   return out;
 }
@@ -292,8 +312,9 @@ size_t borel(std::mt19937_64& rng, double p, size_t cap)
   std::poisson_distribution<unsigned> offspring(p);
   for (size_t j = 0; j < total; ++j) {
     auto n = offspring(rng);
-    if (n > cap - total)
+    if (n > cap - total) {
       throw std::runtime_error("Correlated avalanche limit exceeded");
+    }
     total += n;
   }
   return total - 1;
@@ -307,18 +328,21 @@ struct DigitalState {
   size_t resetIndex = 0;
   DigitalState(const ElectronicsConfig& config, const std::vector<TriggerGate>& gates, bool useTdc) : c(config), g(gates), tdc(useTdc)
   {
-    if (tdc)
+    if (tdc) {
       std::fill_n(free.begin(), c.tdcCount, -std::numeric_limits<double>::infinity());
+    }
   }
   std::pair<bool, bool> edge(double rise, double fall, const ChannelResponse& first, const std::function<void(const BusyInterval&)>& busy)
   {
-    if (busy && fall > rise)
+    if (busy && fall > rise) {
       busy({first.module, first.row, first.column, rise, fall, 1});
-    if (tdc && c.trigger == "reset")
+    }
+    if (tdc && c.trigger == "reset") {
       while (resetIndex < g.size() && g[resetIndex].start <= rise) {
         std::fill_n(free.begin(), c.tdcCount, g[resetIndex].start);
         ++resetIndex;
       }
+    }
     bool permitted = true;
     if (c.trigger != "continuous" && !g.empty()) {
       auto i = std::upper_bound(g.begin(), g.end(), rise, [](double x, const TriggerGate& y) {
@@ -333,10 +357,12 @@ struct DigitalState {
       if (accepted) {
         *slot = rise + conversionTime(rise, c);
         double until = *std::min_element(free.begin(), free.begin() + c.tdcCount);
-        if (c.trigger == "reset" && resetIndex < g.size())
+        if (c.trigger == "reset" && resetIndex < g.size()) {
           until = std::min(until, g[resetIndex].start);
-        if (busy && until > rise)
+        }
+        if (busy && until > rise) {
           busy({first.module, first.row, first.column, rise, until, 2});
+        }
       }
     }
     return {permitted, accepted};
@@ -350,16 +376,20 @@ void recordExcursions(const std::vector<Avalanche>& a, const std::vector<Excursi
     ++st.edges;
     auto [permitted, accepted] = digital.edge(e.rise, e.fall, first, busy);
     size_t lead = a.size();
-    for (size_t j : e.members)
-      if (a[j].q.channel.trueTimeNs <= e.rise + 1e-8) {
-        if (lead == a.size() || (!a[lead].primary && a[j].primary))
-          lead = j;
-      }
-    if (lead == a.size() && !e.members.empty())
-      lead = e.members.front();
     for (size_t j : e.members) {
-      if (!a[j].primary)
+      if (a[j].q.channel.trueTimeNs <= e.rise + 1e-8) {
+        if (lead == a.size() || (!a[lead].primary && a[j].primary)) {
+          lead = j;
+        }
+      }
+    }
+    if (lead == a.size() && !e.members.empty()) {
+      lead = e.members.front();
+    }
+    for (size_t j : e.members) {
+      if (!a[j].primary) {
         continue;
+      }
       classified[j] = true;
       bool d = a[j].q.dark != 0;
       if (j != lead) {
@@ -367,15 +397,17 @@ void recordExcursions(const std::vector<Avalanche>& a, const std::vector<Excursi
         continue;
       }
       ++(d ? st.darkEdges : st.signalEdges);
-      if (!permitted)
+      if (!permitted) {
         ++(d ? st.darkVeto : st.signalVeto);
-      else if (!accepted)
+      } else if (!accepted) {
         ++(d ? st.darkTdcLost : st.signalTdcLost);
-      else
+      } else {
         ++(d ? st.darkRecorded : st.signalRecorded);
+      }
     }
-    if (!accepted || lead == a.size())
+    if (!accepted || lead == a.size()) {
       continue; // a threshold crossing without a recent attributed avalanche is not emitted
+    }
     Pulse q = a[lead].q;
     q.leadingPrimary = a[lead].primary;
     auto& ch = q.channel;
@@ -398,18 +430,23 @@ void recordExcursions(const std::vector<Avalanche>& a, const std::vector<Excursi
       const auto& x = a[j].q;
       ++ch.charge;
       q.dark += x.dark;
-      for (int id : x.channel.hitTracks)
+      for (int id : x.channel.hitTracks) {
         q.directExtra.emplace_back(x.event, id);
-      for (int id : x.channel.parentTracks)
+      }
+      for (int id : x.channel.parentTracks) {
         q.parentExtra.emplace_back(x.event, id);
+      }
     }
     ++st.recorded;
-    if (!keep || keep(q))
+    if (!keep || keep(q)) {
       output.push_back(std::move(q));
+    }
   }
-  for (size_t j = 0; j < a.size(); ++j)
-    if (a[j].primary && !classified[j])
+  for (size_t j = 0; j < a.size(); ++j) {
+    if (a[j].primary && !classified[j]) {
       ++(a[j].q.dark ? st.darkNoEdge : st.signalNoEdge);
+    }
+  }
 }
 } // namespace
 void simulateElectronics(std::vector<Pulse>& p, const ElectronicsConfig& c, std::mt19937_64& rng, size_t cap, const GateLookup& gates, ElectronicsStats& total, std::vector<ElectronicsStats>* byModule, const std::function<void(const BusyInterval&)>& busy)
@@ -434,8 +471,9 @@ void simulateElectronics(std::vector<Pulse>& p, const ElectronicsConfig& c, std:
   for (size_t begin = 0; begin < p.size();) {
     size_t end = begin + 1;
     auto& first = p[begin].channel;
-    while (end < p.size() && p[end].channel.module == first.module && p[end].channel.row == first.row && p[end].channel.column == first.column)
+    while (end < p.size() && p[end].channel.module == first.module && p[end].channel.row == first.row && p[end].channel.column == first.column) {
       ++end;
+    }
     ElectronicsStats st;
     std::vector<Avalanche> a;
     a.reserve(end - begin);
@@ -445,16 +483,19 @@ void simulateElectronics(std::vector<Pulse>& p, const ElectronicsConfig& c, std:
     for (size_t j = begin; j < end; ++j) {
       auto& q = p[j];
       check(q.channel.charge == 1, "Electronics requires unmerged primary avalanches");
-      if (q.dark)
+      if (q.dark) {
         ++st.dark;
-      else
+      } else {
         ++st.signal;
+      }
       a.push_back({q, waveform ? drawGain() : 1., true});
-      if (!waveform)
+      if (!waveform) {
         continue;
+      }
       auto extra = [&](double dt, double scale) {
-        if (generated >= cap)
+        if (generated >= cap) {
           throw std::runtime_error("Correlated avalanche limit exceeded");
+        }
         ++generated;
         ++st.secondary;
         auto copy = q;
@@ -462,31 +503,36 @@ void simulateElectronics(std::vector<Pulse>& p, const ElectronicsConfig& c, std:
         copy.channel.timeNs += dt;
         a.push_back({std::move(copy), scale * drawGain(), false});
       };
-      for (size_t n = borel(rng, c.promptXT, cap); n > 0; --n)
+      for (size_t n = borel(rng, c.promptXT, cap); n > 0; --n) {
         extra(0, 1);
-      for (size_t n = borel(rng, c.delayedXT, cap); n > 0; --n)
+      }
+      for (size_t n = borel(rng, c.delayedXT, cap); n > 0; --n) {
         extra(std::exponential_distribution<double>(1 / c.delayedNs)(rng), 1);
+      }
       if (c.afterpulse > 0) {
         double dt = std::exponential_distribution<double>(1 / c.afterpulseNs)(rng), rec = -std::expm1(-dt / c.recoveryNs);
-        if (std::bernoulli_distribution(c.afterpulse * rec)(rng))
+        if (std::bernoulli_distribution(c.afterpulse * rec)(rng)) {
           extra(dt, rec);
+        }
       }
     }
     std::stable_sort(a.begin(), a.end(), [](auto& x, auto& y) {
       return x.q.channel.trueTimeNs < y.q.channel.trueTimeNs;
     });
     std::vector<Excursion> ex;
-    if (waveform)
+    if (waveform) {
       ex = excursions(a, c, threshold);
-    else
+    } else {
       for (size_t j = 0; j < a.size(); ++j) {
         double t = a[j].q.channel.trueTimeNs;
         ex.push_back({t, t, {j}});
       }
+    }
     recordExcursions(a, ex, first, c, tdc, gates, st, output, busy);
     total.add(st);
-    if (byModule)
+    if (byModule) {
       byModule->at(first.module).add(st);
+    }
     begin = end;
   }
   p = std::move(output);
@@ -533,14 +579,17 @@ void appendLibraryAvalanches(DarkHistory& h, double t, unsigned parent, const El
   };
   append(0, 1, true);
   ++h.primaries;
-  for (size_t n = borel(rng, c.promptXT, cap); n > 0; --n)
+  for (size_t n = borel(rng, c.promptXT, cap); n > 0; --n) {
     append(0, 1, false);
-  for (size_t n = borel(rng, c.delayedXT, cap); n > 0; --n)
+  }
+  for (size_t n = borel(rng, c.delayedXT, cap); n > 0; --n) {
     append(std::exponential_distribution<double>(1 / c.delayedNs)(rng), 1, false);
+  }
   if (c.afterpulse > 0) {
     double dt = std::exponential_distribution<double>(1 / c.afterpulseNs)(rng), rec = -std::expm1(-dt / c.recoveryNs);
-    if (std::bernoulli_distribution(c.afterpulse * rec)(rng))
+    if (std::bernoulli_distribution(c.afterpulse * rec)(rng)) {
       append(dt, rec, false);
+    }
   }
 }
 void calculateLibraryEdges(DarkHistory& h, const ElectronicsConfig& c, double threshold)
@@ -561,13 +610,16 @@ void calculateLibraryEdges(DarkHistory& h, const ElectronicsConfig& c, double th
     size_t lead = a.size();
     unsigned primaries = 0;
     for (auto j : e.members) {
-      if (a[j].primary)
+      if (a[j].primary) {
         ++primaries;
-      if (a[j].q.channel.trueTimeNs <= e.rise + 1e-8 && (lead == a.size() || (!a[lead].primary && a[j].primary)))
+      }
+      if (a[j].q.channel.trueTimeNs <= e.rise + 1e-8 && (lead == a.size() || (!a[lead].primary && a[j].primary))) {
         lead = j;
+      }
     }
-    if (lead == a.size() && !e.members.empty())
+    if (lead == a.size() && !e.members.empty()) {
       lead = e.members.front();
+    }
     if (lead == a.size()) {
       h.edges.push_back({e.rise, e.fall, 0, 0, 0, false});
       continue;
@@ -587,8 +639,9 @@ uint64_t mix(uint64_t x)
 // Box-Muller avoids constructing a random engine for every channel.
 double darkJitter(uint64_t seed, unsigned parent, double sigma)
 {
-  if (sigma == 0)
+  if (sigma == 0) {
     return 0;
+  }
   auto unit = [](uint64_t x) {
     return (double(x >> 12) + .5) * 0x1p-52;
   };
@@ -610,8 +663,9 @@ uint64_t nonzeroPoisson(double mean, std::mt19937_64& rng)
   while (u >= sum) {
     p *= mean / double(++n);
     double next = sum + p;
-    if (next == sum)
+    if (next == sum) {
       break;
+    }
     sum = next;
   }
   return n;
@@ -635,11 +689,13 @@ DarkResponseLibrary generateDarkLibrary(double rate, double duration, size_t his
     auto n = nonzeroPoisson(mean, rng);
     check(n <= cap, "Library primary avalanche limit exceeded");
     std::vector<double> t(n);
-    for (auto& x : t)
+    for (auto& x : t) {
       x = time(rng);
+    }
     std::sort(t.begin(), t.end());
-    for (size_t j = 0; j < t.size(); ++j)
+    for (size_t j = 0; j < t.size(); ++j) {
       appendLibraryAvalanches(h, t[j], unsigned(j), c, rng, cap);
+    }
     std::stable_sort(h.avalanches.begin(), h.avalanches.end(), [](auto& a, auto& b) {
       return a.time < b.time;
     });
@@ -647,8 +703,9 @@ DarkResponseLibrary generateDarkLibrary(double rate, double duration, size_t his
     totalAvalanches += h.avalanches.size();
     calculateLibraryEdges(h, c, threshold);
     out.histories.push_back(std::move(h));
-    if (progress)
+    if (progress) {
       progress(i + 1, histories);
+    }
   }
   return out;
 }
@@ -656,23 +713,27 @@ DarkHistory prefixDarkHistory(const DarkHistory& h, double duration, const Elect
 {
   // The omitted first primary cannot affect the causal waveform before its time.
   double cut = std::numeric_limits<double>::infinity();
-  for (const auto& x : h.avalanches)
+  for (const auto& x : h.avalanches) {
     if (x.primary && x.time >= duration) {
       cut = x.time;
       break;
     }
-  if (!std::isfinite(cut))
+  }
+  if (!std::isfinite(cut)) {
     return h;
+  }
   DarkHistory p;
   double last = -std::numeric_limits<double>::infinity();
-  for (const auto& x : h.avalanches)
+  for (const auto& x : h.avalanches) {
     if (x.parentTime < duration) {
       p.avalanches.push_back(x);
       p.primaries += x.primary;
       last = x.time;
     }
-  if (p.avalanches.empty())
+  }
+  if (p.avalanches.empty()) {
     return p;
+  }
   // If all retained arrivals have finished their rising region and the previous
   // excursion has fallen before the first removed primary, the prefix is exact.
   auto edge = std::lower_bound(h.edges.begin(), h.edges.end(), cut, [](const LibraryEdge& e, double t) {
@@ -681,10 +742,12 @@ DarkHistory prefixDarkHistory(const DarkHistory& h, double duration, const Elect
   if (last + 10 * c.responseSigmaNs < cut && (edge == h.edges.end() || edge->rise >= cut)) {
     p.edges.assign(h.edges.begin(), edge);
     p.noEdge = p.primaries;
-    for (const auto& e : p.edges)
+    for (const auto& e : p.edges) {
       p.noEdge -= e.primaries;
-  } else
+    }
+  } else {
     calculateLibraryEdges(p, c, waveformThreshold(c));
+  }
   return p;
 }
 DarkLibraryFrame::DarkLibraryFrame(const DarkResponseLibrary& library, double duration, const ElectronicsConfig& c) : mLibrary(library), mDuration(duration), mConfig(c), mPrefixes(library.histories.size())
@@ -695,36 +758,42 @@ double DarkLibraryFrame::nonemptyProbability() const { return -std::expm1(-mLibr
 const DarkHistory& DarkLibraryFrame::history(size_t index)
 {
   const auto& h = mLibrary.histories.at(index);
-  if (mDuration == mLibrary.durationNs)
+  if (mDuration == mLibrary.durationNs) {
     return h;
+  }
   // Most short/low-DCR traces have no omitted primary; do not copy them.
   bool omitted = false;
   for (auto it = h.avalanches.rbegin(); it != h.avalanches.rend(); ++it) {
-    if (it->time < mDuration)
+    if (it->time < mDuration) {
       break;
+    }
     if (it->primary) {
       omitted = true;
       break;
     }
   }
-  if (!omitted)
+  if (!omitted) {
     return h;
+  }
   auto& p = mPrefixes.at(index);
-  if (!p)
+  if (!p) {
     p = std::make_unique<DarkHistory>(prefixDarkHistory(h, mDuration, mConfig));
+  }
   return *p;
 }
 double DarkLibraryFrame::timeShift(const DarkHistory& h, std::mt19937_64& rng) const
 {
-  if (h.avalanches.empty())
+  if (h.avalanches.empty()) {
     return 0.;
+  }
   // Earliest avalanche is necessarily a primary (all children are causal).
   double first = h.avalanches.front().time, last = first;
-  for (auto it = h.avalanches.rbegin(); it != h.avalanches.rend(); ++it)
+  for (auto it = h.avalanches.rbegin(); it != h.avalanches.rend(); ++it) {
     if (it->primary) {
       last = it->time;
       break;
     }
+  }
   double slack = std::max(0., mDuration - (last - first));
   return std::generate_canonical<double, 53>(rng) * slack - first;
 }
@@ -756,12 +825,14 @@ void simulateLibraryModule(std::vector<Pulse>& signals, int module, double start
   for (size_t i = 0; i < signals.size();) {
     size_t end = i + 1;
     int k = channel(signals[i]);
-    while (end < signals.size() && channel(signals[end]) == k)
+    while (end < signals.size() && channel(signals[end]) == k) {
       ++end;
+    }
     occupied.push_back(k);
     const DarkHistory* h = nullptr;
-    if (std::generate_canonical<double, 53>(darkRng) < prob)
+    if (std::generate_canonical<double, 53>(darkRng) < prob) {
       h = &frame.history(choose(darkRng));
+    }
     double shift = h ? frame.timeShift(*h, darkRng) : 0.;
     uint64_t jitterSeed = darkRng();
     auto first = signals[i].channel;
@@ -802,14 +873,17 @@ void simulateLibraryModule(std::vector<Pulse>& signals, int module, double start
         copy.channel.timeNs += dt;
         a.push_back({std::move(copy), scale * gain(), false});
       };
-      for (size_t n = borel(signalRng, c.promptXT, cap); n > 0; --n)
+      for (size_t n = borel(signalRng, c.promptXT, cap); n > 0; --n) {
         extra(0, 1);
-      for (size_t n = borel(signalRng, c.delayedXT, cap); n > 0; --n)
+      }
+      for (size_t n = borel(signalRng, c.delayedXT, cap); n > 0; --n) {
         extra(std::exponential_distribution<double>(1 / c.delayedNs)(signalRng), 1);
+      }
       if (c.afterpulse > 0) {
         double dt = std::exponential_distribution<double>(1 / c.afterpulseNs)(signalRng), rec = -std::expm1(-dt / c.recoveryNs);
-        if (std::bernoulli_distribution(c.afterpulse * rec)(signalRng))
+        if (std::bernoulli_distribution(c.afterpulse * rec)(signalRng)) {
           extra(dt, rec);
+        }
       }
     }
     std::stable_sort(a.begin(), a.end(), [](auto& x, auto& y) {
@@ -830,17 +904,20 @@ void simulateLibraryModule(std::vector<Pulse>& signals, int module, double start
     double logEmpty = std::log1p(-prob);
     for (int k = 0; k < Segmentation::NChannels;) {
       double skip = prob == 1 ? 0 : std::floor(std::log1p(-std::generate_canonical<double, 53>(darkRng)) / logEmpty);
-      if (skip >= Segmentation::NChannels - k)
+      if (skip >= Segmentation::NChannels - k) {
         break;
+      }
       k += int(skip);
       int index = k++;
-      if (std::binary_search(occupied.begin(), occupied.end(), index))
+      if (std::binary_search(occupied.begin(), occupied.end(), index)) {
         continue;
+      }
       const auto& h = frame.history(choose(darkRng));
       double shift = frame.timeShift(h, darkRng);
       uint64_t jitterSeed = darkRng();
-      if (h.avalanches.empty())
+      if (h.avalanches.empty()) {
         continue;
+      }
       account(h);
       ElectronicsStats st;
       st.dark = h.primaries;
@@ -858,18 +935,21 @@ void simulateLibraryModule(std::vector<Pulse>& signals, int module, double start
         st.darkMerged += e.primaries - unsigned(e.leadingPrimary);
         if (e.leadingPrimary) {
           ++st.darkEdges;
-          if (!permitted)
+          if (!permitted) {
             ++st.darkVeto;
-          else if (!accepted)
+          } else if (!accepted) {
             ++st.darkTdcLost;
-          else
+          } else {
             ++st.darkRecorded;
+          }
         }
-        if (!accepted || !e.charge)
+        if (!accepted || !e.charge) {
           continue;
+        }
         ++st.recorded;
-        if (candidate && !candidate(rise, fall, jitterBound))
+        if (candidate && !candidate(rise, fall, jitterBound)) {
           continue;
+        }
         Pulse q;
         q.channel = first;
         q.channel.trueTimeNs = rise;
@@ -882,8 +962,9 @@ void simulateLibraryModule(std::vector<Pulse>& signals, int module, double start
           double lsb = c.clockNs / c.interpolation;
           q.channel.timeNs = (std::floor((q.channel.timeNs + c.clockPhaseNs) / lsb) + .5) * lsb - c.clockPhaseNs;
         }
-        if (!keep || keep(q))
+        if (!keep || keep(q)) {
           output.push_back(std::move(q));
+        }
       }
       total.add(st);
     }

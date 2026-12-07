@@ -1,8 +1,55 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# Portable entry point, following the ALICE3 Fluence shell conventions.
+# Execute directly or with sh/bash; source from bash, zsh or ksh93.
+# The implementation uses Bash 3.2+ (including the macOS system Bash).
+# For other sourcing shells, set RICH_SCRIPT_PATH to this file's full path.
+# Only exported environment settings are passed to the workflow.
+(
+  set -eu
+  _rich_script_path=${RICH_SCRIPT_PATH:-}
+  if [ -z "$_rich_script_path" ]; then
+    if [ -n "${BASH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${BASH_SOURCE[0]}"')
+    elif [ -n "${ZSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${(%):-%x}"')
+    elif [ -n "${KSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${.sh.file}"' 2>/dev/null || true)
+      [ -n "$_rich_script_path" ] || _rich_script_path=$0
+    else
+      _rich_script_path=$0
+    fi
+  fi
+  case "$_rich_script_path" in
+    */*) ;;
+    *)
+      if [ -f "$_rich_script_path" ]; then
+        _rich_script_path=./$_rich_script_path
+      else
+        _rich_script_path=$(command -v "$_rich_script_path" 2>/dev/null || true)
+      fi;;
+  esac
+  # In a generic POSIX shell, $0 is not the sourced filename.
+  case "${_rich_script_path##*/}" in
+    sh|-sh|dash|-dash|ash|-ash|bash|-bash|zsh|-zsh|ksh|-ksh|ksh93|-ksh93) _rich_script_path=;;
+  esac
+  [ -f "$_rich_script_path" ] || _rich_script_path=
+  if [ -z "$_rich_script_path" ]; then
+    printf '%s\n' 'ERROR: cannot locate this RICH script; execute it or set RICH_SCRIPT_PATH to its full path.' >&2
+    exit 1
+  fi
+  # Do not propagate the explicit override to nested RICH scripts.
+  unset RICH_SCRIPT_PATH
+  if ! command -v bash >/dev/null 2>&1; then
+    printf '%s\n' 'ERROR: Bash 3.2 or newer is required.' >&2
+    exit 1
+  fi
+  # Feed the implementation through a separate descriptor, preserving stdin
+  # and avoiding command-line length limits for embedded C++/Python code.
+  exec bash -c 'source /dev/fd/3' "$_rich_script_path" "$@" 3<<'RICH_BASH_BODY'
 set -Eeuo pipefail
 # Run beside the latest external run_RICH_reconstruction.sh and debug_RICH_reconstruction.sh.
 # Reuses the same simulation, digitized tracks and clusters for every case.
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 # ================= USER CONFIGURATION =================
 SIM_DIR=""; MAX_EVENTS=0; CLUSTERS=o2sim_clustersRCH.root
@@ -88,15 +135,15 @@ CASES=(
  '07|geometric_both_allrings|geometric|midpoint|true|0|false'
 )
 ACTIVE=()
-for entry in "${CASES[@]}"; do
+for entry in ${CASES[@]+"${CASES[@]}"}; do
   id=${entry%%|*}; flag=RUN_$id
   [[ ${!flag} == true || ${!flag} == false ]] || fail "$flag must be true or false"
   if [[ ${!flag} == true ]]; then ACTIVE+=("$entry"); fi
 done
-((${#ACTIVE[@]})) || fail 'No cases selected'
+[[ ${ACTIVE[0]+x} ]] || fail 'No cases selected'
 if [[ $DRY_RUN == false ]]; then
   [[ -d $SIM_DIR ]] || fail "Simulation directory not found: $SIM_DIR"
-  SIM_DIR=$(cd -- "$SIM_DIR" && pwd -P)
+  SIM_DIR=$(CDPATH= cd -- "$SIM_DIR" && pwd -P)
   [[ -f $RECO ]] || fail "Missing $RECO"
   if [[ $DEBUG == true ]]; then [[ -f $PLOT ]] || fail "Missing $PLOT"; fi
   cluster_path=$CLUSTERS; [[ $cluster_path == /* ]] || cluster_path="$SIM_DIR/$cluster_path"
@@ -107,7 +154,7 @@ if [[ $DRY_RUN == false ]]; then
   for exe in o2-rich-reconstruct-aerogel o2-rich-reconstruct-gas; do command -v "$exe" >/dev/null || fail "Missing $exe (load the O2 environment)"; done
   if [[ $DEBUG == true ]]; then command -v root-config >/dev/null || fail 'Missing root-config (load the O2 environment)'; fi
   # Check all selected output paths before the first reconstruction.
-  for entry in "${ACTIVE[@]}"; do
+  for entry in ${ACTIVE[@]+"${ACTIVE[@]}"}; do
     IFS='|' read -r id name association emission both gate ring <<< "$entry"
     tag="${TAG_PREFIX}_${id}_${name}"
     for radiator in aerogel gas; do
@@ -125,16 +172,28 @@ if [[ $DRY_RUN == false ]]; then
       if [[ -e $out || -L $out ]]; then
         [[ $FORCE == true ]] || fail "Output exists: $out (use --force or a new --tag-prefix)"
         # Do not remove a plot directory containing the chosen cluster input.
-        for p in "$(realpath -- "$cluster_path")" "$(realpath -s -- "$cluster_path")"; do
-          [[ $p != "$out" && $p != "$out/"* ]] || fail "Refusing to remove debug output containing the cluster input: $out"
-        done
+        # GNU realpath -s is not available on all supported systems.
+        # Check both lexical and resolved paths; fail closed if resolution fails.
+        python3 - "$cluster_path" "$out" <<'RICH_PATH_CHECK' || fail "Refusing to remove debug output containing the cluster input (or unable to verify paths): $out"
+import os
+import sys
+cluster, output = sys.argv[1:]
+try:
+    os.stat(cluster)
+    cluster_paths = (os.path.abspath(cluster), os.path.realpath(cluster))
+    output_paths = (os.path.abspath(output), os.path.realpath(output))
+    if any(os.path.commonpath((c, o)) == o for c in cluster_paths for o in output_paths):
+        sys.exit(1)
+except (OSError, ValueError):
+    sys.exit(1)
+RICH_PATH_CHECK
       fi
     fi
   done
 fi
 run(){ printf '  '; printf '%q ' "$@"; printf '\n'; if [[ $DRY_RUN == false ]]; then "$@"; fi; }
 printf '[scan] Simulation: %s\n[scan] Clusters: %s\n[scan] Selected cases: %s; max events: %s (0 = all)\n' "$SIM_DIR" "$CLUSTERS" "${#ACTIVE[@]}" "$MAX_EVENTS"
-for entry in "${ACTIVE[@]}"; do
+for entry in ${ACTIVE[@]+"${ACTIVE[@]}"}; do
   IFS='|' read -r id name association emission both gate ring <<< "$entry"
   tag="${TAG_PREFIX}_${id}_${name}"
   printf '\n[case %s] %s\n' "$id" "$tag"
@@ -161,3 +220,5 @@ for entry in "${ACTIVE[@]}"; do
   fi
 done
 printf '\n[scan] %s: %s cases.\n' "$([[ $DRY_RUN == true ]] && echo 'Dry run' || echo 'Completed')" "${#ACTIVE[@]}"
+RICH_BASH_BODY
+)

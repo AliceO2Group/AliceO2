@@ -19,7 +19,10 @@
       fi;;
   esac
   # In POSIX shells without source-file introspection use execution or override.
-  case "$setup_path" in */*) ;; *) setup_path=$(command -v "$setup_path" 2>/dev/null || printf '%s' "$setup_path");; esac
+  case "$setup_path" in
+    */*) ;;
+    *) if [ -f "$setup_path" ]; then setup_path=./$setup_path; else setup_path=$(command -v "$setup_path" 2>/dev/null || printf '%s' "$setup_path"); fi;;
+  esac
   for arg in "$@"; do
     case "$arg" in
       --force) force=1;;

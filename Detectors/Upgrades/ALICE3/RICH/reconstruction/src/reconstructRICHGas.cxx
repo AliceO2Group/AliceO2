@@ -102,21 +102,21 @@ Options parse(int argc, char** argv)
       require(!s.empty() && s.find_first_not_of("0123456789") == std::string::npos, "Invalid integer: " + s);
       return std::stoll(s);
     };
-    if (a == "--input-dir")
+    if (a == "--input-dir") {
       o.dir = val();
-    else if (a == "--clusters")
+    } else if (a == "--clusters") {
       o.clusters = val();
-    else if (a == "--photoplane-tracks")
+    } else if (a == "--photoplane-tracks") {
       o.photo = val();
-    else if (a == "--aerogel-tracks")
+    } else if (a == "--aerogel-tracks") {
       o.aero = val();
-    else if (a == "--geometry")
+    } else if (a == "--geometry") {
       o.geometry = val();
-    else if (a == "--kine")
+    } else if (a == "--kine") {
       o.kine = val();
-    else if (a == "--output")
+    } else if (a == "--output") {
       o.output = val();
-    else if (a == "--association") {
+    } else if (a == "--association") {
       auto s = val();
       require(s == "truth" || s == "geometric", "Unknown association: " + s);
       o.truth = s == "truth";
@@ -132,29 +132,29 @@ Options parse(int argc, char** argv)
       auto s = val();
       require(s == "combined" || s == "sptr", "Invalid time sigma model");
       o.combinedTiming = s == "combined";
-    } else if (a == "--time-nsigma")
+    } else if (a == "--time-nsigma") {
       o.timeNSigma = num();
-    else if (a == "--sptr-ns")
+    } else if (a == "--sptr-ns") {
       o.sptrOverride = num();
-    else if (a == "--sptr-file")
+    } else if (a == "--sptr-file") {
       o.sptrFile = val();
-    else if (a == "--availability-digits")
+    } else if (a == "--availability-digits") {
       o.availabilityFile = val();
-    else if (a == "--availability-reference") {
+    } else if (a == "--availability-reference") {
       auto v = val();
       require(v == "track-time" || v == "gate-start", "Invalid availability reference");
       o.availabilityAtGate = v == "gate-start";
-    } else if (a == "--gas-origin-cut-cm")
+    } else if (a == "--gas-origin-cut-cm") {
       o.minEmissionRadius = num();
-    else if (a == "--keep-dcr-in-truth")
+    } else if (a == "--keep-dcr-in-truth") {
       o.keepDCRInTruth = true;
-    else if (a == "--all-rings")
+    } else if (a == "--all-rings") {
       o.sameRing = false;
-    else if (a == "--time-window-ns")
+    } else if (a == "--time-window-ns") {
       o.timeWindow = num();
-    else if (a == "--max-events")
+    } else if (a == "--max-events") {
       o.maxEvents = integer();
-    else if (a == "--coverage-samples") {
+    } else if (a == "--coverage-samples") {
       auto n = integer();
       require(n <= 128, "Coverage samples must be <=128");
       o.coverageSamples = int(n);
@@ -168,23 +168,30 @@ Options parse(int argc, char** argv)
         require(n == field.size(), "Invalid annulus edge");
       }
       require(!std::getline(s, field, ','), "Expected six annulus edges");
-    } else
+    } else {
       throw std::runtime_error("Unknown option: " + a);
+    }
   }
   require(o.timeWindow == 0 || o.timeNSigma == 0, "Choose a fixed or sigma-scaled gas timing cut, not both");
   validateGasEdges(o.edges);
-  if (o.clusters.empty())
+  if (o.clusters.empty()) {
     o.clusters = o.dir / "o2sim_clustersRCH.root";
-  if (o.photo.empty())
+  }
+  if (o.photo.empty()) {
     o.photo = o.dir / "o2sim_RCHTracksPhotoPlane.root";
-  if (o.aero.empty())
+  }
+  if (o.aero.empty()) {
     o.aero = o.dir / "o2sim_RCHTracksAerogel.root";
-  if (o.geometry.empty())
+  }
+  if (o.geometry.empty()) {
     o.geometry = o.dir / "o2sim_geometry.root";
-  if (o.kine.empty())
+  }
+  if (o.kine.empty()) {
     o.kine = o.dir / "o2sim_Kine.root";
-  if (o.output.empty())
+  }
+  if (o.output.empty()) {
     o.output = o.dir / "o2sim_recoRCH_gas.root";
+  }
   return o;
 }
 struct TrackColumns {
@@ -280,15 +287,18 @@ void validateGeometry(TGeoManager& gm, TFile& f, const DigitizationGeometry& geo
     auto* m = gm.GetCurrentMatrix();
     require(m, "Missing geometry matrix");
     require(seen.emplace(ring, tile).second, "Duplicate ring/tile");
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 3; ++i) {
       require(std::abs(m->GetTranslation()[i] - tr[i]) < 1e-7, "Geometry translation mismatch");
-    for (int i = 0; i < 9; ++i)
+    }
+    for (int i = 0; i < 9; ++i) {
       require(std::abs(m->GetRotationMatrix()[i] - rot[i]) < 1e-9, "Geometry rotation mismatch");
+    }
     if (!reference) {
       const auto& mod = geo.modules().at(j);
       require(id == j && ring == mod.ring && tile == mod.tile && *ptr == mod.path, "Cluster module mapping mismatch");
-    } else
+    } else {
       require(std::string(gm.GetCurrentVolume()->GetName()) == "RCHPhotoPlaneTrackRef_" + std::to_string(ring) + "_" + std::to_string(tile), "Unexpected photo-plane reference volume");
+    }
   }
   t->ResetBranchAddresses();
 }
@@ -306,26 +316,33 @@ struct Label {
 };
 Origin classify(TGeoManager& gm, const o2::MCTrack& m)
 {
-  if (m.GetPdgCode() != 50000050)
+  if (m.GetPdgCode() != 50000050) {
     return NonOptical;
-  if (int(m.getProcess()) != 37)
+  }
+  if (int(m.getProcess()) != 37) {
     return NonCherenkov;
+  }
   auto* node = gm.FindNode(m.Vx(), m.Vy(), m.Vz());
-  if (!node)
+  if (!node) {
     return Other;
+  }
   auto* volume = node->GetVolume();
-  if (!volume)
+  if (!volume) {
     return Other;
+  }
   const std::string name = volume->GetName();
   auto starts = [&](const char* s) {
     return name.rfind(s, 0) == 0;
   };
-  if (name == "RICH_GAS_MOTHER" || starts("RCHPhotoPlaneTrackRef_"))
+  if (name == "RICH_GAS_MOTHER" || starts("RCHPhotoPlaneTrackRef_")) {
     return Gas;
-  if (starts("RCHAerogelTrackRef_") || starts("radTile_") || (volume->GetMedium() && std::string(volume->GetMedium()->GetName()) == "RCH_AEROGEL$"))
+  }
+  if (starts("RCHAerogelTrackRef_") || starts("radTile_") || (volume->GetMedium() && std::string(volume->GetMedium()->GetName()) == "RCH_AEROGEL$")) {
     return Aerogel;
-  if (starts("RICHPhotoTile_") || starts("siliconeLayer_") || starts("siliconAbsorber_") || starts("photoFrame_") || starts("pcb1_") || starts("pcb2_") || starts("pcb3_") || starts("coolingPlate_"))
+  }
+  if (starts("RICHPhotoTile_") || starts("siliconeLayer_") || starts("siliconAbsorber_") || starts("photoFrame_") || starts("pcb1_") || starts("pcb2_") || starts("pcb3_") || starts("coolingPlate_")) {
     return Readout;
+  }
   return Other;
 }
 // Static area estimate on the reference module's silicon mid-plane. Project
@@ -337,22 +354,25 @@ void coverage(const Options& o, const Module& ref, const Vec& impact, const std:
   std::fill_n(active, 5, invalidValue);
   std::fill_n(available, 5, invalidValue);
   std::fill_n(gated, 5, invalidValue);
-  if (!o.coverageSamples)
+  if (!o.coverageSamples) {
     return;
+  }
   const auto n = normal(ref);
   const Vec X{1, 0, 0}, Y{0, 1, 0};
   Vec u{}, v{};
   ref.l2g.LocalToMasterVect(X.data(), u.data());
   ref.l2g.LocalToMasterVect(Y.data(), v.data());
   std::vector<const Module*> nearby;
-  for (const auto& m : modules)
-    if ((!o.sameRing || m.ring == ref.ring) && norm(sub(position(m), impact)) < std::max(2., o.edges.back()) + 16.)
+  for (const auto& m : modules) {
+    if ((!o.sameRing || m.ring == ref.ring) && norm(sub(position(m), impact)) < std::max(2., o.edges.back()) + 16.) {
       nearby.push_back(&m);
+    }
+  }
   int nr = o.coverageSamples, na = 4 * nr;
   for (int b = 0; b < 5; ++b) {
     int nf = 0, naActive = 0, naAvailable = 0, naGated = 0;
     double a = o.edges[b], z = o.edges[b + 1];
-    for (int ir = 0; ir < nr; ++ir)
+    for (int ir = 0; ir < nr; ++ir) {
       for (int ip = 0; ip < na; ++ip) {
         double r = std::sqrt(a * a + (z * z - a * a) * (ir + .5) / nr), phi = 2 * pi * (ip + .5) / na;
         Vec q = add(impact, add(scale(u, r * std::cos(phi)), scale(v, r * std::sin(phi))));
@@ -360,8 +380,9 @@ void coverage(const Options& o, const Module& ref, const Vec& impact, const std:
         for (const auto* m : nearby) {
           auto nn = normal(*m);
           double den = dot(n, nn);
-          if (std::abs(den) < 1e-8)
+          if (std::abs(den) < 1e-8) {
             continue;
+          }
           double d = dot(sub(position(*m), q), nn) / den;
           auto l = local(*m, add(q, scale(n, d)));
           if (std::abs(l[0]) <= Segmentation::Width / 2 && std::abs(l[1]) <= Segmentation::Height / 2) {
@@ -382,6 +403,7 @@ void coverage(const Options& o, const Module& ref, const Vec& impact, const std:
         naAvailable += avail;
         naGated += insideGate;
       }
+    }
     footprint[b] = double(nf) / (nr * na);
     active[b] = double(naActive) / (nr * na);
     if (availability) {
@@ -514,8 +536,9 @@ struct Hist {
     truthDistance.SetBins(200, 0, std::max(2., e.back()));
     timeDistance.SetBins(100, 0, std::max(2., e.back()), 200, -2000, 2000);
     const char* names[] = {"Gas", "Aerogel", "Readout", "Other", "Non-optical", "Non-Cherenkov"};
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 6; ++i) {
       origin.GetYaxis()->SetBinLabel(i + 1, names[i]);
+    }
     for (int i = 0; i < 5; ++i) {
       auto n = std::to_string(i);
       std::ostringstream s;
@@ -529,8 +552,9 @@ struct Hist {
   }
   void write()
   {
-    for (TH1* h : std::vector<TH1*>{&distance, &truthDistance, &time, &multiplicity, &charge, &status, &topology, &truthTopology, &impact, &timeDistance, &countsP, &origin})
+    for (TH1* h : std::vector<TH1*>{&distance, &truthDistance, &time, &multiplicity, &charge, &status, &topology, &truthTopology, &impact, &timeDistance, &countsP, &origin}) {
       h->Write();
+    }
     for (int i = 0; i < 5; ++i) {
       cells[i]->Write();
       charges[i]->Write();
@@ -544,11 +568,12 @@ struct Hist {
 int main(int argc, char** argv)
 {
   try {
-    for (int i = 1; i < argc; ++i)
+    for (int i = 1; i < argc; ++i) {
       if (std::string(argv[i]) == "--help" || std::string(argv[i]) == "-h") {
         help();
         return 0;
       }
+    }
     const auto o = parse(argc, argv);
     ForeignTruth foreign(o.kine);
     auto cf = open(o.clusters), pf = open(o.photo), af = open(o.aero), kf = open(o.kine);
@@ -565,8 +590,9 @@ int main(int argc, char** argv)
     validateGeometry(*gm, *cf, geo, false);
     validateGeometry(*gm, *pf, geo, true);
     std::map<std::pair<int, int>, int> moduleIndex;
-    for (unsigned i = 0; i < modules.size(); ++i)
+    for (unsigned i = 0; i < modules.size(); ++i) {
       require(moduleIndex.emplace(std::make_pair(modules[i].ring, modules[i].tile), i).second, "Duplicate sensor module");
+    }
     TrackColumns pc, ac;
     pc.attach(pt);
     ac.attach(at);
@@ -581,8 +607,9 @@ int main(int argc, char** argv)
     bind(kt, "MCTrack", &mc);
     const bool pulseMode = ct->GetBranch("RCHPulseID") != nullptr;
     std::vector<unsigned> darkStorage, *dark = &darkStorage;
-    if (pulseMode)
+    if (pulseMode) {
       bind(ct, "RCHDarkCount", &dark);
+    }
     const double trackSigma = readTrackTimeSigma(*pf);
     std::vector<ModuleReadout> timing;
     if (o.timeNSigma > 0) {
@@ -591,15 +618,17 @@ int main(int argc, char** argv)
       for (size_t i = 0; i < modules.size(); ++i) {
         auto& m = modules[i];
         double nominal = timing[i].sptr;
-        if (o.combinedTiming && !photonTimeSmearing(*cf))
+        if (o.combinedTiming && !photonTimeSmearing(*cf)) {
           nominal = 0.;
+        }
         timing[i].sptr = table.get(m.ring, m.tile, o.sptrOverride >= 0 ? o.sptrOverride : nominal);
         require(std::isfinite(timing[i].sptr) && timing[i].sptr >= 0, "Invalid photon timing resolution");
       }
     }
     std::unique_ptr<Availability> availability;
-    if (!o.availabilityFile.empty())
+    if (!o.availabilityFile.empty()) {
       availability = std::make_unique<Availability>(o.availabilityFile, modules, cf->Get<TNamed>("RCHDigitizerConfig"));
+    }
     Output out(o.output);
     out.file().cd();
     TH1::AddDirectory(kFALSE);
@@ -628,8 +657,9 @@ int main(int argc, char** argv)
         pc.validate(event);
         ac.validate(event);
         require(direct->getIndexedSize() == clusters->size(), "Invalid cluster truth size");
-        if (pulseMode)
+        if (pulseMode) {
           require(dark && dark->size() == clusters->size(), "Invalid dark count metadata");
+        }
         nTracks = 0;
         nInputTracks = pc.n;
         nRejectedMissingReference = 0;
@@ -655,11 +685,13 @@ int main(int argc, char** argv)
             int id = l.getTrackID();
             const auto& m = foreign.get(l, event, *mc);
             auto key = std::make_pair(l.getEventID(), id);
-            if (!seen.insert(key).second)
+            if (!seen.insert(key).second) {
               continue;
+            }
             auto [it, inserted] = origins.emplace(key, Other);
-            if (inserted)
+            if (inserted) {
               it->second = classify(*gm, m);
+            }
             labels[j].push_back({id, m.getMotherTrackId(), it->second, l.getEventID() == event, std::hypot(m.Vx(), m.Vy())});
           }
         }
@@ -734,9 +766,11 @@ int main(int argc, char** argv)
           row.etaDet = transverse > 0 ? std::asinh(impact[2] / transverse) : invalidValue;
           hist.impact.Fill(l[0], l[1]);
           coverage(o, ref, impact, modules, seg, row.footprintFraction, row.activeFraction, availability.get(), event, row.t, row.availableFraction, row.acquisitionFraction);
-          if (availability)
-            for (int b = 0; b < 5; ++b)
+          if (availability) {
+            for (int b = 0; b < 5; ++b) {
               row.busyFraction[b] = row.activeFraction[b] - row.availableFraction[b];
+            }
+          }
           GasCounts counts;
           std::array<double, 5> sum{}, sum2{};
           std::array<unsigned, 5> timeN{};
@@ -749,8 +783,9 @@ int main(int argc, char** argv)
           auto process = [&](unsigned j) {
             const auto& c = clusters->at(j);
             double d = norm(sub({c.getX(), c.getY(), c.getZ()}, impact));
-            if (d >= std::max(2., o.edges.back()))
+            if (d >= std::max(2., o.edges.back())) {
               return;
+            }
             pair = Pair{};
             pair.event = event;
             pair.label = row.label;
@@ -764,12 +799,13 @@ int main(int argc, char** argv)
             pair.deltaLocalX = delta[0];
             pair.deltaLocalY = delta[1];
             pair.deltaLocalZ = delta[2];
-            for (const auto& m : labels[j])
+            for (const auto& m : labels[j]) {
               switch (m.origin) {
                 case Gas:
                   ++pair.gas;
-                  if (m.current && m.parent == row.label)
+                  if (m.current && m.parent == row.label) {
                     ++pair.matchedGas;
+                  }
                   break;
                 case Aerogel:
                   ++pair.aerogel;
@@ -787,6 +823,7 @@ int main(int argc, char** argv)
                   ++pair.nonCherenkov;
                   break;
               }
+            }
             if (pair.matchedGas) {
               hist.truthDistance.Fill(d);
               hist.truthTopology.Fill(delta[0], delta[1]);
@@ -803,8 +840,9 @@ int main(int argc, char** argv)
                 a.q += pair.charge;
                 a.gas += pair.gas;
                 a.matched += pair.matchedGas;
-              } else
+              } else {
                 counts.add(d, pair.charge, pair.gas, pair.matchedGas, o.edges);
+              }
               hist.distance.Fill(d);
               hist.topology.Fill(delta[0], delta[1]);
               hist.time.Fill(pair.timeResidual * 1000);
@@ -820,21 +858,27 @@ int main(int argc, char** argv)
                 row.nonOpticalLabels[b] += pair.nonOptical;
                 row.nonCherenkovLabels[b] += pair.nonCherenkov;
                 int n[6] = {pair.gas, pair.aerogel, pair.readout, pair.other, pair.nonOptical, pair.nonCherenkov};
-                for (int k = 0; k < 6; ++k)
-                  if (n[k])
+                for (int k = 0; k < 6; ++k) {
+                  if (n[k]) {
                     hist.origin.Fill(b, k, n[k]);
+                  }
+                }
               }
             }
             require(pairs.Fill() >= 0, "Cannot write gas candidate");
           };
           if (o.sameRing) {
             auto it = ringIndex.find(row.ring);
-            if (it != ringIndex.end())
-              for (auto j : it->second)
+            if (it != ringIndex.end()) {
+              for (auto j : it->second) {
                 process(j);
-          } else
-            for (unsigned j = 0; j < clusters->size(); ++j)
+              }
+            }
+          } else {
+            for (unsigned j = 0; j < clusters->size(); ++j) {
               process(j);
+            }
+          }
           for (const auto& [key, a] : fired) {
             require(a.q <= std::numeric_limits<uint32_t>::max(), "Gas channel charge overflow");
             counts.add(a.d, uint32_t(a.q), a.gas, a.matched, o.edges);
@@ -851,10 +895,12 @@ int main(int argc, char** argv)
             }
             hist.cells[b]->Fill(row.nCells[b]);
             hist.charges[b]->Fill(row.charge[b]);
-            if (std::isfinite(row.footprintFraction[b]))
+            if (std::isfinite(row.footprintFraction[b])) {
               hist.footprint[b]->Fill(row.footprintFraction[b]);
-            if (std::isfinite(row.activeFraction[b]))
+            }
+            if (std::isfinite(row.activeFraction[b])) {
               hist.active[b]->Fill(row.activeFraction[b]);
+            }
           }
           row.cell = counts.cell;
           row.total_charge = counts.totalCharge;
@@ -874,33 +920,40 @@ int main(int argc, char** argv)
           hist.charge.Fill(row.total_charge);
           double mom = row.hasAerogel ? row.pAerogel : row.p;
           hist.countsP.Fill(mom, row.cell);
-          for (int k = 0; k < 5; ++k)
-            if (std::abs(row.pdg) == species[k])
+          for (int k = 0; k < 5; ++k) {
+            if (std::abs(row.pdg) == species[k]) {
               hist.speciesP[k]->Fill(mom, row.cell);
+            }
+          }
           require(tracks.Fill() >= 0, "Cannot write gas track");
         }
         require(events.Fill() >= 0, "Cannot write gas event");
         totalTracks += nTracks;
         totalSelected += nSelected;
         totalInvalid += nInvalid;
-        if (event < 5 || event % 100 == 0 || event + 1 == ne)
+        if (event < 5 || event % 100 == 0 || event + 1 == ne) {
           std::cout << "[RICH gas] event " << event << ": " << nTracks << " photo-plane tracks, " << nSelected << " selected pairs, " << nInvalid << " invalid projections\n";
+        }
       }
       out.file().cd();
       require(tracks.Write() > 0 && pairs.Write() > 0 && events.Write() > 0, "Cannot write gas trees");
       hist.write();
       std::ostringstream cfg;
       cfg << std::setprecision(16) << "association=" << (o.truth ? "truth" : "geometric") << "; sameRing=" << o.sameRing << "; timeWindowNs=" << o.timeWindow << "; coverageSamples=" << o.coverageSamples << "; annulusEdgesCm=";
-      for (double d : o.edges)
+      for (double d : o.edges) {
         cfg << d << ',';
+      }
       cfg << "; processedEvents=" << ne;
       cfg << "; trackTimeResolutionPs=" << trackSigma * 1000 << "; timeSigmaModel=" << (o.combinedTiming ? "combined" : "sptr");
-      if (o.timeNSigma > 0)
+      if (o.timeNSigma > 0) {
         cfg << "; timeNSigma=" << o.timeNSigma << "; sptrOverride=" << o.sptrOverride << "; sptrFile=" << o.sptrFile;
-      if (availability)
+      }
+      if (availability) {
         cfg << "; availabilityFile=" << o.availabilityFile << "; availabilityReference=" << (o.availabilityAtGate ? "gate-start" : "track-time");
-      if (o.minEmissionRadius > 0 || o.keepDCRInTruth)
+      }
+      if (o.minEmissionRadius > 0 || o.keepDCRInTruth) {
         cfg << "; gasOriginCutCm=" << o.minEmissionRadius << "; keepDCRInTruth=" << o.keepDCRInTruth;
+      }
       cfg << "; requireBothReferences=" << o.requireBothReferences;
       TNamed("RCHGasReconstructionConfig", cfg.str().c_str()).Write(); // reuse generic reco-debug histogram renderer
       TNamed("RCHGasReconstructionUnits", "position=cm; momentum=GeV/c; time=ns; angles=rad; charge=all accepted digit contributions, not gas-only PE; truth counts=unique direct labels per cluster; coverage=static projected estimate; legacy radii=0.70,1.00,1.41,2.00 cm; invalid projection=exclude from analysis; missing values=NaN").Write();

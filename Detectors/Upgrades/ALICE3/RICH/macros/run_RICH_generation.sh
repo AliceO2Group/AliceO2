@@ -1,6 +1,53 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# Portable entry point, following the ALICE3 Fluence shell conventions.
+# Execute directly or with sh/bash; source from bash, zsh or ksh93.
+# The implementation uses Bash 3.2+ (including the macOS system Bash).
+# For other sourcing shells, set RICH_SCRIPT_PATH to this file's full path.
+# Only exported environment settings are passed to the workflow.
+(
+  set -eu
+  _rich_script_path=${RICH_SCRIPT_PATH:-}
+  if [ -z "$_rich_script_path" ]; then
+    if [ -n "${BASH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${BASH_SOURCE[0]}"')
+    elif [ -n "${ZSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${(%):-%x}"')
+    elif [ -n "${KSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${.sh.file}"' 2>/dev/null || true)
+      [ -n "$_rich_script_path" ] || _rich_script_path=$0
+    else
+      _rich_script_path=$0
+    fi
+  fi
+  case "$_rich_script_path" in
+    */*) ;;
+    *)
+      if [ -f "$_rich_script_path" ]; then
+        _rich_script_path=./$_rich_script_path
+      else
+        _rich_script_path=$(command -v "$_rich_script_path" 2>/dev/null || true)
+      fi;;
+  esac
+  # In a generic POSIX shell, $0 is not the sourced filename.
+  case "${_rich_script_path##*/}" in
+    sh|-sh|dash|-dash|ash|-ash|bash|-bash|zsh|-zsh|ksh|-ksh|ksh93|-ksh93) _rich_script_path=;;
+  esac
+  [ -f "$_rich_script_path" ] || _rich_script_path=
+  if [ -z "$_rich_script_path" ]; then
+    printf '%s\n' 'ERROR: cannot locate this RICH script; execute it or set RICH_SCRIPT_PATH to its full path.' >&2
+    exit 1
+  fi
+  # Do not propagate the explicit override to nested RICH scripts.
+  unset RICH_SCRIPT_PATH
+  if ! command -v bash >/dev/null 2>&1; then
+    printf '%s\n' 'ERROR: Bash 3.2 or newer is required.' >&2
+    exit 1
+  fi
+  # Feed the implementation through a separate descriptor, preserving stdin
+  # and avoiding command-line length limits for embedded C++/Python code.
+  exec bash -c 'source /dev/fd/3' "$_rich_script_path" "$@" 3<<'RICH_BASH_BODY'
 set -Eeuo pipefail
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
   echo "Usage: $0 [events] [workers] [rich|simplified|full-simple|full] or --inspect-only [directory]"
   echo "Defaults: 200 events, 1 worker, full, 2 T ALICE3 field. Set OUTDIR, RICH_FIELD=off, or FIELD_MACRO to override."
@@ -55,7 +102,7 @@ case "$RICH_FIELD" in
     if [[ -d $SCRIPT_DIR/../calibration && -s $SCRIPT_DIR/../../macros/ALICE3Field.C ]]; then DEFAULT_FIELD_MACRO=$SCRIPT_DIR/../../macros/ALICE3Field.C; fi
     FIELD_MACRO=${FIELD_MACRO:-$DEFAULT_FIELD_MACRO}
     [[ -s $FIELD_MACRO ]] || { echo "Missing field macro: $FIELD_MACRO" >&2; exit 1; }
-    FIELD_MACRO=$(cd -- "$(dirname -- "$FIELD_MACRO")" && pwd -P)/$(basename -- "$FIELD_MACRO")
+    FIELD_MACRO=$(CDPATH= cd -- "$(dirname -- "$FIELD_MACRO")" && pwd -P)/$(basename -- "$FIELD_MACRO")
     export ALICE3_SIM_FIELD=ON
     ;;
   off|0|0T)
@@ -125,8 +172,8 @@ printf '%s\n' "$CONFIG" > simulation_config.txt
 
 o2-sim-run5 \
   --detectorList ALICE3 \
-  "${FIELD_ARGS[@]}" \
-  "${MODULE_ARGS[@]}" \
+  ${FIELD_ARGS[@]+"${FIELD_ARGS[@]}"} \
+  ${MODULE_ARGS[@]+"${MODULE_ARGS[@]}"} \
   -e TGeant4 \
   -g pythia8pp \
   -n "$NEVENTS" \
@@ -331,7 +378,14 @@ except (OSError, ValueError, struct.error, zlib.error, IndexError) as exc:
     print(f'Inspection failed: {exc}', file=sys.stderr)
     sys.exit(1)
 PYTHON
-env -u PYTHONHOME -u PYTHONPATH -u LD_LIBRARY_PATH -u LD_PRELOAD \
-  "$INSPECT_PYTHON" -I inspect_RICH_hits.py 2>&1 | tee rich_hits_summary.log
+(
+  unset PYTHONHOME PYTHONPATH LD_LIBRARY_PATH LD_PRELOAD
+  if [[ $(uname -s) == Darwin ]]; then
+    unset DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_INSERT_LIBRARIES
+  fi
+  "$INSPECT_PYTHON" -I inspect_RICH_hits.py
+) 2>&1 | tee rich_hits_summary.log
 printf '\nOutputs in %s\n' "$PWD"
 ls -lh o2sim*.root
+RICH_BASH_BODY
+)

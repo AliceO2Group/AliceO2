@@ -64,11 +64,13 @@ void sliceRMS(TH2& h, const fs::path& dir)
     std::unique_ptr<TH1D> p(h.ProjectionY((std::string(h.GetName()) + "_slice_" + std::to_string(i)).c_str(), i, i));
     p->SetDirectory(nullptr);
     double n = p->Integral(1, p->GetNbinsX());
-    if (n < 30)
+    if (n < 30) {
       continue;
+    }
     double rms = p->GetStdDev(), err = p->GetStdDevError();
-    if (!std::isfinite(rms) || !std::isfinite(err))
+    if (!std::isfinite(rms) || !std::isfinite(err)) {
       continue;
+    }
     int j = g.GetN();
     g.SetPoint(j, h.GetXaxis()->GetBinCenter(i), rms);
     g.SetPointError(j, h.GetXaxis()->GetBinWidth(i) / 2., err);
@@ -104,12 +106,13 @@ int main(int argc, char** argv)
         return 0;
       }
       require(i + 1 < argc, "Missing value for " + a);
-      if (a == "--input")
+      if (a == "--input") {
         input = argv[++i];
-      else if (a == "--output-dir")
+      } else if (a == "--output-dir") {
         dir = argv[++i];
-      else
+      } else {
         throw std::runtime_error("Unknown option: " + a);
+      }
     }
     // auto f=open(input);if (dir.empty()) {dir = f->Get("RCHGasReconstructionConfig") ? "reconstruction_debug_gas" : "reconstruction_debug_aerogel";}
     // const bool isGas = f->Get("RCHGasReconstructionConfig") != nullptr;
@@ -129,15 +132,16 @@ int main(int argc, char** argv)
     while (auto* key = dynamic_cast<TKey*>(next())) {
       std::unique_ptr<TObject> obj(key->ReadObj());
       auto* h = dynamic_cast<TH1*>(obj.get());
-      if (!h)
+      if (!h) {
         continue;
+      }
       h->SetDirectory(nullptr);
       auto* map = dynamic_cast<TH2*>(h);
       TCanvas c("c_reco_debug", "", 850, 700);
       margins(c, map != nullptr);
-      if (map)
+      if (map) {
         map->Draw("COLZ");
-      else {
+      } else {
         h->SetLineColor(kBlue + 1);
         h->SetLineWidth(2);
         h->SetMinimum(0);
@@ -145,8 +149,9 @@ int main(int argc, char** argv)
       }
       save(c, dir / (std::string(h->GetName()) + ".pdf"));
       ++plots;
-      if (map && std::string(h->GetName()).find("ResidualVs") != std::string::npos)
+      if (map && std::string(h->GetName()).find("ResidualVs") != std::string::npos) {
         sliceRMS(*map, dir);
+      }
     }
     std::cout << "[RICH reco debug] " << plots << " common histogram PDFs plus available RMS slices in " << dir << '\n';
     return 0;

@@ -1,17 +1,81 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# Portable entry point, following the ALICE3 Fluence shell conventions.
+# Execute directly or with sh/bash; source from bash, zsh or ksh93.
+# The implementation uses Bash 3.2+ (including the macOS system Bash).
+# For other sourcing shells, set RICH_SCRIPT_PATH to this file's full path.
+# Only exported environment settings are passed to the workflow.
+(
+  set -eu
+  _rich_script_path=${RICH_SCRIPT_PATH:-}
+  if [ -z "$_rich_script_path" ]; then
+    if [ -n "${BASH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${BASH_SOURCE[0]}"')
+    elif [ -n "${ZSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${(%):-%x}"')
+    elif [ -n "${KSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${.sh.file}"' 2>/dev/null || true)
+      [ -n "$_rich_script_path" ] || _rich_script_path=$0
+    else
+      _rich_script_path=$0
+    fi
+  fi
+  case "$_rich_script_path" in
+    */*) ;;
+    *)
+      if [ -f "$_rich_script_path" ]; then
+        _rich_script_path=./$_rich_script_path
+      else
+        _rich_script_path=$(command -v "$_rich_script_path" 2>/dev/null || true)
+      fi;;
+  esac
+  # In a generic POSIX shell, $0 is not the sourced filename.
+  case "${_rich_script_path##*/}" in
+    sh|-sh|dash|-dash|ash|-ash|bash|-bash|zsh|-zsh|ksh|-ksh|ksh93|-ksh93) _rich_script_path=;;
+  esac
+  [ -f "$_rich_script_path" ] || _rich_script_path=
+  if [ -z "$_rich_script_path" ]; then
+    printf '%s\n' 'ERROR: cannot locate this RICH script; execute it or set RICH_SCRIPT_PATH to its full path.' >&2
+    exit 1
+  fi
+  # Do not propagate the explicit override to nested RICH scripts.
+  unset RICH_SCRIPT_PATH
+  if ! command -v bash >/dev/null 2>&1; then
+    printf '%s\n' 'ERROR: Bash 3.2 or newer is required.' >&2
+    exit 1
+  fi
+  # Feed the implementation through a separate descriptor, preserving stdin
+  # and avoiding command-line length limits for embedded C++/Python code.
+  exec bash -c 'source /dev/fd/3' "$_rich_script_path" "$@" 3<<'RICH_BASH_BODY'
 # Prepare, train and test ML on two completed progressive configurations.
 set -Eeuo pipefail
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 source "$SCRIPT_DIR/rich_paths.sh"
 ASSETS=$(rich_assets_dir)
 PYTHON=${PYTHON_BIN:-python3}
 REQUIREMENTS="$ASSETS/reconstruction/ml/requirements.txt"
+
+# Installation is opt-in. Remove the wrapper-only flag before passing the
+# remaining arguments to the original Python scan resolver and ML driver.
+INSTALL_DEPS=false
+ML_ARGS=()
+while (($#)); do
+  case "$1" in
+    --install-deps) INSTALL_DEPS=true;;
+    --) ML_ARGS+=("$@"); break;;
+    *) ML_ARGS+=("$1");;
+  esac
+  shift
+done
+set -- ${ML_ARGS[@]+"${ML_ARGS[@]}"}
 
 # Help does not need a scan or any ML packages.
 for arg in "$@"; do
   case "$arg" in
     -h|--help)
       echo "If no scan directory is supplied, use the newest compatible completed physics scan."
+      echo "  --install-deps  Explicitly allow pip to install missing/outdated ML packages."
+      echo "                  Default: report problems and stop without installing anything."
+      echo "                  Never installs in --dry-run or --help mode."
       exec "$PYTHON" "$ASSETS/reconstruction/ml/run_ml_validation.py" "$@"
       ;;
   esac
@@ -130,21 +194,82 @@ for arg in "$@"; do
   fi
 done
 
-# Install missing or outdated ML dependencies in the selected Python environment.
-check_ml_dependencies() {
-  "$PYTHON" - <<'PYTHON_CHECK'
-import numpy, pandas, uproot, awkward, xgboost, matplotlib
-from importlib.metadata import version
-for package, minimum in (("uproot", 5), ("awkward", 2), ("xgboost", 2)):
-    installed = version(package)
-    if int(installed.split(".", 1)[0]) < minimum:
-        raise RuntimeError(f"{package}>={minimum} required; found {installed}")
-PYTHON_CHECK
-}
+# Check the selected Python environment without modifying its packages by
+# default. Only explicitly authorized, missing/outdated requirements are passed
+# to pip. A broken import alone does not trigger an automatic reinstall.
+"$PYTHON" -B - "$REQUIREMENTS" "$INSTALL_DEPS" <<'PYTHON_CHECK'
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
 
-if ! check_ml_dependencies >/dev/null 2>&1; then
-  echo "[setup] Installing missing or outdated ML dependencies..."
-  "$PYTHON" -m pip install -r "$REQUIREMENTS"
-fi
-check_ml_dependencies
+requirements, allow_install = sys.argv[1:]
+specs = []
+for line in Path(requirements).read_text().splitlines():
+    spec = line.split('#', 1)[0].strip()
+    if not spec:
+        continue
+    match = re.fullmatch(r'([A-Za-z0-9_]+)(?:>=(\d+))?', spec)
+    if match is None:
+        sys.exit(f'ERROR: Unsupported ML requirement {spec!r}; check {requirements} manually.')
+    name, minimum = match.groups()
+    specs.append((name, int(minimum) if minimum is not None else None, spec))
+
+
+def check():
+    needed, broken = [], []
+    print(f'[setup] Checking ML dependencies in {sys.executable}', flush=True)
+    for name, minimum, spec in specs:
+        try:
+            installed = version(name)
+        except PackageNotFoundError:
+            print(f'  MISSING: {name} (requires {spec})', flush=True)
+            needed.append(spec)
+            continue
+        # Preserve the existing major-version thresholds (>=5, >=2, >=2).
+        major = re.match(r'^(\d+)(?:\.|$)', installed)
+        if minimum is not None and major is None:
+            print(f'  UNVERIFIED: {name} {installed} (requires {spec})', flush=True)
+            broken.append(name)
+            continue
+        if minimum is not None and int(major.group(1)) < minimum:
+            print(f'  OUTDATED: {name} {installed} (requires {spec})', flush=True)
+            needed.append(spec)
+            continue
+        result = subprocess.run([sys.executable, '-B', '-c', f'import {name}'],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if result.returncode:
+            print(f'  IMPORT FAILED: {name} {installed} (requires {spec})', flush=True)
+            if result.stderr.strip():
+                print(result.stderr.rstrip(), flush=True)
+            broken.append(name)
+        else:
+            print(f'  OK: {name} {installed} (requires {spec})', flush=True)
+    return needed, broken
+
+
+needed, broken = check()
+if needed:
+    command = [sys.executable, '-m', 'pip', 'install', *needed]
+    print('[setup] Missing or outdated requirements: ' + ', '.join(needed), flush=True)
+    print('[setup] Proposed command: ' + shlex.join(command), flush=True)
+    print('[setup] WARNING: pip may replace installed versions and change transitive dependencies.', flush=True)
+    if allow_install != 'true':
+        print('[setup] No packages installed or changed. To opt in, repeat the same command with --install-deps.', flush=True)
+        print('[setup] Alternatively, run the proposed command in a dedicated Python environment.', flush=True)
+        sys.exit(1)
+    print('[setup] --install-deps explicitly enabled; running the command above.', flush=True)
+    subprocess.run(command, check=True)
+    needed, broken = check()
+if needed or broken:
+    if broken:
+        print('[setup] Packages requiring manual investigation: ' + ', '.join(broken), flush=True)
+        print('[setup] No automatic forced reinstall is attempted for failed imports.', flush=True)
+    sys.exit('ERROR: ML dependencies are not ready; resolve the issues above and retry.')
+print('[setup] All ML dependencies are ready.', flush=True)
+PYTHON_CHECK
 exec "$PYTHON" "$ASSETS/reconstruction/ml/run_ml_validation.py" "$@"
+RICH_BASH_BODY
+)

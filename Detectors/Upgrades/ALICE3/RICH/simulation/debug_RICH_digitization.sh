@@ -1,8 +1,55 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# Portable entry point, following the ALICE3 Fluence shell conventions.
+# Execute directly or with sh/bash; source from bash, zsh or ksh93.
+# The implementation uses Bash 3.2+ (including the macOS system Bash).
+# For other sourcing shells, set RICH_SCRIPT_PATH to this file's full path.
+# Only exported environment settings are passed to the workflow.
+(
+  set -eu
+  _rich_script_path=${RICH_SCRIPT_PATH:-}
+  if [ -z "$_rich_script_path" ]; then
+    if [ -n "${BASH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${BASH_SOURCE[0]}"')
+    elif [ -n "${ZSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${(%):-%x}"')
+    elif [ -n "${KSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${.sh.file}"' 2>/dev/null || true)
+      [ -n "$_rich_script_path" ] || _rich_script_path=$0
+    else
+      _rich_script_path=$0
+    fi
+  fi
+  case "$_rich_script_path" in
+    */*) ;;
+    *)
+      if [ -f "$_rich_script_path" ]; then
+        _rich_script_path=./$_rich_script_path
+      else
+        _rich_script_path=$(command -v "$_rich_script_path" 2>/dev/null || true)
+      fi;;
+  esac
+  # In a generic POSIX shell, $0 is not the sourced filename.
+  case "${_rich_script_path##*/}" in
+    sh|-sh|dash|-dash|ash|-ash|bash|-bash|zsh|-zsh|ksh|-ksh|ksh93|-ksh93) _rich_script_path=;;
+  esac
+  [ -f "$_rich_script_path" ] || _rich_script_path=
+  if [ -z "$_rich_script_path" ]; then
+    printf '%s\n' 'ERROR: cannot locate this RICH script; execute it or set RICH_SCRIPT_PATH to its full path.' >&2
+    exit 1
+  fi
+  # Do not propagate the explicit override to nested RICH scripts.
+  unset RICH_SCRIPT_PATH
+  if ! command -v bash >/dev/null 2>&1; then
+    printf '%s\n' 'ERROR: Bash 3.2 or newer is required.' >&2
+    exit 1
+  fi
+  # Feed the implementation through a separate descriptor, preserving stdin
+  # and avoiding command-line length limits for embedded C++/Python code.
+  exec bash -c 'source /dev/fd/3' "$_rich_script_path" "$@" 3<<'RICH_BASH_BODY'
 set -Eeuo pipefail
 # Standalone RICH validation for digitization v1. Run in the same O2 environment
 # as check_RICH_digitization.sh. This script never modifies simulation files or O2.
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SIM_DIR=""; OUT=""; MAX_MAPS=8; MAX_EVENTS=0; MAX_DISPLAY_EVENTS=4; EVENT=-1; MODULE=-1; PDF=1; TRACK_DEBUG=1
 usage() {
   cat <<'HELP'
@@ -50,7 +97,7 @@ done
 SIM_DIR=${SIM_DIR:-alice3_rich_test_rich_noshm}
 [[ $SIM_DIR == /* ]] || SIM_DIR="$SCRIPT_DIR/$SIM_DIR"
 [[ -d "$SIM_DIR" ]] || fail "Simulation directory not found: $SIM_DIR"
-SIM_DIR=$(cd -- "$SIM_DIR" && pwd -P)
+SIM_DIR=$(CDPATH= cd -- "$SIM_DIR" && pwd -P)
 for f in o2sim_HitsRCH.root o2sim_Kine.root o2sim_geometry.root digits_ideal.root digits_active.root digits_PDE.root digits_full.root; do
   [[ -s "$SIM_DIR/$f" ]] || fail "Missing or empty $SIM_DIR/$f. Run check_RICH_digitization.sh first."
 done
@@ -70,9 +117,21 @@ command -v "$CXX_BIN" >/dev/null || fail "Compiler $CXX_BIN not found"
 INCS=("-I$O2_ROOT/include")
 add_inc(){ [[ -d "$1" ]] && INCS+=("-I$1") || true; }
 IFS=: read -r -a ri <<< "${ROOT_INCLUDE_PATH:-}"
-for d in "${ri[@]}"; do [[ -n "$d" ]] && add_inc "$d" || true; done
-IFS=: read -r -a ld <<< "${LD_LIBRARY_PATH:-}"
-for d in "${ld[@]}"; do
+for d in ${ri[@]+"${ri[@]}"}; do [[ -n "$d" ]] && add_inc "$d" || true; done
+case $(uname -s) in
+  Darwin)
+    LIB_SUFFIX=dylib
+    RICH_LIBRARY_PATH="${DYLD_LIBRARY_PATH:-}:${DYLD_FALLBACK_LIBRARY_PATH:-}:${LD_LIBRARY_PATH:-}"
+    LINK_BEFORE=(); LINK_AFTER=()
+    ;;
+  *)
+    LIB_SUFFIX=so
+    RICH_LIBRARY_PATH=${LD_LIBRARY_PATH:-}
+    LINK_BEFORE=(-Wl,--no-as-needed); LINK_AFTER=(-Wl,--as-needed)
+    ;;
+esac
+IFS=: read -r -a ld <<< "$RICH_LIBRARY_PATH"
+for d in ${ld[@]+"${ld[@]}"}; do
   [[ -n "$d" ]] || continue
   add_inc "$d/../include"; add_inc "$d/../include/vmc"
 done
@@ -85,10 +144,10 @@ for d in "$STACK"/VMC/*/include "$STACK"/VMC/*/include/vmc; do add_inc "$d"; don
 # Only add directories that really contain installed RICH libraries.
 LIBDIR=""
 for d in "$O2_ROOT/lib" "$O2_ROOT/lib64"; do
-  if [[ -e "$d/libO2RICHBase.so" && -e "$d/libO2DataFormatsRICH.so" ]]; then LIBDIR=$d; break; fi
+  if [[ -e "$d/libO2RICHBase.$LIB_SUFFIX" && -e "$d/libO2DataFormatsRICH.$LIB_SUFFIX" ]]; then LIBDIR=$d; break; fi
 done
 [[ -n "$LIBDIR" ]] || fail "Cannot find the installed RICH libraries in $O2_ROOT/lib or lib64"
-for lib in O2ITSMFTSimulation O2SimulationDataFormat O2RICHSimulation O2CommonUtils; do [[ -e "$LIBDIR/lib${lib}.so" ]] || fail "Missing $LIBDIR/lib${lib}.so"; done
+for lib in O2ITSMFTSimulation O2SimulationDataFormat O2RICHSimulation O2CommonUtils; do [[ -e "$LIBDIR/lib${lib}.$LIB_SUFFIX" ]] || fail "Missing $LIBDIR/lib${lib}.$LIB_SUFFIX"; done
 if [[ -z "$OUT" ]]; then
   OUT="$SCRIPT_DIR/digitization_debug"
   if [[ -e "$OUT" || -L "$OUT" ]]; then
@@ -100,7 +159,7 @@ else
 fi
 [[ ! -e "$OUT" && ! -L "$OUT" ]] || fail "Output path already exists: $OUT"
 mkdir -p -- "$(dirname -- "$OUT")"; mkdir -- "$OUT"
-OUT=$(cd -- "$OUT" && pwd -P)
+OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/rich-digit-debug.XXXXXXXX")
 trap 'rm -rf -- "$TMP"' EXIT
 printf '[debug] Simulation: %s\n[debug] Output: %s\n' "$SIM_DIR" "$OUT"
@@ -479,14 +538,16 @@ RICH_CPP
 read -r -a RCFLAGS <<< "$(root-config --cflags)"
 read -r -a RLIBS <<< "$(root-config --libs)"
 echo '[debug] Compiling standalone ROOT/O2 validation program (not O2 itself)'
-"$CXX_BIN" "${RCFLAGS[@]}" -std=c++20 -O2 "${INCS[@]}" \
+"$CXX_BIN" ${RCFLAGS[@]+"${RCFLAGS[@]}"} -std=c++20 -O2 ${INCS[@]+"${INCS[@]}"} \
   "$TMP/debug_RICH_digitization.cxx" -o "$TMP/debug_RICH_digitization" \
-  "-L$LIBDIR" "-Wl,-rpath,$LIBDIR" -Wl,--no-as-needed \
+  "-L$LIBDIR" "-Wl,-rpath,$LIBDIR" ${LINK_BEFORE[@]+"${LINK_BEFORE[@]}"} \
   -lO2RICHBase -lO2DataFormatsRICH -lO2SimulationDataFormat -lO2ITSMFTSimulation -lO2RICHSimulation -lO2CommonUtils \
-  "${RLIBS[@]}" -lGeom -lPhysics -lEG -Wl,--as-needed \
+  ${RLIBS[@]+"${RLIBS[@]}"} -lGeom -lPhysics -lEG ${LINK_AFTER[@]+"${LINK_AFTER[@]}"} \
   2>&1 | tee "$OUT/compilation.log"
 echo '[debug] Reading ROOT files and generating plots'
 # No environment changes are applied to the input data or to installed O2.
 "$TMP/debug_RICH_digitization" "$SIM_DIR" "$OUT" "$MAX_MAPS" "$EVENT" "$MODULE" "$PDF" "$MAX_EVENTS" "$MAX_DISPLAY_EVENTS" "$TRACK_DEBUG" \
   2>&1 | tee "$OUT/debug.log"
 printf '\n[debug] Plots and validation results saved in:\n%s\n' "$OUT"
+RICH_BASH_BODY
+)

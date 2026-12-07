@@ -32,19 +32,22 @@ int main(int argc, char** argv)
         return 0;
       }
       require(i + 1 < argc, "Missing value for " + a);
-      if (a == "--input-dir")
+      if (a == "--input-dir") {
         dir = argv[++i];
-      else if (a == "--input")
+      } else if (a == "--input") {
         input = argv[++i];
-      else if (a == "--output")
+      } else if (a == "--output") {
         output = argv[++i];
-      else
+      } else {
         throw std::runtime_error("Unknown option: " + a);
+      }
     }
-    if (input.empty())
+    if (input.empty()) {
       input = dir / "o2sim_digitsRCH.root";
-    if (output.empty())
+    }
+    if (output.empty()) {
       output = dir / "o2sim_clustersRCH.root";
+    }
     auto in = open(input);
     auto* t = object<TTree>(*in, "o2sim");
     auto* modules = object<TTree>(*in, "RCHModules");
@@ -91,10 +94,12 @@ int main(int argc, char** argv)
         direct = *h;
         if (readout) {
           require(idsPtr && darkPtr && idsPtr->size() == n && darkPtr->size() == n, "Invalid readout metadata");
-          if (idsPtr != &ids)
+          if (idsPtr != &ids) {
             ids = *idsPtr;
-          if (darkPtr != &dark)
+          }
+          if (darkPtr != &dark) {
             dark = *darkPtr;
+          }
         }
         require(ct.Fill() >= 0 && stats.Fill() >= 0, "Cannot write event");
         total += n;
@@ -104,16 +109,18 @@ int main(int argc, char** argv)
       auto* copy = modules->CloneTree(-1, "fast");
       require(copy && copy->Write() > 0, "Cannot copy module geometry");
       delete copy;
-      for (auto name : {"RCHReadoutModules", "RCHCollisionTimes", "RCHReadoutSummary", "RCHElectronicsLosses"})
+      for (auto name : {"RCHReadoutModules", "RCHCollisionTimes", "RCHReadoutSummary", "RCHElectronicsLosses"}) {
         if (auto* metadata = in->Get<TTree>(name)) {
           out.file().cd();
           auto* cloned = metadata->CloneTree(-1, "fast");
           require(cloned && cloned->Write() > 0, "Cannot copy readout metadata");
           delete cloned;
         }
+      }
       TNamed("RCHClusterizerConfig", "mode=one-digit-per-cluster;truth=unchanged;units=cm,ns").Write();
-      if (auto* cfg = in->Get<TNamed>("RCHDigitizerConfig"))
+      if (auto* cfg = in->Get<TNamed>("RCHDigitizerConfig")) {
         cfg->Write();
+      }
     }
     // Read back the actual serialized output before publishing it. Compare all
     // stored digit fields and the complete ordered truth label bit patterns.
@@ -138,18 +145,22 @@ int main(int argc, char** argv)
       bind(rt, "RCHClusterHitTruth", &dd);
       auto sameTruth = [](const Truth& a, const Truth& b, unsigned j) {
         auto aa = a.getLabels(j), bb = b.getLabels(j);
-        if (aa.size() != bb.size())
+        if (aa.size() != bb.size()) {
           return false;
-        for (size_t k = 0; k < aa.size(); ++k)
-          if (aa[k].getRawValue() != bb[k].getRawValue())
+        }
+        for (size_t k = 0; k < aa.size(); ++k) {
+          if (aa[k].getRawValue() != bb[k].getRawValue()) {
             return false;
+          }
+        }
         return true;
       };
       for (Long64_t ev = 0; ev < t->GetEntries(); ++ev) {
         require(t->GetEntry(ev) > 0 && rt->GetEntry(ev) > 0 && c && pp && dd, "Cannot read back clusters");
         require(c->size() == d->size() && pp->getIndexedSize() == p->getIndexedSize() && dd->getIndexedSize() == h->getIndexedSize(), "Cluster readback counts differ");
-        if (readout)
+        if (readout) {
           require(*rids == *idsPtr && *rdark == *darkPtr, "Readout metadata readback mismatch");
+        }
         for (unsigned j = 0; j < c->size(); ++j) {
           const auto& x = c->at(j);
           const auto& y = d->at(j);

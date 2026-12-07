@@ -35,10 +35,12 @@ template <size_t N>
 int nearest(const std::array<double, N>& a, double v)
 {
   auto it = std::lower_bound(a.begin(), a.end(), v);
-  if (it == a.begin())
+  if (it == a.begin()) {
     return 0;
-  if (it == a.end())
+  }
+  if (it == a.end()) {
     return N - 1;
+  }
   return int(std::distance(a.begin(), (v - *(it - 1) <= *it - v) ? it - 1 : it));
 }
 } // namespace
@@ -49,8 +51,9 @@ Segmentation::Segmentation()
 }
 Segmentation::Pixel Segmentation::locate(double x, double y) const
 {
-  if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > Width / 2. || std::abs(y) > Height / 2.)
+  if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > Width / 2. || std::abs(y) > Height / 2.) {
     return {};
+  }
   const int col = nearest(mX, x), row = nearest(mY, y);
   return {row, col, mX[col], mY[row], std::abs(x - mX[col]) <= Active / 2. && std::abs(y - mY[row]) <= Active / 2.};
 }

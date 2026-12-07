@@ -1,8 +1,55 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# Portable entry point, following the ALICE3 Fluence shell conventions.
+# Execute directly or with sh/bash; source from bash, zsh or ksh93.
+# The implementation uses Bash 3.2+ (including the macOS system Bash).
+# For other sourcing shells, set RICH_SCRIPT_PATH to this file's full path.
+# Only exported environment settings are passed to the workflow.
+(
+  set -eu
+  _rich_script_path=${RICH_SCRIPT_PATH:-}
+  if [ -z "$_rich_script_path" ]; then
+    if [ -n "${BASH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${BASH_SOURCE[0]}"')
+    elif [ -n "${ZSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${(%):-%x}"')
+    elif [ -n "${KSH_VERSION:-}" ]; then
+      _rich_script_path=$(eval 'printf "%s" "${.sh.file}"' 2>/dev/null || true)
+      [ -n "$_rich_script_path" ] || _rich_script_path=$0
+    else
+      _rich_script_path=$0
+    fi
+  fi
+  case "$_rich_script_path" in
+    */*) ;;
+    *)
+      if [ -f "$_rich_script_path" ]; then
+        _rich_script_path=./$_rich_script_path
+      else
+        _rich_script_path=$(command -v "$_rich_script_path" 2>/dev/null || true)
+      fi;;
+  esac
+  # In a generic POSIX shell, $0 is not the sourced filename.
+  case "${_rich_script_path##*/}" in
+    sh|-sh|dash|-dash|ash|-ash|bash|-bash|zsh|-zsh|ksh|-ksh|ksh93|-ksh93) _rich_script_path=;;
+  esac
+  [ -f "$_rich_script_path" ] || _rich_script_path=
+  if [ -z "$_rich_script_path" ]; then
+    printf '%s\n' 'ERROR: cannot locate this RICH script; execute it or set RICH_SCRIPT_PATH to its full path.' >&2
+    exit 1
+  fi
+  # Do not propagate the explicit override to nested RICH scripts.
+  unset RICH_SCRIPT_PATH
+  if ! command -v bash >/dev/null 2>&1; then
+    printf '%s\n' 'ERROR: Bash 3.2 or newer is required.' >&2
+    exit 1
+  fi
+  # Feed the implementation through a separate descriptor, preserving stdin
+  # and avoiding command-line length limits for embedded C++/Python code.
+  exec bash -c 'source /dev/fd/3' "$_rich_script_path" "$@" 3<<'RICH_BASH_BODY'
 set -Eeuo pipefail
 # Place alongside scan_RICH_progressive_core.sh, debug_RICH_progressive_scan.sh
 # and the latest external debug_RICH_reconstruction.sh. Load O2 first.
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 source "$SCRIPT_DIR/rich_paths.sh"
 
 # ======================= USER CONFIGURATION =======================
@@ -31,6 +78,7 @@ READOUT_PLOTS=true
 RECONSTRUCTION_PLOTS=true
 SAVE_PULSE_STREAM=false         # Case 19 enables it automatically for continuous data.
 DRY=false
+INSTALL_DEPS=false              # Opt in via --install-deps; never install by default
 
 SEED=12345
 MAX_EVENTS=0                    # Reconstruction/plots only, NOT digitization!
@@ -103,6 +151,8 @@ Usage: ./scan_RICH_progressive.sh [simulation_directory] [options]
   --no-readout       Skip Python readout plots
   --no-reconstruction-plots  Skip ROOT reconstruction plots
   --dry-run          Print scan commands and intended plotting command; create nothing
+  --install-deps     Allow installation of missing Awkward for readout plots
+                     Default: report the missing package and stop
   --list             List cases from the existing scanner
   --help             Show this help
 All physics and plot parameters are editable in the USER CONFIGURATION block.
@@ -142,7 +192,7 @@ run_stage() (
     *) fail 'PRESET must be smoke or physics';;
   esac
   abs(){ if [[ $1 == /* ]]; then printf '%s' "$1"; else printf '%s/%s' "$PWD" "$1"; fi; }
-  SIM_DIR=$(abs "$SIM_DIR"); if [[ -d $SIM_DIR ]]; then SIM_DIR=$(cd -- "$SIM_DIR" && pwd -P); fi; [[ -n $RICH_DIR ]] || RICH_DIR=$(rich_assets_dir)
+  SIM_DIR=$(abs "$SIM_DIR"); if [[ -d $SIM_DIR ]]; then SIM_DIR=$(CDPATH= cd -- "$SIM_DIR" && pwd -P); fi; [[ -n $RICH_DIR ]] || RICH_DIR=$(rich_assets_dir)
   RICH_DIR=$(abs "$RICH_DIR")
   OUT=$(abs "${OUT:-${SIM_DIR%/}_progressive_$PRESET}")
   PLOT_OUT=$(abs "${PLOT_OUT:-${OUT%/}_plots}")
@@ -160,7 +210,28 @@ run_stage() (
       if $READOUT_PLOTS && [[ $CASES != baseline && ! $CASES =~ ^0[0-5](,0[0-5])*$ ]]; then
         [[ -f $RICH_DIR/simulation/debug_RICH_readout.py ]] || fail 'Missing v3 readout plotting script'
         if ! "$PYTHON" -c "import awkward" 2>/dev/null; then
-          echo "[setup] Installing awkward..."
+          printf '[setup] Awkward is missing or cannot be imported using %s.\n' "$PYTHON" >&2
+          printf '[setup] Existing readout fallback requirement: %s\n' 'awkward>=1.10,<2' >&2
+          printf '[setup] Proposed command: ' >&2
+          printf '%q ' "$PYTHON" -m pip install 'awkward>=1.10,<2' >&2
+          printf '\n[setup] WARNING: pip may change installed packages and dependencies.\n' >&2
+          # Do not downgrade/reinstall an already installed but broken package.
+          if "$PYTHON" -B - <<'PYTHON_AWKWARD'
+from importlib.metadata import PackageNotFoundError, version
+import sys
+try:
+    print('[setup] Installed Awkward version: ' + version('awkward'))
+except PackageNotFoundError:
+    sys.exit(42)
+PYTHON_AWKWARD
+          then
+            fail 'Awkward is installed but cannot be imported; repair the environment manually or use --no-readout'
+          else
+            status=$?
+            [[ $status == 42 ]] || fail 'Could not verify Awkward installation status; no packages changed'
+          fi
+          $INSTALL_DEPS || fail 'No packages changed; repeat with --install-deps, install manually or use --no-readout'
+          echo '[setup] --install-deps explicitly enabled; installing missing Awkward...'
           "$PYTHON" -m pip install "awkward>=1.10,<2"
         fi
         "$PYTHON" -c 'import numpy, matplotlib, uproot, awkward' || fail 'Install readout plotting dependencies or use --no-readout'
@@ -183,7 +254,7 @@ run_stage() (
   add_file --gate-offset-file "$GATE_OFFSET_FILE"
   add_file --collision-times-file "$COLLISION_TIMES_FILE"
   add_file --electronics-config "$ELECTRONICS_CONFIG"
-  for param in "${ELECTRONICS_PARAMS[@]}"; do ARGS+=(--electronics-param "$param"); done
+  for param in ${ELECTRONICS_PARAMS[@]+"${ELECTRONICS_PARAMS[@]}"}; do ARGS+=(--electronics-param "$param"); done
   if $SAVE_PULSE_STREAM; then ARGS+=(--save-pulse-stream); fi
   if $DRY; then ARGS+=(--dry-run); fi
   PARGS=("$OUT" --output "$PLOT_OUT" --rich-dir "$RICH_DIR" --python "$PYTHON" --plot-script "$PLOT"
@@ -200,18 +271,30 @@ run_stage() (
   fi
   if [[ -n $DCR_FILE ]]; then printf '[NOTE] Sector DCR table overrides the scalar where specified.\n'; fi
   printf '\n[1/2] Progressive scan\n'
-  bash "$SCAN" "${ARGS[@]}"
+  bash "$SCAN" ${ARGS[@]+"${ARGS[@]}"}
   if $RUN_DEBUG; then
     printf '\n[2/2] Debug plots\n'
     if $DRY; then
       # The debug launcher needs an existing manifest; print the future call only.
-      printf '  '; printf '%q ' bash "$DEBUG" "${PARGS[@]}"; printf '\n'
+      printf '  '; printf '%q ' bash "$DEBUG" ${PARGS[@]+"${PARGS[@]}"}; printf '\n'
     else
-      bash "$DEBUG" "${PARGS[@]}"
+      bash "$DEBUG" ${PARGS[@]+"${PARGS[@]}"}
     fi
   else printf '\n[2/2] Debug plots disabled\n'; fi
   if $DRY; then printf '\nDry run complete; nothing created.\n'; else printf '\nCompleted. Results: %s\n' "$OUT"; fi
 )
+
+# Remove only the installation authorization flag before selecting the
+# original single-scan or no-argument multi-stage workflow.
+SCAN_ARGS=()
+while (($#)); do
+  case "$1" in
+    --install-deps) INSTALL_DEPS=true;;
+    *) SCAN_ARGS+=("$1");;
+  esac
+  shift
+done
+set -- ${SCAN_ARGS[@]+"${SCAN_ARGS[@]}"}
 
 # With explicit arguments, keep the original single-scan interface.
 if (($#)); then
@@ -223,7 +306,7 @@ fi
 # Relative paths are resolved from the invocation directory.
 if [[ -z $OUT_ROOT ]]; then
   [[ $SIM_DIR == /* ]] || SIM_DIR="$PWD/$SIM_DIR"
-  if [[ -d $SIM_DIR ]]; then SIM_DIR=$(cd -- "$SIM_DIR" && pwd -P); fi
+  if [[ -d $SIM_DIR ]]; then SIM_DIR=$(CDPATH= cd -- "$SIM_DIR" && pwd -P); fi
   OUT_ROOT="$(dirname -- "${SIM_DIR%/}")/progressive_validation_runs_$(date +%Y%m%d_%H%M%S)"
 fi
 for v in "$RUN_DRY_RUN" "$RUN_SMOKE_BASELINE" "$RUN_SMOKE_READOUT" "$RUN_PHYSICS"; do
@@ -248,3 +331,5 @@ if $RUN_PHYSICS; then
   run_stage --physics --output "$OUT_ROOT/physics" --plot-output "${OUT_ROOT}_plots/physics"
 fi
 printf '\nAll enabled stages completed. Output parent: %s\n' "$OUT_ROOT"
+RICH_BASH_BODY
+)
