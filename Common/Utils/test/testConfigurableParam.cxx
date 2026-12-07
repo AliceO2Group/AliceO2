@@ -342,3 +342,71 @@ BOOST_AUTO_TEST_CASE(ConfigurableParam_Container_FileIO_ROOT)
   }
   std::remove(testFileName.c_str());
 }
+
+namespace
+{
+// writes svec and smap to a file, sets the 'before' values and reads the file back as from CCDB
+void readStringContainersBack(const std::vector<std::string>& svec, const std::map<std::string, uint32_t>& smap,
+                              const std::vector<std::string>& svecBefore, const std::map<std::string, uint32_t>& smapBefore)
+{
+  const std::string testFileName = "test_config_strings.root";
+  auto& tp = const_cast<TestParam&>(TestParam::Instance());
+  tp.svec = svec;
+  tp.smap = smap;
+  TFile* testFile = TFile::Open(testFileName.c_str(), "RECREATE");
+  TestParam::Instance().serializeTo(testFile);
+  testFile->Close();
+  tp.svec = svecBefore;
+  tp.smap = smapBefore;
+  BOOST_CHECK_NO_THROW(ConfigurableParam::fromCCDB(testFileName));
+  BOOST_CHECK(tp.svec == svec);
+  BOOST_CHECK(tp.smap == smap);
+  tp.svec.clear();
+  tp.smap.clear();
+  std::remove(testFileName.c_str());
+}
+} // namespace
+
+BOOST_AUTO_TEST_CASE(ConfigurableParam_Container_StringVector_ROOT)
+{
+  // string elements with separators or blanks are copied unchanged
+  readStringContainersBack({"a,b", " x", ""}, {}, {"other"}, {});
+}
+
+BOOST_AUTO_TEST_CASE(ConfigurableParam_Container_StringVectorLookAlike_ROOT)
+{
+  // a different vector with the same text form is still replaced
+  readStringContainersBack({"a,b"}, {}, {"a", "b"}, {});
+}
+
+BOOST_AUTO_TEST_CASE(ConfigurableParam_Container_StringMap_ROOT)
+{
+  // map keys with separators are copied unchanged
+  readStringContainersBack({}, {{"k,1", 1}, {"k:2", 2}}, {}, {{"other", 3}});
+}
+
+BOOST_AUTO_TEST_CASE(ConfigurableParam_Container_Equality)
+{
+  // equal as the containers' operator== has it: unordered contents in any iteration order, values by ==
+  std::unordered_set<int> a, b;
+  b.reserve(1000);
+  for (int i = 0; i < 100; ++i) {
+    a.insert(i);
+    b.insert(99 - i);
+  }
+  BOOST_CHECK(ConfigurableParam::areRegisteredContainersEqual("unordered_set<int>", &a, &b));
+  b.erase(5);
+  b.insert(100);
+  BOOST_CHECK(!ConfigurableParam::areRegisteredContainersEqual("unordered_set<int>", &a, &b));
+
+  std::unordered_map<std::string, float> m1{{"a", 0.f}, {"b", 1.f}, {"c", 2.f}};
+  std::unordered_map<std::string, float> m2{{"c", 2.f}, {"b", 1.f}, {"a", -0.f}};
+  BOOST_CHECK(ConfigurableParam::areRegisteredContainersEqual("unordered_map<string,float>", &m1, &m2));
+  m2["b"] = 3.f;
+  BOOST_CHECK(!ConfigurableParam::areRegisteredContainersEqual("unordered_map<string,float>", &m1, &m2));
+
+  const std::list<double> zero{0.}, negativeZero{-0.};
+  BOOST_CHECK(ConfigurableParam::areRegisteredContainersEqual("list<double>", &zero, &negativeZero));
+  const std::list<double> nan{std::numeric_limits<double>::quiet_NaN()};
+  BOOST_CHECK(!ConfigurableParam::areRegisteredContainersEqual("list<double>", &nan, &nan));
+}
