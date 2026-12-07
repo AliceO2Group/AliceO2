@@ -429,12 +429,12 @@ GPUd() typename GPUTRDTracker_t<TRDTRK, PROP>::PileUpCorrection GPUTRDTracker_t<
 {
   // If the track comes from a pile-up event, it should not be extrapolated to the anode plane at t=0,
   // contrary to the assumption when tracklet is reconstructed, so we cancel this extrapolation.
-  // The correction is extracted from the most probable trigger. There is also an additional error depending on all the compatible triggers
+  // Each compatible trigger i gives a correction y_i with probability p_i. yCorr is the correction of the most probable trigger (also used for zShiftTrk),
+  // yCorrWeightedMean = sum(p_i y_i) / sum(p_i) is the correction applied to the tracklet y position, and yAddErr2 is its additional error.
   PileUpCorrection c;
   if (nIdxBCMax - nIdxBCMin >= 2) {
     float maxProb = 0.f;
-    // The uncertainty is the RMS wrt the default correction of all possible corrections weighted by their probability
-    float sumCorr = 0.f;
+    // The uncertainty is the probability-weighted variance of all possible corrections around the applied one (the weighted mean): sum(p_i y_i^2) / sum(p_i) - yCorrWeightedMean^2
     float sumCorr2 = 0.f;
     float sumProb = 0.f;
     // conversion from slope in pad per time bin to slope in cm per BC = tracklets[trkltIdx].getSlopeFloat() * padWidth / BCperTimeBin
@@ -442,19 +442,19 @@ GPUd() typename GPUTRDTracker_t<TRDTRK, PROP>::PileUpCorrection GPUTRDTracker_t<
     for (int32_t iBC = nIdxBCMin; iBC < nIdxBCMax; iBC++) {
       int32_t deltaBC = CAMath::Round(mFT0TriggeredBC[iBC] - GetConstantMem()->ioPtrs.trdTriggerTimes[collisionId] / o2::constants::lhc::LHCBunchSpacingMUS);
       float probBC = mRecoParam->getPileUpProbTracklet(deltaBC, true, (trklt.GetQ0() != 0), (trklt.GetQ1() != 0));
-      sumCorr += probBC * slopeFactor * deltaBC;
-      sumCorr2 += probBC * slopeFactor * deltaBC * slopeFactor * deltaBC;
+      const float yCorr = -slopeFactor * deltaBC;
+      sumCorr2 += probBC * yCorr * yCorr;
       sumProb += probBC;
-      c.yCorrWeightedMean -= slopeFactor * deltaBC * probBC;
+      c.yCorrWeightedMean += yCorr * probBC;
       if (probBC > maxProb) {
         maxProb = probBC;
-        c.yCorr = -slopeFactor * deltaBC;
+        c.yCorr = yCorr;
         c.zShiftTrk = -deltaBC * o2::constants::lhc::LHCBunchSpacingMUS * mTPCVdrift * mTrackAttribs[iTrk].mSide;
       }
     }
     if (sumProb > 1e-6f) {
-      c.yAddErr2 = sumCorr2 / sumProb - 2 * c.yCorr * sumCorr / sumProb + c.yCorr * c.yCorr;
       c.yCorrWeightedMean /= sumProb;
+      c.yAddErr2 = CAMath::Max(0.f, sumCorr2 / sumProb - c.yCorrWeightedMean * c.yCorrWeightedMean); // Max: can get slightly negative by rounding
     }
   }
   return c;
