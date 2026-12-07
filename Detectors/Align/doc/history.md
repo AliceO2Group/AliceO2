@@ -1507,3 +1507,18 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   (`badProcPb25.sh`, `badProcTrdTof*.sh`). They now carry the production values: `minPt` 0.4 → 0.8, `useMultiTrackPVConstraint` 1 → 4,
   `extraClsErrY/ZITS` 0.001 → 0.0003, `extraClsErrY/ZTRD` 0.05/1.5, `extraClsErrY/ZTOF` 0.5/0.5. Also changed: `extraClsErrY/ZTPC` 0 → 0.1,
   `CollGBLSeedITSOnly` true → false (no observation recorded for these two). Runs which relied on the old defaults must now set them.
+
+## 2026-12-06 … 12-07: logarithmic term of the scattering angle per GBL point
+
+- Seen: with `minMS` = 1e-6 rad nearly every TPC pad row gets its own scatterer (debug output of a Pb-Pb collision arm: 107 819 of 108 690
+  TPC points, ~100 per track). The logarithmic term of the Highland formula, evaluated per point with the x/X0 since the previous point
+  (~3e-5 for a pad row), gives a factor 0.6 on theta0 instead of ~0.9 for the whole path, and the summed scattering depends on the number of
+  points: the formula holds for the whole thickness crossed (PDG Sec. 34.3; Lynch & Dahl, NIM B58 (1991) 6, Sec. 8; Gottschalk et al.,
+  NIM B74 (1993) 467, Eq. 29). For the ITS layers (x/X0 0.4–1 %, kinks resolved) the difference is 7–14 %, within the accuracy of the formula.
+- Changed: `msLogX2X0` (0 = per point, as before; > 0 = this x/X0 in the logarithmic term of every scatterer; < 0 = no logarithmic term, as
+  the O2 Kalman filter) and `msLogWholePath` (the x/X0 between the first and last point of the trajectory, one logarithmic term per track,
+  independent of the number of points; if that extra propagation fails, the track keeps `msLogX2X0`; the GBL summary prints the mean and the
+  failures). Defaults unchanged: without them the scattering is as before.
+- Effect (TPC distortion map of Pb-Pb run 568041, ITS-TPC-TOF collision tracks + cosmics): K0s MC mass pull 1.33 (per point) → 1.16
+  (whole path) / 1.12 (no logarithmic term); the broad TPC map moves by 40–50 µm (up to 1 mm at |z|/x > 1.1); whole path and no
+  logarithmic term agree within 8 µm.
