@@ -202,7 +202,7 @@ if [[ $REUSE == false ]]; then
 else
     printf '[clusterization] Reusing %s\n' "$CLUSTERS"
 fi
-echo '[1/2] Aerogel reconstruction (Hough transform)' 
+echo '[1/2] Aerogel reconstruction (Hough transform)'
 o2-rich-reconstruct-aerogel --clusters "$CLUSTERS" --association "$ASSOCIATION" \
     --emission "$EMISSION" --single-photon-resolution-mrad "$SIGMA" \
     --require-both-references "$REQUIRE_BOTH_REFERENCES" --association-nsigma "$ASSOCIATION_NSIGMA" \
