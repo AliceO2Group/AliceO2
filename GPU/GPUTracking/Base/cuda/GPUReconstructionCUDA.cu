@@ -115,6 +115,9 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
 #ifndef __HIPCC__ // CUDA
   constexpr int32_t reqVerMaj = 2;
   constexpr int32_t reqVerMin = 0;
+  constexpr size_t defaultStackSize = 16 * 1024;
+#else
+  constexpr size_t defaultStackSize = 0;
 #endif
 
   if (GetProcessingSettings().rtc.enable && mMaster == nullptr) {
@@ -277,12 +280,16 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
     }
 #endif
 
-#ifndef __HIPCC__ // CUDA
-    if (GPUChkErrI(cudaDeviceSetLimit(cudaLimitStackSize, constants::GPU_STACK_SIZE))) {
-      GPUError("Error setting CUDA stack size");
-      GPUChkErrI(cudaDeviceReset());
-      return (1);
+    if (stackSize > 0) {
+      if (GPUChkErrI(cudaDeviceSetLimit(cudaLimitStackSize, stackSize))) {
+        GPUError("Error setting CUDA stack size");
+        GPUChkErrI(cudaDeviceReset());
+        return (1);
+      }
+      GPUChkErr(cudaDeviceGetLimit(&mInternals->stackSizeInit, cudaLimitStackSize));
     }
+
+#ifndef __HIPCC__ // CUDA
     if (GPUChkErrI(cudaDeviceSetLimit(cudaLimitMallocHeapSize, GetProcessingSettings().deterministicGPUReconstruction ? std::max<size_t>(1024 * 1024 * 1024, constants::GPU_HEAP_SIZE) : constants::GPU_HEAP_SIZE))) {
       GPUError("Error setting CUDA heap size");
       GPUChkErrI(cudaDeviceReset());
@@ -294,7 +301,6 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
       return (1);
     }
 #endif
-    GPUChkErr(cudaDeviceGetLimit(&mInternals->stackSizeInit, cudaLimitStackSize));
 
     if (mDeviceMemorySize == 1 || mDeviceMemorySize == 2) {
       const bool leaveMemoryForDisplay = mDeviceMemorySize == 2;
@@ -380,7 +386,17 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
 #endif
     mDeviceConstantMem = (GPUConstantMem*)devPtrConstantMem;
 
-    GPUInfo("CUDA Initialization successful (Device %d: %s (Frequency %d, Cores %d), %ld / %ld bytes host / global memory, Stack frame %d, Constant memory %ld)", mDeviceId, deviceProp.name, deviceClockRate, deviceProp.multiProcessorCount, (int64_t)mHostMemorySize, (int64_t)mDeviceMemorySize, (int32_t)constants::GPU_STACK_SIZE, (int64_t)gGPUConstantMemBufferSize);
+    size_t stackSize = GetProcessingSettings().backend.overrideStackSize > 0 ? GetProcessingSettings().backend.overrideStackSize : (GetProcessingSettings().rtc.enable && mParDevice->par_RTC_STACK_SIZE > 0 ? mParDevice->par_RTC_STACK_SIZE : defaultStackSize);
+    if (stackSize > 0) {
+      if (GPUChkErrI(cudaDeviceSetLimit(cudaLimitStackSize, stackSize))) {
+        GPUError("Error setting CUDA stack size");
+        GPUChkErrI(cudaDeviceReset());
+        return (1);
+      }
+      GPUChkErr(cudaDeviceGetLimit(&mInternals->stackSizeInit, cudaLimitStackSize));
+    }
+
+    GPUInfo("CUDA Initialization successful (Device %d: %s (Frequency %d, Cores %d), %ld / %ld bytes host / global memory, Constant memory %ld)", mDeviceId, deviceProp.name, deviceClockRate, deviceProp.multiProcessorCount, (int64_t)mHostMemorySize, (int64_t)mDeviceMemorySize, (int64_t)gGPUConstantMemBufferSize);
   } else {
     GPUReconstructionCUDA* master = dynamic_cast<GPUReconstructionCUDA*>(mMaster);
     mDeviceId = master->mDeviceId;
@@ -465,8 +481,8 @@ int32_t GPUReconstructionCUDA::ExitDevice_Runtime()
     }
 
     size_t stackSize = 0;
-    if (GPUChkErrI(cudaDeviceGetLimit(&stackSize, cudaLimitStackSize)) == 0 && stackSize > mInternals->stackSizeInit) {
-      GPUError("CUDA stack size was increased at runtime from %zu to %zu, please increase GPU_STACK_SIZE", mInternals->stackSizeInit, stackSize);
+    if (mInternals->stackSizeInit > 0 && GPUChkErrI(cudaDeviceGetLimit(&stackSize, cudaLimitStackSize)) == 0 && stackSize > mInternals->stackSizeInit) {
+      GPUError("Performance Warning: CUDA stack size was increased at runtime from %zu to %zu, you can override it with overrideStackSize", mInternals->stackSizeInit, stackSize);
     }
     GPUChkErrI(cudaDeviceReset());
     GPUInfo("CUDA Uninitialized");

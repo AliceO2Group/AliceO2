@@ -161,7 +161,8 @@ o2_gpu_kernel_add_parameter(NEIGHBOURS_FINDER_MAX_NNEIGHUP            # Number o
                             SORT_STARTHITS                            # Sort start hits to improve cache locality during tracklet construction [0/1]
                             TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY # Allocate the track rebuild memory only for the row range a track can reach [0/1]
                             CF_SCAN_WORKGROUP_SIZE                    # Work group size to use in clusterizer scan operation
-                            AMD_EUS_PER_CU)	                          # Number of SIMD units per Compute Unit (only for AMD GPUs)
+                            AMD_EUS_PER_CU	                          # Number of SIMD units per Compute Unit (only for AMD GPUs)
+                            RTC_STACK_SIZE)                           # Override of the stack size on GPU for RTC
 
 o2_gpu_kernel_add_string_parameter(DEDX_STORAGE_TYPE                # Data type to use for intermediate storage of dEdx truncated mean inputs
                                    MERGER_INTERPOLATION_ERROR_TYPE) # Data type for storing intermediate track residuals for interpolation
