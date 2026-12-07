@@ -74,6 +74,9 @@ int32_t GPUReconstructionCPUDevice::GPUChkErrInternal(const int64_t retval, cons
 
 int32_t GPUReconstructionCPUDevice::InitDevice_Runtime()
 {
+  if (GetProcessingSettings().rtc.enable && mMaster == nullptr) {
+    loadRTCParameters();
+  }
   if (GetProcessingSettings().rtc.enable && GetProcessingSettings().rtctech.runTest == 2) {
     genAndLoadRTC();
     exit(0);

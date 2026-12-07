@@ -76,6 +76,7 @@ class GPUReconstructionOCL : public GPUReconstructionProcessing::KernelInterface
   int8_t rtcCompilePerKernelDefault() const override { return 0; }
   int32_t genRTC(std::string& filename, uint32_t& nCompile);
   void genAndLoadRTC(std::vector<char>& spirv);
+  void loadRTCParameters();
   void PrintOCLBackendHint();
 
  private:

@@ -32,6 +32,8 @@ QGET_LD_BINARY_SYMBOLS(GPUReconstructionCUDArtc_command);
 QGET_LD_BINARY_SYMBOLS(GPUReconstructionCUDArtc_command_arch);
 QGET_LD_BINARY_SYMBOLS(GPUReconstructionCUDArtc_command_no_fast_math);
 
+void GPUReconstructionCUDA::loadRTCParameters() { rtchelpers::loadLaunchBounds(GetProcessingSettings(), *mParDevice); }
+
 int32_t GPUReconstructionCUDA::genRTC(std::string& filename, uint32_t& nCompile)
 {
   const auto& proc = GetProcessingSettings();
@@ -47,7 +49,6 @@ int32_t GPUReconstructionCUDA::genRTC(std::string& filename, uint32_t& nCompile)
                                   (proc.rtctech.overrideArchitecture != "" ? proc.rtctech.overrideArchitecture : std::string(_binary_GPUReconstructionCUDArtc_command_arch_start, _binary_GPUReconstructionCUDArtc_command_arch_len));
   const std::string noFastMath(_binary_GPUReconstructionCUDArtc_command_no_fast_math_start, _binary_GPUReconstructionCUDArtc_command_no_fast_math_len);
 
-  rtchelpers::loadLaunchBounds(proc, *mParDevice);
   if constexpr (std::string_view("CUDA") == "HIP") { // Check if we are RTC-compiling for HIP
     if (proc.backend.overrideEUSperCU > 0) {
       mParDevice->par_AMD_EUS_PER_CU = proc.backend.overrideEUSperCU;
