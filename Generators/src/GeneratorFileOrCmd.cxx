@@ -19,6 +19,9 @@
 #include <sys/stat.h>  // POSIX only
 #include <csignal>
 #include <sys/wait.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <cstdio>
 // For filesystem operations
 #include <filesystem>
@@ -120,6 +123,10 @@ std::string GeneratorFileOrCmd::makeCmdLine() const
 bool GeneratorFileOrCmd::executeCmdLine(const std::string& cmd)
 {
   LOG(info) << "Command line to execute: \"" << cmd << "\"";
+#ifdef __linux__
+  // Adopt the processes the command orphans, so that terminateCmd can reap them
+  prctl(PR_SET_CHILD_SUBREAPER, 1);
+#endif
   // Fork a new process
   pid_t pid = fork();
   if (pid == -1) {
@@ -149,36 +156,32 @@ bool GeneratorFileOrCmd::terminateCmd(unsigned int graceMillis)
     return false;
   }
 
-  // Let the command finish by itself if it is about to: killing the process
-  // group first would deprive an intermediate shell of the chance to reap the
-  // actual generator, and with it this process of the generator's CPU time,
-  // which only reaches RUSAGE_CHILDREN through that reap.
+  // Let the command finish by itself if it is about to
   constexpr unsigned int pollMillis = 10;
+  bool exited = false;
   for (unsigned int waited = 0; waited < graceMillis; waited += pollMillis) {
-    int status;
-    pid_t reaped = waitpid(mCmdPid, &status, WNOHANG);
-    if (reaped == mCmdPid) {
-      LOG(info) << "Command with process ID " << mCmdPid << " exited by itself";
-      mCmdPid = -1;
-      return true;
-    }
-    if (reaped == -1) {
-      break; // not our child (any more): let the kill path report it
+    pid_t reaped = waitpid(mCmdPid, nullptr, WNOHANG);
+    if (reaped != 0) {
+      exited = (reaped == mCmdPid);
+      break;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(pollMillis));
   }
 
-  LOG(info) << "Terminating process ID group " << mCmdPid;
-  if (kill(-mCmdPid, SIGKILL) == -1) {
+  if (exited) {
+    LOG(info) << "Command with process ID " << mCmdPid << " exited by itself";
+  } else {
+    LOG(info) << "Terminating process ID group " << mCmdPid;
+  }
+  // Kill what is left of the process group; ESRCH means nothing is
+  if (kill(-mCmdPid, SIGKILL) == -1 and errno != ESRCH) {
     LOG(fatal) << "Failed to kill process: " << std::strerror(errno);
     return false;
   }
 
-  // Wait for the process to terminate
-  int status;
-  if (waitpid(mCmdPid, &status, 0) == -1) {
-    LOG(fatal) << "Failed to wait for process termination: " << std::strerror(errno);
-    return false;
+  // Reap the whole group, not only the shell: the CPU time of a generator
+  // started through a wrapper script reaches RUSAGE_CHILDREN only this way
+  while (waitpid(-mCmdPid, nullptr, 0) > 0) {
   }
 
   mCmdPid = -1; // Reset the process ID
