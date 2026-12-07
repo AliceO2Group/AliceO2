@@ -185,11 +185,11 @@ void EntropyEncoderSpec::endOfStream(EndOfStreamContext& ec)
        mTimer.CpuTime(), mTimer.RealTime(), mTimer.Counter() - 1);
 }
 
-DataProcessorSpec getEntropyEncoderSpec(bool inputFromFile, bool selIR, const std::string& ctfdictOpt)
+DataProcessorSpec getEntropyEncoderSpec(bool inputFromFile, bool selIR, const std::string& ctfdictOpt, uint32_t compClustersFlatSubspec)
 {
   std::vector<InputSpec> inputs;
   header::DataDescription inputType = inputFromFile ? header::DataDescription("COMPCLUSTERS") : header::DataDescription("COMPCLUSTERSFLAT");
-  inputs.emplace_back("input", "TPC", inputType, 0, Lifetime::Timeframe);
+  inputs.emplace_back("input", "TPC", inputType, inputFromFile ? 0 : compClustersFlatSubspec, Lifetime::Timeframe);
   inputs.emplace_back("trigger", "TPC", "TRIGGERWORDS", 0, Lifetime::Timeframe);
 
   if (ctfdictOpt.empty() || ctfdictOpt == "ccdb") {

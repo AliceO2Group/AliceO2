@@ -68,6 +68,7 @@ void customize(std::vector<ConfigParamSpec>& workflowOptions)
     {"select-ir-frames", VariantType::Bool, false, {"Subscribe to external IR Frames and filter the TPC compressed clusters input accordingly"}},
     {"filtered-output-specs", VariantType::Bool, false, {"use filtered output specs for output DataDescriptions"}},
     {"disable-ctp-lumi-request", o2::framework::VariantType::Bool, false, {"do not request CTP lumi"}},
+    {"tpc-compressed-clusters-subspec", VariantType::Int, 0, {"subspec of the TPC/COMPCLUSTERSFLAT output (use non-0 if the TPC entropy encoder shall not take compressed clusters of another source)"}},
   };
   o2::raw::HBFUtilsInitializer::addConfigOption(options);
   o2::itsmft::DPLAlpideParamInitializer::addITSConfigOption(options);
@@ -191,6 +192,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfgc)
   cfg.enableDoublePipeline = cfgc.options().get<bool>("enableDoublePipeline");
   cfg.tpcDeadMapSources = cfgc.options().get<int32_t>("tpc-deadMap-sources");
   cfg.tpcUseMCTimeGain = cfgc.options().get<bool>("tpc-mc-time-gain");
+  cfg.tpcCompClustersFlatSubspec = (uint32_t)cfgc.options().get<int>("tpc-compressed-clusters-subspec");
   cfg.tpcSelIRFrames = cfgc.options().get<bool>("select-ir-frames");
   cfg.runITSTracking = isEnabled(outputTypes, ioType::ITSTracks);
   cfg.itsStaggered = o2::itsmft::DPLAlpideParamInitializer::isITSStaggeringEnabled(cfgc);

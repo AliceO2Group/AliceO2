@@ -89,7 +89,8 @@ framework::WorkflowSpec getWorkflow(CompletionPolicyData* policyData,           
                                     bool selIR = false,
                                     bool filteredInp = false,
                                     int deadMapSources = -1,
-                                    bool useMCTimeGain = false);
+                                    bool useMCTimeGain = false,
+                                    uint32_t compClustersFlatSubspec = 0);
 
 void cleanupCallback();
 

@@ -75,6 +75,7 @@ void customize(std::vector<o2::framework::ConfigParamSpec>& workflowOptions)
     {"ctf-dict", VariantType::String, "none", {"CTF dictionary: empty or ccdb=CCDB, none=no external dictionary otherwise: local filename"}},
     {"tpc-deadMap-sources", VariantType::Int, -1, {"Sources to consider for TPC dead channel map creation; -1=all, 0=deactivated"}},
     {"tpc-mc-time-gain", VariantType::Bool, false, {"use time gain calibration for MC (true) or for data (false)"}},
+    {"tpc-compressed-clusters-subspec", VariantType::Int, 0, {"subspec of the TPC/COMPCLUSTERSFLAT messages between GPU reconstruction and entropy encoder (use non-0 if compressed clusters of another source are present)"}},
   };
   o2::raw::HBFUtilsInitializer::addConfigOption(options);
   o2::tpc::CorrectionMapsOptions::addGlobalOptions(options);
@@ -188,7 +189,8 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfgc)
                                                 cfgc.options().get<bool>("select-ir-frames"),
                                                 cfgc.options().get<bool>("filtered-input"),
                                                 cfgc.options().get<int>("tpc-deadMap-sources"),
-                                                cfgc.options().get<bool>("tpc-mc-time-gain"));
+                                                cfgc.options().get<bool>("tpc-mc-time-gain"),
+                                                (uint32_t)cfgc.options().get<int>("tpc-compressed-clusters-subspec"));
 
   // configure dpl timer to inject correct firstTForbit: start from the 1st orbit of TF containing 1st sampled orbit
   o2::raw::HBFUtilsInitializer hbfIni(cfgc, wf);

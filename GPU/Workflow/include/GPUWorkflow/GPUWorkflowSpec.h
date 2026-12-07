@@ -109,7 +109,8 @@ class GPURecoWorkflowSpec : public o2::framework::Task
     bool enableCTPLumi = false;
     int32_t enableDoublePipeline = 0;
     int32_t tpcDeadMapSources = -1;
-    bool tpcUseMCTimeGain = false; // use time gain calibration for MC (true) or from data (false)
+    uint32_t tpcCompClustersFlatSubspec = 0; // subspec of the TPC/COMPCLUSTERSFLAT output
+    bool tpcUseMCTimeGain = false;           // use time gain calibration for MC (true) or from data (false)
     bool decompressTPC = false;
     bool decompressTPCFromROOT = false;
     bool tpcSelIRFrames = false; // filter the TPC compressed clusters input by the selected IR frames

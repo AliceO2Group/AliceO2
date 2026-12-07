@@ -574,7 +574,7 @@ Inputs GPURecoWorkflowSpec::inputs()
     inputs.emplace_back("selIRFrames", "CTF", "SELIRFRAMES", 0, Lifetime::Timeframe);
   }
   if (mSpecConfig.decompressTPC) {
-    inputs.emplace_back(InputSpec{"input", ConcreteDataTypeMatcher{gDataOriginTPC, mSpecConfig.decompressTPCFromROOT ? o2::header::DataDescription("COMPCLUSTERS") : o2::header::DataDescription("COMPCLUSTERSFLAT")}, Lifetime::Timeframe});
+    inputs.emplace_back("input", gDataOriginTPC, mSpecConfig.decompressTPCFromROOT ? o2::header::DataDescription("COMPCLUSTERS") : o2::header::DataDescription("COMPCLUSTERSFLAT"), 0, Lifetime::Timeframe);
   } else if (mSpecConfig.caClusterer) {
     // We accept digits and MC labels also if we run on ZS Raw data, since they are needed for MC label propagation
     if ((!mSpecConfig.zsOnTheFly || mSpecConfig.processMC) && !mSpecConfig.zsDecoder) {
@@ -724,7 +724,7 @@ Outputs GPURecoWorkflowSpec::outputs()
     outputSpecs.emplace_back(gDataOriginTPC, "COMPCLUSTERS", 0, Lifetime::Timeframe);
   }
   if (mSpecConfig.outputCompClustersFlat) {
-    outputSpecs.emplace_back(gDataOriginTPC, "COMPCLUSTERSFLAT", 0, Lifetime::Timeframe);
+    outputSpecs.emplace_back(gDataOriginTPC, "COMPCLUSTERSFLAT", mSpecConfig.tpcCompClustersFlatSubspec, Lifetime::Timeframe);
   }
   if (mSpecConfig.outputCAClusters) {
     for (auto const& sector : mTPCSectors) {
