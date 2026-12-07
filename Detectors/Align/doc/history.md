@@ -1548,3 +1548,10 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   N thin pieces of a block of the floor's thickness give the Highland angle of that block, independent of how many there are, of the track type
   and of the start point. 3e-3 keeps every ITS layer (>= 3.6e-3) at its own value; TPC pad rows (~3e-5) then get the factor of the gas as one
   block (~0.78 instead of 0.60 per row). Lynch & Dahl fitted the formula down to 1e-3. Default 0 (no floor, as before).
+
+## 2026-12-07 (pre-existing, found in the same review): charge and beta in the scattering angle
+
+- Seen: the scattering angle (as ITS's `MSangle`, used for every GBL scatterer) had neither the particle charge z nor beta in the log term:
+  for He3 / alpha θ0 was a factor 2 too small (the O2 Kalman filter's correctForMaterial does include z²).
+- Changed (Align's own `getMSAngle` only, the shared ITS `MSangle` is unchanged): Highland in the PDG form, |z| in front and x z²/β² in the log term
+  (Lynch & Dahl Eq. 6). Effect: factor 2 for z = 2; < 1 % for pions, ~+7 % for a 0.5 GeV/c proton.

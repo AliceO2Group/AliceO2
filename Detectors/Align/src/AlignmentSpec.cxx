@@ -220,21 +220,24 @@ Eigen::Vector2d getScatteringPrecision(const TrackD& trk, double theta0)
   return {1. / (theta2 * (1. - snp * snp) * (1. + tgl2)), 1. / (theta2 * (1. + tgl2) * (1. + tgl2))};
 }
 
-/// multiple scattering angle of a step with the thickness x2x0, the logarithmic term with logX2X0 and minLogX2X0 (see Params::msLogX2X0,
-/// msLogMinX2X0)
+/// multiple scattering angle of a step with the thickness x2x0 (Highland, PDG Sec. 34.3): 13.6 MeV / (beta p) |z| sqrt(x/X0)
+/// (1 + 0.038 ln(x' z^2 / beta^2)), x' = the x/X0 of the logarithmic term from logX2X0 and minLogX2X0 (see Params::msLogX2X0, msLogMinX2X0)
 float getMSAngle(const TrackD& trk, double x2x0, double logX2X0, double minLogX2X0)
 {
-  const double mass = trk.getPID().getMass();
-  const double p = trk.getP();
-  if ((logX2X0 == 0. && minLogX2X0 <= 0.) || x2x0 <= 0.) {
-    return its::math_utils::MSangle(mass, p, x2x0);
+  if (x2x0 <= 0.) {
+    return 0.f;
   }
+  const double mass = trk.getPID().getMass();
+  const double p = trk.getP(); // momentum, not rigidity: getP() takes the charge into account
+  const double z = std::max(1, trk.getAbsCharge());
+  const double energy = std::hypot(mass, p);
+  const double beta2 = p * p / (energy * energy);
   double logTerm = 1.;
   if (logX2X0 >= 0.) {
     const double xLog = logX2X0 > 0. ? logX2X0 : std::max(x2x0, minLogX2X0);
-    logTerm = 1. + 0.038 * std::log(std::max(xLog, 1e-6));
+    logTerm = std::max(0., 1. + 0.038 * std::log(std::max(xLog, 1e-6) * z * z / beta2));
   }
-  return static_cast<float>(0.0136 * std::sqrt(x2x0) * logTerm * std::hypot(mass, p) / (p * p));
+  return static_cast<float>(0.0136 * z * std::sqrt(x2x0) * logTerm * energy / (p * p));
 }
 
 /// reorder the ALICE (Y,Z,Snp,Tgl,Q/Pt) transport jacobian to the GBL (Q/Pt,Snp,Tgl,Y,Z) convention (with field toCurvQP then changes Q/Pt to Q/P)
