@@ -325,6 +325,7 @@ class GPUQA
   TH1F* mLowestRowTrackMultiplicity;
 
   TH2F* mPadRow[4];
+  uint64_t mPadRowNTracks = 0; // Tracks passing the cuts of mPadRow[0] with |phi| < 0.15 of the lowest cluster, reference for the entries of mPadRow[3]
   TCanvas* mCPadRow[4];
   TPad* mPPadRow[4];
 
