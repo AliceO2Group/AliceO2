@@ -132,12 +132,12 @@ int32_t ReadConfiguration(int argc, char** argv)
     std::istringstream benchmarkStream(configStandalone.benchmark);
     std::string mode, dev, timing;
     std::getline(std::getline(std::getline(benchmarkStream, mode, '-'), dev, '-'), timing);
-    const bool gpu = benchmarkGPU = dev == "gpu", kernel = timing == "kernel";
+    const bool gpu = benchmarkGPU = dev == "gpu", kernel = timing == "kernel", steps = timing == "steps";
     const bool nSet = configStandalone.nEvents != -1 && configStandalone.nEvents != configStandalone.StartEvent + 1;
-    const bool pipeline = gpu && (mode == "sync" || mode == "combined") && !kernel;
+    const bool pipeline = gpu && (mode == "sync" || mode == "combined") && !kernel && !steps;
     const int32_t iterations = nSet ? configStandalone.nEvents - configStandalone.StartEvent : configStandalone.runs;
     const std::pair<bool, const char*> checks[] = {
-      {(mode != "sync" && mode != "async" && mode != "combined" && mode != "alldetectors") || (!gpu && dev != "cpu") || (!kernel && timing != "wall"), "format must be [sync|async|combined|alldetectors]-[gpu|cpu]-[wall|kernel]"},
+      {(mode != "sync" && mode != "async" && mode != "combined" && mode != "alldetectors") || (!gpu && dev != "cpu") || (!kernel && !steps && timing != "wall"), "format must be [sync|async|combined|alldetectors]-[gpu|cpu]-[wall|steps|kernel]"},
       {(configStandalone.testSync && mode != "sync") || (configStandalone.testAsync && mode != "async") || configStandalone.testSyncAsync, "--sync / --async / --syncAsync contradict the mode"},
       {configStandalone.recoSteps != -1, "--recoSteps must not be set"},
       {configStandalone.proc.debugLevel != -1 && configStandalone.proc.debugLevel != kernel, "--debug contradicts the timing mode"},
@@ -157,6 +157,7 @@ int32_t ReadConfiguration(int argc, char** argv)
     configStandalone.runTRD = mode == "alldetectors" ? 1 : (mode == "async" ? configStandalone.runTRD : 0);
     configStandalone.timeFrameTime = !kernel;
     configStandalone.proc.debugLevel = kernel;
+    configStandalone.proc.recoTaskTiming = steps;
     configStandalone.proc.debugSilent = 1;
     configStandalone.proc.doublePipeline = pipeline;
     if (gpu) {
