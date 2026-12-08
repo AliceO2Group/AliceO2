@@ -63,6 +63,16 @@ constexpr double radiusIn{0.5 * cm};
 constexpr double radiusOut{2.5 * cm};
 } // namespace disk
 } // namespace petal
+namespace pixelMacro // ALMIRA-V Pixel Macro (PM) readout segmentation (may change)
+{
+constexpr int nRows{8};                                     // pixel rows per PM (r-phi)
+constexpr int nCols{32};                                    // pixel columns per PM (z)
+constexpr int nPMPerPG{8};                                  // PMs per Pixel Group (PG), stacked along the column
+constexpr int nPGPerColumn{16};                             // PGs per column, chained above one End-of-Column (EoC)
+constexpr int nRowsColumn{nRows * nPMPerPG * nPGPerColumn}; // pixel rows per column (1024); a column is one PM wide in z
+constexpr int nAckDelayCycles{2};                           // delay fast-OR -> acknowledge of the EoC, in ALMIRA clock cycles
+constexpr int nPMCols{petal::layer::nCols / nCols};         // PMs along z in a VD layer; the PMs along r-phi depend on the number of petals (SegmentationChip)
+} // namespace pixelMacro
 } // namespace VD
 
 namespace moduleMLOT /// same for ML and OT for the moment
@@ -86,6 +96,17 @@ static constexpr double passiveEdgeReadOut{1.5 * mm};                         //
 constexpr int nRows{static_cast<int>((width - passiveEdgeReadOut) / pitchX)}; // number of rows in the chip
 constexpr int nCols{static_cast<int>(length / pitchZ)};                       // number of columns in the chip
 } // namespace chip
+namespace pixelMacro // ALMIRA-T Pixel Macro (PM) readout segmentation (may change)
+{
+constexpr int nRows{8};                                     // pixel rows per PM (r-phi)
+constexpr int nCols{16};                                    // pixel columns per PM (z)
+constexpr int nPMPerPG{4};                                  // PMs per Pixel Group (PG), stacked along the column
+constexpr int nPGPerColumn{16};                             // PGs per column, chained above one End-of-Column (EoC)
+constexpr int nRowsColumn{nRows * nPMPerPG * nPGPerColumn}; // pixel rows per column (512); a column is one PM wide in z
+constexpr int nAckDelayCycles{2};                           // delay fast-OR -> acknowledge of the EoC, in ALMIRA clock cycles
+constexpr int nPMRows{chip::nRows / nRows};                 // PMs along r-phi in a chip (146)
+constexpr int nPMCols{chip::nCols / nCols};                 // PMs along z in a chip (90)
+} // namespace pixelMacro
 namespace gaps
 {
 constexpr double interChips{50 * mu};          // gap between the chips

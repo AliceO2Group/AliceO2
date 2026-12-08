@@ -39,6 +39,9 @@ template <int DetID>
 void Digitizer<DetID>::init()
 {
   LOG(info) << "Initializing digitizer";
+  if constexpr (DetID == o2::detectors::DetID::TRK) {
+    Segmentation::Print(); // the VD segmentation needs the number of petals, set when the TRK geometry is built
+  }
   mNumberOfChips = mGeometry->getNumberOfChips();
   mChips.resize(mNumberOfChips); /// temporary, to not make it crash
   for (int i = mNumberOfChips; i--;) {
@@ -341,12 +344,12 @@ void Digitizer<DetID>::fillOutputContainer(uint32_t frameLast, int layer)
         onlyNoise ? ++nPendingNoise : ++nPendingParticle;
       }
     }
-    LOGP(debug, "{} layer {}: digits {}, moved to a later ROF by the time walk {}, threshold crossings on a pre-charged pixel {}, contributions in the dead time {} | edges discarded: leading edge after signal end {}, second edge in the same ROF {} | pending noise digits not written {}",
-         mGeometry->getName(), layer, mNDigits, mNMovedROF, mNPreCharged, mNDeadTime, mNLEAfterEnd, mNSameROF, nPendingNoise);
+    LOGP(info, "{} layer {}: digits {}, moved to a later ROF by the time walk {}, threshold crossings on a pre-charged pixel {}, contributions in the dead time {} | edges discarded: leading edge after signal end {}, second edge in the same ROF {} | pending noise digits not written {} | contributions outside the Pixel Macros {}",
+         mGeometry->getName(), layer, mNDigits, mNMovedROF, mNPreCharged, mNDeadTime, mNLEAfterEnd, mNSameROF, nPendingNoise, mNOutsidePM);
     if (nPendingParticle > 0) {
       LOGP(warning, "{} layer {}: {} pending digits from particles never written (leading edge in a ROF which was not flushed)", mGeometry->getName(), layer, nPendingParticle);
     }
-    mNDigits = mNPreCharged = mNLEAfterEnd = mNSameROF = mNMovedROF = mNDeadTime = 0;
+    mNDigits = mNPreCharged = mNLEAfterEnd = mNSameROF = mNMovedROF = mNDeadTime = mNOutsidePM = 0;
   }
 }
 
@@ -591,6 +594,10 @@ void Digitizer<DetID>::processHit(const o2::trkft3::Hit& hit, uint32_t& maxFr, i
       }
       if (mDeadChanMap && mDeadChanMap->isNoisy(chipID, rowIS, colIS)) {
         continue;
+      }
+      if (!Segmentation::isInPixelMacro(rowIS, colIS, subDetID, layer)) {
+        ++mNOutsidePM;
+        continue; // TEMPORARY: pixel outside an integer number of Pixel Macros, dead until the final chip size is defined
       }
       registerDigits(chip, roFrameAbs, toaInROF, rowIS, colIS, nEle, lbl, rofLayer);
     }

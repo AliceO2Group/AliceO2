@@ -165,6 +165,7 @@ class Digitizer
   // edge-detection statistics of the layer, printed at the final flush (LOG(debug))
   long mNDigits = 0;
   long mNPreCharged = 0, mNLEAfterEnd = 0, mNSameROF = 0, mNMovedROF = 0, mNDeadTime = 0;
+  long mNOutsidePM = 0; // particle contributions dropped in the (temporary) dead zone outside the Pixel Macros
 
   o2::trkft3::DigiParams<DetID> mParams;   ///< digitization parameters
   o2::InteractionTimeRecord mEventTime;    ///< global event time and interaction record
