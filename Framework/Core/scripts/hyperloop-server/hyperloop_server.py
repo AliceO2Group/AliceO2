@@ -2071,6 +2071,18 @@ async def subscribe_dataset(dataset: str) -> str:
             f"{ALLOWED_ANALYSIS} ({status}).\nServer response: {resp.strip()[:200]}")
 
 
+# Optional read-only tools over a local "gridstore" database of AliEn per-job data
+# (gridstore_tools.py). They are registered only when that database exists
+# ($HYPERLOOP_GRIDSTORE_DB, default ~/src/data/gridstore/grid.sqlite), so the
+# server is unchanged for everybody else.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import gridstore_tools as _gridstore  # noqa: E402
+    _gridstore.register(mcp)
+except ImportError:
+    pass
+
+
 def main():
     import argparse
     global ALLOW_WRITE
