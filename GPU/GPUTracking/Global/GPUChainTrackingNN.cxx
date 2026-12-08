@@ -269,7 +269,7 @@ void GPUChainTracking::RunTPCClusterizerNN(GPUChainTrackingNNState& nnState, GPU
     // Filling the data
     if (mRec->IsGPU() || GetProcessingSettings().nn.nnClusterizerForceGpuInputFill) {
       // Fills element by element of each input matrix -> better parallelizability, but worse on CPU due to unnecessary computations
-      runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::fillInputNNGPU>({GetGrid(iSize * clustererNNShadow.mNnClusterizerRowTimeSizeThreads , lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceInputDType, propagateMCLabels, batchStart);
+      runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::fillInputNNGPU>({GetGrid(iSize * clustererNNShadow.mNnClusterizerRowTimeSizeThreads, lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceInputDType, propagateMCLabels, batchStart);
     } else {
       // Fills the whole input matrix at once -> better performance on CPU, but worse parallelizability
       runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::fillInputNNCPU>({GetGrid(iSize, lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceInputDType, propagateMCLabels, batchStart);
@@ -287,7 +287,7 @@ void GPUChainTracking::RunTPCClusterizerNN(GPUChainTrackingNNState& nnState, GPU
 
     // NN evaluations
     auto runInference = [&](int32_t iModel, auto* output32, auto* output16, int32_t iTimer) { // Inference with the input / output data types of the settings (0 = float32, 1 = float16)
-      const bool timer = GetProcessingSettings().debugLevel >= 1 && (doGPU || lane < 4); // nnTimers has 3 timers per lane
+      const bool timer = GetProcessingSettings().debugLevel >= 1 && (doGPU || lane < 4);      // nnTimers has 3 timers per lane
       if (timer) {
         nnTimers[3 * lane + iTimer]->Start();
       }
@@ -339,7 +339,7 @@ void GPUChainTracking::RunTPCClusterizerNN(GPUChainTrackingNNState& nnState, GPU
   }
 
   if (clustererNNShadow.mNnClusterizerUseCfRegression) {
-    if(!nn_settings.nnClusterizerApplyCfDeconvolution) { // If it is already applied don't do it twice, otherwise apply now
+    if (!nn_settings.nnClusterizerApplyCfDeconvolution) { // If it is already applied don't do it twice, otherwise apply now
       runKernel<GPUTPCCFDeconvolution>({GetGrid(clusterer.mPmemory->counters.nPositions, lane), {iSector}}, true);
     }
     DoDebugAndDump(RecoStep::TPCClusterFinding, GPUChainTrackingDebugFlags::TPCClustererChargeMapSplit, clusterer, &GPUTPCClusterFinder::DumpChargeMap, *mDebugFile, "Split Charges");
