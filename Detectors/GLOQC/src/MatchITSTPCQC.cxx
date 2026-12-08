@@ -488,6 +488,7 @@ void MatchITSTPCQC::run(o2::framework::ProcessingContext& ctx)
     // we have not yet initialized the SVertexer params; let's do it
     ctx.inputs().get<o2::vertexing::SVertexerParams*>("SVParam");
     const auto& svparam = o2::vertexing::SVertexerParams::Instance();
+    svparam.checkCollinearType();
     mFitterV0.setUseAbsDCA(svparam.useAbsDCA);
     mFitterV0.setMaxR(svparam.maxRIni);
     mFitterV0.setMinParamChange(svparam.minParamChange);
@@ -1172,8 +1173,8 @@ bool MatchITSTPCQC::refitV0(const o2::dataformats::V0Index& id, o2::dataformats:
   if (svparam.mTPCTrackPhotonTune && isTPConly) {
     mFitterV0.setMaxDZIni(svparam.mTPCTrackMaxDZIni);
     mFitterV0.setMaxDXYIni(svparam.mTPCTrackMaxDXYIni);
-    mFitterV0.setMaxChi2(svparam.mTPCTrackMaxChi2);
-    mFitterV0.setCollinear(true);
+    mFitterV0.setMaxChi2(svparam.getTPCPhotonMaxChi2());
+    mFitterV0.setCollinearMode(svparam.mCollinearType);
   }
   int nCand = mFitterV0.process(seedP, seedN);
   if (svparam.mTPCTrackPhotonTune && isTPConly) { // restore
@@ -1181,7 +1182,7 @@ bool MatchITSTPCQC::refitV0(const o2::dataformats::V0Index& id, o2::dataformats:
     mFitterV0.setMaxDZIni(svparam.maxDZIni);
     mFitterV0.setMaxDXYIni(svparam.maxDXYIni);
     mFitterV0.setMaxChi2(svparam.maxChi2);
-    mFitterV0.setCollinear(false);
+    mFitterV0.setCollinearMode(o2::vertexing::DCAFitterN<2>::CollinearOff);
   }
   if (nCand == 0) { // discard this pair
     return false;
@@ -1196,6 +1197,9 @@ bool MatchITSTPCQC::refitV0(const o2::dataformats::V0Index& id, o2::dataformats:
   trPProp.getPxPyPzGlo(pP);
   trNProp.getPxPyPzGlo(pN);
   std::array<float, 3> pV0 = {pP[0] + pN[0], pP[1] + pN[1], pP[2] + pN[2]};
+  if (mFitterV0.getCollinearModeUsed() >= o2::vertexing::DCAFitterN<2>::CollinearConstrained) { // as in the SVertexer
+    mFitterV0.createParentTrackPar(cand).getPxPyPzGlo(pV0);
+  }
   auto p2V0 = pV0[0] * pV0[0] + pV0[1] * pV0[1] + pV0[2] * pV0[2];
   const auto& pv = recoData.getPrimaryVertex(id.getVertexID());
   const auto v0XYZ = mFitterV0.getPCACandidatePos(cand);

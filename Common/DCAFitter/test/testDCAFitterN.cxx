@@ -153,11 +153,12 @@ TLorentzVector generate(Vec3D& vtx, std::vector<o2::track::TrackParCov>& vctr, f
   return parent;
 }
 
-static constexpr int NFitStatus{14};
+static constexpr int NFitStatus{15};
+static_assert(NFitStatus == o2::vertexing::DCAFitter2::NStatusesDefined, "update the FitStatusNames");
 using FitStatusArray = std::array<std::array<int, 3>, NFitStatus>;
 static constexpr const char* FitStatusNames[NFitStatus] = {
   "None", "Converged", "MaxIter", "NoCrossing", "RejRadius", "RejTrackX", "RejTrackRoughZ", "RejChi2Max",
-  "FailProp", "FailInvConv", "FailInvWeight", "FailInv2ndDeriv", "FailCorrTracks", "FailCloserAlt"};
+  "FailProp", "FailInvConv", "FailInvWeight", "FailInv2ndDeriv", "FailCorrTracks", "FailCloserAlt", "FailCollinear"};
 inline void printStat(const FitStatusArray& a)
 {
   LOGP(info, "FitStatus summary      : ....A / ..AWD / ...WD (A=abs.dist;AWD=abs.wghPCA.dist;WD=wgh.dist)");
@@ -291,7 +292,11 @@ BOOST_AUTO_TEST_CASE(DCAFitterNProngs)
     ft.setMinParamChange(1e-3);  // stop iterations if max correction is below this value. This is default anyway
     ft.setMinRelChi2Change(0.9); // stop iterations if chi2 improves by less that this factor
     ft.setMaxChi2();
-    ft.setCollinear(true);
+    ft.setCollinearMode(99); // invalid int value must fall back to CollinearSeed
+    BOOST_CHECK(ft.getCollinearMode() == o2::vertexing::DCAFitterN<2>::CollinearSeed);
+    ft.setCollinearMode(int(o2::vertexing::DCAFitterN<2>::CollinearPenalty));
+    BOOST_CHECK(ft.getCollinearMode() == o2::vertexing::DCAFitterN<2>::CollinearPenalty);
+    ft.setCollinearMode(o2::vertexing::DCAFitterN<2>::CollinearSeed);
 
     std::string treeName2A = "gpr2a", treeName2AW = "gpr2aw", treeName2W = "gpr2w";
     TStopwatch swA, swAW, swW;
@@ -359,6 +364,116 @@ BOOST_AUTO_TEST_CASE(DCAFitterNProngs)
     BOOST_CHECK(meanDA < 2.1);
     BOOST_CHECK(meanDAW < 2.1);
     BOOST_CHECK(meanDW < 2.1);
+    ft.print();
+  }
+
+  // 2 prongs vertices with collinear tracks (gamma conversion): comparison of the collinear modes
+  {
+    LOG(info) << "\n\nProcessing 2-prong Helix - Helix case gamma conversion: collinear modes Seed / Penalty / Constrained";
+    using FT = o2::vertexing::DCAFitterN<2>;
+    std::vector<int> forceQ{1, 1};
+    o2::vertexing::DCAFitterN<2> ft; // 2 prong fitter
+    ft.setOldMode(oldMode);
+    ft.setBz(bz);
+    ft.setPropagateToPCA(true);
+    ft.setMaxR(200);
+    ft.setMaxDZIni(4);
+    ft.setMaxDXYIni(4);
+    ft.setMinParamChange(1e-3);
+    ft.setMinRelChi2Change(0.9);
+    ft.setMaxChi2();
+
+    struct Conf {
+      const char* name;
+      FT::CollinearMode mode;
+      bool absDCA;
+    };
+    constexpr int NConf = 5;
+    const Conf confs[NConf] = {{"gcSeedW", FT::CollinearSeed, false},
+                               {"gcPenA", FT::CollinearPenalty, true},
+                               {"gcPenW", FT::CollinearPenalty, false},
+                               {"gcCons", FT::CollinearConstrained, false},
+                               {"gcConsOpt", FT::CollinearConstrainedOpt, false}};
+    std::array<std::array<int, NConf>, NFitStatus> stat{};
+    std::array<int, NConf> nfound{};
+    std::array<double, NConf> meanD{}, pullU2{}, chi2Sum{};
+    std::array<TStopwatch, NConf> sw;
+    for (auto& s : sw) {
+      s.Stop();
+    }
+    int nBadModeUsed = 0;
+    // refit (setRefitWithMatCorr) delayed to an explicit propagateTracksToVertex call after resetting the settings, as in the
+    // SVertexer: it must be done with the mode and chi2 cut of the process call and w/o the seeding DZ cut, hence reproduce the
+    // vertex of the Constrained fit although the reset settings would reject all candidates
+    auto ftR = ft;
+    ftR.setPropagateToPCA(false);
+    ftR.setRefitWithMatCorr(true);
+    int nRefit = 0, nBadRefit = 0;
+    for (int iev = 0; iev < NTest; iev++) {
+      auto genParent = generate(vtxGen, vctracks, bz, genPHS, gamma, gammadec, forceQ);
+      ftR.setCollinearMode(FT::CollinearConstrained);
+      ftR.setUseAbsDCA(false);
+      if (ftR.process(vctracks[0], vctracks[1])) {
+        const auto pcaFit = ftR.getPCACandidate();
+        ftR.setCollinearMode(FT::CollinearOff);
+        ftR.setMaxChi2(1e-6);
+        ftR.setMaxDZIni(1e-6);
+        nRefit++;
+        if (!ftR.propagateTracksToVertex() || ftR.getCollinearModeUsed() != FT::CollinearConstrained ||
+            std::sqrt(ROOT::Math::Mag2(ftR.getPCACandidate() - pcaFit)) > 0.01) {
+          nBadRefit++;
+        }
+        ftR.setMaxChi2();
+        ftR.setMaxDZIni(4);
+      }
+      Vec3D u{genParent.Px(), genParent.Py(), genParent.Pz()}; // flight direction
+      u /= std::sqrt(ROOT::Math::Dot(u, u));
+      for (int ic = 0; ic < NConf; ic++) {
+        ft.setCollinearMode(confs[ic].mode);
+        ft.setUseAbsDCA(confs[ic].absDCA);
+        ft.setWeightedFinalPCA(confs[ic].absDCA);
+        sw[ic].Start(false);
+        int nc = ft.process(vctracks[0], vctracks[1]);
+        sw[ic].Stop();
+        ++stat[ft.getFitStatus()][ic];
+        // reset the mode right after the fit, as done in the SVertexer: the candidate must keep the mode it was fitted with
+        ft.setCollinearMode(o2::vertexing::DCAFitterN<2>::CollinearOff);
+        if (!nc) {
+          continue;
+        }
+        if (ft.getCollinearModeUsed() != confs[ic].mode) {
+          nBadModeUsed++;
+        }
+        std::string tname = confs[ic].name;
+        meanD[ic] += checkResults(outStream, tname, ft, vtxGen, genParent, gammadec);
+        nfound[ic]++;
+        chi2Sum[ic] += ft.getChi2AtPCACandidate();
+        auto df = vtxGen - ft.getPCACandidate();
+        auto cov = ft.calcPCACovMatrix();
+        const double sig2U = ROOT::Math::Similarity(u, cov);
+        const double pull = sig2U > 0. ? ROOT::Math::Dot(df, u) / std::sqrt(sig2U) : 0.;
+        pullU2[ic] += pull * pull;
+      }
+    }
+    LOGP(info, "Processed {} 2-prong vertices from gamma conversion", NTest);
+    for (int ic = 0; ic < NConf; ic++) {
+      const int nf = nfound[ic] ? nfound[ic] : 1;
+      meanD[ic] /= nf;
+      LOGP(info, "{:8s}: eff= {:.4f} mean.dist to truth: {:.4f} RMS of pull along flight: {:.3f} <chi2/NProngs>: {:.3f} CPU time: {:.1f} ms",
+           confs[ic].name, float(nfound[ic]) / NTest, meanD[ic], std::sqrt(pullU2[ic] / nf), chi2Sum[ic] / nf, sw[ic].CpuTime() * 1000);
+    }
+    LOGP(info, "FitStatus summary      : {:>9s} / {:>9s} / {:>9s} / {:>9s} / {:>9s}", confs[0].name, confs[1].name, confs[2].name, confs[3].name, confs[4].name);
+    for (int i{0}; i < NFitStatus; ++i) {
+      LOGP(info, "{:2d}={:20s}: {:9d} / {:9d} / {:9d} / {:9d} / {:9d}", i, FitStatusNames[i], stat[i][0], stat[i][1], stat[i][2], stat[i][3], stat[i][4]);
+    }
+    LOGP(info, "Delayed refit of Constrained candidates after the mode reset: {} of {} differ from the original fit", nBadRefit, nRefit);
+    BOOST_CHECK(nBadModeUsed == 0);
+    BOOST_CHECK(nBadRefit < 0.01 * nRefit);
+    for (int ic = 0; ic < NConf; ic++) {
+      BOOST_CHECK(stat[0][ic] == 0);
+      BOOST_CHECK(nfound[ic] > 0.99 * NTest);
+      BOOST_CHECK(meanD[ic] < 2.1);
+    }
     ft.print();
   }
 
