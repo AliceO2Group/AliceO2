@@ -120,8 +120,9 @@ of the measured point; the lab `Z` is `z`. `hasMeas()` and `hasKink()` test the 
 `snp` and `tgl` of the tracking frame, in rad. They are expected to be zero on average and to have the width given by the
 multiple scattering of the crossed material: θ0 = 0.0136/(βp)·|z|·√(x/X0)·(1 + 0.038 ln(x'·z²/β²)) (Highland, PDG form), x/X0 the material
 since the previous scatterer. In the log term x' is that x/X0 (default), max(x/X0, `AlignParams.msLogMinX2X0`), or a fixed
-`AlignParams.msLogX2X0` > 0; `msLogX2X0` < 0 drops the log term. The pull should have unit RMS if the material and the cluster errors are right: a
-pull RMS above 1 means that the scattering is underestimated or that the points around it are not well described. The pulls are
+`AlignParams.msLogX2X0` > 0 (the floor is then ignored); `msLogX2X0` < 0 drops the log term. In all cases with a log term, also the
+default one, x' is at least 1e-6 (applied before the factor z²/β²): use max(x', 1e-6) to recompute θ0 of very thin scatterers.
+The pull should have unit RMS if the material and the cluster errors are right: a pull RMS above 1 means that the scattering is underestimated or that the points around it are not well described. The pulls are
 given in the diagonal basis of the scatterer, which is the `snp`/`tgl` basis here.
 
 **Fit quality.** `kfFit.chi2Ndf` is the chi2 per ndf of the KF refit; `gblFit.chi2Ndf` should be close to 1 for good tracks. For the tracks of a

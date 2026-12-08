@@ -440,7 +440,7 @@ bool RecordProcessor::readRecord(FILE* f)
 // sqrt(1+tgl^2). The material of the recording (TGeo or LUT) differs locally from these nominal values, so the
 // estimate has a resolution of about 20 % per track and its scale is good to about 10 %. Tracks with fewer than 4 ITS
 // kinks get no estimate. At B=0 the kinks use the fixed meanPtB0, so the estimate is meaningless there. It assumes the default log
-// term of the recording (each scatterer's own x/X0, |z| = 1, beta = 1, see doc/MilleReplay.md).
+// term of the recording (each scatterer's own x/X0, |z| = 1, beta = 1) and the ITS2 layers, see doc/MilleReplay.md.
 void RecordProcessor::estimateTrackPt(std::vector<double>& pts) const
 {
   constexpr int NITSLayers = 7, MinITSKinks = 4;

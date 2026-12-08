@@ -221,7 +221,8 @@ Eigen::Vector2d getScatteringPrecision(const TrackD& trk, double theta0)
 }
 
 /// multiple scattering angle of a step with the thickness x2x0 (Highland, PDG Sec. 34.3): 13.6 MeV / (beta p) |z| sqrt(x/X0)
-/// (1 + 0.038 ln(x' z^2 / beta^2)), x' = the x/X0 of the logarithmic term from logX2X0 and minLogX2X0 (see Params::msLogX2X0, msLogMinX2X0)
+/// (1 + 0.038 ln(x' z^2 / beta^2)), x' = the x/X0 of the logarithmic term from logX2X0 and minLogX2X0 (see Params::msLogX2X0, msLogMinX2X0),
+/// at least 1e-6, which keeps the factor in brackets above 0.47
 float getMSAngle(const TrackD& trk, double x2x0, double logX2X0, double minLogX2X0)
 {
   if (x2x0 <= 0.) {
@@ -235,7 +236,7 @@ float getMSAngle(const TrackD& trk, double x2x0, double logX2X0, double minLogX2
   double logTerm = 1.;
   if (logX2X0 >= 0.) {
     const double xLog = logX2X0 > 0. ? logX2X0 : std::max(x2x0, minLogX2X0);
-    logTerm = std::max(0., 1. + 0.038 * std::log(std::max(xLog, 1e-6) * z * z / beta2));
+    logTerm = 1. + 0.038 * std::log(std::max(xLog, 1e-6) * z * z / beta2);
   }
   return static_cast<float>(0.0136 * z * std::sqrt(x2x0) * logTerm * energy / (p * p));
 }
@@ -530,6 +531,9 @@ void AlignmentSpec::init(InitContext& ic)
   // debugTracksFraction (gbltrack) or the injected misalignment (mis), see doc/DebugInfo.md
   mParams = &Params::Instance(); // also needed by endOfStream of a lane which gets no TF at all
   const auto& par = *mParams;
+  if (par.msLogMinX2X0 > 0.f && par.msLogX2X0 != 0.f) {
+    LOGP(warn, "AlignParams.msLogMinX2X0={} is ignored with AlignParams.msLogX2X0={} (it needs msLogX2X0=0)", par.msLogMinX2X0, par.msLogX2X0);
+  }
   const bool wantDebugOut = par.debugTracksFraction > 0.f || (mOutOpt[o2::align::OutputOpt::MisRes] && !par.misAlgJson.empty());
   if (!mOutOpt[o2::align::OutputOpt::MilleRes] && wantDebugOut) {
     const auto dbgOutName = mNLanes > 1 ? fmt::format("debug_alg_{}.root", mLane) : std::string("debug_alg.root");

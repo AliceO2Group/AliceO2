@@ -1533,7 +1533,8 @@ Found in a code review of `ea32487`; each one checked on the laptop.
 - Changed: `msLogX2X0` (0 = per point, as before; > 0 = this x/X0 in the logarithmic term of every scatterer; < 0 = no logarithmic term, as
   the O2 Kalman filter) and `msLogWholePath` (the x/X0 between the first and last point of the trajectory, one logarithmic term per track,
   independent of the number of points; if that extra propagation fails, the track keeps `msLogX2X0`; the GBL summary prints the mean and the
-  failures). Defaults unchanged: without them the scattering is as before.
+  failures). Defaults unchanged by this entry: without them the scattering is as before. (The default θ0 does change with the charge and beta
+  entry of 12-07 below: ~+7 % for a 0.5 GeV/c proton, a factor 2.1–2.3 for He3. `msLogWholePath` was replaced by `msLogMinX2X0`, next entry.)
 - Effect (TPC distortion map of Pb-Pb run 568041, ITS-TPC-TOF collision tracks + cosmics): K0s MC mass pull 1.33 (per point) → 1.16
   (whole path) / 1.12 (no logarithmic term); the broad TPC map moves by 40–50 µm (up to 1 mm at |z|/x > 1.1); whole path and no
   logarithmic term agree within 8 µm.
@@ -1546,12 +1547,14 @@ Found in a code review of `ea32487`; each one checked on the laptop.
 - Changed: `msLogWholePath` (and its extra path propagation) removed. `msLogMinX2X0`: the x/X0 in the log term is max(x/X0 of the scatterer,
   msLogMinX2X0) (with `msLogX2X0` = 0). Scatterers thinner than the floor get the same log factor, so their variances add linearly in x/X0:
   N thin pieces of a block of the floor's thickness give the Highland angle of that block, independent of how many there are, of the track type
-  and of the start point. 3e-3 keeps every ITS layer (>= 3.6e-3) at its own value; TPC pad rows (~3e-5) then get the factor of the gas as one
-  block (~0.78 instead of 0.60 per row). Lynch & Dahl fitted the formula down to 1e-3. Default 0 (no floor, as before).
+  and of the start point. 3e-3 keeps every ITS2 layer (>= 3.6e-3) at its own value, but not the ITS3 inner layers (45 µm Si + 5 µm Cu,
+  ~8e-4: θ0 +7 %); TPC pad rows (~3e-5) then get the factor of the gas as one block (~0.78 instead of 0.60 per row). Lynch & Dahl fitted the
+  formula down to 1e-3. Default 0 (no floor, as before). The floor needs `msLogX2X0` = 0; a warning at init says when it is ignored.
 
 ## 2026-12-07 (pre-existing, found in the same review): charge and beta in the scattering angle
 
 - Seen: the scattering angle (as ITS's `MSangle`, used for every GBL scatterer) had neither the particle charge z nor beta in the log term:
   for He3 / alpha θ0 was a factor 2 too small (the O2 Kalman filter's correctForMaterial does include z²).
 - Changed (Align's own `getMSAngle` only, the shared ITS `MSangle` is unchanged): Highland in the PDG form, |z| in front and x z²/β² in the log term
-  (Lynch & Dahl Eq. 6). Effect: factor 2 for z = 2; < 1 % for pions, ~+7 % for a 0.5 GeV/c proton.
+  (Lynch & Dahl Eq. 6). Effect on the default θ0: a factor 2.1–2.3 for He3 above 2 GeV/c, < 1 % for pions above 0.35 GeV/c,
+  ~+7 % for a 0.5 GeV/c proton. In the log term x is at least 1e-6, also by default (before the factor z²/β²).
