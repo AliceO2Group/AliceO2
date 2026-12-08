@@ -66,6 +66,7 @@ namespace o2::gpu
 // class GPUTRDTrackerGPU;
 class GPUTPCGPUTracker;
 class GPUTPCNNClusterizerHost;
+struct GPUChainTrackingNNState;
 class GPUDisplayInterface;
 struct GPUSettingsDisplay;
 class GPUQA;
@@ -313,10 +314,15 @@ class GPUChainTracking : public GPUChain
   int32_t RunChainFinalize();
   void OutputSanityCheck();
   int32_t RunTPCTrackingSectors_internal();
+  // NN clusterizer, implemented in GPUChainTrackingNN.cxx
   void InitSofieClusterizer(bool deferCCDB = false);
-#ifdef GPUCA_HAS_SOFIE
+  void ReleaseNNClusterizer();
+  void RegisterNNProcessor(uint32_t iSector);
+  void RegisterNNDeviceProcessor(uint32_t iSector);
+  std::unique_ptr<GPUChainTrackingNNState> RunTPCClusterizerNN_prepare(bool doGPU);
+  void RunTPCClusterizerNN(GPUChainTrackingNNState& nn, GPUTPCClusterFinder& clusterer, uint32_t iSector, int32_t lane, bool doGPU, bool propagateMCLabels);
+  void RunTPCClusterizerNN_finalize(GPUChainTrackingNNState& nn, int32_t lane);
   std::vector<std::unique_ptr<GPUTPCNNClusterizerHost>> mSofieApplications;
-#endif
   int32_t RunTPCClusterizer_prepare(bool restorePointers, const GPUTPCExtraADC& extraADCs);
 #ifndef GPUCA_RUN2
   std::pair<uint32_t, uint32_t> RunTPCClusterizer_transferZS(int32_t iSector, const CfFragment& frag, int32_t lane, const GPUTPCExtraADC& extraADCs);

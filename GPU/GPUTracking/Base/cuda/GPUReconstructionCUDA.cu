@@ -630,11 +630,10 @@ void GPUReconstructionCUDA::loadKernelModules(bool perKernel)
 
 int32_t GPUReconstructionCUDA::GetNativeGPUDevice() const
 {
-  int device = -1;
-  if (GPUChkErrInternal(cudaGetDevice(&device), __FILE__, __LINE__)) {
-    throw std::runtime_error("GPU device query failed");
+  if (mDeviceId < 0) {
+    throw std::runtime_error("GPU device is not initialized");
   }
-  return device;
+  return mDeviceId;
 }
 
 void* GPUReconstructionCUDA::GetNativeGPUStream(int32_t stream) const

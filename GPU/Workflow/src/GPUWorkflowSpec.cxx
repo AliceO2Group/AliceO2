@@ -472,7 +472,6 @@ void GPURecoWorkflowSpec::doCalibUpdates(o2::framework::ProcessingContext& pc, c
     needCalibUpdate = true;
   }
   if (mSpecConfig.nnLoadFromCCDB) {
-    needCalibUpdate |= mConfig->configProcessing.nn.mlFramework == "SOFIE";
     auto dumpToFile = [](const char* buffer, std::size_t validSize, const std::string& path) {
       std::ofstream out(path, std::ios::binary | std::ios::trunc);
       if (!out.is_open()) {
@@ -486,6 +485,10 @@ void GPURecoWorkflowSpec::doCalibUpdates(o2::framework::ProcessingContext& pc, c
     };
     for (int i = 0; i < 3; i++) {
       newCalibObjects.nnClusterizerNetworks[i] = mConfig->configCalib.nnClusterizerNetworks[i];
+      if (mConfig->configProcessing.nn.mlFramework == "SOFIE" && newCalibObjects.nnClusterizerNetworks[i] != mNNClusterizerNetworksApplied[i]) { // SOFIE compiles the network, so only update the calibration (and recompile) when a new network arrived from CCDB
+        mNNClusterizerNetworksApplied[i] = newCalibObjects.nnClusterizerNetworks[i];
+        needCalibUpdate = true;
+      }
       if (mSpecConfig.nnDumpToFile && newCalibObjects.nnClusterizerNetworks[i]) {
         std::string path = std::format("tpc_nn_clusterizer_{}.onnx", i);
         dumpToFile(newCalibObjects.nnClusterizerNetworks[i]->getONNXModel(), newCalibObjects.nnClusterizerNetworks[i]->getONNXModelSize(), path);

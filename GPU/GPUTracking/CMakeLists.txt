@@ -119,6 +119,7 @@ set(SRCS_NO_H SectorTracker/GPUTPCTrackerDump.cxx
               Base/GPUReconstructionLibrary.cxx
               Base/GPUReconstructionDebug.cxx
               Global/GPUChainTrackingClusterizer.cxx
+              Global/GPUChainTrackingNN.cxx
               Global/GPUChainTrackingTransformation.cxx
               Global/GPUChainTrackingTRD.cxx
               Global/GPUChainTrackingRefit.cxx
