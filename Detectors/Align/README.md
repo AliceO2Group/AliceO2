@@ -47,7 +47,7 @@ per-detector selections (`TRD*`, `minTPC*`, `minTOFClusters`, cosmics `cosm*`), 
 | Option | Default | Meaning |
 |---|---|---|
 | `--disable-mc` | off | MC labels are read and propagated unless this is given |
-| `--track-sources` | all | comma-separated list of track sources, e.g. `ITS,ITS-TPC,ITS-TPC-TRD`; `cosmic-ext` switches to the `TrackCosmicsExtended` input (see [doc/Cosmics.md](doc/Cosmics.md)). Only `ITS, TPC, ITS-TPC, ITS-TPC-TRD, ITS-TPC-TOF, ITS-TPC-TRD-TOF` are accepted |
+| `--track-sources` | all | comma-separated list of track sources, e.g. `ITS,ITS-TPC,ITS-TPC-TRD`; `cosmic-ext` switches to the `TrackCosmicsExtended` input (see [doc/Cosmics.md](doc/Cosmics.md)). Only `ITS, TPC, ITS-TPC, ITS-TPC-TRD, ITS-TPC-TOF, ITS-TPC-TRD-TOF, MFT` are accepted |
 | `--detectors` | `ITS` | detectors participating in the alignment and the accepted combinations of them, see below |
 | `--with-its3` | off | ITS3 alignment mode |
 | `--output` | empty | comma-separated list of `VerboseGBL, MilleData, MilleSteer, MilleRes, MisRes, WeakModesDiag, WeakModesDiagIni, Regularize`. `MilleData` and `VerboseGBL` imply reading the data; `MilleRes`, `WeakModesDiag`, `WeakModesDiagIni` and `Regularize` read no data (a dummy source is inserted). `Regularize` cannot be combined with `VerboseGBL`/`MilleData` |
@@ -75,7 +75,7 @@ Meaning of the `--output` items not mentioned above:
 ### Selecting detectors and their combinations
 
 `--detectors` takes a comma-separated list whose items are either a single detector or several
-detectors joined by hyphens. Allowed detectors are `ITS`, `TPC`, `TRD`, `TOF`. The list is
+detectors joined by hyphens. Allowed detectors are `ITS`, `TPC`, `TRD`, `TOF`, `MFT` (standalone only). The list is
 interpreted in two ways:
 
 1. **Participating detectors**: the union of all items. Only these have their clusters/tracklets
@@ -88,7 +88,7 @@ interpreted in two ways:
 
 Example: `--detectors ITS,ITS-TRD,TOF-ITS` uses ITS, TRD and TOF as alignable detectors, and builds GBL
 tracks made of contributions from the ITS alone, ITS+TRD, or by ITS+TOF. An ITS-TPC-TRD-TOF track will be fitted as ITS-TRD as this is the first combination matching the request while the ITS+TRD+TOF is not in the list. The TPC in any combinations will be simply ignored.
-The tracks mentioned in the `--detectors` option must be of course a subset of the `--track-sources` tracks.
+The tracks mentioned in the `--detectors` option must be of course a subset of the `--track-sources` tracks: every combination must be a subset of the detectors of at least one `--track-sources` entry, otherwise the workflow warns, and is fatal if it processes data.
 
 Plain lists (`--detectors ITS,TPC`) thus accept only tracks having exactly the ITS, or exactly the
 TPC, points; to also accept the tracks with both, add `ITS-TPC`.
@@ -101,6 +101,11 @@ Detector specifics:
 - **Cosmics** (`--track-sources cosmic-ext`): no vertex, the two legs of the cosmic are joined in one GBL trajectory,
   [doc/Cosmics.md](doc/Cosmics.md).
 - **TPC**: only the drift calibration is aligned (see below).
+- **MFT**: standalone forward tracks constrained by the vertex refitted with ITS, see [doc/MFT.md](doc/MFT.md). With `MFT` the
+  ITS clusters are always loaded; `--track-sources` must contain `MFT` and the sources with ITS of the vertex contributors (e.g.
+  `ITS-TPC,ITS-TPC-TRD,ITS-TPC-TOF,ITS-TPC-TRD-TOF,ITS,MFT`), `ITS` itself being required only with the PV constraint
+  (`AlignParams.usePVConstraintMinTracks > 0`, the default). If ITS is in no `--detectors` combination its DOFs are all fixed,
+  if there is no barrel combination the mean vertex is not aligned.
 
 ## What defines an alignment
 
@@ -267,7 +272,7 @@ The scripts in [scripts/](scripts) are driven by environment variables (`ALG*`, 
 | `label_mille_results.py` | attaches volume names to the parameters of `millepede.res` |
 | `runCheckResid.sh` | checkResid study with the alignment under test |
 | `CreateTimeSlots.C` | time-slot JSON for `MVTimeSlotsJson`/`VDTimeSlotsJson` |
-| `drawWeakModes.C`, `getSagitta.C`, `drawHBShift.C`, `TRDTOFResid.C` | plots of the diagnostics above |
+| `drawWeakModes.C`, `getSagitta.C`, `drawHBShift.C`, `TRDTOFResid.C`, `MFTResid.C` | plots of the diagnostics above |
 | `skimCosmExt.sh/.C` | selection of cosmics for the `cosmic-ext` input |
 
 ## Building

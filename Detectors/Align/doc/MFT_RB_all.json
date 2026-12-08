@@ -1,0 +1,27 @@
+[
+  {
+    "#": "level 0: the whole MFT",
+    "match": "MFT",
+    "rigidBody": "all"
+  },
+  {
+    "#": "level 1: the 2 halves h = 0, 1",
+    "match": "MFT_0/MFT_H_[0-1]_[0-1]",
+    "rigidBody": "all"
+  },
+  {
+    "#": "level 2: the 5 half-disks d = 0-4 of each half",
+    "match": "MFT_0/MFT_H_[0-1]_[0-1]/MFT_D_[0-1]_[0-4]_[0-4]",
+    "rigidBody": "all"
+  },
+  {
+    "#": "level 3: the ladders of each half-disk, named by their geometry ladder ID",
+    "match": "MFT_0/MFT_H_[0-1]_[0-1]/MFT_D_[0-1]_[0-4]_[0-4]/MFT_L_[0-1]_[0-4]_[0-9]+_[0-9]+",
+    "rigidBody": "all"
+  },
+  {
+    "#": "level 4: the chips (sensors) of each ladder",
+    "match": "MFT_0/MFT_H_[0-1]_[0-1]/MFT_D_[0-1]_[0-4]_[0-4]/MFT_L_[0-1]_[0-4]_[0-9]+_[0-9]+/MFT_C_[0-1]_[0-4]_[0-9]+_[0-9]+",
+    "rigidBody": "all"
+  }
+]

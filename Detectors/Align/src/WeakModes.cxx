@@ -62,8 +62,12 @@ struct Branch {
 int layerOf(const std::string& symName)
 {
   static const std::regex re("Layer([0-9]+)");
+  static const std::regex reMFT("MFT_D_[0-9]+_([0-9]+)_"); // MFT: the disk
   std::smatch m;
-  return std::regex_search(symName, m, re) ? std::stoi(m[1]) : -1;
+  if (std::regex_search(symName, m, re) || std::regex_search(symName, m, reMFT)) {
+    return std::stoi(m[1]);
+  }
+  return -1;
 }
 
 SensorDisp makeSensorDisp(const Volume* vol, const TGeoHMatrix& cumulative)

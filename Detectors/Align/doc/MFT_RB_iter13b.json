@@ -1,0 +1,132 @@
+[
+  {
+    "#": "FIRST: give every volume of the MFT branch a rigid-body DOF set, all 6 DOFs fixed, so that the levels not freed below are written to mp2param.txt with presigma -1. A volume matched by no rule gets no DOF set and is not written at all, and pede then creates a free parameter for every ladder/chip label it finds in mp2data.bin (recorded with the wide-open MFT_RB_all.json) -> rank defect. The rules below override the 293 volumes they match.",
+    "match": "MFT_0/.*",
+    "rigidBody": "fixed"
+  },
+  {
+    "#": "level 0: the MFT frame wrt the ITS vertex, unchanged since iteration 1. Its origin sits at z=0, the nominal IP. TX,TY are measured by the DCA offset; RX,RY by the DCA slope vs vtxZ; TZ by the rise of dcaR with 1/|tanl|. Only RZ (curl about the beam) stays a true null direction and is pinned per half below.",
+    "match": "MFT",
+    "rigidBody": [
+      "TX",
+      "TY",
+      "TZ",
+      "RX",
+      "RY"
+    ]
+  },
+  {
+    "#": "level 1: the 2 halves, the rule of iterations 1 and 4. The 3 mode equations close the half-antisymmetric transverse+shear direction that iteration 2 ran 0.5 mm along once it freed half TZ,RX,RY and dropped globalTilt_x/y. Iteration 6 adds pinChildrenMean TZ here: the half TZ is fixed, so writeRigidBodyConstraints writes no equation over the 5 half-disk TZ of a half (the second case of 'Automatic vs. Optional Constraints'), their mean is free to drift, and it is degenerate with the level-0 TZ -- which is how the latter went from -210 um in iteration 4 to +1354 um in iteration 5 while the half-disk TZ mean went to -200 um. 2 equations.",
+    "match": "MFT_0/MFT_H_[01]_[01]",
+    "rigidBody": [
+      "TX",
+      "TY"
+    ],
+    "groupModes": [
+      "curl",
+      "globalTilt_x",
+      "globalTilt_y"
+    ],
+    "pinChildrenMean": [
+      "TZ"
+    ]
+  },
+  {
+    "#": "level 1, prior on the half gap. Iteration 4 kept the rule above and still came out with TY = +-339 um antisymmetric between the halves (pede error 1.16 um) for exactly the residuals of iteration 2, i.e. along a direction the data does not resolve: within one half y keeps one sign, so a half-disk RX tilt and a half TY shift move the sensors alike to first order, and curl/globalTilt do not span that pair. 50 um is the mechanical tolerance on the position of a half after a closing, so this is both an honest prior and a diagnostic: a flat direction is pulled all the way to 0 +- 50 um, whereas a value still far outside it means the motion is driven by the data and not by the degeneracy. The companion measure is fixing the half-disk RX,RY in the next rule. Note that a measurement rule may carry no rigidBody clause, hence the separate rule.",
+    "match": "MFT_0/MFT_H_[01]_[01]",
+    "measurement": {
+      "TY": [
+        0.0,
+        0.005
+      ]
+    }
+  },
+  {
+    "#": "level 2: the 5 half-disks of each half, the three translations only. RX,RY were dropped in iteration 6 and RZ goes now, for the same reason: writeRigidBodyConstraints admits a child's free DOF to a parent *rotation* equation only if some free DOF of the same kind passes the MinChildrenCoupling cut, so with the ladders free in translation alone no equation would be written for half-disk RZ -- while the tangential pattern of the ladder shifts across a disk realises precisely that rotation. A disk rotation is not lost, it is carried by the ladder shifts, and unlike the pair it would form with a free disk RZ it is then a direction the data measure rather than a degeneracy. The half-disk TZ keeps its mean equation over the ladder TZ, and TX,TY now get theirs too (iteration 6 had no free in-plane DOF below this level at all).  Iteration 7 extends globalModes from the two longitudinal entries to every family whose field the MFT data cannot resolve, because the ladder in-plane freedom makes the transverse ones realisable for the first time: MFT tracks are straight (the dipole is downstream), so a radial dilation, a twist and the p=1 polar members are absorbed by the track slope, and the p=0 members only by the vertex constraint. There is direct evidence for this: iteration 2 ran tangentialHarmonic2_sin2phi to 576 um. curl and globalTilt are deliberately NOT in the list -- they are group equations on the halves, whose groups together cover almost exactly the same volumes, and the doc warns that a global equation tiled by its group ones is an exact rank defect. bowing and sagitta are left out as directions the data do measure. 35 equations: radialScaling 1, zScaling 1, twist 1, elliptical 2, radialHarmonic 8, tangentialHarmonic 8, radialPolar 5, tangentialPolar 5, longitudinalPolar 4.",
+    "match": "MFT_0/MFT_H_[01]_[01]/MFT_D_[01]_[0-4]_[0-4]",
+    "rigidBody": [
+      "TX",
+      "TY",
+      "TZ"
+    ],
+    "globalModes": [
+      "radialScaling",
+      "zScaling",
+      "twist",
+      "elliptical",
+      "radialHarmonic",
+      "tangentialHarmonic",
+      "radialPolar",
+      "tangentialPolar",
+      "longitudinalPolar"
+    ]
+  },
+  {
+    "#": "level 3: the 280 ladders, all three translations. The ladder local frame is the TGeo one: local Z is the normal (+- the beam), local X runs along the line of chips (radial), local Y across it (tangential). Freeing TZ alone, as iterations 5 and 6 did, was shown to be the wrong model: fitting dr = a + b*g + c*(r-<r>) per ladder on the debug tree, with g = 1/|tg lambda| and r separated, gives b = 87.4 um rms at 4.9 sigma, a = 11.3 um at 4.4 sigma and a radial gradient c = 4.14 um/cm at 11.1 sigma (see doc/history.md, 2026-12-12). A ladder TZ produces b*g alone, with no constant and no gradient, so pede had to compromise: its 25.7 um was dominated by the mean residual, which a and c very nearly cancel, and the leftover leaked into the only in-plane freedom the configuration had, degrading r dphi at every attempt. TX gives the constant a (the radial offset) its home. TY is freed with it because r dphi is the component that suffered. The radial gradient c is NOT a rigid motion of a ladder and still has nowhere to go: only per-chip in-plane DOFs can hold it, which is the step after this. Iteration 8 keeps this rule and adds the chips below it, so the radial gradient finally has a home; the ladder TX,TY are now pinned to the mean of their chips' in-plane motion, and the ladder TZ is not (a chip free only in its own plane cannot realise a motion along the normal, so there is nothing for it to be degenerate with and no equation is written -- the unproblematic third case).",
+    "match": "MFT_0/MFT_H_[01]_[01]/MFT_D_[01]_[0-4]_[0-4]/MFT_L_[0-9_]+",
+    "rigidBody": [
+      "TX",
+      "TY",
+      "TZ"
+    ],
+    "globalModes": [
+      "radialScaling",
+      "zScaling",
+      "twist",
+      "elliptical",
+      "radialHarmonic",
+      "tangentialHarmonic",
+      "radialPolar",
+      "tangentialPolar",
+      "longitudinalPolar"
+    ]
+  },
+  {
+    "#": "level 4: the 936 chips, in-plane only. SensorMFT uses the permuted forward frame, in which the chip's local Y is the normal (~ the beam for all 936) and local X, Z lie in the measurement plane, so TX,TZ is the in-plane pair -- the mirror of the step just taken at ladder level, and the level the whole study has been converging on. The three-parameter per-ladder fit dr = a + b*g + c*(r-<r>) measures the radial gradient c at 4.14 um/cm and 11.1 sigma (doc/history.md, 2026-12-12), a gradient of dr ALONG the ladder which is not a rigid motion of a ladder at any amplitude; the chips are strung out in r inside the ladder, so a differential in-plane shift of them is exactly that field. The residuals point the same way: after iteration 7 the per-chip mean residual is 3.2 times the per-ladder one (2.63 against 0.82 um), i.e. what is left sits inside the ladders. Statistics are not the issue: milleReplay measures 0.20 and 0.21 um single-parameter errors on a chip TX and TZ. The chip normal (TY) is deliberately left fixed for now, to keep this step a single change; it is the natural iteration 9. Iteration 12 adds RY, the rotation about the chip normal (local Y of the permuted SensorMFT frame), the only change wrt iteration 8. A per-chip fit of the unbiased residuals of solA8V0 to translation + rotation about the normal (ladderTest/chipaff.C) gives alpha = 714 urad rms at 44 urad error, 70% of the chips beyond 5 sigma, B0/B+ correlation +0.978, mostly common to the chips of a ladder (641 urad rms of the ladder means, 269 within), and removing it takes the per-ladder slope of dr vs 1/|tg lambda| from 75 to 29 um rms and that of r dphi from 69 to 36 um (doc/history.md, 2026-12-12). No rule is added for the new DOF: the ladder RZ stays fixed and unpinned, so the common rotation of a ladder is carried by its chips' RY and left to the data; the only null direction it opens, the rotation of a half about the beam, is closed by the curl group equation of the halves, and the twist and the other globalModes of this rule pick the RY terms up automatically (modeSensorProjection sums the mode over every free DOF of the flagged volumes). Iteration 13 adds TY, the chip normal: after iteration 12 the per-chip fit of the unbiased residuals still asks for an offset along the normal of 146 um rms at 16 um error, unchanged from iteration 8, which follows the track slope and not the position on the chip (doc/history.md, 2026-12-12); it is what is left as the zigzag of dr vs 1/|tg lambda| once the chip TX has absorbed its chip mean. With the chips free along the normal every ladder TZ gets its mean equation over its chips' TY automatically. Iteration 13b: the chip TY is fixed again, this is iteration 12 with the priors of iteration 13.",
+    "match": "MFT_0/MFT_H_[01]_[01]/MFT_D_[01]_[0-4]_[0-4]/MFT_L_[0-9_]+/MFT_C_[0-9_]+",
+    "rigidBody": [
+      "TX",
+      "TZ",
+      "RY"
+    ],
+    "globalModes": [
+      "radialScaling",
+      "zScaling",
+      "twist",
+      "elliptical",
+      "radialHarmonic",
+      "tangentialHarmonic",
+      "radialPolar",
+      "tangentialPolar",
+      "longitudinalPolar"
+    ]
+  },
+  {
+    "#": "level 3, prior on the ladder TZ, 200 um. The ten weakest eigenvectors of the iteration-12 matrix (errors 10-23 um) are each 96-97% the TZ of a few ladders at the edge of the acceptance; the prior is 10-600 times looser than the data on every populated ladder (errors 0.3-3.6 um) and only bounds a ladder the data do not hold. A measurement rule may carry no rigidBody clause, hence the separate rule.",
+    "match": "MFT_0/MFT_H_[01]_[01]/MFT_D_[01]_[0-4]_[0-4]/MFT_L_[0-9_]+",
+    "measurement": {
+      "TZ": [
+        0.0,
+        0.02
+      ]
+    }
+  },
+  {
+    "#": "level 4, priors on the chips. TX,TZ 50 um: a chip TX and its TY are separated only by the spread of 1/|tg lambda| inside the chip (the chip-mean of a normal offset dz is a radial shift dz*g), which is how the in-plane chip TX reached 58 um rms in iteration 12 while standing in for the normal; the prior makes the fit prefer the normal where the data cannot tell, and is 250-500 times looser than the 0.1-0.2 um data error on an in-plane shift otherwise. TY 10 um: the chips are glued on the ladder, so their offset along the normal is the glue thickness variation. The residuals ask for ~100 um rms of chip-to-chip offset inside a ladder with no ladder or disk coherence (doc/history.md, 2026-12-12), which is not mechanically credible, so this prior is a diagnostic: the data error on a chip TY is ~1.3 um, the prior does NOT hold a 100 um value back, and a solution with the chip TY far outside it means the DOF absorbs something else than a z offset and iter13b (chip TY fixed) is the one to use. RY 2 mrad: 11 urad median data error, the prior only matters for the chips with a few hundred records (one of them took 21.8 mrad in iteration 12).",
+    "match": "MFT_0/MFT_H_[01]_[01]/MFT_D_[01]_[0-4]_[0-4]/MFT_L_[0-9_]+/MFT_C_[0-9_]+",
+    "measurement": {
+      "TX": [
+        0.0,
+        0.005
+      ],
+      "TZ": [
+        0.0,
+        0.005
+      ],
+      "RY": [
+        0.0,
+        0.002
+      ]
+    }
+  }
+]

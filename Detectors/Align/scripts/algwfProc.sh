@@ -2,13 +2,13 @@
 
 source ${O2_ROOT}/share/Detectors/Align/scripts/setenv_align.sh
 
-require_env ALGDataDir ALGConfig ALGDetList
+require_env ALGDataDir ALGConfig ALGDetList ALGDbgFrac
 
 export ALICEO2_CCDB_CURL_TIMEOUT_DOWNLOAD=200
 export DPL_DISABLE_TPC_TRIGGER_READER=1
 export DPL_REPORT_PROCESSING=1
 
-: ${ALGConfString:="AlignParams.dofConfigJson=$ALGConfig;${ALGSTartMille:+AlignParams.startFromMilleRes=$ALGSTartMille;}${ALGMVSlots:+AlignParams.MVTimeSlotsJson=$ALGMVSlots;}${ALGProcStat:+AlignParams.statInFile=$ALGProcStat;}$ALGExtraConf;"}
+: ${ALGConfString:="AlignParams.dofConfigJson=$ALGConfig;AlignParams.debugTracksFraction=$ALGDbgFrac;${ALGSTartMille:+AlignParams.startFromMilleRes=$ALGSTartMille;}${ALGMVSlots:+AlignParams.MVTimeSlotsJson=$ALGMVSlots;}${ALGProcStat:+AlignParams.statInFile=$ALGProcStat;}$ALGExtraConf;"}
 
 : ${ALGTFThrottle:=$ALGNLanes}
 : ${ALGOutType:="MilleData,MilleSteer"}

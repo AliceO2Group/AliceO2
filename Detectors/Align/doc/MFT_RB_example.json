@@ -1,0 +1,7 @@
+[
+  { "#": "MFT half-disks: all rigid-body DOFs; ladders: the in-plane shifts (local x, z) and the rotation about the normal (local y). ITS (implicit) stays fixed.",
+    "match": "MFT_0/MFT_H_[01]_[01]/MFT_D_[01]_[0-4]_[0-4]",
+    "rigidBody": "all" },
+  { "match": "MFT_0/MFT_H_[01]_[01]/MFT_D_[01]_[0-4]_[0-4]/MFT_L_[01]_[0-4]_[0-9]+_[0-9]+",
+    "rigidBody": ["TX", "TZ", "RY"] }
+]

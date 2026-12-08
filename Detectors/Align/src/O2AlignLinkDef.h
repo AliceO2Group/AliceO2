@@ -14,6 +14,7 @@
 #pragma link off all classes;
 #pragma link off all functions;
 
+#pragma link C++ class o2::align::DerivativeContext + ;
 #pragma link C++ class o2::align::DOFSet + ;
 #pragma link C++ class o2::align::RigidBodyDOFSet + ;
 #pragma link C++ class o2::align::LegendreDOFSet + ;

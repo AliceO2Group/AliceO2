@@ -15,7 +15,7 @@
 #include <vector>
 #include <array>
 #include <string>
-#include "DataFormatsITSMFT/ClusterID.h"
+#include "DataFormatsITSMFT/ClustersPerLayer.h"
 
 #include "DataFormatsITSMFT/CompCluster.h"
 #include "ITSMFTReconstruction/ChipMappingITS.h"
@@ -73,7 +73,7 @@ class DetectorITS : public Detector
   /// ranges with hyphen (e.g. "0-11,25,300-310"). Empty string: no requirement.
   void setRequestedChips(const std::string& req);
 
-  const std::vector<FrameInfoExt>& getPointsInfo() const { return mITSPointsInfo; }
+  const std::vector<FrameInfoExt>& getPointsInfo() const { return mITSPoints.getClusters(); }
 
   std::string reportDOFSummary() const final;
 
@@ -85,18 +85,16 @@ class DetectorITS : public Detector
   FrameInfoExt makeClusterPoint(const o2::itsmft::CompClusterExt& cls, PattIt& pattIt, bool findOverlaps) const;
   bool isOverlapCandidate(const o2::BaseCluster<float>& cl, const o2::BaseCluster<float>& oClus, int side) const;
   bool isOverlapPair(const FrameInfoExt& a, const FrameInfoExt& b) const;
-  int flatClusterIndex(int id) const { return mITSLayerOffsets[o2::itsmft::clusID2Layer(id)] + o2::itsmft::clusID2Index(id); }
   bool mIsITS3{false};
   const o2::itsmft::TopologyDictionary* mITSDict{nullptr};
   const o2::its3::TopologyDictionary* mIT3Dict{nullptr};
   std::vector<o2::itsmft::ChipMappingITS::Overlaps> mOverlaps;
   std::vector<int> mITSOvlCandidateID;
   std::vector<int> mITSOvlClusRef;
-  std::array<int, o2::itsmft::MaxClusLayers> mITSLayerOffsets{};
-  std::vector<FrameInfoExt> mITSPointsInfo;
-  std::vector<char> mRequestedChip; // per chip: the track must be contributed by at least one of the flagged chips; empty = no requirement
-  bool mCosmGoldActive{false};      // the golden selection is applied to the current cosmic
-  std::vector<bool> mCosmGoldKeep;  // per clITS of the current cosmic: hit kept by the golden selection (all false if the cosmic is not golden)
+  o2::itsmft::ClustersPerLayer<FrameInfoExt> mITSPoints; // point per ITS cluster of the TF, layer by layer, by composed cluster ID
+  std::vector<char> mRequestedChip;                      // per chip: the track must be contributed by at least one of the flagged chips; empty = no requirement
+  bool mCosmGoldActive{false};                           // the golden selection is applied to the current cosmic
+  std::vector<bool> mCosmGoldKeep;                       // per clITS of the current cosmic: hit kept by the golden selection (all false if the cosmic is not golden)
 };
 
 } // namespace o2::align

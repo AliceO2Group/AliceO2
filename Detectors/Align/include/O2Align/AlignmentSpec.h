@@ -34,7 +34,7 @@ enum class OutputOpt : uint16_t {
 };
 using OutputEnum = utils::EnumFlags<OutputOpt>;
 
-o2::framework::DataProcessorSpec getAlignmentSpec(o2::dataformats::GlobalTrackID::mask_t srcTracks, o2::dataformats::GlobalTrackID::mask_t detectors, const std::vector<o2::detectors::DetID::mask_t>& detCombinations, bool cosmicsExt, bool useMC, bool withITS3, bool requestCTPLumi, o2::align::OutputEnum out, bool itsStag = false);
+o2::framework::DataProcessorSpec getAlignmentSpec(o2::dataformats::GlobalTrackID::mask_t srcTracks, o2::dataformats::GlobalTrackID::mask_t detectors, const std::vector<o2::detectors::DetID::mask_t>& detCombinations, bool cosmicsExt, bool useMC, bool withITS3, bool requestCTPLumi, o2::align::OutputEnum out, bool itsStag = false, bool mftStag = false);
 } // namespace o2::align
 
 #endif

@@ -51,10 +51,11 @@ class Detector
     DetTPC,
     DetTRD,
     DetTOF,
+    DetMFT, // forward detector, its tracks have their own (forward) model, see DetectorMFT
     NDetectors
   };
-  static constexpr const char* DetName[NDetectors] = {"PVT", "ITS", "TPC", "TRD", "TOF"};
-  static constexpr int O2DetID[NDetectors] = {-1, o2::detectors::DetID::ITS, o2::detectors::DetID::TPC, o2::detectors::DetID::TRD, o2::detectors::DetID::TOF};
+  static constexpr const char* DetName[NDetectors] = {"PVT", "ITS", "TPC", "TRD", "TOF", "MFT"};
+  static constexpr int O2DetID[NDetectors] = {-1, o2::detectors::DetID::ITS, o2::detectors::DetID::TPC, o2::detectors::DetID::TRD, o2::detectors::DetID::TOF, o2::detectors::DetID::MFT};
   static_assert(NDetectors <= Label::DET_GLOBAL, "Detector index clashes with the code reserved for the root of the hierarchy");
 
   explicit Detector(DetIdx det) : mDetIdx(det) {}

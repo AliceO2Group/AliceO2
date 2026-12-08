@@ -22,7 +22,7 @@ for inps in $(grep -v '^\s*#' $ALGDataList) ; do
   mkdir -p $outd
   pushd $outd
     if ALGDataDir="$inps" $script ; then
-      [[ -f mp2data_0.bin ]] && merge mp2data.bin mp2data_*.bin
+      [[ -f mp2data_0.bin ]] && [[ -n $ALGMergeMilleData  && $ALGMergeMilleData == "1" ]]  && merge mp2data.bin mp2data_*.bin
     else
       echo "Processing of $inps failed"
     fi
