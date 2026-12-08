@@ -20,6 +20,8 @@
 # If the environment variable REDO_COMMITS is set (comma-separated git revisions of commits in the range, or ALL for all commits of the range), these commits are processed again like new ones (their old results are removed when they are processed).
 # Recommended: STANDALONE_DIR with an optimized build with GPUCA_RTC_NO_COMPILED_KERNELS enabled (faster builds) for the performance runs, and BENCHMARK_QA_RUNDIR with a second build without GPU backends and with GPUCA_DETERMINISTIC_MODE=GPU for the qa.
 # If the build of a commit compiles nothing (from the second built commit on), the file nochange.txt with the hash of the last benchmarked commit is written: the binaries and thus the results are the same.
+# If the commit before the first one to process was already benchmarked successfully before (skipped at the beginning of the range), it is built first (only in STANDALONE_DIR), so that the first processed commit can already be marked as nochange.txt.
+# The qa folder is only checked for changes once it was built in this run, before that only STANDALONE_DIR decides.
 
 import atexit
 import fcntl
@@ -154,8 +156,19 @@ def build(d, logFile):
     return ret == 0, ret != 0 or RE_COMPILED.search(out) is not None
 
 
-lastBenchmarked = None  # Last commit built and benchmarked in this run, the builds are from this commit or a later one without changes
+lastBenchmarked = None  # Last commit with results whose binaries equal the current build (benchmarked in this run, or the pre-built skipped commit)
+qaBuilt = False  # qaDir was built in this run, only then it can tell whether a commit changed nothing
 try:
+    iPrev = commits.index(todo[0]) - 1 if todo else -1
+    prevDir = os.path.join(resultDir, commits[iPrev]) if iPrev >= 0 else None
+    if prevDir and "compilation.failed" not in os.listdir(prevDir):  # Skipped commit before the first to process: build it as reference for nochange.txt
+        prev = commits[iPrev]
+        git(src, "checkout", "-q", "--detach", prev)
+        progress("Building last skipped commit %s as reference" % prev)
+        if build(caDir, os.devnull)[0]:
+            refFile = os.path.join(prevDir, "nochange.txt")
+            with open(refFile) if os.path.exists(refFile) else open(os.devnull) as f:
+                lastBenchmarked = f.read().strip() or prev  # The commit holding the results
     for iCommit, commit in enumerate(todo):
         commitDir = os.path.join(resultDir, commit)
         if os.path.lexists(commitDir):  # Interrupted before, or redone
@@ -169,7 +182,7 @@ try:
         date, subject = git(src, "log", "-1", "--format=%cd%x09%s", "--date=format:%Y-%m-%d %H:%M", commit).split("\t", 1)
         progress("Building commit %d/%d (%s, %s: %s)" % (iCommit + 1, len(todo), commit, date, subject[:100]))
         ok, compiled = build(caDir, os.path.join(commitDir, "compilation.failed"))
-        if ok and not compiled and qaDir != caDir:
+        if ok and not compiled and qaDir != caDir and qaBuilt:
             compiled = build(qaDir, os.devnull) != (True, False)  # A failure is handled as failed qa run below
         if ok and not compiled and lastBenchmarked:
             with open(os.path.join(commitDir, "nochange.txt"), "w") as f:
@@ -182,6 +195,7 @@ try:
                     runDir = qaDir if name == "qa" else caDir
                     if runDir != caDir:
                         progress("Building commit %d/%d (%s) in %s" % (iCommit + 1, len(todo), commit, runDir))
+                        qaBuilt = True
                         if not build(runDir, os.path.join(commitDir, name + ".failed"))[0]:  # Build log as failed run
                             continue
                     cmd = ["./ca"] + args + (["--QAplotsDir", os.path.join(commitDir, "plots")] + qaArgs if name == "qa" else userArgs)
