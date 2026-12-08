@@ -64,12 +64,14 @@ class GPUQA
 
 #include "GPUTPCDef.h"
 #include "GPUDataTypesIO.h"
+#include "utils/unique_file.h"
 #include <cstdio>
 #include <cmath>
 #include <vector>
 #include <memory>
 #ifndef GPUCA_RUN2
 #include <span>
+#include <string>
 #endif
 
 namespace o2
@@ -98,7 +100,6 @@ struct GPUQAGarbageCollection;
 class GPUQA
 {
  public:
-  GPUQA();
   GPUQA(GPUChainTracking* chain, const GPUSettingsQA* config = nullptr, const GPUParam* param = nullptr);
   ~GPUQA();
 
@@ -171,7 +172,7 @@ class GPUQA
   void ChangePadTitleSize(TPad* p, float size);
   void DrawHisto(TH1* histo, char* filename, char* options);
   void doPerfFigure(float x, float y, float size);
-  void GetName(char* fname, int32_t k, bool noDash = false);
+  std::string GetName(int32_t k, bool noDash = false);
   template <class T>
   T* GetHist(T*& ee, std::vector<std::unique_ptr<TFile>>& tin, int32_t k, int32_t nNewInput);
 
@@ -289,8 +290,8 @@ class GPUQA
 
   struct counts_t {
     int64_t nRejected = 0, nTube = 0, nTube200 = 0, nLoopers = 0, nLowPt = 0, n200MeV = 0, nPhysics = 0, nProt = 0, nUnattached = 0, nTotal = 0, nHighIncl = 0, nAbove400 = 0, nFakeRemove400 = 0, nFullFakeRemove400 = 0, nBelow40 = 0, nFakeProtect40 = 0;
-    int64_t nMergedLooperConnected = 0, nMergedLooperUnconnected = 0, nCorrectlyAttachedNormalized = 0, nCorrectlyAttachedNormalizedNonFake = 0;
-    double nUnaccessible = 0;
+    int64_t nMergedLooperConnected = 0, nMergedLooperUnconnected = 0;
+    double nUnaccessible = 0, nCorrectlyAttachedNormalized = 0, nCorrectlyAttachedNormalizedNonFake = 0;
   } mClusterCounts;
 
   TH1F* mTrackPt;
@@ -365,7 +366,7 @@ class GPUQA
   int32_t mMCTrackMin = -1, mMCTrackMax = -1;
 
   const o2::tpc::ClusterNativeAccess* mClNative = nullptr;
-  FILE* mTextDump = nullptr;
+  unique_file mTextDump;
 };
 
 inline bool GPUQA::SuppressTrack(int32_t iTrack) const { return (mConfig.matchMCLabels.size() && !mGoodTracks[mNEvents][iTrack]); }

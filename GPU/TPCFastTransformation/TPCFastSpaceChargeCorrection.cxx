@@ -17,10 +17,10 @@
 #include "TPCFastSpaceChargeCorrection.h"
 #include "GPUCommonLogger.h"
 
-#include <iostream>
 #include <string>
 #include <cmath>
-#include <sstream>
+#include <format>
+#include <utility>
 #include "Spline2DHelper.h"
 
 using namespace o2::gpu;
@@ -635,9 +635,7 @@ double TPCFastSpaceChargeCorrection::testInverse(bool prn)
 
     std::string toString()
     {
-      std::stringstream ss;
-      ss << V << "(" << Sector << "," << Row << ")";
-      return ss.str();
+      return std::format("{:g}({},{})", V, Sector, Row);
     }
   };
 

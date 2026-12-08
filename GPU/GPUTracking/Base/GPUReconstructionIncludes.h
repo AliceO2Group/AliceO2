@@ -17,7 +17,6 @@
 
 #ifndef WIN32
 #include <sys/syscall.h>
-#include <semaphore.h>
 #include <fcntl.h>
 #include <sched.h>
 #endif
@@ -26,7 +25,5 @@
 #include "GPULogging.h"
 #include "GPUDataTypesIO.h"
 
-#include <iostream>
-#include <fstream>
 
 #endif // GPURECONSTRUCTIONINCLUDES_H

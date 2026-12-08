@@ -21,6 +21,9 @@
 #include "FlatObject.h"
 #include "GPUCommonDef.h"
 #include "SplineUtil.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <functional>
+#endif
 
 #if !defined(__CLING__) && !defined(G__ROOT) && !defined(GPUCA_GPUCODE) && !defined(GPUCA_NO_VC)
 #include <Vc/Vc>
@@ -68,7 +71,7 @@ class SplineContainer : public FlatObject
 #if !defined(GPUCA_GPUCODE) && !defined(GPUCA_STANDALONE)
   /// approximate a function F with this spline
   void approximateFunction(const double xMin[/* mXdim */], const double xMax[/* mXdim */],
-                           std::function<void(const double x[/* mXdim */], double f[/*mYdim*/])> F,
+                           const std::function<void(const double x[/* mXdim */], double f[/*mYdim*/])>& F,
                            const int32_t nAuxiliaryDataPoints[/* mXdim */] = nullptr);
 #endif
 
@@ -286,7 +289,7 @@ class SplineSpec<DataT, XdimT, YdimT, 0> : public SplineContainer<DataT>
     const auto maxXdim = maxXdimTmp.get();
     const auto nYdimTmp = SplineUtil::getNdim<YdimT>(mYdim);
     const auto nYdim = nYdimTmp.get();
-    const auto maxYdimTmp = SplineUtil::getMaxNdim<XdimT>(mYdim);
+    const auto maxYdimTmp = SplineUtil::getMaxNdim<YdimT>(mYdim);
     const auto maxYdim = maxYdimTmp.get();
 
     // const auto nParameters = 1 << (2 * nXdim);         //total Nr of Parameters necessary for one interpolation

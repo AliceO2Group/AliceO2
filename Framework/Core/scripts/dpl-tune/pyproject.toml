@@ -1,0 +1,16 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dpl-tune"
+version = "0.1.0"
+description = "Tune the runtime configuration of a DPL workflow from a short probe run"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+dpl-tune = "dpl_tune:main"
+
+[tool.hatch.build.targets.wheel]
+include = ["dpl_tune.py"]

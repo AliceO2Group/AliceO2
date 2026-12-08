@@ -18,6 +18,7 @@
 
 #include "GPUReconstructionCUDA.h"
 #include "GPUReconstructionCUDAInternals.h"
+#include <stdexcept>
 
 using namespace o2::gpu;
 
@@ -42,14 +43,11 @@ inline void GPUReconstructionCUDA::runKernelBackendTimed(const krnlSetupTime& _x
   {
     auto& x = _xyz.x;
     auto& y = _xyz.y;
-    const void* pArgs[sizeof...(Args) + 3]; // 3 is max: cons mem + y.index + y.num
-    int32_t arg_offset = 0;
+    const void* pArgs[] = {
 #ifdef GPUCA_NO_CONSTANT_MEMORY
-    arg_offset = 1;
-    pArgs[0] = &mDeviceConstantMem;
+      &mDeviceConstantMem,
 #endif
-    pArgs[arg_offset] = &y.index;
-    GPUReconstructionCUDAInternals::getArgPtrs(&pArgs[arg_offset + 1], args...);
+      &y.index, &args...};
     GPUChkErr(cuLaunchKernel(*mInternals->kernelFunctions[GetKernelNum<T, I>()], x.nBlocks, 1, 1, x.nThreads, 1, 1, 0, mInternals->Streams[x.stream], (void**)pArgs, nullptr));
   }
 }
@@ -60,9 +58,7 @@ inline void GPUReconstructionCUDA::runKernelBackend(const krnlSetupTime& _xyz, c
   auto& x = _xyz.x;
   auto& z = _xyz.z;
   if (z.evList) {
-    for (int32_t k = 0; k < z.nEvents; k++) {
-      GPUChkErr(cudaStreamWaitEvent(mInternals->Streams[x.stream], ((cudaEvent_t*)z.evList)[k], 0));
-    }
+    StreamWaitForEvents(x.stream, z.evList, z.nEvents);
   }
   {
     GPUDebugTiming timer(GetProcessingSettings().deviceTimers && GetProcessingSettings().debugLevel > 0, (deviceEvent*)mDebugEvents, mInternals->Streams, _xyz, this);

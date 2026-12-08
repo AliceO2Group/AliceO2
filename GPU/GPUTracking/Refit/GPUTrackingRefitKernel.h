@@ -24,11 +24,13 @@ namespace o2::gpu
 class GPUTrackingRefitKernel : public GPUKernelTemplate
 {
  public:
-  GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::TPCCompression; }
+  GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::Refit; }
 
   enum K : int32_t {
     mode0asGPU = 0,
     mode1asTrackParCov = 1,
+    mode2O2asGPU = 2,
+    mode3O2asTrackParCov = 3,
   };
 
   template <int32_t iKernel = defaultKernel>

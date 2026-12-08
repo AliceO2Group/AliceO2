@@ -18,6 +18,10 @@
 #include "GPUReconstructionRTCHelpers.inc"
 #include "GPUKernelsWith1Warp.inc"
 #include <algorithm>
+#include <format>
+#include <string>
+#include <string_view>
+#include <vector>
 
 using namespace o2::gpu;
 namespace rtchelpers = o2::gpu::internal::rtchelpers;
@@ -27,6 +31,8 @@ QGET_LD_BINARY_SYMBOLS(GPUReconstructionCUDArtc_src);
 QGET_LD_BINARY_SYMBOLS(GPUReconstructionCUDArtc_command);
 QGET_LD_BINARY_SYMBOLS(GPUReconstructionCUDArtc_command_arch);
 QGET_LD_BINARY_SYMBOLS(GPUReconstructionCUDArtc_command_no_fast_math);
+
+void GPUReconstructionCUDA::loadRTCParameters() { rtchelpers::loadLaunchBounds(GetProcessingSettings(), *mParDevice); }
 
 int32_t GPUReconstructionCUDA::genRTC(std::string& filename, uint32_t& nCompile)
 {
@@ -43,12 +49,11 @@ int32_t GPUReconstructionCUDA::genRTC(std::string& filename, uint32_t& nCompile)
                                   (proc.rtctech.overrideArchitecture != "" ? proc.rtctech.overrideArchitecture : std::string(_binary_GPUReconstructionCUDArtc_command_arch_start, _binary_GPUReconstructionCUDArtc_command_arch_len));
   const std::string noFastMath(_binary_GPUReconstructionCUDArtc_command_no_fast_math_start, _binary_GPUReconstructionCUDArtc_command_no_fast_math_len);
 
-  rtchelpers::loadLaunchBounds(proc, *mParDevice);
   if constexpr (std::string_view("CUDA") == "HIP") { // Check if we are RTC-compiling for HIP
     if (proc.backend.overrideEUSperCU > 0) {
       mParDevice->par_AMD_EUS_PER_CU = proc.backend.overrideEUSperCU;
     } else if (mParDevice->par_AMD_EUS_PER_CU <= 0) {
-      GPUFatal("AMD_EUS_PER_CU not set in the parameters provided for the AMD GPU, you can override this via --BACKENDbackendOverrideEUSperCU [n]");
+      GPUFatal("AMD_EUS_PER_CU not set in the parameters provided for the AMD GPU, you can override this via --BACKENDoverrideEUSperCU [n]");
     }
   }
   for (uint32_t i = 0; i < GetNKernels(); i++) {
@@ -66,7 +71,7 @@ int32_t GPUReconstructionCUDA::genRTC(std::string& filename, uint32_t& nCompile)
   rtchelpers::Cache cache(proc, "cuda", {rtcSource, rtcparam, baseCommand, kernelsall, launchBounds, compilerVersions});
   if (!cache.load(filename, mRtcBinExtension, nCompile)) {
     rtchelpers::compile(proc, nCompile, "CUDA", [&](uint32_t i) {
-      const std::string fileBase = filename + "_" + std::to_string(i);
+      const std::string fileBase = std::format("{}_{}", filename, i);
       if (proc.debugLevel >= 3 && !proc.debugSilent) {
         printf("Compiling %s\n", (fileBase + mRtcSrcExtension).c_str());
       }

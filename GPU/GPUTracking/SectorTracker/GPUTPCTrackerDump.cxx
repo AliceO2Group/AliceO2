@@ -20,9 +20,12 @@
 
 #include <iostream>
 #include <cstring>
-#include <iomanip>
 #include <algorithm>
 #include <numeric>
+#include <format>
+#include <functional>
+#include <tuple>
+#include <vector>
 
 using namespace o2::gpu;
 
@@ -128,30 +131,18 @@ void GPUTPCTracker::DumpTrackletHits(std::ostream& out)
   std::vector<int32_t> Ids(nTracklets);
   std::iota(Ids.begin(), Ids.end(), 0);
   if (mRec->GetProcessingSettings().deterministicGPUReconstruction) {
-    std::sort(Ids.begin(), Ids.end(), [this](const int32_t& a, const int32_t& b) {
-      if (this->Tracklets()[a].FirstRow() != this->Tracklets()[b].FirstRow()) {
-        return this->Tracklets()[a].FirstRow() > this->Tracklets()[b].FirstRow();
-      }
-      if (this->Tracklets()[a].LastRow() != this->Tracklets()[b].LastRow()) {
-        return this->Tracklets()[a].LastRow() > this->Tracklets()[b].LastRow();
-      }
-      if (this->Tracklets()[a].Param().Y() != this->Tracklets()[b].Param().Y()) {
-        return this->Tracklets()[a].Param().Y() > this->Tracklets()[b].Param().Y();
-      }
-      return this->Tracklets()[a].Param().Z() > this->Tracklets()[b].Param().Z();
+    std::ranges::sort(Ids, std::greater{}, [this](int32_t i) { // Descending by first row, last row, Y, Z
+      const auto& t = Tracklets()[i];
+      return std::tuple(t.FirstRow(), t.LastRow(), t.Param().Y(), t.Param().Z());
     });
   }
   for (int32_t jj = 0; jj < nTracklets; jj++) {
     const int32_t j = Ids[jj];
     const auto& tracklet = Tracklets()[j];
-    out << "Tracklet " << std::setw(4) << jj << " (Rows: " << Tracklets()[j].FirstRow() << " - " << tracklet.LastRow() << ", Weight " << Tracklets()[j].HitWeight() << ") ";
+    out << std::format("Tracklet {:4} (Rows: {} - {}, Weight {}) ", jj, tracklet.FirstRow(), tracklet.LastRow(), tracklet.HitWeight());
     if (tracklet.LastRow() > tracklet.FirstRow() && (tracklet.FirstRow() >= GPUTPCGeometry::NROWS || tracklet.LastRow() >= GPUTPCGeometry::NROWS)) {
       GPUError("Error: Tracklet %d First %d Last %d", j, tracklet.FirstRow(), tracklet.LastRow());
-      out << " (Error: Tracklet " << j << " First " << tracklet.FirstRow() << " Last " << tracklet.LastRow() << ") ";
-      for (uint32_t i = 0; i < GPUTPCGeometry::NROWS; i++) {
-        // if (tracklet.RowHit(i) != CALINK_INVAL)
-        out << i << "-" << mTrackletRowHits[tracklet.FirstHit() + (i - tracklet.FirstRow())] << ", ";
-      }
+      out << std::format(" (Error: Tracklet {} First {} Last {}) ", j, tracklet.FirstRow(), tracklet.LastRow()); // No hits printed, the row range is invalid
     } else if (tracklet.LastRow() >= tracklet.FirstRow()) {
       for (uint32_t i = tracklet.FirstRow(); i <= tracklet.LastRow(); i++) {
         out << i << "-" << mTrackletRowHits[tracklet.FirstHit() + (i - tracklet.FirstRow())] << ", ";

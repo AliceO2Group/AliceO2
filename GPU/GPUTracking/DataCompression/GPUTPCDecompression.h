@@ -65,9 +65,6 @@ class GPUTPCDecompression : public GPUProcessor
   o2::tpc::ClusterNative* mNativeClustersBuffer;
   o2::tpc::ClusterNativeAccess* mClusterNativeAccess;
 
-  template <class T>
-  void SetPointersCompressedClusters(void*& mem, T& c, uint32_t nClA, uint32_t nTr, uint32_t nClU, bool reducedClA);
-
   int16_t mMemoryResInputGPU = -1;
   int16_t mResourceTmpIndexes = -1;
   int16_t mResourceTmpClustersOffsets = -1;

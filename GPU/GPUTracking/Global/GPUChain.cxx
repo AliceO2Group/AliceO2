@@ -15,9 +15,6 @@
 #include "GPUChain.h"
 using namespace o2::gpu;
 
-constexpr GPUChain::krnlRunRange GPUChain::krnlRunRangeNone;
-constexpr GPUChain::krnlEvent GPUChain::krnlEventNone;
-
 GPUChain::krnlExec GPUChain::GetGrid(uint32_t totalItems, uint32_t nThreads, int32_t stream, GPUReconstruction::krnlDeviceType d, gpudatatypes::RecoStep st)
 {
   const uint32_t nBlocks = (totalItems + nThreads - 1) / nThreads;

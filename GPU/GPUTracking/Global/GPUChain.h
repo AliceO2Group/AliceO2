@@ -21,6 +21,11 @@
 
 #include <ctime>
 #include <functional>
+#include <array>
+#include <memory>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 namespace o2::gpu
 {
@@ -129,6 +134,11 @@ class GPUChain
   // Todo: retrieve step from proc, move kernelClass->GetStep to retrieve it from GetProcessor
   inline void WriteConstantParams(int32_t stream = -1) { mRec->WriteConstantParams(stream); }
   inline void WriteToConstantMemory(RecoStep step, size_t offset, const void* src, size_t size, int32_t stream = -1, deviceEvent* ev = nullptr) { timeCpy(step, true, &GPUReconstructionCPU::WriteToConstantMemory, offset, src, size, stream, ev); }
+  template <class T> // Write src to that member of the constant memory
+  inline void WriteToConstantMemory(RecoStep step, T GPUConstantMem::* member, const T& src, int32_t stream = -1, deviceEvent* ev = nullptr)
+  {
+    WriteToConstantMemory(step, (char*)&(processors()->*member) - (char*)processors(), &src, sizeof(T), stream, ev);
+  }
   inline void GPUMemCpy(RecoStep step, void* dst, const void* src, size_t size, int32_t stream, int32_t toGPU, deviceEvent* ev = nullptr, deviceEvent* evList = nullptr, int32_t nEvents = 1) { timeCpy(step, toGPU, &GPUReconstructionCPU::GPUMemCpy, dst, src, size, stream, toGPU, ev, evList, nEvents); }
   inline void GPUMemCpyAlways(RecoStep step, void* dst, const void* src, size_t size, int32_t stream, int32_t toGPU, deviceEvent* ev = nullptr, deviceEvent* evList = nullptr, int32_t nEvents = 1)
   {
@@ -239,19 +249,14 @@ class GPUChain
   inline GPUChain* GetNextChainInQueue() { return mRec->GetNextChainInQueue(); }
 
   template <class T, class S, typename... Args>
-  bool DoDebugAndDump(RecoStep step, uint32_t mask, T& processor, S T::* func, Args&&... args)
+  bool DoDebugAndDump(RecoStep step, uint64_t mask, T& processor, S T::* func, Args&&... args)
   {
     return DoDebugAndDump(step, mask, true, processor, func, args...);
   }
   template <class T, class S, typename... Args>
-  bool DoDebugAndDump(RecoStep step, uint32_t mask, bool transfer, T& processor, S T::* func, Args&&... args);
-  template <typename... Args>
-  bool DoDebugDump(uint32_t mask, std::function<void(Args&...)> func, Args&... args);
-  template <class S, typename... Args>
-  bool DoDebugDump(uint32_t mask, S* func, Args&&... args)
-  {
-    return DoDebugDump(mask, std::function<void(Args && ...)>([&func](Args&&... args_tmp) { (*func)(args_tmp...); }), args...);
-  }
+  bool DoDebugAndDump(RecoStep step, uint64_t mask, bool transfer, T& processor, S T::* func, Args&&... args);
+  template <class F, typename... Args>
+  bool DoDebugDump(uint64_t mask, F&& func, Args&&... args); // Calls func(args...) if the debug dump is enabled for mask
 
   template <class T, class S, typename... Args>
   int32_t runRecoStep(RecoStep step, S T::* func, Args... args);
@@ -307,7 +312,7 @@ inline int32_t GPUChain::runRecoStep(RecoStep step, S T::* func, Args... args)
       timer->timerTotal.Start();
       c = std::clock();
     }
-    int32_t retVal = (reinterpret_cast<T*>(this)->*func)(args...);
+    int32_t retVal = (static_cast<T*>(this)->*func)(args...);
     if (timer) {
       SynchronizeGPU();
       timer->timerTotal.Stop();

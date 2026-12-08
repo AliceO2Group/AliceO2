@@ -15,6 +15,9 @@
 #include "TNtuple.h"
 #include "TRandom.h"
 #include "TSystem.h"
+#include <iostream>
+#include <ostream>
+#include <string>
 
 #endif
 

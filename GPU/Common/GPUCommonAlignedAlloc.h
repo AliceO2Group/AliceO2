@@ -12,10 +12,13 @@
 /// \file GPUCommonAlignedAlloc.h
 /// \author David Rohr
 
-#ifndef GPUCOMMONAKUGBEDALLOC_H
-#define GPUCOMMONAKUGBEDALLOC_H
+#ifndef GPUCOMMONALIGNEDALLOC_H
+#define GPUCOMMONALIGNEDALLOC_H
 
 #include <memory>
+#include <algorithm>
+#include <cstddef>
+#include <new>
 
 namespace o2::gpu
 {
@@ -29,9 +32,9 @@ struct alignedDeleter {
 template <typename T, std::size_t MIN_ALIGN = 0>
 struct alignedAllocator {
   using value_type = T;
-  static T* allocate(std::size_t n)
+  static T* allocate(std::size_t nBytes)
   {
-    return (T*)::operator new(n, std::align_val_t(std::max(MIN_ALIGN, alignof(T))));
+    return (T*)::operator new(nBytes, std::align_val_t(std::max(MIN_ALIGN, alignof(T))));
   }
   static void deallocate(T* ptr, std::size_t)
   {
@@ -59,4 +62,4 @@ struct aligned_unique_buffer_ptr : public std::unique_ptr<char[], alignedDeleter
 
 } // namespace o2::gpu
 
-#endif // GPUCOMMONAKUGBEDALLOC_H
+#endif // GPUCOMMONALIGNEDALLOC_H

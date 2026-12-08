@@ -45,7 +45,7 @@ namespace gpu
 /// It is a variation of IrregularSpline2D3D class, see IrregularSpline2D3D.h for more details.
 ///
 /// Important:
-///   -- The number of knots may change during initialisation
+///   -- The number of knots may change during initialization
 ///   -- Don't forget to call correctEdges() for the array of F values (see IrregularSpline2D3D.h )
 ///
 ///

@@ -104,6 +104,9 @@ class O2HitMerger : public fair::mq::Device
   // The method can be called asynchronously to data collection
   bool mergeAndFlushData();
 
+  // Writes the trees of all output files; called once all events are merged
+  void writeOutputFiles();
+
   std::map<uint32_t, uint32_t> mPartsCheckSum; //! mapping event id -> part checksum used to detect when all info
   std::string mOutFileName;                    //!
 

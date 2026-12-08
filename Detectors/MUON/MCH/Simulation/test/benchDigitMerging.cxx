@@ -65,7 +65,7 @@ static void benchDigitMerging(benchmark::State& state)
 
 // mergingFunctionIndices generate arguments from 0 to # merging functions - 1
 // to be used in the BENCHMARK macro below.
-static void mergingFunctionIndices(benchmark::internal::Benchmark* b)
+static void mergingFunctionIndices(benchmark::Benchmark* b)
 {
   for (auto i = 0; i < mergingFunctions().size(); i++) {
     b->Args({i});

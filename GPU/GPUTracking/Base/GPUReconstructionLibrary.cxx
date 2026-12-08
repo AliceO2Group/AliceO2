@@ -22,6 +22,8 @@
 #include <unistd.h>
 #endif
 #include <mutex>
+#include <memory>
+#include <string>
 
 #include "GPUReconstruction.h"
 #include "GPUReconstructionAvailableBackends.h"
@@ -154,7 +156,7 @@ int32_t GPUReconstruction::LibraryLoader::LoadLibrary()
   hGPULib = LIBRARY_LOAD(mLibName);
   if (hGPULib == nullptr) {
 #ifndef _WIN32
-    GPUImportant("The following error occured during dlopen: %s", dlerror());
+    GPUImportant("The following error occurred during dlopen: %s", dlerror());
 #endif
     GPUError("Error Opening cagpu library for GPU Tracker (%s)", mLibName);
     return 1;
@@ -181,8 +183,8 @@ GPUReconstruction* GPUReconstruction::LibraryLoader::GetPtr(const GPUSettingsDev
   if (mGPUEntry == nullptr) {
     return nullptr;
   }
-  GPUReconstruction* (*tmp)(const GPUSettingsDeviceBackend& cfg) = (GPUReconstruction * (*)(const GPUSettingsDeviceBackend& cfg)) mGPUEntry;
-  return tmp(cfg);
+  using CreateFn = GPUReconstruction* (*)(const GPUSettingsDeviceBackend&);
+  return reinterpret_cast<CreateFn>(mGPUEntry)(cfg);
 }
 
 int32_t GPUReconstruction::LibraryLoader::CloseLibrary()

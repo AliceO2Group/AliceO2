@@ -26,11 +26,12 @@ using namespace o2::gpu;
 #include <cerrno>
 #include <unistd.h>
 #endif
-#include <cstring>
+#include "utils/stdfilelock.h"
+#include <optional>
+#include <string_view>
+#include <stdexcept>
 
 class GPUTPCRow;
-
-#define SemLockName "AliceHLTTPCGPUTrackerInitLockSem"
 
 GPUReconstructionDeviceBase::GPUReconstructionDeviceBase(const GPUSettingsDeviceBackend& cfg, size_t sizeCheck) : GPUReconstructionCPU(cfg)
 {
@@ -40,52 +41,6 @@ GPUReconstructionDeviceBase::GPUReconstructionDeviceBase(const GPUSettingsDevice
 }
 
 GPUReconstructionDeviceBase::~GPUReconstructionDeviceBase() = default;
-
-int32_t GPUReconstructionDeviceBase::GetGlobalLock(void*& pLock)
-{
-#ifdef _WIN32
-  HANDLE* semLock = new HANDLE;
-  *semLock = CreateSemaphore(nullptr, 1, 1, SemLockName);
-  if (*semLock == nullptr) {
-    GPUError("Error creating GPUInit Semaphore");
-    return (1);
-  }
-  WaitForSingleObject(*semLock, INFINITE);
-#elif !defined(__APPLE__) // GPU not supported on MacOS anyway
-  sem_t* semLock = sem_open(SemLockName, O_CREAT, 0x01B6, 1);
-  if (semLock == SEM_FAILED) {
-    GPUError("Error creating GPUInit Semaphore");
-    return (1);
-  }
-  timespec semtime;
-  clock_gettime(CLOCK_REALTIME, &semtime);
-  semtime.tv_sec += 10;
-  while (sem_timedwait(semLock, &semtime) != 0) {
-    GPUError("Global Lock for GPU initialisation was not released for 10 seconds, assuming another thread died");
-    GPUWarning("Resetting the global lock");
-    sem_post(semLock);
-  }
-#else
-  void* semLock = nullptr;
-#endif
-  pLock = semLock;
-  return 0;
-}
-
-void GPUReconstructionDeviceBase::ReleaseGlobalLock(void* sem)
-{
-// Release the global named semaphore that locks GPU Initialization
-#ifdef _WIN32
-  HANDLE* h = (HANDLE*)sem;
-  ReleaseSemaphore(*h, 1, nullptr);
-  CloseHandle(*h);
-  delete h;
-#elif !defined(__APPLE__) // GPU not supported on MacOS anyway
-  sem_t* pSem = (sem_t*)sem;
-  sem_post(pSem);
-  sem_unlink(SemLockName);
-#endif
-}
 
 int32_t GPUReconstructionDeviceBase::InitDevice()
 {
@@ -99,13 +54,18 @@ int32_t GPUReconstructionDeviceBase::InitDevice()
     return (1);
   }
   if ((size_t)GetProcessingSettings().nStreams > constants::GPU_MAX_STREAMS) {
-    GPUError("Too many straems requested %d > %zu\n", GetProcessingSettings().nStreams, constants::GPU_MAX_STREAMS);
+    GPUError("Too many streams requested %d > %zu\n", GetProcessingSettings().nStreams, constants::GPU_MAX_STREAMS);
     return (1);
   }
 
-  void* semLock = nullptr;
-  if (GetProcessingSettings().globalInitMutex && GetGlobalLock(semLock)) {
-    return (1);
+  std::optional<stdfilelock> initLock; // Serializes the device initialization of all processes
+  if (GetProcessingSettings().globalInitMutex) {
+    try {
+      initLock.emplace("/tmp/o2_gpu_init_mutex.lock");
+    } catch (const std::runtime_error& e) {
+      GPUError("Error obtaining the global lock for the GPU initialization: %s", e.what());
+      return (1);
+    }
   }
 
   if (GetProcessingSettings().deviceTimers) {
@@ -113,13 +73,10 @@ int32_t GPUReconstructionDeviceBase::InitDevice()
   }
 
   int32_t retVal = InitDevice_Runtime();
+  initLock.reset();
   if (retVal) {
     GPUImportant("GPU Tracker initialization failed");
     return (1);
-  }
-
-  if (GetProcessingSettings().globalInitMutex) {
-    ReleaseGlobalLock(semLock);
   }
 
   mDeviceMemoryPermanent = mDeviceMemoryBase;
@@ -131,7 +88,7 @@ int32_t GPUReconstructionDeviceBase::InitDevice()
   AllocateRegisteredMemory(mProcShadow.mMemoryResProcessors);
 
   if (mMaster == nullptr || GetProcessingSettings().debugLevel >= 2) {
-    GPUInfo("GPU Tracker initialization successfull"); // Verbosity reduced because GPU backend will print GPUImportant message!
+    GPUInfo("GPU Tracker initialization successful"); // Verbosity reduced because GPU backend will print GPUImportant message!
   }
 
   return (retVal);
@@ -192,7 +149,7 @@ size_t GPUReconstructionDeviceBase::TransferMemoryInternal(GPUMemoryResource* re
     }
     return 0;
   }
-  if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent && (strcmp(res->Name(), "ErrorCodes") || GetProcessingSettings().debugLevel >= 4)) {
+  if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent && (std::string_view(res->Name()) != "ErrorCodes" || GetProcessingSettings().debugLevel >= 4)) {
     GPUInfo("Copying to %s: %s - %ld bytes", toGPU ? "GPU" : "Host", res->Name(), (int64_t)res->Size());
   }
   return GPUMemCpy(dst, src, res->Size(), stream, toGPU, ev, evList, nEvents);

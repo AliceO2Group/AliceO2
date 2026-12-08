@@ -97,8 +97,6 @@ class GPUTPCGMTrackParam
   GPUd() float GetQPt() const { return mP[4]; }
   GPUd() float GetTOffset() const { return mTOffset; }
 
-  GPUd() float GetKappa(float Bz) const { return -mP[4] * Bz; }
-
   GPUd() void SetX(float v) { mX = v; }
 
   GPUd() float* Par()
@@ -117,12 +115,6 @@ class GPUTPCGMTrackParam
   {
     return mNDF;
   }
-
-  GPUd() float Err2Y() const { return mC[0]; }
-  GPUd() float Err2Z() const { return mC[2]; }
-  GPUd() float Err2SinPhi() const { return mC[5]; }
-  GPUd() float Err2DzDs() const { return mC[9]; }
-  GPUd() float Err2QPt() const { return mC[14]; }
 
   GPUd() float GetChi2() const { return mChi2; }
   GPUd() int32_t GetNDF() const { return mNDF; }
@@ -166,6 +158,7 @@ class GPUTPCGMTrackParam
   GPUd() void MoveToReference(GPUTPCGMPropagator& prop, const GPUParam& param, float& alpha);
   GPUd() void MirrorTo(GPUTPCGMPropagator& prop, const float toY, const float toZ, const bool inFlyDirection, const GPUParam& param, const uint8_t row, const uint8_t clusterState, const bool mirrorParameters, const int8_t sector);
   GPUd() int32_t MergeDoubleRowClusters(int32_t& ihit, const int32_t wayDirection, GPUTPCGMMergedTrackHit* clusters, const GPUTPCGMMerger& merger, GPUTPCGMPropagator& prop, float& xx, float& yy, float& zz, const int32_t maxN, const float clAlpha, uint8_t& clusterState, const bool markReject);
+  GPUd() void InterpolateInProjections(const gputpcgmmergertypes::InterpolationErrorHit& inter, const float deltaZ, float& ImP0, float& ImP1, float& ImC0, float& ImC2) const;
   GPUd() int32_t InterpolateReject(const GPUTPCGMMerger& merger, const GPUTPCGMPropagator& prop, const float posY, const float posZ, const int16_t clusterState, const gputpcgmmergertypes::InterpolationErrorHit* inter, const float err2Y, const float err2Z, const float deltaZ, const uint8_t sector, const uint8_t row, const int32_t iTrk, const int8_t doAttach);
   template <bool follow = false, class... C>
   GPUd() float FindBestInterpolatedHit(GPUTPCGMMerger& merger, GPUTPCGMMergerRebuildTmp* tmpRows, const gputpcgmmergertypes::InterpolationErrorHit& inter, const uint8_t sector, const uint8_t row, const float deltaZ, const float sumInvSqrtCharge, const int16_t nAvgCharge, const GPUTPCGMPropagator& prop, const int32_t iTrk, const bool interOnly, const int8_t doAttach, const bool extrapolation = false, C*... followCandidate);
@@ -216,28 +209,9 @@ class GPUTPCGMTrackParam
   GPUd() float ShiftZ(const GPUTPCGMMergedTrackHit* clusters, const GPUTPCGMMerger& merger, int32_t N);
   GPUd() float ConstrainZ(const GPUTPCGMMerger& merger, const uint32_t sector, const float cltmax, const float cltmin, float deltaZ = 0.f); // Shift Z / TOffset such that the clusters are within the TPC drift volume, applies in addition the pending shift deltaZ to Z, returns the total shift
 
-  GPUd() static float Reciprocal(float x) { return 1.f / x; }
-  GPUdi() static void Assign(float& x, bool mask, float v)
-  {
-    if (mask) {
-      x = v;
-    }
-  }
-
-  GPUdi() static void Assign(int32_t& x, bool mask, int32_t v)
-  {
-    if (mask) {
-      x = v;
-    }
-  }
-
   GPUdi() void ConstrainSinPhi(float limit = constants::MAX_SIN_PHI)
   {
-    if (mP[2] > limit) {
-      mP[2] = limit;
-    } else if (mP[2] < -limit) {
-      mP[2] = -limit;
-    }
+    mP[2] = CAMath::Clamp(mP[2], -limit, limit);
   }
 
  private:

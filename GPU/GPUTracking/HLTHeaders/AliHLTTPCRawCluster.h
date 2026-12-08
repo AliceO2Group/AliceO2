@@ -22,39 +22,23 @@
  * @ingroup alihlt_tpc_datastructs
  */
 struct AliHLTTPCRawCluster {
-  AliHLTTPCRawCluster() : fPadRow(0), mFlags(0), fPad(0.), fTime(0.), fSigmaPad2(0.), fSigmaTime2(0.), fCharge(0), fQMax(0) {}
+  AliHLTTPCRawCluster() = default;
 
   AliHLTTPCRawCluster(int16_t PadRow, float Pad, float Time, float SigmaPad2, float SigmaTime2, uint16_t Charge, uint16_t QMax, uint16_t Flags) : fPadRow(PadRow), mFlags(Flags), fPad(Pad), fTime(Time), fSigmaPad2(SigmaPad2), fSigmaTime2(SigmaTime2), fCharge(Charge), fQMax(QMax) {}
 
-  AliHLTTPCRawCluster(const AliHLTTPCRawCluster& other) : fPadRow(other.fPadRow), mFlags(other.mFlags), fPad(other.fPad), fTime(other.fTime), fSigmaPad2(other.fSigmaPad2), fSigmaTime2(other.fSigmaTime2), fCharge(other.fCharge), fQMax(other.fQMax) {} // NOLINT
+  void Clear() { *this = {}; }
 
-  AliHLTTPCRawCluster& operator=(const AliHLTTPCRawCluster& other)
-  {
-    if (this == &other) {
-      return *this;
-    }
-    this->~AliHLTTPCRawCluster();
-    new (this) AliHLTTPCRawCluster(other);
-    return *this;
-  }
-
-  void Clear()
-  {
-    this->~AliHLTTPCRawCluster();
-    new (this) AliHLTTPCRawCluster;
-  }
-
-  int16_t fPadRow;
-  uint16_t mFlags; // Flags: (1 << 0): Split in pad direction
-                   //       (1 << 1): Split in time direction
-                   //       (1 << 2): Edge Cluster
-                   // During cluster merging, flags are OR'd
-  float fPad;
-  float fTime;
-  float fSigmaPad2;
-  float fSigmaTime2;
-  uint16_t fCharge;
-  uint16_t fQMax;
+  int16_t fPadRow = 0;
+  uint16_t mFlags = 0; // Flags: (1 << 0): Split in pad direction
+                       //       (1 << 1): Split in time direction
+                       //       (1 << 2): Edge Cluster
+                       // During cluster merging, flags are OR'd
+  float fPad = 0.f;
+  float fTime = 0.f;
+  float fSigmaPad2 = 0.f;
+  float fSigmaTime2 = 0.f;
+  uint16_t fCharge = 0;
+  uint16_t fQMax = 0;
 
   int32_t GetPadRow() const { return fPadRow; }
   float GetPad() const { return fPad; }
@@ -84,7 +68,6 @@ struct AliHLTTPCRawCluster {
   void SetFlagSplitTime() { mFlags |= (1 << 1); }
   void SetFlagEdge() { mFlags |= (1 << 2); }
 };
-typedef struct AliHLTTPCRawCluster AliHLTTPCRawCluster;
 
 struct AliHLTTPCRawClusterData {
   uint32_t fVersion; // version number
@@ -95,6 +78,5 @@ struct AliHLTTPCRawClusterData {
   AliHLTTPCRawCluster fClusters[0]; // array of clusters
 #endif
 };
-typedef struct AliHLTTPCRawClusterData AliHLTTPCRawClusterData;
 
 #endif

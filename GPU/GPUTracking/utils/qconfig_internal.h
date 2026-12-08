@@ -14,9 +14,7 @@
 
 // For internal use by qconfig.cxx
 // External usage is possible, but not fully supported
-
-#include "qconfig_general.h"
-#include "qconfig_helpers.h"
+// Users must alco include qconfig_general.h and qconfig_helpers.h, which cannot included here, since cconfig_internal.h can be included in a namespace
 
 #ifdef QCONFIG_CHECK // qcheck(expression) as additional setting of an option: expression is evaluated by qConfigCheck if the option has not the default value (qconfig_check.inc), can use val (value of the option) and get<T>() (object of type T passed to qConfigCheck)
 #define qcheck(...) \
@@ -78,7 +76,7 @@
 #define AddShortcut(cmd, cmdshort, forward, help, ...) /* Parses the listed options, then the parser continues with the forward option, which takes the arguments */ \
   add(preopt, preoptshort, cmd, "", cmdshort, 0, forward, [](int32_t&, const char**, const int) -> int32_t {                                                         \
     const char* options[] = {"", __VA_ARGS__, nullptr};                                                                                                              \
-    const int32_t nOptions = sizeof(options) / sizeof(options[0]) - 1;                                                                                               \
+    const int32_t nOptions = std::size(options) - 1;                                                                                                                 \
     qConfigParse(nOptions, options, nullptr);                                                                                                                        \
     return 0;                                                                                                                                                        \
   });
@@ -179,7 +177,11 @@ void qConfigPrint(const T& qconfig_tmp_object, const std::string& blockName); //
 #define AddOptionVec(name, type, optname, optnameshort, help, ...)
 #define AddOptionArray(name, type, count, default, optname, optnameshort, help, ...)
 #define AddSubConfig(name, instance)
+#if QCONFIG_INSTANCE > 1
+#define BeginConfig(name, instance) extern name instance;
+#else
 #define BeginConfig(name, instance) name instance;
+#endif
 #define BeginSubConfig(name, instance, parent, preoptname, preoptnameshort, descr, ...)
 #define EndConfig()
 
@@ -222,22 +224,22 @@ void qConfigPrint(const T& qconfig_tmp_object, const std::string& blockName); //
     AddOption(name, type, default, optname, optnameshort, help);                                                                                                               \
   }
 #define AddOptionRTC(name, type, default, optname, optnameshort, help, ...) AddVariableRTC(name, type, default)
-#define AddOptionArrayRTC(name, type, count, default, optname, optnameshort, help, ...)                                                                                                                                              \
-  if (useConstexpr && gpuConstexprArrayInConstantMem) { /* CUDA cannot access static constexpr member arrays in device code, so the values are in a GPUconstexpr() array (QCONFIG_PRINT_RTC_ARRAYS), the storage keeps the layout */ \
-    const std::string arrayName = std::string("qConfigRTC_") + qConfigCurrentName + "_" + qon_mxstr(name);                                                                                                                           \
-    out << "struct " << qon_mxstr(qon_mxcat(qConfigArrayRTC_, name)) << " {\n"                                                                                                                                                       \
-        << qon_mxstr(type) << " values[" << count << "];\n";                                                                                                                                                                         \
-    out << "template <class I> GPUdi() constexpr " << qon_mxstr(type) << " operator[](I i) const { return " << arrayName << "[i]; }\n";                                                                                              \
-    out << "GPUdi() constexpr operator const " << qon_mxstr(type) << "*() const { return " << arrayName << "; }\n} " << qon_mxstr(name) << ";\n";                                                                                    \
-  } else if (useConstexpr) {                                                                                                                                                                                                         \
-    out << "static constexpr " << qon_mxstr(type) << " " << qon_mxstr(name) << "[" << count << "] = {";                                                                                                                              \
-    for (int32_t i = 0; i < count; i++) {                                                                                                                                                                                            \
-      out << (i ? ", " : "") << ::qConfig::print_type(std::get<const qConfigCurrentType*>(tSrc)->name[i], true);                                                                                                                     \
-    }                                                                                                                                                                                                                                \
-    out << "};\n"                                                                                                                                                                                                                    \
-        << qon_mxstr(type) << " " << qon_mxstr(qon_mxcat(_dummy_, name)) << "[" << count << "];\n";                                                                                                                                  \
-  } else {                                                                                                                                                                                                                           \
-    AddOptionArray(name, type, count, default, optname, optnameshort, help);                                                                                                                                                         \
+#define AddOptionArrayRTC(name, type, count, default, optname, optnameshort, help, ...)                                                                                                                                                   \
+  if (useConstexpr && gpuConstexprArrayInConstantMem == 1) { /* CUDA cannot access static constexpr member arrays in device code, so the values are in a GPUconstexpr() array (QCONFIG_PRINT_RTC_ARRAYS), the storage keeps the layout */ \
+    const std::string arrayName = std::string("qConfigRTC_") + qConfigCurrentName + "_" + qon_mxstr(name);                                                                                                                                \
+    out << "struct " << qon_mxstr(qon_mxcat(qConfigArrayRTC_, name)) << " {\n"                                                                                                                                                            \
+        << qon_mxstr(type) << " values[" << count << "];\n";                                                                                                                                                                              \
+    out << "template <class I> GPUdi() constexpr " << qon_mxstr(type) << " operator[](I i) const { return " << arrayName << "[i]; }\n";                                                                                                   \
+    out << "GPUdi() constexpr operator const " << qon_mxstr(type) << "*() const { return " << arrayName << "; }\n} " << qon_mxstr(name) << ";\n";                                                                                         \
+  } else if (useConstexpr && gpuConstexprArrayInConstantMem == 0) {                                                                                                                                                                       \
+    out << "static constexpr " << qon_mxstr(type) << " " << qon_mxstr(name) << "[" << count << "] = {";                                                                                                                                   \
+    for (int32_t i = 0; i < count; i++) {                                                                                                                                                                                                 \
+      out << (i ? ", " : "") << ::qConfig::print_type(std::get<const qConfigCurrentType*>(tSrc)->name[i], true);                                                                                                                          \
+    }                                                                                                                                                                                                                                     \
+    out << "};\n"                                                                                                                                                                                                                         \
+        << qon_mxstr(type) << " " << qon_mxstr(qon_mxcat(_dummy_, name)) << "[" << count << "];\n";                                                                                                                                       \
+  } else {                                                                                                                                                                                                                                \
+    AddOptionArray(name, type, count, default, optname, optnameshort, help);                                                                                                                                                              \
   }
 #define BeginConfig(name, instance)                                              \
   {                                                                              \

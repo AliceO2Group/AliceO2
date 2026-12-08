@@ -30,6 +30,7 @@
 #if !defined(GPUCA_GPUCODE)
 #include <cmath>
 #include <iostream>
+#include <vector>
 #endif // GPUCA_GPUCODE
 
 namespace o2::base
@@ -64,7 +65,7 @@ class GPUTPCGMMerger : public GPUProcessor
   GPUTPCGMMerger();
   ~GPUTPCGMMerger() = default;
   GPUTPCGMMerger(const GPUTPCGMMerger&) = delete;
-  const GPUTPCGMMerger& operator=(const GPUTPCGMMerger&) const = delete;
+  GPUTPCGMMerger& operator=(const GPUTPCGMMerger&) = delete;
   static GPUglobalconstexpr() const int32_t NSECTORS = GPUTPCGeometry::NSECTORS;
 
   struct memory {
@@ -147,7 +148,7 @@ class GPUTPCGMMerger : public GPUProcessor
   GPUdi() trackRebuildHelperCandidate* ClusterCandidates(int32_t iTrk, uint32_t row) const;
   GPUdi() trackRebuildHelperRow& TrackRebuildHelperRow(int32_t iTrk, uint32_t row) const;
   GPUdi() bool RebuildRowInRange(int32_t iTrk, uint32_t row) const;
-  // Variants for the fit: use the temporary rows of the track if tmpRows is set (only with GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2)
+  // Variants for the fit, if tmpRows is set: use the temporary rows of the track (GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY == 2), or record the accessed row range (== 0)
   template <class T>
   GPUdi() trackRebuildHelperCandidate* ClusterCandidates(int32_t iTrk, uint32_t row, T* tmpRows) const;
   template <class T>
@@ -157,9 +158,9 @@ class GPUTPCGMMerger : public GPUProcessor
   template <class T>
   GPUdi() void ClearRebuildTmpRows(int32_t iTrk, T* tmpRows) const;
   template <class T>
+  GPUdi() void ExtendRebuildTmpRows(uint32_t row, T* tmpRows) const; // Mode 0: row range accessed by the candidate search
+  template <class T>
   GPUdi() bool StoreRebuildTmpRows(int32_t iTrk, const T* tmpRows);
-  GPUdi() uint32_t RebuildFirstRow(int32_t iTrk) const; // Row range of the track for the rebuild, all rows without GPUCA_PAR_TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY
-  GPUdi() uint32_t RebuildLastRow(int32_t iTrk) const;
   GPUhdi() trackRebuildHelper* TrackRebuildHelper() { return mTrackRebuildHelper; }
   GPUhdi() int32_t* HitWeights() { return mHitWeights; }
   GPUhdi() GPUAtomic(uint32_t) * ClusterAttachment() const { return mClusterAttachment; }
@@ -230,7 +231,7 @@ class GPUTPCGMMerger : public GPUProcessor
   GPUd() void ResolveFindConnectedComponentsHookNeighbors(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread);
   GPUd() void ResolveFindConnectedComponentsHookLinks(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread);
   GPUd() void ResolveFindConnectedComponentsMultiJump(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread);
-  GPUd() void ResolveMergeSectors(gputpcgmmergertypes::GPUResolveSharedMemory& smem, int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int8_t useOrigTrackParam, int8_t mergeAll);
+  GPUd() void ResolveMergeSectors(gputpcgmmergertypes::GPUResolveSharedMemory& smem, int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, int8_t useOrigTrackParam);
   GPUd() void MergeLoopersInit(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread);
   GPUd() void MergeLoopersSort(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread);
   GPUd() void MergeLoopersMain(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread);
@@ -253,9 +254,9 @@ class GPUTPCGMMerger : public GPUProcessor
   void DumpCollected(std::ostream& out) const;
   void DumpMergeCE(std::ostream& out) const;
   void DumpFitPrepare(std::ostream& out) const;
-  void DumpRefit(std::ostream& out) const;
+  void DumpRefit(std::ostream& out, const char* title = "TPC Merger Refit") const;
   void DumpFinal(std::ostream& out) const;
-  void DumpFinalO2(std::ostream& out) const;
+  void DumpFinalO2(std::ostream& out, const char* title = "TPC O2 Tracks") const;
   void DumpLoopers(std::ostream& out) const;
   void DumpInterpolatedHits(std::ostream& out) const;
   void DumpRebuiltTracks(std::ostream& out) const;

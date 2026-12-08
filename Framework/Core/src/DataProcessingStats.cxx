@@ -124,7 +124,7 @@ void DataProcessingStats::processCommandQueue(bool onlyIfFull)
 
   // Process the commands in the order we have just computed.
   for (int i = 0; i < range; ++i) {
-    auto& cmd = cmds[i];
+    auto& cmd = cmds[order[i]];
     assert(cmd.id < updateInfos.size());
     auto& update = updateInfos[cmd.id];
     switch (cmd.op) {
@@ -214,6 +214,8 @@ void DataProcessingStats::processCommandQueue(bool onlyIfFull)
 
 void DataProcessingStats::flushChangedMetrics(std::function<void(DataProcessingStats::MetricSpec const&, int64_t, int64_t)> const& callback)
 {
+  // Pool threads flushing the command queue write the same metrics.
+  std::scoped_lock lock(flushMutex);
   publishingInvokedTotal++;
   bool publish = false;
   auto currentTimestamp = getTimestamp(realTimeBase, initialTimeOffset);

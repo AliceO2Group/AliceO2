@@ -25,11 +25,12 @@
 #include "GPUQA.h"
 #include "GPUOutputControl.h"
 #include "DetectorsBase/Propagator.h"
-#include <iostream>
-#include <fstream>
 #include <thread>
-#include <optional>
-#include <mutex>
+#include <format>
+#include <array>
+#include <memory>
+#include <stdexcept>
+#include <vector>
 
 using namespace o2::gpu;
 
@@ -57,9 +58,9 @@ int32_t GPUO2Interface::Initialize(const GPUO2InterfaceConfiguration& config)
   if (mNContexts) {
     return (1);
   }
-  mConfig.reset(new GPUO2InterfaceConfiguration(config));
+  mConfig = std::make_unique<GPUO2InterfaceConfiguration>(config);
   mNContexts = mConfig->configProcessing.doublePipeline ? 2 : 1;
-  mCtx.reset(new GPUO2Interface_processingContext[mNContexts]);
+  mCtx = std::make_unique_for_overwrite<GPUO2Interface_processingContext[]>(mNContexts);
   if (mConfig->configWorkflow.inputs.isSet(gpudatatypes::InOutType::TPCRaw)) {
     mConfig->configGRP.needsClusterer = 1;
   }
@@ -93,7 +94,7 @@ int32_t GPUO2Interface::Initialize(const GPUO2InterfaceConfiguration& config)
       mChainITS = mCtx[i].mRec->AddChain<GPUChainITS>();
     }
 
-    mCtx[i].mOutputRegions.reset(new GPUTrackingOutputs);
+    mCtx[i].mOutputRegions = std::make_unique<GPUTrackingOutputs>();
     if (mConfig->configInterface.outputToExternalBuffers) {
       for (uint32_t j = 0; j < mCtx[i].mOutputRegions->count(); j++) {
         mCtx[i].mChain->SetSubOutputControl(j, &mCtx[i].mOutputRegions->asArray()[j]);
@@ -114,7 +115,7 @@ int32_t GPUO2Interface::Initialize(const GPUO2InterfaceConfiguration& config)
     }
   }
   if (mConfig->configProcessing.doublePipeline) {
-    mInternals->pipelineThread.reset(new std::thread([this]() { mCtx[0].mRec->RunPipelineWorker(); }));
+    mInternals->pipelineThread = std::make_unique<std::thread>([this]() { mCtx[0].mRec->RunPipelineWorker(); });
   }
   return (0);
 }
@@ -142,22 +143,19 @@ void GPUO2Interface::DrainPipeline()
 
 void GPUO2Interface::DumpEvent(int32_t nEvent, GPUTrackingInOutPointers* data, uint32_t iThread, const char* dir)
 {
-  const auto oldPtrs = mCtx[iThread].mChain->mIOPtrs;
-  mCtx[iThread].mChain->mIOPtrs = *data;
-  char fname[1024];
-  snprintf(fname, 1024, "%sevent.%d.dump", dir, nEvent);
-  mCtx[iThread].mChain->DumpData(fname);
+  mCtx[iThread].mChain->DumpData(std::format("{}event.{}.dump", dir, nEvent).c_str(), data);
   if (nEvent == 0) {
 #ifdef GPUCA_BUILD_QA
     if (mConfig->configProcessing.runMC) {
+      if (mConfig->configProcessing.doublePipeline) {
+        throw std::runtime_error("Cannot dump MC data when doublePipeline is active");
+      }
       mCtx[iThread].mChain->ForceInitQA();
-      snprintf(fname, 1024, "mc.%d.dump", nEvent);
       mCtx[iThread].mChain->GetQA()->UpdateChain(mCtx[iThread].mChain);
-      mCtx[iThread].mChain->GetQA()->DumpO2MCData(fname);
+      mCtx[iThread].mChain->GetQA()->DumpO2MCData(std::format("{}mc.{}.dump", dir, nEvent).c_str());
     }
 #endif
   }
-  mCtx[iThread].mChain->mIOPtrs = oldPtrs;
 }
 
 void GPUO2Interface::DumpSettings(uint32_t iThread, const char* dir)

@@ -75,38 +75,15 @@ GPUd() int32_t GPUTPCGrid::GetBinBounded(float Y, float Z) const
   //* get the bin pointer
   const int32_t yBin = static_cast<int32_t>((Y - mYMin) * mStepYInv);
   const int32_t zBin = static_cast<int32_t>((Z - mZMin) * mStepZInv);
-  int32_t bin = zBin * mNy + yBin;
-  if (bin >= static_cast<int32_t>(mN)) {
-    bin = mN - 1;
-  }
-  if (bin < 0) {
-    bin = 0;
-  }
-  return bin;
+  return CAMath::Clamp<int32_t>(zBin * mNy + yBin, 0, mN - 1);
 }
 
 GPUd() void GPUTPCGrid::GetBin(float Y, float Z, int32_t* const bY, int32_t* const bZ) const
 {
   //* get the bin pointer
 
-  int32_t bbY = (int32_t)((Y - mYMin) * mStepYInv);
-  int32_t bbZ = (int32_t)((Z - mZMin) * mStepZInv);
-
-  if (bbY >= (int32_t)mNy) {
-    bbY = mNy - 1;
-  }
-  if (bbY < 0) {
-    bbY = 0;
-  }
-  if (bbZ >= (int32_t)mNz) {
-    bbZ = mNz - 1;
-  }
-  if (bbZ < 0) {
-    bbZ = 0;
-  }
-
-  *bY = (uint32_t)bbY;
-  *bZ = (uint32_t)bbZ;
+  *bY = CAMath::Clamp<int32_t>((Y - mYMin) * mStepYInv, 0, mNy - 1);
+  *bZ = CAMath::Clamp<int32_t>((Z - mZMin) * mStepZInv, 0, mNz - 1);
 }
 
 GPUd() void GPUTPCGrid::GetBinArea(float Y, float Z, float dy, float dz, int32_t& bin, int32_t& ny, int32_t& nz) const
@@ -117,23 +94,9 @@ GPUd() void GPUTPCGrid::GetBinArea(float Y, float Z, float dy, float dz, int32_t
   Z -= mZMin;
   int32_t bz = (int32_t)((Z - dz) * mStepZInv);
   nz = (int32_t)((Z + dz) * mStepZInv) - bz;
-  if (by >= (int32_t)mNy) {
-    by = mNy - 1;
-  }
-  if (by < 0) {
-    by = 0;
-  }
-  if (bz >= (int32_t)mNz) {
-    bz = mNz - 1;
-  }
-  if (bz < 0) {
-    bz = 0;
-  }
-  if (by + ny >= (int32_t)mNy) {
-    ny = mNy - 1 - by;
-  }
-  if (bz + nz >= (int32_t)mNz) {
-    nz = mNz - 1 - bz;
-  }
+  by = CAMath::Clamp<int32_t>(by, 0, mNy - 1);
+  bz = CAMath::Clamp<int32_t>(bz, 0, mNz - 1);
+  ny = CAMath::Min<int32_t>(ny, mNy - 1 - by);
+  nz = CAMath::Min<int32_t>(nz, mNz - 1 - bz);
   bin = bz * mNy + by;
 }

@@ -18,7 +18,7 @@
 #define GPUCA_GPUTYPE_OPENCL
 #define __OPENCL_HOST__
 
-#define CL_TARGET_OPENCL_VERSION 220
+#define CL_TARGET_OPENCL_VERSION 300
 #include <CL/opencl.h>
 #include <CL/cl_ext.h>
 #include <vector>
@@ -52,26 +52,47 @@ struct GPUReconstructionOCLInternals {
   cl_program program;
 
   std::vector<cl_kernel> kernels;
+
+  void release(void* hostMemoryBase) // Releases all objects created so far, hostMemoryBase is the mapping of mem_host (if mapped)
+  {
+    for (auto& kernel : kernels) {
+      clReleaseKernel(kernel);
+    }
+    kernels.clear();
+    if (hostMemoryBase) {
+      clEnqueueUnmapMemObject(command_queue[0], mem_host, hostMemoryBase, 0, nullptr, nullptr);
+    }
+    for (auto& queue : command_queue) {
+      if (queue) {
+        clReleaseCommandQueue(queue);
+        queue = nullptr;
+      }
+    }
+    for (cl_mem* mem : {&mem_gpu, &mem_constant, &mem_host}) {
+      if (*mem) {
+        clReleaseMemObject(*mem);
+        *mem = nullptr;
+      }
+    }
+    if (program) {
+      clReleaseProgram(program);
+      program = nullptr;
+    }
+    if (context) {
+      clReleaseContext(context);
+      context = nullptr;
+    }
+  }
 };
 } // namespace o2::gpu
-
-template <typename T, typename... Args>
-inline int64_t GPUReconstructionOCL::OCLsetKernelParameters_helper(cl_kernel& kernel, int32_t i, const T& firstParameter, const Args&... restOfParameters)
-{
-  int64_t retVal = clSetKernelArg(kernel, i, sizeof(T), &firstParameter);
-  if (retVal) {
-    return retVal;
-  }
-  if constexpr (sizeof...(restOfParameters) > 0) {
-    return OCLsetKernelParameters_helper(kernel, i + 1, restOfParameters...);
-  }
-  return 0;
-}
 
 template <typename... Args>
 inline int64_t GPUReconstructionOCL::OCLsetKernelParameters(cl_kernel& kernel, const Args&... args)
 {
-  return OCLsetKernelParameters_helper(kernel, 0, args...);
+  int64_t retVal = 0;
+  cl_uint i = 0;
+  ((retVal = clSetKernelArg(kernel, i++, sizeof(Args), &args)) || ...); // stops at the first error
+  return retVal;
 }
 
 inline int64_t GPUReconstructionOCL::clExecuteKernelA(cl_command_queue queue, cl_kernel krnl, size_t local_size, size_t global_size, cl_event* pEvent, cl_event* wait, cl_int nWaitEvents)

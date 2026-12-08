@@ -44,6 +44,7 @@ struct MCTrackInfo {
   int pdgParent = 0;
   int parentEntry = -1;
   int16_t nTPCCl = 0;
+  int16_t nTPCClASide = 0;
   int16_t nTPCClShared = 0;
   int8_t parentDecID = -1;
   uint8_t minTPCRow = -1;
@@ -75,7 +76,7 @@ struct MCTrackInfo {
   float getTrackParTPCPar(int i, float b, float x = 90) const;
   float getTrackParTPCPhiSec(float b, float x = 90) const;
 
-  ClassDefNV(MCTrackInfo, 8);
+  ClassDefNV(MCTrackInfo, 9);
 };
 
 struct RecTrack {
@@ -236,7 +237,7 @@ struct ClResTPCCont {
       adxA = xyz[0] - above[0];
     }
     if (below[0] > 1.) {
-      adxB = xyz[1] - below[0];
+      adxB = xyz[0] - below[0];
     }
     return std::abs(adxA) < std::abs(adxB) ? adxA : adxB;
   }
@@ -309,7 +310,8 @@ struct ITSHitInfo {
 struct RecPV {
   o2::dataformats::PrimaryVertex pv{};
   o2::MCEventLabel mcEvLbl{};
-  ClassDefNV(RecPV, 1);
+  int id = -1; // ID (index in the primary vertices array of the TF) of this vertex, e.g. for the lookup of the SVertexer pool rejection records
+  ClassDefNV(RecPV, 2);
 };
 
 struct MCVertex {

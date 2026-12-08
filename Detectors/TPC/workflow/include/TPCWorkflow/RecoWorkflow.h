@@ -86,10 +86,11 @@ framework::WorkflowSpec getWorkflow(CompletionPolicyData* policyData,           
                                     int zsOnTheFly = 0,
                                     bool askDISTSTF = true,
                                     const std::string& ctfdictOpt = "none",
-                                    bool selIR = false,
+                                    int selIR = 0,
                                     bool filteredInp = false,
                                     int deadMapSources = -1,
-                                    bool useMCTimeGain = false);
+                                    bool useMCTimeGain = false,
+                                    uint32_t compClustersFlatSubspec = 0);
 
 void cleanupCallback();
 

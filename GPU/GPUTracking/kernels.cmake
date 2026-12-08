@@ -39,7 +39,7 @@ o2_gpu_add_kernel("GPUTPCTrackletSelector"                                "= TPC
 o2_gpu_add_kernel("GPUMemClean16"                                         "GPUGeneralKernels"                                     NO void* ptr uint64_t size)
 o2_gpu_add_kernel("GPUitoa"                                               "GPUGeneralKernels"                                     NO int32_t* ptr uint64_t size)
 o2_gpu_add_kernel("GPUTPCExtrapolationTrackingCopyNumbers"                "GPUTPCExtrapolationTracking TPCTRACKER"                NO int32_t n)
-o2_gpu_add_kernel("GPUTPCExtrapolationTracking"                           "= TPCTRACKER TPCTRACKLETCONS"                          LB)
+o2_gpu_add_kernel("GPUTPCExtrapolationTracking"                           "= TPCTRACKER TPCTRACKLETCONS"                          LB int32_t iSectorLeft int32_t iSectorRight)
 o2_gpu_add_kernel("GPUTPCCreateTrackingData"                              "= TPCTRACKER TPCSECTORDATA"                            LB)
 o2_gpu_add_kernel("GPUTPCSectorDebugSortKernels, hitData"                 "= TPCTRACKER")
 o2_gpu_add_kernel("GPUTPCSectorDebugSortKernels, startHits"               "= TPCTRACKER")
@@ -64,7 +64,7 @@ o2_gpu_add_kernel("GPUTPCGMMergerResolve, step0"                          "GPUTP
 o2_gpu_add_kernel("GPUTPCGMMergerResolve, step1"                          "GPUTPCGMMergerGPU TPCMERGER"                           LB)
 o2_gpu_add_kernel("GPUTPCGMMergerResolve, step2"                          "GPUTPCGMMergerGPU TPCMERGER"                           LB)
 o2_gpu_add_kernel("GPUTPCGMMergerResolve, step3"                          "GPUTPCGMMergerGPU TPCMERGER"                           LB)
-o2_gpu_add_kernel("GPUTPCGMMergerResolve, step4"                          "GPUTPCGMMergerGPU TPCMERGER"                           LB int8_t useOrigTrackParam int8_t mergeAll)
+o2_gpu_add_kernel("GPUTPCGMMergerResolve, step4"                          "GPUTPCGMMergerGPU TPCMERGER"                           LB int8_t useOrigTrackParam)
 o2_gpu_add_kernel("GPUTPCGMMergerClearLinks"                              "GPUTPCGMMergerGPU TPCMERGER"                           LB int8_t output)
 o2_gpu_add_kernel("GPUTPCGMMergerMergeWithinPrepare"                      "GPUTPCGMMergerGPU TPCMERGER"                           LB)
 o2_gpu_add_kernel("GPUTPCGMMergerMergeSectorsPrepare"                     "GPUTPCGMMergerGPU TPCMERGER"                           LB int32_t border0 int32_t border1 int8_t useOrigTrackParam)
@@ -134,6 +134,8 @@ o2_gpu_add_kernel("GPUTPCCFDecodeZSDenseLink"                             "GPUTP
 o2_gpu_add_kernel("GPUTPCCFGather"                                        "="                                                     LB o2::tpc::ClusterNative* dest)
 o2_gpu_add_kernel("GPUTrackingRefitKernel, mode0asGPU"                    "= GLOBALREFIT "                                        LB)
 o2_gpu_add_kernel("GPUTrackingRefitKernel, mode1asTrackParCov"            "= GLOBALREFIT "                                        LB)
+o2_gpu_add_kernel("GPUTrackingRefitKernel, mode2O2asGPU"                  "= GLOBALREFIT "                                        LB)
+o2_gpu_add_kernel("GPUTrackingRefitKernel, mode3O2asTrackParCov"          "= GLOBALREFIT "                                        LB)
 if(onnxruntime_FOUND OR GPUCA_BUILD_SOFIE)
 o2_gpu_add_kernel("GPUTPCNNClusterizerKernels, runCfClusterizer"          "= TPCNNCLUSTERFINDER"                                  LB uint8_t sector int8_t dtype int8_t withMC uint32_t batchStart)
 o2_gpu_add_kernel("GPUTPCNNClusterizerKernels, fillInputNNCPU"            "= TPCNNCLUSTERFINDER"                                  LB uint8_t sector int8_t dtype int8_t withMC uint32_t batchStart)
@@ -159,7 +161,8 @@ o2_gpu_kernel_add_parameter(NEIGHBOURS_FINDER_MAX_NNEIGHUP            # Number o
                             SORT_STARTHITS                            # Sort start hits to improve cache locality during tracklet construction [0/1]
                             TPC_MERGER_REBUILD_CONSTRAINED_ROW_MEMORY # Allocate the track rebuild memory only for the row range a track can reach [0/1]
                             CF_SCAN_WORKGROUP_SIZE                    # Work group size to use in clusterizer scan operation
-                            AMD_EUS_PER_CU)	                          # Number of SIMD units per Compute Unit (only for AMD GPUs)
+                            AMD_EUS_PER_CU	                          # Number of SIMD units per Compute Unit (only for AMD GPUs)
+                            RTC_STACK_SIZE)                           # Override of the stack size on GPU for RTC
 
 o2_gpu_kernel_add_string_parameter(DEDX_STORAGE_TYPE                # Data type to use for intermediate storage of dEdx truncated mean inputs
                                    MERGER_INTERPOLATION_ERROR_TYPE) # Data type for storing intermediate track residuals for interpolation

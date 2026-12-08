@@ -89,7 +89,7 @@ int32_t SplineHelper<DataT>::arraytopoints(int32_t point, int32_t result[], cons
 template <typename DataT>
 void SplineHelper<DataT>::approximateFunction(
   DataT* Fparameters, const double xMin[/* mXdimensions */], const double xMax[/* mXdimensions */],
-  std::function<void(const double x[/* mXdimensions */], double f[/* mFdimensions */])> F) const
+  const std::function<void(const double x[/* mXdimensions */], double f[/* mFdimensions */])>& F) const
 {
   /// Create best-fit spline parameters for a given input function F
   /// output in Fparameter
@@ -156,7 +156,7 @@ void SplineHelper<DataT>::approximateFunction(
 template <typename DataT>
 void SplineHelper<DataT>::approximateFunctionBatch(
   DataT* Fparameters, const double xMin[], const double xMax[],
-  std::function<void(const std::vector<double> x[], double f[/*mFdimensions*/])> F,
+  const std::function<void(const std::vector<double> x[], double f[/*mFdimensions*/])>& F,
   uint32_t batchsize) const
 {
   /// Create best-fit spline parameters for a given input function F.

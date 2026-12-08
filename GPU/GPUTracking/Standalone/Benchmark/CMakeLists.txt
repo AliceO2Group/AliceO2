@@ -13,7 +13,11 @@ message(STATUS "Building GPU Standalone Benchmark")
 
 set(SRCS
     standalone.cxx
+    standaloneMultiProcess.cxx
     ../../utils/qconfig.cxx
+    ../../utils/qconfig_help.cxx
+    ../../utils/qconfig_print.cxx
+    ../../utils/qconfig_rtti.cxx
     ../../Base/GPUReconstructionTimeframe.cxx)
 
 if(ALIGPU_BUILD_TYPE STREQUAL "O2")

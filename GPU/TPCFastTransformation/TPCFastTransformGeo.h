@@ -21,7 +21,9 @@
 #include "GPUCommonMath.h"
 #include "DataFormatsTPC/Constants.h"
 #ifndef GPUCA_GPUCODE_DEVICE
-#include <memory>
+#include <array>
+#endif
+#ifndef GPUCA_GPUCODE_DEVICE
 #include "GPUCommonRtypes.h"
 #include "GPUCommonArray.h" // Would work on GPU, but yields performance regressions
 #endif

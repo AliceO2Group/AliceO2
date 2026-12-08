@@ -17,6 +17,10 @@
 #define BOOST_TEST_DYN_LINK
 #include <boost/test/unit_test.hpp>
 #include "SimulationDataFormat/O2DatabasePDG.h"
+#include <THashList.h>
+#include <TParticlePDG.h>
+#include <cmath>
+#include <cstdlib>
 
 using namespace o2;
 
@@ -106,4 +110,33 @@ BOOST_AUTO_TEST_CASE(Mass_test)
   BOOST_CHECK(O2DatabasePDG::Mass(1000990081, success) < 0.);
   BOOST_CHECK(!success);
   BOOST_CHECK(O2DatabasePDG::nucleusRemnantMass(211) < 0.);
+}
+
+// Consistency of the charges of all registered particles
+BOOST_AUTO_TEST_CASE(Charge_test)
+{
+  auto db = O2DatabasePDG::Instance();
+  for (auto obj : *db->ParticleList()) {
+    auto p = static_cast<TParticlePDG*>(obj);
+    const int pdg = p->PdgCode();
+    const int apdg = std::abs(pdg);
+    const double charge = p->Charge();
+    BOOST_TEST_CONTEXT(p->GetName() << " (" << pdg << ") with charge " << charge << "/3")
+    {
+      // an antiparticle has the opposite charge of its particle
+      if (pdg < 0) {
+        if (auto particle = db->GetParticle(-pdg)) {
+          BOOST_CHECK_EQUAL(charge, -particle->Charge());
+        }
+      }
+      // charge is in units of e/3, and hadrons and nuclei carry an integer charge; this skips
+      // quarks, leptoquarks and generator placeholders (< 100), diquarks and the BSM block
+      // (squarks, excited quarks) of 7-digit codes with leading digit 1-6
+      const bool isDiquark = apdg >= 1000 && apdg < 10000 && (apdg / 10) % 10 == 0;
+      const bool isBSM = apdg >= 1000000 && apdg < 7000000;
+      if (apdg >= 100 && !isDiquark && !isBSM) {
+        BOOST_CHECK_EQUAL(std::fmod(charge, 3.), 0.);
+      }
+    }
+  }
 }

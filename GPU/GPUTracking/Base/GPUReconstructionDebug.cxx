@@ -26,6 +26,11 @@
 #include <format>
 #include <iostream>
 #include <string>
+#include <bit>
+#include <cstddef>
+#include <memory>
+#include <system_error>
+#include <utility>
 
 using namespace o2::gpu;
 
@@ -56,20 +61,16 @@ void GPUReconstruction::debugInit()
     }
     mDebugEnabled = true;
     if ((GetProcessingSettings().debugOnFailure & 1) || (GetProcessingSettings().debugOnFailure & 2)) {
-      struct sigaction sa, oldsa;
-      memset(&sa, 0, sizeof(sa));
+      struct sigaction sa{}, oldsa;
       sa.sa_sigaction = GPUReconstruction::debugInternal::globalCallback;
       sa.sa_flags = SA_SIGINFO;
       uint32_t mask = GetProcessingSettings().debugOnFailureSignalMask == (uint32_t)-1 ? ((1 << SIGINT) | (1 << SIGABRT) | (1 << SIGBUS) | (1 << SIGTERM) | (1 << SIGSEGV)) : GetProcessingSettings().debugOnFailureSignalMask;
-      if (mask) {
-        for (uint32_t i = 0; i < sizeof(mask) * 8; i++) {
-          if (mask & (1 << i)) {
-            if (sigaction(i, &sa, &oldsa)) {
-              GPUFatal("Error installing signal handler for error dump on signal %d", i);
-            }
-            mDebugData->oldActions.emplace(i, oldsa);
-          }
+      for (uint32_t m = mask; m; m &= m - 1) { // loop over the set bits
+        int32_t i = std::countr_zero(m);
+        if (sigaction(i, &sa, &oldsa)) {
+          GPUFatal("Error installing signal handler for error dump on signal %d", i);
         }
+        mDebugData->oldActions.emplace(i, oldsa);
       }
 
       mDebugData->signalCallback = [this, &oldActions = mDebugData->oldActions, myAction = std::move(sa)](int32_t signal, siginfo_t* info, void* ucontext) {
@@ -97,9 +98,9 @@ void GPUReconstruction::debugExit()
     return;
   }
   if (mDebugData) {
-    for (auto& it : mDebugData->oldActions) {
-      if (sigaction(it.first, &it.second, nullptr)) {
-        GPUFatal("Error restoring signal handler for signal %d", it.first);
+    for (auto& [signal, action] : mDebugData->oldActions) {
+      if (sigaction(signal, &action, nullptr)) {
+        GPUFatal("Error restoring signal handler for signal %d", signal);
       }
     }
   }
@@ -115,7 +116,7 @@ void GPUReconstruction::setDebugDumpCallback(std::function<void()>&& callback)
     }
     mMaster->setDebugDumpCallback(std::move(callback));
   } else if (mDebugEnabled && mDebugData) {
-    mDebugData->debugCallback = callback;
+    mDebugData->debugCallback = std::move(callback);
   }
 }
 
@@ -152,9 +153,7 @@ std::string GPUReconstruction::getDebugFolder(const std::string& prefix)
     return "";
   }
 
-  auto currentTime = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::ostringstream dateTime;
-  dateTime << std::put_time(std::localtime(&currentTime), "%Y-%m-%d_%H-%M-%S");
+  const std::string dateTime = std::format("{:%Y-%m-%d_%H-%M-%S}_UTC", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())); // UTC, since std::chrono::current_zone() can throw
 
   int32_t attempt = 0;
   std::string outname;
@@ -164,7 +163,7 @@ std::string GPUReconstruction::getDebugFolder(const std::string& prefix)
       return "";
     }
 
-    outname = GetProcessingSettings().debugOnFailureDirectory + "/debug_" + prefix + (prefix == "" ? "" : "_") + dateTime.str() + "_" + std::to_string(attempt);
+    outname = std::format("{}/debug_{}{}{}_{}", GetProcessingSettings().debugOnFailureDirectory, prefix, prefix == "" ? "" : "_", dateTime, attempt);
     std::error_code ec;
     bool created = std::filesystem::create_directory(outname, ec);
     if (!ec && created) {
@@ -209,32 +208,15 @@ void GPUReconstructionCPU::debugWriter::header()
   }
 }
 
-void GPUReconstructionCPU::debugWriter::row(char type, uint32_t count, std::string name, double gpu_time, double cpu_time, double total_time, std::size_t memSize, std::string nEventReport)
+void GPUReconstructionCPU::debugWriter::row(char type, uint32_t count, const std::string& name, double gpu_time, double cpu_time, double total_time, std::size_t memSize, const std::string& nEventReport)
 {
   double scale = 1000000.0 / mStatNEvents;
+  auto cell = [](bool valid, double v, int32_t width, int32_t prec, const char* sep) { return valid ? std::format("{:{}.{}f}{}", v, width, prec, sep) : std::format("{:{}}{}", "", width, sep); };
+  const std::string countStr = count ? std::to_string(count) : "";
+  const bool hasGPU = gpu_time != -1.0, hasCPU = cpu_time != -1.0, hasTotal = total_time != -1.0;
 
   if (streamCSV.is_open()) {
-    streamCSV << type << ",";
-    if (count != 0) {
-      streamCSV << count;
-    }
-    streamCSV << "," << name << ",";
-    if (gpu_time != -1.0) {
-      streamCSV << std::format("{:.0f}", gpu_time * scale);
-    }
-    streamCSV << ",";
-    if (cpu_time != -1.0) {
-      streamCSV << std::format("{:.0f}", cpu_time * scale);
-    }
-    streamCSV << ",";
-    if (cpu_time != -1.0 && total_time != -1.0) {
-      streamCSV << std::format("{:.2f}", cpu_time / total_time);
-    }
-    streamCSV << ",";
-    if (total_time != -1.0) {
-      streamCSV << std::format("{:.0f}", total_time * scale);
-    }
-    streamCSV << ",";
+    streamCSV << std::format("{},{},{},{}{}{}{}", type, countStr, name, cell(hasGPU, gpu_time * scale, 0, 0, ","), cell(hasCPU, cpu_time * scale, 0, 0, ","), cell(hasCPU && hasTotal, cpu_time / total_time, 0, 2, ","), cell(hasTotal, total_time * scale, 0, 0, ","));
     if (memSize != 0 && count != 0) {
       streamCSV << std::format("{:.3f},{},{}", memSize / gpu_time * 1e-9, memSize / mStatNEvents, memSize / mStatNEvents / count);
     } else {
@@ -244,33 +226,7 @@ void GPUReconstructionCPU::debugWriter::row(char type, uint32_t count, std::stri
   }
 
   if (mMarkdown) {
-    std::cout << "| " << type << " | ";
-    if (count != 0) {
-      std::cout << std::format("{:6} |", count);
-    } else {
-      std::cout << "       |";
-    }
-    std::cout << std::format(" {:42}|", name);
-    if (gpu_time != -1.0) {
-      std::cout << std::format("{:10.0f} |", gpu_time * scale);
-    } else {
-      std::cout << "           |";
-    }
-    if (cpu_time != -1.0) {
-      std::cout << std::format("{:10.0f} |", cpu_time * scale);
-    } else {
-      std::cout << "           |";
-    }
-    if (cpu_time != -1.0 && total_time != -1.0) {
-      std::cout << std::format("{:8.2f} |", cpu_time / total_time);
-    } else {
-      std::cout << "         |";
-    }
-    if (total_time != -1.0) {
-      std::cout << std::format("{:10.0f} |", total_time * scale);
-    } else {
-      std::cout << "           |";
-    }
+    std::cout << std::format("| {} | {:>6} | {:42}|{}{}{}{}", type, countStr, name, cell(hasGPU, gpu_time * scale, 10, 0, " |"), cell(hasCPU, cpu_time * scale, 10, 0, " |"), cell(hasCPU && hasTotal, cpu_time / total_time, 8, 2, " |"), cell(hasTotal, total_time * scale, 10, 0, " |"));
     if (memSize != 0 && count != 0) {
       std::cout << std::format("{:10.3f} |{:14} |{:14} |", memSize / gpu_time * 1e-9, memSize / mStatNEvents, memSize / mStatNEvents / count);
     } else {
@@ -278,13 +234,13 @@ void GPUReconstructionCPU::debugWriter::row(char type, uint32_t count, std::stri
     }
     std::cout << std::endl;
   } else if (!mSilent) {
-    if (name.substr(0, 3) == "GPU") {
+    if (name.starts_with("GPU")) {
       char bandwidth[256] = "";
       if (memSize && mStatNEvents && gpu_time != 0.0) {
         snprintf(bandwidth, 256, " (%8.3f GB/s - %'14zu bytes - %'14zu per call)", memSize / gpu_time * 1e-9, memSize / mStatNEvents, memSize / mStatNEvents / count);
       }
       printf("Execution Time: Task (%c %8ux): %50s Time: %'10.0f us%s\n", type, count, name.c_str(), gpu_time * scale, bandwidth);
-    } else if (name.substr(0, 3) == "TPC") {
+    } else if (name.starts_with("TPC")) {
       std::size_t n = name.find('(');
       std::string basename = name.substr(0, n - 1);
       std::string postfix = name.substr(n + 1, name.size() - n - 2);

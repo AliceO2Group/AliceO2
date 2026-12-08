@@ -9,7 +9,7 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file GPUTPCCompressionKernels.cxx
+/// \file GPUTPCCompressionKernels.inc
 /// \author David Rohr
 
 #include "GPUO2DataTypes.h"
@@ -20,7 +20,7 @@
 namespace o2::gpu
 {
 
-GPUdii() void GPUTPCCompression_EncodeUnattached(uint8_t nComppressionModes, const o2::tpc::ClusterNative& orgCl, uint32_t& outTime, uint16_t& outPad, const o2::tpc::ClusterNative* orgClPre = nullptr)
+GPUdi() GPUAlwaysInline() void GPUTPCCompression_EncodeUnattached(uint8_t nComppressionModes, const o2::tpc::ClusterNative& orgCl, uint32_t& outTime, uint16_t& outPad, const o2::tpc::ClusterNative* orgClPre = nullptr)
 {
   if (nComppressionModes & GPUSettings::CompressionDifferences) {
     uint32_t lastTime = 0, lastPad = 0;

@@ -98,26 +98,17 @@
   #define GPUprivate() __private
   #define GPUgeneric() __generic
   #define GPUconstexprref() GPUconstexpr()
-  #if defined(__OPENCL__) && !defined(__clang__)
-    #define GPUbarrier() work_group_barrier(mem_fence::global | mem_fence::local)
-    #define GPUbarrierWarp() sub_group_barrier(mem_fence::global | mem_fence::local)
-    #define GPUbarrierWarpAlive()
-    #define GPUAtomic(type) atomic<type>
-    static_assert(sizeof(atomic<uint32_t>) == sizeof(uint32_t), "Invalid size of atomic type");
+  #ifdef __SPIRV__ // SPIR-V target (predefined by Clang): SPIR-V builtins, which llvm-spirv lowers to instructions (sub_group_barrier stays an unresolved import, rusticl fails); scope 2 / 3 = work-group / sub-group, 0x310 = seq. cst. | work-group | cross-work-group memory
+    void __spirv_ControlBarrier(int, int, int);
+    #define GPUbarrier() __spirv_ControlBarrier(2, 2, 0x310)
+    #define GPUbarrierWarp() __spirv_ControlBarrier(3, 3, 0x310)
   #else
     #define GPUbarrier() barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
     #define GPUbarrierWarp() sub_group_barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
-    #define GPUbarrierWarpAlive()
-    #define GPUAtomic(type) volatile type
   #endif
-  #if !defined(__OPENCL__) // Other special defines for OpenCL 1
-    #define GPUCA_USE_TEMPLATE_ADDRESS_SPACES // TODO: check if we can make this (partially, where it is already implemented) compatible with OpenCL CPP
-    #define GPUsharedref() GPUshared()
-    #define GPUglobalref() GPUglobal()
-    #undef GPUgeneric
-    #define GPUgeneric()
-  #endif
-  #if (!defined(__OPENCL__) || !defined(GPUCA_NO_CONSTANT_MEMORY))
+  #define GPUbarrierWarpAlive()
+  #define GPUAtomic(type) volatile type
+  #ifndef GPUCA_NO_CONSTANT_MEMORY
     #define GPUconstantref() GPUconstant()
   #endif
 #elif defined(__METAL__) //Defines for Metal Shading Language: ADDRESS SPACES. This backend targets MSL 4.1 (macOS 27) and later only

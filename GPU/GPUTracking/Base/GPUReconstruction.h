@@ -26,6 +26,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <atomic>
+#include <array>
+#include <utility>
 
 #include "GPUDataTypesIO.h"
 #include "GPUMemoryResource.h"
@@ -129,6 +131,8 @@ class GPUReconstruction
   static GPUReconstruction* CreateInstance(int32_t type, bool forceType, GPUReconstruction* master = nullptr) { return CreateInstance((DeviceType)type, forceType, master); }
   static GPUReconstruction* CreateInstance(const char* type, bool forceType, GPUReconstruction* master = nullptr);
   static bool CheckInstanceAvailable(DeviceType type, bool verbose);
+  static void SeedRandom(uint32_t seed); // Seed the generator of GetRandom(), the standalone benchmark uses its --seed option // TODO: Get rid of static
+  static uint32_t GetRandom();           // Random number from a std::mt19937 shared by all instances, thread-safe
 
   enum class krnlDeviceType : int32_t { CPU = 0,
                                         Device = 1,
@@ -140,7 +144,7 @@ class GPUReconstruction
 
   // Global steering functions
   template <class T, typename... Args>
-  T* AddChain(Args... args);
+  T* AddChain(Args&&... args);
 
   int32_t Init();
   int32_t Finalize();
@@ -207,6 +211,7 @@ class GPUReconstruction
   DeviceType GetDeviceType() const;
   bool IsGPU() const { return GetDeviceType() != DeviceType::INVALID_DEVICE && GetDeviceType() != DeviceType::CPU; }
   virtual bool backendSupportsRTC() const { return false; }
+  virtual int8_t rtcCompilePerKernelDefault() const { return 1; }
   const GPUParam& GetParam() const;
   const GPUConstantMem& GetConstantMem() const { return *mHostConstantMem; }
   const GPUTrackingInOutPointers GetIOPtrs() const;
@@ -295,7 +300,7 @@ class GPUReconstruction
   static std::string getBackendVersions();
 
   // Private helper functions for memory management
-  size_t AllocateRegisteredMemoryHelper(GPUMemoryResource* res, void*& ptr, void*& memorypool, void* memorybase, size_t memorysize, void* (GPUMemoryResource::*SetPointers)(void*) const, void*& memorypoolend, const char* device);
+  size_t AllocateRegisteredMemoryHelper(GPUMemoryResource* res, void*& ptr, void*& memorypool, void* memorybase, size_t memorysize, void* (GPUMemoryResource::*SetPointers)(void*) const, void*& memorypoolend, const char* device, GPUReconstruction* recPool);
   size_t AllocateRegisteredPermanentMemory();
 
   // Private helper functions for reading / writing / allocating IO buffer from/to file
@@ -389,7 +394,6 @@ class GPUReconstruction
 
   // Management for GPUProcessors
   struct ProcessorData {
-    ProcessorData(GPUProcessor* p, void (GPUProcessor::*r)(), void (GPUProcessor::*i)(), void (GPUProcessor::*d)(const GPUTrackingInOutPointers&)) : proc(p), RegisterMemoryAllocation(r), InitializeProcessor(i), SetMaxData(d) {}
     GPUProcessor* proc;
     void (GPUProcessor::*RegisterMemoryAllocation)();
     void (GPUProcessor::*InitializeProcessor)();
@@ -403,12 +407,13 @@ class GPUReconstruction
     std::vector<uint16_t> res;
   };
   std::unordered_map<GPUMemoryReuse::ID, MemoryReuseMeta> mMemoryReuse1to1;
-  std::vector<std::tuple<void*, void*, size_t, size_t, uint64_t>> mNonPersistentMemoryStack; // hostPoolAddress, devicePoolAddress, individualAllocationCount, directIndividualAllocationCound, tag
+  struct NonPersistentMemoryState;
+  std::vector<NonPersistentMemoryState> mNonPersistentMemoryStack;
   std::vector<GPUMemoryResource*> mNonPersistentIndividualAllocations;
   std::vector<std::unique_ptr<char[], alignedDefaultBufferDeleter>> mNonPersistentIndividualDirectAllocations;
   std::vector<std::unique_ptr<char[], alignedDefaultBufferDeleter>> mDirectMemoryChunks;
   std::vector<std::unique_ptr<char[], alignedDefaultBufferDeleter>> mVolatileChunks;
-  std::atomic_flag mMemoryMutex = ATOMIC_FLAG_INIT;
+  std::atomic_flag mMemoryMutex;
 
   std::unique_ptr<GPUReconstructionPipelineContext> mPipelineContext;
 
@@ -445,10 +450,10 @@ class GPUReconstruction
 };
 
 template <class T, typename... Args>
-inline T* GPUReconstruction::AddChain(Args... args)
+inline T* GPUReconstruction::AddChain(Args&&... args)
 {
-  mChains.emplace_back(new T(this, args...));
-  return (T*)mChains.back().get();
+  std::unique_ptr<T> chain(new T(this, std::forward<Args>(args)...)); // Not make_unique: the chain constructors are protected
+  return (T*)mChains.emplace_back(std::move(chain)).get();
 }
 
 template <class T>

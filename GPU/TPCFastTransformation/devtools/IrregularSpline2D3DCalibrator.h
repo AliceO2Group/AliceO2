@@ -23,6 +23,7 @@
 #include <memory>
 #include <list>
 #include <functional>
+#include <vector>
 
 namespace o2
 {
@@ -75,7 +76,7 @@ class IrregularSpline2D3DCalibrator
   /// \param spline_uv - calibrated spline
   /// \param         F - input function
 
-  std::unique_ptr<float[]> calibrateSpline(IrregularSpline2D3D& spline_uv, std::function<void(float, float, float&, float&, float&)> F);
+  std::unique_ptr<float[]> calibrateSpline(IrregularSpline2D3D& spline_uv, const std::function<void(float, float, float&, float&, float&)>& F);
 
   // some getters and step-by-step calibration methods. Only for debugging.
 
@@ -98,7 +99,7 @@ class IrregularSpline2D3DCalibrator
     return mSplineData.data();
   }
 
-  void startCalibration(std::function<void(float, float, float&, float&, float&)> F);
+  void startCalibration(const std::function<void(float, float, float&, float&, float&)>& F);
   bool doCalibrationStep();
 
  private:

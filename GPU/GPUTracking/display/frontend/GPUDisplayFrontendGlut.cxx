@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <chrono>
 #include <cstring>
+#include <mutex>
 #include <GL/freeglut.h>
 #include <GL/freeglut_ucall.h>
 #include <unistd.h>
@@ -136,9 +137,11 @@ void GPUDisplayFrontendGlut::keyboardFunc(int32_t key, bool special, bool down)
 {
   int32_t handleKey = 0, keyPress = 0;
   GetKey(key, handleKey, keyPress, special);
-  mKeys[keyPress] = down && (keyPress == KEY_SHIFT || !consoleShown()); // Held keys only without console, SHIFT also with it (scrolling)
   if (down) {
+    keyPressed(keyPress, keyPress); // GLUT reports no physical key
     HandleKey(handleKey);
+  } else {
+    keyReleased(keyPress, keyPress);
   }
 }
 
@@ -171,10 +174,10 @@ void GPUDisplayFrontendGlut::ResizeSceneWrapper(int32_t width, int32_t height)
 
 void GPUDisplayFrontendGlut::mouseFunc(int32_t button, int32_t state, int32_t x, int32_t y)
 {
-  if (button == 3) {
-    mMouseWheel += 100;
-  } else if (button == 4) {
-    mMouseWheel -= 100;
+  if (button == 3 || button == 4) { // Wheel, reported as press + release
+    if (state == GLUT_DOWN) {
+      mMouseWheel += button == 3 ? 100 : -100;
+    }
   } else if (state == GLUT_DOWN) {
     if (button == GLUT_LEFT_BUTTON) {
       mMouseDn = true;
@@ -202,7 +205,7 @@ void GPUDisplayFrontendGlut::mouseMoveFunc(int32_t x, int32_t y)
   mMouseMvY = y;
 }
 
-void GPUDisplayFrontendGlut::mMouseWheelFunc(int32_t button, int32_t dir, int32_t x, int32_t y) { mMouseWheel += dir; }
+void GPUDisplayFrontendGlut::mMouseWheelFunc(int32_t button, int32_t dir, int32_t x, int32_t y) { mMouseWheel += dir * 100; }
 
 int32_t GPUDisplayFrontendGlut::FrontendMain()
 {

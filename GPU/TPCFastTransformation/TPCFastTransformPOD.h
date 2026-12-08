@@ -24,8 +24,8 @@
 #include "TPCFastTransformGeoPOD.h"
 #include "DataFormatsTPC/Constants.h"
 #ifndef GPUCA_GPUCODE
-#include <memory>
 #include <cstdlib>
+#include <cstring>
 #include "GPUCommonAlignedAlloc.h"
 #endif
 

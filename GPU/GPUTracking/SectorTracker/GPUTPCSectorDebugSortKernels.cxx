@@ -20,6 +20,7 @@
 #include "GPUCommonMath.h"
 #include "GPUCommonAlgorithm.h"
 #include "GPUTPCSectorDebugSortKernels.h"
+#include "GPUTPCExtrapolationCandidate.h"
 
 using namespace o2::gpu;
 
@@ -107,4 +108,22 @@ GPUdii() void GPUTPCSectorDebugSortKernels::Thread<GPUTPCSectorDebugSortKernels:
   };
   GPUCommonAlgorithm::sortDeviceDynamic(tracker.Tracks(), tracker.Tracks() + tracker.CommonMemory()->nLocalTracks, sorter);
   GPUCommonAlgorithm::sortDeviceDynamic(tracker.Tracks() + tracker.CommonMemory()->nLocalTracks, tracker.Tracks() + *tracker.NTracks(), sorter);
+
+  if (tracker.Param().rec.tpc.extrapolationTracking && tracker.DebugSortedIndex() != nullptr) {
+    for (int32_t r = 0; r < tracker.CommonMemory()->nLocalTracks; r++) {
+      tracker.DebugSortedIndex()[tracker.Tracks()[r].LocalTrackId()] = r;
+    }
+    for (uint32_t i = 0; i < *tracker.NExtrapolationCandidatesRight(); ++i) {
+      const int32_t extrapolationCandidate = tracker.ExtrapolationCandidatesRight()[i];
+      const int32_t r = tracker.DebugSortedIndex()[GPUTPCExtrapolationCandidate::GetLocalTrackId(extrapolationCandidate)];
+      const int32_t direction = GPUTPCExtrapolationCandidate::GetDirection(extrapolationCandidate);
+      tracker.ExtrapolationCandidatesRight()[i] = GPUTPCExtrapolationCandidate::Pack(r, direction);
+    }
+    for (uint32_t i = 0; i < *tracker.NExtrapolationCandidatesLeft(); ++i) {
+      const int32_t extrapolationCandidate = tracker.ExtrapolationCandidatesLeft()[i];
+      const int32_t r = tracker.DebugSortedIndex()[GPUTPCExtrapolationCandidate::GetLocalTrackId(extrapolationCandidate)];
+      const int32_t direction = GPUTPCExtrapolationCandidate::GetDirection(extrapolationCandidate);
+      tracker.ExtrapolationCandidatesLeft()[i] = GPUTPCExtrapolationCandidate::Pack(r, direction);
+    }
+  }
 }
