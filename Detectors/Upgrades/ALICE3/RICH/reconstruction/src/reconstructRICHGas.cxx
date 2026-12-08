@@ -44,7 +44,7 @@ constexpr double pi = 3.14159265358979323846;
 struct Options {
   fs::path dir = ".", clusters, photo, aero, geometry, kine, output;
   bool truth = true, sameRing = true, keepDCRInTruth = false;
-  double minEmissionRadius = 0., timeNSigma = 0., sptrOverride = -1.;
+  double minEmissionRadius = 0., timeNSigma = 3., sptrOverride = -1.;
   bool combinedTiming = true;
   std::string sptrFile, availabilityFile;
   bool availabilityAtGate = false;
@@ -70,7 +70,7 @@ void help() { std::cout << R"(Usage: o2-rich-reconstruct-gas [options]
   --all-rings                    Disable legacy same-ring restriction
   --annulus-edges-cm CSV          Default 0,0.32,0.70,1.05,1.40,2.00
   --time-window-ns N             |cluster time - reference time|; default 0 = off
-  --time-nsigma N                Time gate in combined photon/track sigma units; 0=off
+  --time-nsigma N                Time gate in combined photon/track sigma units; default 3; 0=off
   --time-sigma-model combined|sptr  Default combined (sptr reproduces legacy gate)
   --sptr-ns N                    Override timing gate sigma, otherwise digit metadata
   --sptr-file FILE               Override timing gate sigma (ring [tile] ns)

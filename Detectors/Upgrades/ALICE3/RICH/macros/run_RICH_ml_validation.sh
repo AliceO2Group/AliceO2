@@ -96,7 +96,7 @@ from run_ml_validation import read_cases
 p = argparse.ArgumentParser(add_help=False)
 p.add_argument('scan', nargs='?')
 p.add_argument('--reference-case', default='20', choices=['04','05','06','07','20'])
-p.add_argument('--electronics-case', default='17', choices=['09','11','12','13','14','15','17','18','19'])
+p.add_argument('--electronics-case', default='13', choices=['09','11','12','13','14','15','18','19'])
 for option in ('output', 'plot-output', 'modes', 'jobs', 'estimators', 'depth',
                'seed', 'theta-sigma', 'time-sigma', 'time-sigma-model',
                'timing-model', 'pmax', 'pbin', 'threshold', 'target-policy'):

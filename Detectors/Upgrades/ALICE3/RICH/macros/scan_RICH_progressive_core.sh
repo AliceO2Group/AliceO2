@@ -57,6 +57,7 @@ SIM_DIR=""; OUT=""; SELECT=baseline; DRY=false
 SEED=12345; MAX_EVENTS=0; SPTR=0.100; MIP=0.100; ANGULAR=5
 DCR=4; GATE=2; GATE_OFFSET=0; GATE_PRE_FRACTION=0.25; PREHISTORY=2000; TAIL=100; SPACING=25; RATE=0; MAX_PULSES=5000000
 TRIGGER=veto; TRIGGER_WIDTH=$GATE; TRIGGER_OFFSET=0; GAS_RADIUS=107; GAS_NSIGMA=2
+HOUGH_TIME_NSIGMA=${HOUGH_TIME_NSIGMA:-2}
 ANGULAR_FILE=""; SPTR_FILE=""; DCR_FILE=""; WIDTH_FILE=""; OFFSET_FILE=""; TIMES_FILE=""; ELECTRONICS=""
 SAVE_STREAM=false; ELECTRONICS_PARAMS=(--electronics-param libraryHistories=100000)
 ASSOCIATION=geometric; EMISSION=midpoint; BOTH=true; GAS_SAME_RING=true
@@ -66,8 +67,7 @@ usage(){ cat <<'HELP'
 Usage: scan_RICH_progressive_core.sh [simulation_directory] [options]
   --rich-dir DIR          Calibration/helper source (default local RICH_assets or RICH source tree)
   --output DIR            Fresh scan directory (default <simulation>_progressive_scan (sibling))
-  --cases LIST            baseline (00..05, default), readout (06,07,09,11,12),
-                          reco (13,16..18), all, or comma-separated IDs
+  --cases LIST            baseline (00..05, default), readout (06,07,09,11,12), reco (13,16,18), all, or comma-separated IDs
   --list                  Show all cases and exit
   --dry-run               Print commands only; no files or directories created
   --max-events N          Reconstruction only (0=all); digitization always all simulated events
@@ -96,7 +96,8 @@ Usage: scan_RICH_progressive_core.sh [simulation_directory] [options]
   --trigger-width-ns N    Case 13 trigger width (2 ns)
   --trigger-offset-ns N   Case 13 trigger offset (0 ns)
   --gas-origin-cut-cm N   Case 16 (107 cm)
-  --gas-time-nsigma N     Gas timing selection (2 sigma; 12/13 are no-cut diagnostics)
+  --hough-time-nsigma N   Aerogel Hough timing (default 2 sigma; 0=off)
+  --gas-time-nsigma N     Gas timing selection (default 2 sigma; 0=off)
   --max-pulses N          Native memory guard (5000000)
   --save-pulse-stream     Save pre-gate history for all advanced cases (potentially large)
   --association truth|geometric  Default geometric, kept fixed across cases
@@ -109,8 +110,9 @@ simulation directory is relative to the working directory. No original files ove
 Case 19 automatically saves the continuous history for availability studies.
 'all' includes optional cases 14/15 only if their tables were supplied.
 Cases 08 and 10 are excluded: their native response models do not use the library.
-Gas timing is enabled for all cases except the explicit no-cut diagnostics 12/13.
-Case 17 is the realistic baseline; 20 is the timed no-DCR reference.
+Case 17 is redundant and replaced by case 13.
+The same gas timing selection is applied to all cases (2 sigma by default).
+Case 13 is the realistic baseline; 20 is the matched no-DCR reference.
 All waveform cases force library_hybrid.
 HELP
 }
@@ -125,21 +127,20 @@ CASES=(
 '07|gate|gate|1|Add acquisition gate centred on beta=1 flight time'
 '09|sipm|sipm|1|DCR + SiPM library-hybrid response'
 '11|sipm_plus_alcor|combined|1|DCR + SiPM library-hybrid + ALCOR response'
-'12|continuous|continuous|1|Continuous electronics, no trigger veto or gas timing (diagnostic)'
-'13|trigger|trigger|1|Trigger veto/reset, no gas timing (diagnostic; compare 12)'
-'14|sector_gate|sector_gate|1|Sector acquisition and trigger gate tables, compare 17'
-'15|sector_sptr|sector_sptr|1|Sector SPTR table, compare 17'
-'16|gas_ideal|trigger|1|MC production-radius cut in gas in addition to timing, compare 17'
-'17|gas_timing|trigger|1|Realistic baseline: trigger veto/reset + gas timing, compare 13'
-'18|unique_hough|trigger|1|One pulse per SiPM for Hough, compare 17 (optional)'
-'19|availability|trigger|1|Gas dynamic availability at track time, compare 17'
-'20|continuous_no_dcr|continuous_no_dcr|1|No DCR/electronics, continuous acquisition + gas timing; compare 17'
+'12|continuous|continuous|1|Continuous readout with full SiPM + ALCOR response, without trigger veto/reset'
+'13|trigger|trigger|1|Continuous readout with full SiPM + ALCOR response and trigger veto/reset (realistic baseline), compare 12'
+'14|sector_gate|sector_gate|1|Sector-dependent acquisition and trigger gates, compare 13'
+'15|sector_sptr|sector_sptr|1|Sector-dependent SPTR, compare 13'
+'16|gas_ideal|trigger|1|Additional MC production-radius cut in gas, compare 13'
+'18|unique_hough|trigger|1|One pulse per SiPM for Hough, compare 13 (optional)'
+'19|availability|trigger|1|Gas dynamic availability at track time, compare 13'
+'20|continuous_no_dcr|continuous_no_dcr|1|Continuous readout with acquisition gate, without DCR or electronics response, compare 13'
 )
 list(){ for x in ${CASES[@]+"${CASES[@]}"}; do IFS='|' read -r id name key adv desc <<< "$x"; printf '%s %-23s %s\n' "$id" "$name" "$desc"; done; }
 while (($#)); do
  case $1 in
  --help|-h) usage; exit 0;; --list) list; exit 0;; --dry-run) DRY=true;; --save-pulse-stream) SAVE_STREAM=true;;
- --rich-dir|--output|--cases|--max-events|--seed|--sptr-ns|--mip-ns|--angular-mrad|--angular-file|--sptr-file|--dcr-mhz|--dcr-file|--gate-width-ns|--gate-offset-ns|--gate-pre-fraction|--gate-width-file|--gate-offset-file|--prehistory-ns|--event-tail-ns|--collision-spacing-ns|--collision-rate-mhz|--collision-times-file|--electronics-config|--electronics-param|--trigger-mode|--trigger-width-ns|--trigger-offset-ns|--gas-origin-cut-cm|--gas-time-nsigma|--max-pulses|--association|--emission|--require-both-references|--gas-same-ring)
+ --rich-dir|--output|--cases|--max-events|--seed|--sptr-ns|--mip-ns|--angular-mrad|--angular-file|--sptr-file|--dcr-mhz|--dcr-file|--gate-width-ns|--gate-offset-ns|--gate-pre-fraction|--gate-width-file|--gate-offset-file|--prehistory-ns|--event-tail-ns|--collision-spacing-ns|--collision-rate-mhz|--collision-times-file|--electronics-config|--electronics-param|--trigger-mode|--trigger-width-ns|--trigger-offset-ns|--gas-origin-cut-cm|--hough-time-nsigma|--gas-time-nsigma|--max-pulses|--association|--emission|--require-both-references|--gas-same-ring)
  [[ $# -ge 2 && -n $2 ]] || fail "Missing value for $1"
  case $1 in
  --rich-dir) RICH_DIR=$2;; --output) OUT=$2;; --cases) SELECT=$2;; --max-events) MAX_EVENTS=$2;; --seed) SEED=$2;;
@@ -149,15 +150,16 @@ while (($#)); do
  --electronics-config) ELECTRONICS=$2;; --electronics-param)
     [[ $2 != waveformMethod=* || $2 == waveformMethod=library_hybrid ]] || fail 'This scan requires waveformMethod=library_hybrid'
     ELECTRONICS_PARAMS+=(--electronics-param "$2");;
- --trigger-mode) TRIGGER=$2;; --trigger-width-ns) TRIGGER_WIDTH=$2;; --trigger-offset-ns) TRIGGER_OFFSET=$2;; --gas-origin-cut-cm) GAS_RADIUS=$2;; --gas-time-nsigma) GAS_NSIGMA=$2;; --max-pulses) MAX_PULSES=$2;;
+ --trigger-mode) TRIGGER=$2;; --trigger-width-ns) TRIGGER_WIDTH=$2;; --trigger-offset-ns) TRIGGER_OFFSET=$2;; --gas-origin-cut-cm) GAS_RADIUS=$2;; --hough-time-nsigma) HOUGH_TIME_NSIGMA=$2;; --gas-time-nsigma) GAS_NSIGMA=$2;; --max-pulses) MAX_PULSES=$2;;
  --association) ASSOCIATION=$2;; --emission) EMISSION=$2;; --require-both-references) BOTH=$2;; --gas-same-ring) GAS_SAME_RING=$2;; esac; shift;;
  -*) fail "Unknown option $1";; *) [[ -z $SIM_DIR ]] || fail 'Only one simulation directory'; SIM_DIR=$1;; esac; shift
 done
 [[ $SELECT == baseline || $SELECT == readout || $SELECT == reco || $SELECT == all || $SELECT =~ ^(0[0-9]|1[0-9]|20)(,(0[0-9]|1[0-9]|20))*$ ]] || fail 'Invalid --cases'
-case $SELECT in baseline) SELECT=00,01,02,03,04,05;; readout) SELECT=06,07,09,11,12;; reco) SELECT=13,16,17,18;; esac
+case $SELECT in baseline) SELECT=00,01,02,03,04,05;; readout) SELECT=06,07,09,11,12;; reco) SELECT=13,16,18;; esac
 if [[ ,$SELECT, == *,08,* || ,$SELECT, == *,10,* ]]; then fail 'Cases 08 and 10 do not use the native DCR library and are excluded from this scan'; fi
+if [[ ,$SELECT, == *,17,* ]]; then fail 'Case 17 is now redundant; use case 13'; fi
 for v in "$MAX_EVENTS" "$SEED" "$MAX_PULSES"; do [[ $v =~ ^[0-9]+$ ]] || fail "Invalid integer $v"; done
-for v in "$DCR" "$GATE" "$SPTR" "$MIP" "$ANGULAR" "$PREHISTORY" "$TAIL" "$SPACING" "$RATE" "$TRIGGER_WIDTH" "$GAS_RADIUS" "$GAS_NSIGMA"; do [[ $v =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]] || fail "Invalid nonnegative number $v"; done
+for v in "$DCR" "$GATE" "$SPTR" "$MIP" "$ANGULAR" "$PREHISTORY" "$TAIL" "$SPACING" "$RATE" "$TRIGGER_WIDTH" "$GAS_RADIUS" "$GAS_NSIGMA" "$HOUGH_TIME_NSIGMA"; do [[ $v =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]] || fail "Invalid nonnegative number $v"; done
 for v in "$GATE_OFFSET" "$TRIGGER_OFFSET"; do [[ $v =~ ^-?([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]] || fail "Invalid offset $v"; done
 awk -v g="$GATE" -v a="$ANGULAR" -v s="$SPACING" -v t="$TRIGGER_WIDTH" -v m="$MAX_PULSES" 'BEGIN{exit !(g>0&&a>0&&s>0&&t>0&&m>0)}' || fail 'Gate, angular sigma, spacing, trigger width and pulse limit must be positive'
 [[ $ASSOCIATION == truth || $ASSOCIATION == geometric ]] || fail 'Invalid association'
@@ -237,10 +239,9 @@ for entry in ${ACTIVE[@]+"${ACTIVE[@]}"}; do
  for f in digits.root clusters.root; do run ln -s -- "$data/$f" "$case_dir/$f"; done
  RARGS=(--reuse-clusters --clusters clusters.root --association "$ASSOCIATION" --emission "$EMISSION" --require-both-references "$BOTH" --gas-same-ring "$GAS_SAME_RING" --max-events "$MAX_EVENTS" --single-photon-resolution-mrad "$ANGULAR" --no-debug)
  [[ $id < 05 ]] || RARGS+=(--single-photon-resolution-file "$ANGULAR_FILE")
- # Keep 12/13 as controlled no-offline-timing diagnostics. All other cases use the same gas timing cut.
+ # Apply the same gas timing selection to all configurations.
  GAS_CASE_NSIGMA=$GAS_NSIGMA
- case $id in 12|13) GAS_CASE_NSIGMA=0;; esac
- RARGS+=(--gas-time-nsigma "$GAS_CASE_NSIGMA" --gas-time-sigma-model combined)
+ RARGS+=(--hough-time-nsigma "$HOUGH_TIME_NSIGMA" --gas-time-nsigma "$GAS_CASE_NSIGMA" --gas-time-sigma-model combined)
  case $id in 16) RARGS+=(--gas-origin-cut-cm "$GAS_RADIUS");; 18) RARGS+=(--hough-unique-channels);; 19) RARGS+=(--availability-digits digits.root --availability-reference track-time);; esac
  logged "$case_dir/run_reconstruction.log" bash "$RECO" "$case_dir" ${RARGS[@]+"${RARGS[@]}"}
  if ! $DRY; then

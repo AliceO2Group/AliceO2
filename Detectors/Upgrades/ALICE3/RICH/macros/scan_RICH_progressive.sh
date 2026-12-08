@@ -68,10 +68,10 @@ SIM_DIR=${RICH_SIM_DIR:-alice3_rich_test_generation}
 OUT=""                         # Empty: sibling <simulation>_progressive_<preset>
 PLOT_OUT=""                    # Empty: <scan>_plots
 PRESET=smoke                    # smoke | physics
-CASES="00,01,02,03,04,05,06,07,09,11,12,13,16,17,20"
+CASES="00,01,02,03,04,05,06,07,09,11,12,13,16,18,20"
 # Cases 08 (DCR only) and 10 (ALCOR only) are excluded: native library is not used by them.
 # Optional cases: 14 = sector gate; 15 = sector SPTR; 18 = unique Hough; 19 = availability.
-# Physics baseline 17; matched reference 20. Cases 12/13 are no-gas-timing diagnostics.
+# Physics baseline 13; matched reference 20.
 # Use CASES=baseline for only 00..05, or select any comma-separated IDs.
 RUN_DEBUG=true
 READOUT_PLOTS=true
@@ -122,7 +122,8 @@ EMISSION=midpoint               # Crossing of the aerogel median plane
 BOTH_REFERENCES=true
 GAS_SAME_RING=true
 GAS_ORIGIN_CUT=107              # cm; case 16 truth diagnostic
-GAS_TIME_NSIGMA=${GAS_TIME_NSIGMA:-2} # combined timing for all except diagnostics 12/13
+HOUGH_TIME_NSIGMA=${HOUGH_TIME_NSIGMA:-2} # aerogel Hough timing, combined sigma
+GAS_TIME_NSIGMA=${GAS_TIME_NSIGMA:-2} # gas timing, combined sigma for all cases
 
 MIN_HOUGH_PHOTONS=4             # Plot selection only
 MIN_ENTRIES_RMS=30
@@ -144,6 +145,8 @@ Usage: ./scan_RICH_progressive.sh [simulation_directory] [options]
   --physics          4 MHz/SiPM, 2000 ns prehistory; use a few events first
   --cases LIST       Override the preset case list (IDs or baseline/readout/reco/all)
                      Cases 08 and 10 are excluded from this library-only scan.
+  --hough-time-nsigma N  Aerogel Hough timing (default 2 sigma; 0=off)
+  --gas-time-nsigma N    Gas timing (default 2 sigma; 0=off)
   --output DIR       Fresh output directory (default <simulation>_progressive_<preset>)
   --plot-output DIR  Separate plot directory (default <scan>_plots)
   --rich-dir DIR     Override RICH source directory
@@ -175,9 +178,9 @@ run_stage() (
       --no-readout) READOUT_PLOTS=false;;
       --no-reconstruction-plots) RECONSTRUCTION_PLOTS=false;;
       --dry-run) DRY=true;;
-      --cases|--output|--rich-dir|--plot-output)
+      --cases|--output|--rich-dir|--plot-output|--hough-time-nsigma|--gas-time-nsigma)
         [[ $# -ge 2 && -n $2 ]] || fail "Missing value for $1"
-        case $1 in --cases) CASES=$2;; --output) OUT=$2;; --plot-output) PLOT_OUT=$2;; --rich-dir) RICH_DIR=$2;; esac; shift;;
+        case $1 in --cases) CASES=$2;; --output) OUT=$2;; --plot-output) PLOT_OUT=$2;; --rich-dir) RICH_DIR=$2;; --hough-time-nsigma) HOUGH_TIME_NSIGMA=$2;; --gas-time-nsigma) GAS_TIME_NSIGMA=$2;; esac; shift;;
       -*) fail "Unknown option $1";;
       *) $POSITIONAL && fail 'Specify only one simulation directory'; SIM_DIR=$1; POSITIONAL=true;;
     esac
@@ -245,7 +248,8 @@ PYTHON_AWKWARD
         --collision-spacing-ns "$COLLISION_SPACING" --collision-rate-mhz "$COLLISION_RATE" --max-pulses "$MAX_PULSES"
         --trigger-mode "$TRIGGER_MODE" --trigger-width-ns "$TRIGGER_WIDTH" --trigger-offset-ns "$TRIGGER_OFFSET"
         --association "$ASSOCIATION" --emission "$EMISSION" --require-both-references "$BOTH_REFERENCES"
-        --gas-same-ring "$GAS_SAME_RING" --gas-origin-cut-cm "$GAS_ORIGIN_CUT" --gas-time-nsigma "$GAS_TIME_NSIGMA")
+        --gas-same-ring "$GAS_SAME_RING" --gas-origin-cut-cm "$GAS_ORIGIN_CUT"
+        --hough-time-nsigma "$HOUGH_TIME_NSIGMA" --gas-time-nsigma "$GAS_TIME_NSIGMA")
   add_file(){ if [[ -n $2 ]]; then ARGS+=("$1" "$2"); fi; }
   add_file --angular-file "$ANGULAR_FILE"
   add_file --dcr-file "$DCR_FILE"
@@ -324,7 +328,7 @@ if $RUN_SMOKE_BASELINE; then
 fi
 if $RUN_SMOKE_READOUT; then
   echo '=== 3. Smoke test: pulse readout, library DCR, electronics and trigger veto ==='
-  run_stage --smoke --cases 06,07,09,11,12,13,17 --output "$OUT_ROOT/smoke_readout" --plot-output "${OUT_ROOT}_plots/smoke_readout"
+  run_stage --smoke --cases 06,07,09,11,12,13 --output "$OUT_ROOT/smoke_readout" --plot-output "${OUT_ROOT}_plots/smoke_readout"
 fi
 if $RUN_PHYSICS; then
   echo '=== 4. Physics test: all cases selected in the master configuration ==='
