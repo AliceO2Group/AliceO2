@@ -65,6 +65,8 @@ To get the most precise results one can request `ft.setRefitWithMatCorr(true)`: 
 to the V0 with requested material corrections, one new V0 minimization will be done and only after that the final propagation to final V0 position will be done.
 Since this is CPU consiming, it is reccomended to disable propagation to V0 by default (`ft.setPropagateToPCA(false)`) and call separately `ft.propagateTracksToVertex()`
 after preliminary checks on the V0 candidate.
+This refit uses the collinear mode and the `maxChi2` cut of the `process` call which found the candidate, even if they were changed
+after it, and it does not apply the seeding cut `maxDZIni` on the prongs Z difference.
 
 By default the final V0 position is defined as
 1) With `useAbsDCA = true`: simple average of tracks position propagated to respective `X_dca` parameters and rotated to the lab. frame.
@@ -78,6 +80,74 @@ The covariance matrix of the V0 position is calculated as an inverted sum of tra
 
 See ``O2/Common/DCAFitter/test/testDCAFitterN.cxx`` for more extended example.
 Currently only 2 and 3 prongs permitted, thought this can be changed by modifying ``DCAFitterN::NMax`` constant.
+
+## Collinear prongs: decay of a massless parent
+
+For the decay of a massless parent (e.g. photon conversion) the prongs are collinear at the decay point. The DCA alone
+constrains the vertex position along the flight direction only weakly (the error scales as 1/opening angle). The fitter
+provides several treatments, selected with `ft.setCollinearMode(mode)` (an `int` overload is provided for configurable parameters,
+values outside the `CollinearMode` range fall back to `CollinearSeed`):
+
+| mode | description |
+|---|---|
+| `CollinearOff` | standard fit (default) |
+| `CollinearSeed` | standard fit, seeded at the tangency point of the prong circles; same as `ft.setCollinear(true)` |
+| `CollinearPenalty` | `CollinearSeed` + the chi2 penalty `w_phi*dPhi^2 + w_tgl*dTgl^2` on the difference of the prong directions at their PCA |
+| `CollinearConstrained` | fit of the vertex with both prongs constrained to have the same position and direction at the vertex |
+| `CollinearConstrainedOpt` | `CollinearConstrained` + a final line search of the vertex position along the flight maximizing the likelihood |
+
+In the `SVertexer` (and the `SVStudy`, `TrackMCStudy`, `MatchITSTPCQC` users) the mode applied to the TPC-only photon candidates
+(`svertexer.mTPCTrackPhotonTune=true`) is set by `svertexer.mCollinearType`: 1 = `CollinearSeed` (default, legacy), 2 = `CollinearPenalty`,
+3 = `CollinearConstrained`, 4 = `CollinearConstrainedOpt`; with `mTPCTrackPhotonTune` set, other values give a fatal error.
+With `CollinearConstrained(Opt)` the V0
+momentum (and the cuts using it) is that of the neutral parent of the constrained fit, the mass hypotheses use the prongs momenta.
+The chi2 cut for these candidates is `svertexer.mTPCTrackMaxChi2`, except for `CollinearConstrained(Opt)`, whose weighted chi2 (ndf=3)
+is cut at `svertexer.mCollinearMaxChi2`. This chi2 is meaningful only with the material corrections (`svertexer.matCorr`,
+`usePropagator`, `refitWithMatCorr`): without them the covariances of the TPC-only prongs at the conversion point miss the
+multiple scattering and the chi2 is typically ~30 times larger.
+
+`CollinearPenalty` and `CollinearConstrained(Opt)` are defined for 2 prongs only (for N>2 they act as `CollinearSeed`).
+Both use the fact that in the solenoidal field the directions of opposite-charge prongs change in opposite senses along the
+path, `dsnp/dX = curvature`: requiring the same direction fixes the vertex position along the flight direction.
+
+`CollinearPenalty`: the weights are `w_phi = 1/(sig2_phi0 + sig2_phi1)` and `w_tgl = 1/(sig2_tgl0 + sig2_tgl1)` from the prong
+covariances at the seed (with the abs. DCA minimization the penalty is scaled by the mean position variance to the units of
+that chi2). The vertex covariance `calcPCACovMatrix` includes the information along the common direction brought by the penalty;
+it is built from the slope-driven track information also when `setOldMode(true)` is set.
+
+`CollinearConstrained` (only the weighted minimization is used, `setUseAbsDCA` has no effect): both prongs are rotated to a common
+frame (the parent azimuth at the seed) and propagated to a common X. The fit parameters are the vertex X offset, the common
+`y, z, snp, tgl` and the individual `q/pT` of both prongs; with 10 measured parameters this gives `ndf = 3`. It is solved by
+Gauss-Newton iterations, using the full prong covariances (including e.g. the snp-q/pT correlations). The prongs must have
+opposite charges and the field must be non-zero, otherwise the candidate is rejected with the `FailCollinear` status. Then:
+- `getPCACandidate` and `calcPCACovMatrix` return the fitted vertex and its full covariance;
+- `createParentTrackParCov` (`createParentTrackPar`) returns the neutral parent with the fitted direction and `1/pT = 1/(pT0+pT1)`,
+  with the covariance from the constrained fit, i.e. including the position-direction correlations;
+- `getTrack(i)` still returns the unconstrained prongs propagated to the vertex;
+- with the propagator or material corrections enabled, the prongs are propagated with them at every iteration, restarting from the
+  original tracks;
+- as in other modes, `getChi2AtPCACandidate` returns chi2/NProngs.
+
+`CollinearConstrainedOpt`: the Gauss-Newton solution is the stationary point of the chi2 with the prong covariances frozen at the
+vertex, while these covariances depend on the vertex X (they grow when the prongs are extrapolated inward, and include the
+multiple scattering of the material crossed). After the `CollinearConstrained` fit, the vertex X is moved to the minimum of
+`-2 ln L(X) = d^T S^-1 d + ln det S`, with `d` the difference of the prongs `y, z, snp, tgl` at X and `S` the sum of their 4x4
+covariances (the `q/pT` marginalized), which is the constrained-fit chi2 minimized over the other 6 parameters plus the
+normalization term. Without the `ln det S` term the minimum is biased inward. The search is done on a grid (step 0.25 cm) within
++-3 cm of the Gauss-Newton vertex, the window being re-centred at its edge (up to 3 times) when the minimum is found there, then
+refined by a parabola. With material corrections (`setMatCorrType`, CPU only) the original prongs are stepped inward over the
+window in their own frames with the material corrections and the const. Bz (no 3D field query, also with `setUsePropagator(true)`),
+then rotated and moved analytically to each X of the common frame, so that `S(X)` includes the multiple scattering of the material
+between X and the measurements. Otherwise, or if the window goes beyond the starting point of the original prongs, the prongs are
+moved analytically (const. Bz) from the Gauss-Newton vertex. These settings are changed by `setCollinearOptParams(halfWin, step, maxRecentre)`. The parameters at the
+new X are those of the constrained fit with the X offset fixed to 0, with the full covariance (keeping the X uncertainty).
+On MC TPC-only conversions (TGeo material corrections) sigma68 of `R - R_MC` w.r.t. `CollinearConstrained` is reduced by ~14% at
+R = 45-55 cm, ~23% at 55-70 cm (~28% with the extra z error of the TPC-only prongs) and ~8% at 70-90 cm, with no significant change
+below 45 cm. The CPU time of the fit increases by ~30% (~70% with `refitWithMatCorr`, which repeats the line search).
+
+`getCollinearModeUsed()` returns the mode with which the candidates of the last `process` call were fitted (for N>2 `CollinearPenalty`
+and `CollinearConstrained(Opt)` are reported as `CollinearSeed`); the modes `>= CollinearConstrained` provide the constrained parent. Unlike `getCollinearMode()` it is not affected by `setCollinearMode` calls
+made after `process`, e.g. when the mode is enabled only for a given `process` call, as in the `SVertexer`.
 
 ## Error handling
 
@@ -119,6 +189,7 @@ enum FitStatus : uint8_t {    // part of the DCAFitterN class
      FailInv2ndDeriv, // inversion of 2nd derivatives failed
      FailCorrTracks,  // correction of tracks to updated x failed
      FailCloserAlt,   // alternative PCA is closer
+     FailCollinear,   // collinear-constrained fit is not applicable (e.g. same-sign prongs or no field) or failed
 };
 ```
 This is allows to track where candiate fit was abondended.

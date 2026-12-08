@@ -97,6 +97,7 @@ struct SVertexerParams : public o2::conf::ConfigurableParamHelper<SVertexerParam
   float mTPCTrackMaxX = -1.;                 // don't use TPC standalone tracks with X exceeding this;
   float mTPCTrack2Beam = 21.f;               // straight line for TPC track back to beamline
   bool mTPCTrackPhotonTune = true;           // use TPC-only photon tuning
+  int mCollinearType = 1;                    // DCAFitterN::CollinearMode for TPC-only photon tuning: 1 = Seed (legacy), 2 = Penalty, 3 = Constrained, 4 = ConstrainedOpt
   int mTPCTrackMinNClusters = -1;            // minimum number of clusters
   float mTPCTrackXY2Radius = 90.f;           // check for realistic conversion point, e.g., in material
   float mTPCTrackD2R = 4.f;                  // check for maximal distance of pairs and their radii
@@ -105,6 +106,7 @@ struct SVertexerParams : public o2::conf::ConfigurableParamHelper<SVertexerParam
   float minMomTPCdEdx = 0.8;                 // minimum p for tracks with dEdx > mMinTPCdEdx to be accepted
   float maxV0TglAbsDiff = 0.3;               ///< max absolute difference in Tgl for V0 for photons only
   float mTPCTrackMaxChi2 = 4.;               ///< max DCA from prongs to vertex for photon TPC-only track only
+  float mCollinearMaxChi2 = 30.;             ///< max chi2/2 (ndf=3) of the CollinearConstrained(Opt) fit (mCollinearType=3,4) of photon TPC-only tracks, replaces mTPCTrackMaxChi2
   float mTPCTrackMaxDZIni = 8.;              ///< don't consider as a seed (circles intersection) if Z distance exceeds this, for photon TPC-only track only
   float mTPCTrackMaxDXYIni = 8.;             ///< don't consider as a seed (circles intersection) if XY distance exceeds this, for photon TPC-only track only
   float mTPCTrackMaxDCAXY2ToMeanVertex = 2.; ///< max DCA^2 of V0 from beam line (mean vertex) for prompt V0 candidates, for photon TPC-only track only
@@ -142,6 +144,13 @@ struct SVertexerParams : public o2::conf::ConfigurableParamHelper<SVertexerParam
   float pidCutsH4L3body[SVertex3Hypothesis::NPIDParams] = {0.0025, 14, 0.07, 0.5};  // H4L -> t p pi-
   float pidCutsHe4L3body[SVertex3Hypothesis::NPIDParams] = {0.0025, 14, 0.07, 0.5}; // He4L -> He3 p pi-
   float pidCutsHe5L3body[SVertex3Hypothesis::NPIDParams] = {0.0025, 14, 0.07, 0.5}; // He5L -> He4 p pi-
+
+  ///< chi2 cut for the photon TPC-only tracks fit: the CollinearConstrained(Opt) (DCAFitterN::CollinearMode 3, 4) chi2 is a weighted chi2 with
+  ///< ndf=3, while for the other modes it is the abs. DCA (useAbsDCA) or weighted DCA one
+  float getTPCPhotonMaxChi2() const { return mCollinearType >= 3 ? mCollinearMaxChi2 : mTPCTrackMaxChi2; }
+  ///< fatal if the photon TPC-only tracks tuning is requested with mCollinearType other than 1 (Seed), 2 (Penalty), 3 (Constrained),
+  ///< 4 (ConstrainedOpt)
+  void checkCollinearType() const;
 
   O2ParamDef(SVertexerParams, "svertexer");
 };

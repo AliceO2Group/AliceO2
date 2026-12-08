@@ -298,6 +298,7 @@ void SVertexer::updateTimeDependentParams()
     if (mSVParams->mExcludeTPCtracks && !mRecoCont->isTrackSourceLoaded(GIndex::TPC)) {
       LOGP(fatal, "TPC tracks requested but not provided");
     }
+    mSVParams->checkCollinearType();
     // precalculated selection cuts
     mMinR2ToMeanVertex = mSVParams->minRToMeanVertex * mSVParams->minRToMeanVertex;
     mMaxR2ToMeanVertexCascV0 = mSVParams->maxRToMeanVertexCascV0 * mSVParams->maxRToMeanVertexCascV0;
@@ -678,8 +679,8 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
     // Setup looser cuts for the DCAFitter
     fitterV0.setMaxDZIni(mSVParams->mTPCTrackMaxDZIni);
     fitterV0.setMaxDXYIni(mSVParams->mTPCTrackMaxDXYIni);
-    fitterV0.setMaxChi2(mSVParams->mTPCTrackMaxChi2);
-    fitterV0.setCollinear(true);
+    fitterV0.setMaxChi2(mSVParams->getTPCPhotonMaxChi2());
+    fitterV0.setCollinearMode(mSVParams->mCollinearType);
   }
 
   // feed DCAFitter
@@ -689,7 +690,7 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
     fitterV0.setMaxDZIni(mSVParams->maxDZIni);
     fitterV0.setMaxDXYIni(mSVParams->maxDXYIni);
     fitterV0.setMaxChi2(mSVParams->maxChi2);
-    fitterV0.setCollinear(false);
+    fitterV0.setCollinearMode(DCAFitterN<2>::CollinearOff);
   }
 
   if (nCand == 0) { // discard this pair
@@ -730,6 +731,12 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
   // t = -[ (x0-Xv)*pV0[0] + (y0-Yv)*pV0[1]) ] / ( pT(pV0)^2 )
   // Similar equation for 3D distance involving pV0[2]
   std::array<float, 3> pV0 = {pP[0] + pN[0], pP[1] + pN[1], pP[2] + pN[2]};
+  // the mass hypotheses are checked with the momenta of the prongs
+  const float p2V0Prongs = pV0[0] * pV0[0] + pV0[1] * pV0[1] + pV0[2] * pV0[2], ptV0Prongs = std::sqrt(pV0[0] * pV0[0] + pV0[1] * pV0[1]);
+  if (fitterV0.getCollinearModeUsed() >= DCAFitterN<2>::CollinearConstrained) { // Constrained or ConstrainedOpt
+    // the kinematics of the V0 is that of the neutral parent of the collinear-constrained fit, consistent with its vertex
+    fitterV0.createParentTrackPar(cand).getPxPyPzGlo(pV0);
+  }
   float pt2V0 = pV0[0] * pV0[0] + pV0[1] * pV0[1], prodXYv0 = dxv0 * pV0[0] + dyv0 * pV0[1], tDCAXY = prodXYv0 / pt2V0;
   if (pt2V0 < mMinPt2V0) { // pt cut
     LOG(debug) << "RejPt2 " << pt2V0;
@@ -747,7 +754,7 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
   std::array<bool, NHypV0> hypCheckStatus{};
   int nPID = photonOnly ? (Photon + 1) : NHypV0;
   for (int ipid = 0; (ipid < nPID) && mSVParams->checkV0Hypothesis; ipid++) {
-    if (mV0Hyps[ipid].check(p2Pos, p2Neg, p2V0, ptV0)) {
+    if (mV0Hyps[ipid].check(p2Pos, p2Neg, p2V0Prongs, ptV0Prongs)) {
       goodHyp = hypCheckStatus[ipid] = true;
     }
   }
@@ -755,11 +762,12 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
   bool goodLamForCascade = false, goodALamForCascade = false;
   bool usesTPCOnly = (seedP.hasTPC && !seedP.hasITS()) || (seedN.hasTPC && !seedN.hasITS());
   bool usesShortITSOnly = (!seedP.hasTPC && seedP.nITSclu < mSVParams->mITSSAminNcluCascades) || (!seedN.hasTPC && seedN.nITSclu < mSVParams->mITSSAminNcluCascades);
-  if (ptV0 > mSVParams->minPtV0FromCascade && (!mSVParams->mSkipTPCOnlyCascade || !usesTPCOnly) && !usesShortITSOnly) {
-    if (mV0Hyps[Lambda].checkTight(p2Pos, p2Neg, p2V0, ptV0) && (!mSVParams->mRequireTPCforCascBaryons || seedP.hasTPC) && seedP.compatibleProton) {
+  // the prongs pT, as in the Lambda mass checks (differs from ptV0 for the CollinearConstrained(Opt) photon candidates)
+  if (ptV0Prongs > mSVParams->minPtV0FromCascade && (!mSVParams->mSkipTPCOnlyCascade || !usesTPCOnly) && !usesShortITSOnly) {
+    if (mV0Hyps[Lambda].checkTight(p2Pos, p2Neg, p2V0Prongs, ptV0Prongs) && (!mSVParams->mRequireTPCforCascBaryons || seedP.hasTPC) && seedP.compatibleProton) {
       goodLamForCascade = true;
     }
-    if (mV0Hyps[AntiLambda].checkTight(p2Pos, p2Neg, p2V0, ptV0) && (!mSVParams->mRequireTPCforCascBaryons || seedN.hasTPC) && seedN.compatibleProton) {
+    if (mV0Hyps[AntiLambda].checkTight(p2Pos, p2Neg, p2V0Prongs, ptV0Prongs) && (!mSVParams->mRequireTPCforCascBaryons || seedN.hasTPC) && seedN.compatibleProton) {
       goodALamForCascade = true;
     }
   }
@@ -767,8 +775,8 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
   // apply mass selections for 3-body decay
   bool good3bodyV0Hyp = false;
   for (int ipid = 2; ipid < 4; ipid++) {
-    float massForLambdaHyp = mV0Hyps[ipid].calcMass(p2Pos, p2Neg, p2V0);
-    if (massForLambdaHyp - mV0Hyps[ipid].getMassV0Hyp() < mV0Hyps[ipid].getMargin(ptV0)) {
+    float massForLambdaHyp = mV0Hyps[ipid].calcMass(p2Pos, p2Neg, p2V0Prongs);
+    if (massForLambdaHyp - mV0Hyps[ipid].getMassV0Hyp() < mV0Hyps[ipid].getMargin(ptV0Prongs)) {
       good3bodyV0Hyp = true;
       break;
     }

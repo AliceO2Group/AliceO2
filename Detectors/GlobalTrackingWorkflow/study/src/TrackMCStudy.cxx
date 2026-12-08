@@ -223,6 +223,7 @@ void TrackMCStudy::updateTimeDependentParams(ProcessingContext& pc)
     o2::its::GeometryTGeo::Instance()->fillMatrixCache(o2::math_utils::bit2Mask(o2::math_utils::TransformType::T2GRot) | o2::math_utils::bit2Mask(o2::math_utils::TransformType::T2L));
     if (mCheckSV) {
       const auto& svparam = o2::vertexing::SVertexerParams::Instance();
+      svparam.checkCollinearType();
       mFitterV0.setBz(o2::base::Propagator::Instance()->getNominalBz());
       mFitterV0.setOldMode(svparam.oldDCAFitterMode);
       mFitterV0.setUseAbsDCA(svparam.useAbsDCA);
@@ -1421,8 +1422,8 @@ bool TrackMCStudy::refitV0(int i, o2::dataformats::V0& v0, const o2::globaltrack
   if (svparam.mTPCTrackPhotonTune && isTPConly) {
     mFitterV0.setMaxDZIni(svparam.mTPCTrackMaxDZIni);
     mFitterV0.setMaxDXYIni(svparam.mTPCTrackMaxDXYIni);
-    mFitterV0.setMaxChi2(svparam.mTPCTrackMaxChi2);
-    mFitterV0.setCollinear(true);
+    mFitterV0.setMaxChi2(svparam.getTPCPhotonMaxChi2());
+    mFitterV0.setCollinearMode(svparam.mCollinearType);
   }
   int nCand = mFitterV0.process(seedP, seedN);
   if (svparam.mTPCTrackPhotonTune && isTPConly) { // restore
@@ -1430,7 +1431,7 @@ bool TrackMCStudy::refitV0(int i, o2::dataformats::V0& v0, const o2::globaltrack
     mFitterV0.setMaxDZIni(svparam.maxDZIni);
     mFitterV0.setMaxDXYIni(svparam.maxDXYIni);
     mFitterV0.setMaxChi2(svparam.maxChi2);
-    mFitterV0.setCollinear(false);
+    mFitterV0.setCollinearMode(o2::vertexing::DCAFitterN<2>::CollinearOff);
   }
   if (nCand == 0) { // discard this pair
     return false;
@@ -1445,6 +1446,9 @@ bool TrackMCStudy::refitV0(int i, o2::dataformats::V0& v0, const o2::globaltrack
   trPProp.getPxPyPzGlo(pP);
   trNProp.getPxPyPzGlo(pN);
   std::array<float, 3> pV0 = {pP[0] + pN[0], pP[1] + pN[1], pP[2] + pN[2]};
+  if (mFitterV0.getCollinearModeUsed() >= o2::vertexing::DCAFitterN<2>::CollinearConstrained) { // as in the SVertexer
+    mFitterV0.createParentTrackPar(cand).getPxPyPzGlo(pV0);
+  }
   auto p2V0 = pV0[0] * pV0[0] + pV0[1] * pV0[1] + pV0[2] * pV0[2];
   const auto& pv = recoData.getPrimaryVertex(id.getVertexID());
   const auto v0XYZ = mFitterV0.getPCACandidatePos(cand);

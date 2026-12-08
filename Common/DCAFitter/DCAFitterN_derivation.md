@@ -560,3 +560,126 @@ creating an artificially precise parent covariance.
 7. `createParentTrackParCov()` now propagates daughter momentum covariance from
    native O2 `(snp,tgl,q/pt)` parameters to lab `(px,py,pz)` before constructing
    the parent `TrackParCov`.
+
+## 12. Collinear prongs of a massless parent (`setCollinearMode`)
+
+For a massless parent (photon conversion) the two prongs have the same position
+and direction at the decay point.  For (nearly) collinear prongs the DCA
+constrains the vertex along the flight direction only weakly: near the tangency
+point the XY gap between the prong circles grows quadratically with the path
+`s`, `d(s) ~ d0 + s^2 (1/rA + 1/rB)/2`, and the Z separation changes only with
+the (vanishing) slope difference.  In a solenoidal field the prong directions
+change with the path as `d snp_i / dX = kappa_i`, with opposite signs for
+opposite charges, so requiring equal directions fixes the vertex along the
+flight direction with
+
+```text
+sigma_X ~ sigma(dsnp) / |kappa_0 - kappa_1| .
+```
+
+### 12.1 `CollinearPenalty`
+
+The DCA chi2 of the x-parameterized fit gets the term
+
+```text
+P = w_phi dPhi^2 + w_tgl dTgl^2,
+dPhi = phi_0(x_0) - phi_1(x_1),   phi_i = alpha_i + asin(snp_i(x_i)),
+w_phi = 1/(sig2_snp0/csp0^2 + sig2_snp1/csp1^2),   w_tgl = 1/(sig2_tgl0 + sig2_tgl1).
+```
+
+`dTgl` does not depend on `x` for constant `Bz`; it only enters the chi2 value.
+With `phi_i' = kappa_i/csp_i` and `phi_i'' = kappa_i^2 snp_i/csp_i^3`, the
+(halved, as for the chi2) derivatives added to the Newton system are
+
+```text
+g_0 += w dPhi phi_0' ,                 g_1 -= w dPhi phi_1' ,
+H_00 += w (phi_0'^2 + dPhi phi_0'') ,  H_11 += w (phi_1'^2 - dPhi phi_1'') ,
+H_10 -= w phi_0' phi_1' .
+```
+
+The penalty Hessian acts along `(kappa_0, -kappa_1)`, which for opposite
+charges is the joint sliding of both prongs along the common direction, i.e.
+the weak eigen-direction of the DCA Hessian.  For the abs. DCA minimization `P`
+is scaled by `sum_i (C_YY,i + C_ZZ,i)/4`, the ratio of the abs. to the weighted
+chi2 of 2 prongs.
+
+The vertex covariance gets the information along the unit common direction `u`,
+using `d phi_i / d s = kappa_i cos(lambda_i)` along the 3D path:
+
+```text
+I_u = w_phi (kappa_0 cos(lambda_0) - kappa_1 cos(lambda_1))^2 ,   A -> A + I_u u u^T .
+```
+
+It is always combined with the slope-driven track information (section 7), also
+with `setOldMode(true)`: the dummy X error of the old mode would define a much
+too small error along the flight direction of collinear prongs.
+
+### 12.2 `CollinearConstrained`
+
+Both prongs are rotated to a common frame (`alpha` = parent azimuth at the
+seed) and propagated to a common `X`.  The model of the massless decay at
+`X_V = X + dX` is
+
+```text
+s_i(X_V) = (y, z, snp, tgl, q_i),  i = 0, 1,
+theta = (dX, y, z, snp, tgl, q_0, q_1)       (7 parameters, 10 measurements, ndf = 3).
+```
+
+Linearizing the transport from `X_V` back to `X`,
+
+```text
+s_i(X) = F_i theta,   F_i = [ -s_i' | E_shared | e_qi ],   s_i' = (snp_i/csp_i, tgl_i/csp_i, kappa_i, 0, 0),
+theta  = (sum_i F_i^T C_i^-1 F_i)^-1 sum_i F_i^T C_i^-1 s_i ,
+Cov(theta) = (sum_i F_i^T C_i^-1 F_i)^-1 .
+```
+
+After each solution the prongs are propagated to `X + dX` and the step is
+repeated until `|dX| < mMinParamChange` (Gauss-Newton).  The normal matrix is
+singular for `kappa_0 = kappa_1` (no field or equal curvatures), hence the fit
+requires opposite charges and a field (`FailCollinear` otherwise).
+
+Outputs:
+
+* vertex `V = R(alpha) (X_V, y, z)`, covariance `R C_(dX,y,z) R^T`;
+* neutral parent at `X_V` in frame `alpha`: `(y, z, snp, tgl, 1/pT)` with
+  `1/pT = |q_0||q_1|/(|q_0|+|q_1|)` (i.e. `pT = pT_0 + pT_1`) and covariance
+  `J Cov(theta) J^T`. The `dX` column of `J` is `(-snp/csp, -tgl/csp, 0, 0, 0)`:
+  the parent parameters are defined at the fixed `X = X_V`, so the vertex X
+  uncertainty is moved to `y, z` along the parent direction;
+  `d(1/pT)/dq_i = sign(q_i) (1/pT)^2 / q_i^2`.
+
+### 12.3 `CollinearConstrainedOpt`
+
+At convergence the Gauss-Newton step of 12.2 gives `sum_i F_i^T W_i r_i = 0`
+with the weights `W_i = C_i^-1` treated as constants. But the prong covariances
+depend on the vertex position, `C_i = C_i(X)`: they grow when the prongs are
+extrapolated inward and include the multiple scattering of the material
+crossed. Minimizing the chi2 of 12.2 over the 6 parameters other than `dX` at a
+fixed `X` (the `q_i` are free, which is the same as using the 4x4
+`(y, z, snp, tgl)` covariances `C_i^(4)` of the prongs) gives the profile
+
+```text
+chi2(X) = d(X)^T S(X)^-1 d(X),   d = s_0^(4) - s_1^(4),   S = C_0^(4) + C_1^(4),
+```
+
+whose X-derivative has, besides the Gauss-Newton term, `d^T (dS^-1/dX) d`.
+Since `E[d d^T] = S`, this term pulls the minimum toward the X where `S` is
+larger, i.e. inward (a radius scan of `chi2(X)` is biased this way). The
+Gaussian likelihood has the normalization term,
+
+```text
+-2 ln L(X) = d^T S^-1 d + ln det S,     d(ln det S)/dX = tr(S^-1 dS/dX),
+```
+
+which cancels that pull on average, but not candidate by candidate. The
+`CollinearConstrainedOpt` mode minimizes `-2 ln L(X)` by a grid search around
+the Gauss-Newton `X_V` (re-centring the window at its edge if needed) refined
+by a parabola, moving the prongs analytically from `X_V`. At the new `X` the
+normal equations of 12.2 are solved once more and the solution is conditioned
+on `dX = 0`:
+
+```text
+theta_a -> theta_a - Cov(theta)_a0 / Cov(theta)_00 * theta_0,   theta_0 -> 0,
+```
+
+keeping the full `Cov(theta)`, i.e. the X uncertainty of the vertex.
