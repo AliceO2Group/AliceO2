@@ -29,7 +29,7 @@ struct ProcessingStats : public TObject {
   uint32_t nTF{0};               // processed TFs
   uint32_t nPV{0};               // processed PVs, excluding the unassociated-track bucket
   uint32_t nPVRefitAcc{0};       // PVs accepted by the vertex-constraint refit
-  uint32_t nPVGBLAcc{0};         // PVs with a successful composed (multi-track) GBL fit
+  uint32_t nPVGBLAcc{0};         // PVs with a successful composed (multi-track) barrel GBL fit, see nMFTPVGBLAcc for MFT
   uint32_t nTrc{0};              // selected tracks submitted for refit and GBL processing
   uint32_t nTrcMultiPVAcc{0};    // tracks accepted by a composed multi-track PV GBL fit
   uint32_t nTrcSinglePVAcc{0};   // tracks accepted by a single-track GBL fit with PV constraint
@@ -46,6 +46,15 @@ struct ProcessingStats : public TObject {
   std::array<uint32_t, 6> nTRDLrPoints{0};    // number of TRD points per layer contribuing
   uint32_t nTPCPoints{0};                     // number of TPC points contribuing
   uint32_t nTOFPoints{0};                     // number of TOF points contribuing
+  std::array<uint32_t, 10> nMFTLrPoints{0};   // number of MFT points per layer (half-disk plane) contribuing
+
+  // MFT (forward) tracks, see doc/MFT.md
+  uint32_t nMFTTrc{0};            // selected MFT tracks submitted for refit and GBL processing
+  uint32_t nMFTTrcPVSel{0};       // MFT tracks passing the DCA selection to the refitted PV (treated as its contributors)
+  uint32_t nMFTPVGBLAcc{0};       // PVs with at least one successful composed (multi-track) MFT GBL fit, see nPVGBLAcc for the barrel
+  uint32_t nMFTTrcMultiPVAcc{0};  // MFT tracks accepted by a composed multi-track PV GBL fit
+  uint32_t nMFTTrcSinglePVAcc{0}; // MFT tracks accepted by a single-track GBL fit with PV constraint
+  uint32_t nMFTTrcNoPVAcc{0};     // MFT tracks accepted by a single-track GBL fit without PV constraint
 
   std::map<int, uint32_t> nTrcByLabel;              // number of tracks accepted by GBL fit, indexed by the int label of the volume they belong to
   std::map<int, std::string> labelToSymName;        // optional symbolic name of the volume corresponding to the int label
@@ -58,7 +67,7 @@ struct ProcessingStats : public TObject {
   TH1F createStatHisto(const std::string& pattern) const;
   void Print(Option_t* option = "") const override;
 
-  ClassDefOverride(ProcessingStats, 5);
+  ClassDefOverride(ProcessingStats, 7);
 };
 } // namespace o2::align
 

@@ -88,6 +88,21 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   // TOF
   int minTOFClusters = 1; // min TOF clusters to accept track
 
+  // MFT (forward tracks, see doc/MFT.md). The material is always taken from TGeo (the matLUT does not cover the MFT), corrType is ignored
+  int minMFTClsTrack = 5;          // min number of MFT clusters of the track
+  float minPMFT = 1.f;             // min full momentum (GeV) of the MFT track, ignored at B=0
+  float meanPtB0MFT = 0.45f;       // B=0: the MFT track momentum is that of a pion with this pT and rapidity = pseudorapidity of the track
+  float extraClsErrXMFT = 0.0010f; // extra systematic error (cm) of the MFT clusters, along global X
+  float extraClsErrYMFT = 0.0010f; // extra systematic error (cm) of the MFT clusters, along global Y
+  float maxStepMFT = 2.f;          // max step (cm along z) of the forward propagation: the field and the material are evaluated per step
+  // MFT tracks are never PV contributors: those with the refitted MFT track compatible with the vertex refitted with ITS only (the
+  // vertex being usable as for the barrel, see usePVConstraintMinTracks) are treated as such and constrained by it
+  float MFTMaxDCAPV = 0.1f;             // max transverse distance (cm) at the vertex z of the refitted MFT track to the vertex
+  float MFTMaxDCAChi2PV = -1.f;         // max chi2 of this distance with the track and vertex covariances, <=0: no cut
+  int useMultiTrackPVConstraintMFT = 4; // as useMultiTrackPVConstraint, applied to the MFT tracks treated as PV contributors (same conventions as for the barrel useMultiTrackPVConstraint)
+  int maxTracksPerMultiTrackPVMFT = 8;  // as maxTracksPerMultiTrackPV, for the MFT tracks
+  bool scalePVCovMFTWithNUses = true;   // scale the covariance of the vertex imposed on the MFT tracks by the number of records using it (MFT single tracks with the vertex point, MFT composed trajectories), for it to count once per collision
+
   // propagation opt
   double maxSnp = 0.85;
   double maxStep = 2.0;

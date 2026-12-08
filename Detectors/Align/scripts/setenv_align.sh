@@ -38,12 +38,14 @@ export ALGConfig=${ALGConfig:-}                  # dofConfigJson
 export ALGConfString=${ALGConfString:-}          # --configKeyValues string
 export ALGExtraConf=${ALGExtraConf:-}            # extra configKeyValues appended to ALGConfString
 export ALGExtraOpt=${ALGExtraOpt:-}              # extra workflow options
+export ALGMergeMilleData=${ALGMergeMilleData:-}  # merge mille bin data if this is 1
 export ALGDetList=${ALGDetList:-}
 export ALGTrackSrc=${ALGTrackSrc:-}
 export ALGRemap=${ALGRemap:-}                    # --condition-remap option
 export ALGSTartMille=${ALGSTartMille:-}          # AlignParams.startFromMilleRes
 export ALGTFThrottle=${ALGTFThrottle:-}          # --timeframes-rate-limit, default = number of lanes
 export ALGShmSize=${ALGShmSize:-16000000000}    # --shm-segment-size
+export ALGDbgFrac=${ALGDbgFrac:-0.1}             # AlignParams.debugTracksFraction
 
 # --- solution stage (solPede.sh)
 

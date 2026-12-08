@@ -123,6 +123,15 @@ geometry volume or has no geometry at all. T2L is always L2G^-1 * RotZ(alpha), s
 `Volume::setT2LFromAlpha`. An ITS3 tile has no fixed tracking frame (`hasFixedTrackingFrame()` is
 false): its derivatives use the per-cluster frame, `computeT2L(frame.alpha)`.
 
+`DetectorMFT` (forward) is the exception: its tracks are standalone `TrackMFT` (model `TrackParCovFwd`), never combined with the
+barrel ones, so `prepareTrack` provides nothing and they are processed by a separate path of the same task, `processMFT` (in
+[AlignmentSpecFwd.cxx](src/AlignmentSpecFwd.cxx); the class definition is in the internal [AlignmentSpecImpl.h](src/AlignmentSpecImpl.h)),
+called at the end of `process()` with the vertices refitted with ITS for the barrel. `SensorMFT` uses the permuted tracking frame
+(X, Y, Z)_TRK = (z, x, y)_GLO, so `buildPointGlobals` (which takes a `DerivativeContext`) and the rigid-body derivatives are shared.
+MFT in `--detectors` loads the ITS clusters and builds the ITS branch implicitly (all its DOFs fixed if ITS is in no `--detectors`
+combination, `fixImplicitITS`; no PVT branch w/o a barrel combination, `withBarrelTracks`); `--track-sources` is taken at face
+value, the workflow is fatal if it cannot provide a `--detectors` combination. See [doc/MFT.md](doc/MFT.md).
+
 `DetectorPVT` is a virtual detector with a single sensor-like volume, the mean interaction vertex.
 It provides no measurement: frames with `isVertex()` bypass the hierarchy derivative chain, and the
 vertex position enters the fit through `DetectorPVT::getPositionLabels()`. The position is a calibration DOF set

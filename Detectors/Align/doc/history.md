@@ -1558,3 +1558,1820 @@ Found in a code review of `ea32487`; each one checked on the laptop.
 - Changed (Align's own `getMSAngle` only, the shared ITS `MSangle` is unchanged): Highland in the PDG form, |z| in front and x z²/β² in the log term
   (Lynch & Dahl Eq. 6). Effect on the default θ0: a factor 2.1–2.3 for He3 above 2 GeV/c, < 1 % for pions above 0.35 GeV/c,
   ~+7 % for a 0.5 GeV/c proton. In the log term x is at least 1e-6, also by default (before the factor z²/β²).
+
+## 2026-12-08: MFT added (forward path anchored on the ITS vertex)
+
+- The MFT is aligned with the same task and Mille output, by a forward path (`processMFT`, doc/MFT.md). Its standalone tracks
+  have their own model (`TrackParCovFwd`); the measurement frame of the chips is the permutation (z, x, y) of the global one, so
+  that the derivative chain of the barrel is reused.
+- Why the vertex: the MFT tracks alone leave the telescope weak modes (shear of the disks ∝ z, common shifts) unconstrained.
+  They are never PV contributors (time association only), but most are prompt: the vertex refitted with ITS (normally fixed) is
+  imposed on those within `MFTMaxDCAPV` (per track or, by default, as an external measurement of composed trajectories), its
+  covariance scaled by the number of records using it since the MFT tracks do not determine it.
+- The matLUT does not cover the MFT: its material is always from TGeo. At B=0 the momentum is that of a pion of fixed pT at the
+  track pseudorapidity (pT is the meaningful scale in the forward direction, not p), `minPMFT` replaces a pT cut.
+- First run on 2 TFs of pp run 569820 (B+, `--track-sources ITS,ITS-TPC,MFT --detectors MFT`): GBL chi2/ndf 1.7 (single), 1.8
+  (composed), 38% of the MFT tracks pass the DCA selection. With `--track-sources ITS,MFT` no vertex could be refitted: most
+  contributors are ITS-TPC. With `MFT` all the ITS-containing sources (`ITS-TPC,ITS-TPC-TRD,ITS-TPC-TOF,
+  ITS-TPC-TRD-TOF,ITS`) are therefore loaded implicitly: 25 of 70 vertices refitted (21 with ITS,ITS-TPC), 374 MFT tracks
+  selected (322), chi2/ndf unchanged. At B=0 (same 2 TFs of the B0 sample) chi2/ndf is 2.6-2.9 (single) and 4.4-4.7 (composed), presumably
+  from the scattering of the fixed-pT momentum assumption; not yet studied.
+
+## 2026-12-10: `mftdca` debug tree, a large B=0 ITS/MFT vertex-frame offset, and `ALG*` script fixes
+
+- Added a new `mftdca` tree to `debug_alg.root` (`AlignmentSpecFwd.cxx`): one row per (MFT track, candidate vertex) pair
+  tested in `assignMFTTracksToVertices`, pass or fail, with the signed (X,Y) DCA components (not only its magnitude,
+  as the existing `gbltrack` tree records) — needed to tell a coherent frame shift from an inflated spread, and to see
+  the many MFT tracks that never reach GBL fitting (no `gbltrack` entry) because they fail the vertex DCA cut.
+- On a larger B=0 (B0) sample this showed a large, coherent offset: `dcaX` mean ≈ -0.032 cm, `dcaY` mean ≈ +0.181 cm
+  (`/data1/mftAlg/dcaB0.pdf`), i.e. a genuine MFT-vs-(ITS vertex) frame mismatch at B=0, not just a spread from the
+  fixed-pT momentum assumption. Checked by hand-building a `millepede.res` with only the MFT top-volume TX/TY labels set
+  to the opposite of the observed means and converting it to `MFT_alignment.root`/a CCDB snapshot with `solPede.sh`
+  (`ALGPedeDone=1`, skipping the `pede` call) on top of the `CDBIni` geometry used to produce the Mille data; script kept
+  as `/data1/mftAlg/mille_B0/_data1_mftAlg_data_B0/mkAlignObj.sh` for reuse. Not yet re-checked against data.
+- Fixed `o2data2mille.sh`'s `mp2data_*.bin` merge, which ran unconditionally whenever per-lane files existed, ignoring
+  `ALGMergeMilleData`; it is now gated on `ALGMergeMilleData == "1"` as documented.
+- Added `ALGDbgFrac` (default `0.1`) to `setenv_align.sh`/`algwfProc.sh`, driving `AlignParams.debugTracksFraction` in the
+  default `ALGConfString` — previously only settable via `ALGExtraConf`, easy to forget when debugging a new sample (as
+  above).
+- Convention made explicit (also in `CLAUDE.md`): any `Detectors/Align` change or finding is recorded here, in
+  `doc/history.md`, not only in a code comment or feature doc.
+
+## 2026-12-10: what the MFT tracks measure wrt the ITS vertex, and the first-iteration DOF config
+
+Context: Mille data of the full B0 and B+ samples (`/data1/mftAlg/mille_B0`, `mille_BPlus`, 10 lanes, `--detectors MFT`)
+produced with the wide-open `doc/MFT_RB_all.json` (all 6 DOFs of all 1229 volumes, 7374 parameters) and
+`debugTracksFraction=0.1`, on top of the `CDBIni` geometry that already carries the hand-made MFT top-volume TX/TY of the
+previous entry. Per lane: 325k MFT tracks selected, 119k passing the vertex DCA cut and entering composed trajectories
+(~8.9k vertices), 189k fitted w/o vertex; GBL chi2/ndf 2.2 (single) and 1.6 (composed). The question was which DOFs to
+free first so as not to feed the weak modes.
+
+- The hand-made TX/TY correction worked: in the new `mftdca` tree the retained pairs have `dcaX` mean −6 µm, `dcaY` −7 µm
+  (was −320 / +1810 µm). The geometry snapshots (02:09) predate the Mille runs (02:19→02:37), so the binaries are
+  consistent with that geometry.
+- **Geometry facts that drive the DOF choice** (from the aligned geometry of `CDBIni`): the `MFT` top volume's origin is at
+  **z = 0**, i.e. at the nominal IP, with identity rotation; the halves are at z = −46 with identity rotation; the
+  half-disk frames of half 1 are **rotated by π about z** (as `ITSUHalfBarrel1`), those of half 0 are not, and local z is
+  along the beam for every disk; the chips span r ∈ [3.4, 16.1] cm, z ∈ [−45.3, −77.6] cm, hence
+  **t = z/r ∈ [−15.5, −4.0]**, never near 0. No MFT track crosses both halves: the two halves are disjoint telescopes
+  sharing only the vertex, so each carries its own copy of every gauge mode and a single equation over the whole branch is
+  blind to the antisymmetric half.
+- **A rotation about the IP is not a null direction.** It is absorbed by the track slopes only for a point-like vertex at
+  z = 0; the non-absorbed part is α·z_v. The retained pairs have ⟨z_v⟩ = −0.55 cm with RMS **5.0 cm** (the ±15 cm is the
+  `PVZCut` range), so the breaking lever is 5 cm against the ~60 cm of a plain translation — a factor ~12 in displacement
+  observability, not infinity, and σ(α) ≈ 0.05 µrad statistically with 1.2M vertex-constrained tracks. More generally
+  **σ(z_v)/⟨|z|⟩ ≈ 8 % is the universal weak-mode breaking factor of the MFT**: it breaks every field ∝ z — the shear,
+  `zScaling`, and the whole ray space r·F(φ, t), whose ray character presupposes the apex at the vertex.
+- **Measured on B0** from `mftdca` profiles vs `vtxZ` (retained pairs, pol1 over |z_v| < 12 cm): dcaY offset
+  +0.1 ± 0.9 µm, slope **+12.48 ± 0.18 µm/cm → tilt about X ≈ 1.25 mrad (70σ)**; dcaX offset −6.7 ± 0.8 µm, slope
+  −1.85 ± 0.17 µm/cm → tilt about Y ≈ 0.19 mrad; dcaR offset +51.6 ± 0.9 µm, slope +3.34 ± 0.18 µm/cm (cone);
+  dcaT offset +39.0 ± 0.8 µm, slope −4.60 ± 0.17 µm/cm (twist). The dcaR offset is **not** a radial displacement: against
+  s = 1/|tanl| it rises linearly, +11 µm at |tanλ| = 15.6 to +120 µm at |tanλ| = 4.5, fitting to intercept −44 ± 3 µm
+  (r-independent radial) and slope **+796 ± 21 µm = a common longitudinal offset of ≈ 0.8 mm** of the MFT wrt the
+  ITS-vertex frame. To be confirmed on B+ — a propagation or `meanPtB0MFT` artefact would not reproduce it.
+- Hence `RX`, `RY`, `TZ` of the MFT frame have large, well-measured corrections waiting and must be **free** in the first
+  iteration. The only rotation that remains a genuine gauge mode is **`RZ` / `curl`**: no z enters it, so the z_v spread
+  does not help; the vertex sees it only through the transverse vertex position r_v ~ tens of µm against a ~10 cm lever,
+  i.e. ~10⁻³ of the displacement it produces.
+- **First-iteration config**, `/data1/mftAlg/MFT_RB_iter1.json`: MFT free in TX,TY,TZ,RX,RY; the halves in TX,TY with
+  `groupModes: ["curl","globalTilt_x","globalTilt_y"]` (one group per half); the half-disks in TX,TY,RZ. 39 free
+  parameters, 12 constraints (2 top-level mean TX,TY over the halves, 4 half-level over their disks, 6 group equations).
+  `groupModesRelToRoots` (default) removes the halves' free TX,TY from the mode fields, so the group equations pin each
+  half's curl and the in-plane shear of its disks while leaving the measured half offsets free; `globalTilt`/`curl` are
+  `e × r` about the **global** origin, which for the MFT is the IP, so they are exactly the gauge fields. No
+  `globalModes` on top: the two per-half groups tile them exactly (rank defect). The steering files for this config can be
+  regenerated from the existing binaries with `--output MilleSteer` alone — fixed DOFs are written with presigma −1.
+- **Gap found: a parent rotation realised by its children's translations gets no mean equation.** Freeing `RX`,`RY` at the
+  *half* level (the half-dependent part of the dcaY slope, 18.35 vs 6.53 µm/cm, suggests a few × 0.1 mrad of relative
+  half tilt) makes the half's `RX` degenerate with its disks' `TY` ∝ (z_d + 46), broken only by the unreproducible
+  Δz = α·y part, i.e. at the ~2 % level. Neither available operator writes the breaking equation: the transported
+  `pinChildrenMean: ["RX","RY"]` is dropped because `maxChildrenCoupling` counts only couplings *of the same kind*, and
+  j(RX, RZ) = 0 between the parallel MFT frames, while `groupModes` with `groupModesRelToRoots` is skipped because
+  `globalTilt` restricted to that half then *is* a free rigid motion of the half. The cut's rationale concerns the
+  opposite direction (a parent translation reached through children rotations about their own origins, which move no
+  sensors); the fix is to make `maxChildrenCoupling` asymmetric — for a parent rotation, count the contributors'
+  translations, whose lever arm genuinely displaces the sensors. Until then the half tilts stay fixed.
+- **Applicability of the ITS weak-mode constraints to the MFT.** The mode library is geometric (coefficients from each
+  volume's `L2G` and its sensors' box corners) and needs no forward-specific code, but: (a) the null space is the ray
+  space r·F(φ, t) in all three components, so `radialScaling`, `curl`, `zScaling`, `globalTilt`, both harmonic families
+  and the p = 1 polar members are the MFT's weak modes, while — unlike in the ITS — the **p = 0 polar members and
+  `globalShift_x/_y` are well measured**, an r-independent displacement being a direct DCA shift; (b) `twist` and
+  `bowing` are not null for the MFT (they need F ∝ r, which no track can absorb), and `sagitta` is broken at B = 0, where
+  `GblTrajectory` is built without a curvature parameter; (c) with |t| ∈ [4, 15.5] of one sign, the t^k families are
+  nearly collinear across the branch and `WeakModesDiag` will report them strongly correlated and mostly undetermined;
+  (d) at half-disk granularity most of the list is simply unrealisable (a rigid disk cannot dilate or squash itself), so
+  the warnings are expected and 6 group equations suffice; (e) **`rayModes` needs re-tuning for the MFT**: the default
+  `tMax` = 4.0 puts every MFT sensor in the single edge cell, and `tMax` ≈ 16 with `nT` ≈ 32 gives Δt = 1.0, matched to
+  the ±0.5–1.5 smearing of a track's effective t by σ(z_v); `nPhi` must be even with `phi0` = 0 so that the cell
+  boundaries fall on the half boundary at φ = 0, π. For the MFT a (φ, t) cell is naturally multi-radius (one radius per
+  disk, ~3–5 cm span), so no `rEdges`/`combineRanges` is needed. It is the tool for the ladder/chip iterations, not for
+  this one.
+- **What limits these directions is not statistics but the ITS.** The MFT tilt and cone are measured through the z_v
+  dependence of a vertex refitted with the ITS, so the MFT inherits the ITS's own tilt and cone weak modes one-to-one (an
+  ITS rotation about X by β makes the reported vertex y vary as β·z_v, indistinguishable from an MFT tilt). Statistics is
+  nowhere near the limit (0.05 µrad vs the 1250 µrad measured). Hence the preference for carrying these directions at the
+  top/half level, where they are a handful of numbers that can be re-attributed later, over letting them distribute over
+  the disks.
+- **First pede run of this config failed with `Rank defect = 1664 for global matrix`** (`/data1/mftAlg/solA0V0`), and the
+  cause is not the constraint design — pede reports `Rank of product matrix of constraints is 12 for 12 constraint
+  equations`, i.e. the 12 equations are independent — but the parameter file: **a volume matched by no rule of
+  `dofConfigJson` gets no `RigidBodyDOFSet` at all and is therefore not written to `mp2param.txt`**, not even as fixed.
+  With the first config the file had 79 lines (the 13 matched volumes, 39 free + 39 fixed) while `mp2data.bin`, recorded
+  with the wide-open `MFT_RB_all.json`, carries derivative columns for all 1229 volumes: pede created a free parameter
+  for every ladder and chip label it found (`nTotalGl = 7146`, `nVarGlob = 7107`), most of them without usable
+  information. `scripts/label_mille_results.py` marks them `! N/A` in `millepede_labeled.res`, since they have no entry in
+  the parameter file — the quickest way to spot the problem. The result was correspondingly meaningless (MFT top-level
+  TY = −5.4 mm, TZ = −6.5 mm).
+  Fix: a first rule `{ "match": "MFT_0/.*", "rigidBody": "fixed" }` in `/data1/mftAlg/MFT_RB_iter1.json`, which gives every
+  volume of the branch a DOF set with all 6 DOFs fixed (presigma −1), the three rules below overriding the 13 volumes they
+  match; a top-level `"defaults": { "rigidBody": "fixed" }` would do the same for every branch. **Generally: whenever the
+  steering files are regenerated against a config narrower than the one `mp2data.bin` was recorded with, every level the
+  binary carries must be matched by a rule, if only to fix it.**
+
+## 2026-12-10: MFT residual histograms (`scripts/MFTResid.C`) and the helpers shared with `TRDTOFResid.C`
+
+With the geometry corrected by the first pede solution (`/data1/mftAlg/solA0V0`) the debug trees were regenerated
+(`/data1/mftAlg/solA0V0/milleDebug/mille_B0`, `mille_BPlus`) and needed the forward counterpart of `TRDTOFResid.C`.
+
+- **`scripts/MFTResid.C`** fills the MFT points of the `gbltrack` tree into an `o2::HistoManager` and draws several of them
+  superimposed, in the same two-function style (`MFTResid` / `drawMFTResid`) and with the same `CheckResidConfig` `ext_*`
+  keys as the barrel macro. The residuals of an MFT point are in the global (X, Y); they are rotated into the components
+  the alignment modes act along — radial `dr` and azimuthal `r·dphi` (`resFrame = 1` keeps the global dX, dY).
+- The binning follows what each component measures. Per **ladder**, both components go vs **1/|tg λ|** of the track: for a
+  track from the vertex that is r/|z − z_v| at the cluster, the lever arm that separates a radial displacement of a
+  half-disk from a longitudinal one. Per **half-disk**, both go vs the **azimuth of the cluster** over all its ladders,
+  where a transverse shift (TX, TY) shows as a cos/sin modulation and a rotation RZ as a constant r·dphi. The per-ladder
+  summaries (mean and sigma vs ladder, one pad per half-disk) and the distributions of the per-chip and per-ladder mean
+  residuals complete the set.
+- **The per-ladder 1/|tg λ| limits cannot be taken from the geometry.** Derived from the ladder's radial extent and an
+  assumed ±10 cm vertex-z span they left 30–50 % of the points in the underflow of the outer-disk ladders (a ladder of the
+  outermost disk spans r ≈ 4 to 10 cm, and the σ(z_v) = 5 cm Gaussian has tails well past 10 cm), and widening the
+  assumption emptied the upper bins instead. The macro therefore pre-scans the tree once and takes, per ladder, the mean
+  ± `nSigT` RMS of 1/|tg λ| (the geometric estimate stays only as the fallback for a ladder with too few points). All five
+  bins are then populated for every ladder.
+- The two halves cover disjoint azimuthal half-planes (verified on the data: half 0 fills φ ∈ (−180°, 0), half 1 the
+  other), so the azimuth axis of a half-disk is restricted to its own span, taken from the chip positions.
+- Only the per-ladder summary pages have abutting pads: the columns of the azimuthal and of the per-ladder pages do not
+  share an X axis (each ladder has its own 1/|tg λ| range), so their axis labels ran into each other and they are drawn as
+  a plain grid of framed pads instead.
+- The fitting and drawing helpers that are not detector-specific moved to **`scripts/ResidHistoUtils.h`**, included by both
+  macros: the chain and `HistoManager` loading, `FitSlicesY` with the profile fallback, the whole-distribution fit, the
+  median/MAD ranges, and the generic 4-row page of abutting pads that `drawSummaryPage` now wraps. `TRDTOFResid.C` keeps
+  its behaviour; the only visible change is that the manager-loading warnings and the automatic colors/markers come from
+  `loadManagers`.
+- Compiling either macro picked up, in an environment where the obsolete standalone `O2Align` project is still loaded, its
+  installed `O2Align/AlignmentDbg.h`, which declared `namespace o2::alignrs` and made `o2::align::DbgTrack` unknown. That
+  project (superseded by this module) was renamed to `o2::align` throughout and reinstalled, so its headers no longer
+  shadow these ones with a different namespace.
+- **Added on the same day: the dcaX, dcaY at the PV and their profiles vs Z_PV (±10 cm), from the `mftdca` tree**, IDs
+  `400000`/`400100` `+ icomp*10`, one page of four pads.
+- **No selection on the composed trajectories is needed for these, and none on `pass`/`retained` is wanted.** `mftdca` is
+  written in `assignMFTTracksToVertices`, which runs *before* `buildMFTVertexTrajectories`: the dca of every row comes from
+  `kfInnerPar`, the KF refit over the MFT clusters alone, while the vertex enters the reference state only later, in
+  `updateWithVertex`, for the tracks put in a composed trajectory or given a vertex point. **Every row is therefore already
+  free of any vertex bias**, whatever `useMultiTrackPVConstraintMFT` / `maxTracksPerMultiTrackPVMFT` do with the track
+  afterwards — and membership in a composed trajectory is not even recorded in the tree (it depends on the per-vertex order
+  of the tracks, decided after it is written).
+- The first version instead kept the tracks compatible with **no** candidate vertex (those having no `retained` row, since
+  `retained` is `ivref == vtxRef` and `vtxRef` stays −1 for them). That is a selection on the dca itself: the cut is
+  `dca = hypot(dcaX, dcaY) > MFTMaxDCAPV`, so each component came out with a hole at zero and two symmetric peaks — a
+  biased picture, of 27.8 % (B0) / 23.3 % (B+) of the tracks. The default is now **all** the (track, candidate vertex)
+  pairs (`dcaSel = 0`); `dcaSel = 1` reproduces the no-vertex selection and `dcaSel = 2` keeps the retained pairs, the
+  opposite bias (`|dca| < MFTMaxDCAPV`).
+- With all the pairs the distributions are single-peaked and symmetric (drawn with a log Y: a ~100 µm core on tails out to
+  the cm, the wrong-vertex combinatorics) and show **no** significant residual ITS-to-MFT frame offset after the first
+  solution: means +15/+17 µm in X/Y (B0) and +21/+5 µm (B+) from the profile over |z_v| < 10 cm, with slopes vs Z_PV
+  −0.7 ± 1.8 / −2.4 ± 1.9 µm/cm (B0) and +2.3 ± 2.0 / +4.1 ± 2.0 µm/cm (B+). (The same fit on the earlier, biased selection
+  gave offsets of +79/+40 µm and slopes of −10 ± 6 µm/cm, i.e. the bias was not harmless.)
+
+## 2026-12-10: MFT alignment iteration 1 assessed, configuration for iteration 2
+
+The residuals of the geometry corrected by the first MFT solution (`/data1/mftAlg/solA0V0`, DOF config
+`/data1/mftAlg/MFT_RB_iter1.json`) were compared with those of the initial CCDB geometry
+(`/data1/mftAlg/CDBIni`) with `scripts/MFTResid.C`, B0 and B+ separately (unbiased residuals). The numbers below are
+per half-disk fits of the histograms of the managers: ⟨dr⟩ and ⟨rΔφ⟩ vs φ to `p0 + p1 cos φ + p2 sin φ` (radial
+breathing, ΔX, ΔY, and the RZ constant), and the slope of ⟨dr⟩ vs 1/|tg λ| of every ladder (that slope is the ladder's
+Δz).
+
+- **The in-plane modes are closed.** Mean of |value| over the 10 half-disks (B0, before → after): ΔX 2.0 → **0.2** µm,
+  ΔY 3.9 → 2.4 µm, rΔφ₀ 1.2 → 1.1 µm, and the per-disk pattern of the initial geometry (h0d2 ΔX/ΔY = +2.7/+6.3 µm, …)
+  is gone. The scatter of the mean residual over the chips went 4.4 → 3.7 µm (dr) and 3.2 → 2.5 µm (rΔφ), over the
+  ladders 3.7 → 2.8 and 2.8 → 2.1 µm. σ(dr) is unchanged at 14–22 µm per ladder: it is the resolution, not the
+  misalignment. B+ reproduces B0 everywhere, so the solution is not a field-dependent artefact.
+- **The out-of-plane half-disk modes are untouched**, as iteration 1 intended (level 2 freed only TX, TY, RZ):
+  ⟨|ΔZ|⟩ 8.7 → 7.9 µm, and two half-disks dominate it unchanged — h1d1 ΔY/ΔZ −6.9/−13.8 → −7.8/−16.1 µm, h1d2
+  +7.0/+21.6 → +7.8/+23.2 µm (B+: the same within a µm). pede moved those two disks by less than 2.3 µm in TX/TY, i.e.
+  it had nothing in-plane to fix: the effect is a z displacement/tilt. Fitting the per-ladder Δz field of a half-disk to
+  `TZ + RX·y − RY·x` gives h1d1 ≈ −170 µm / +2.7 mrad and h1d2 ≈ +120 µm / −1.6 mrad (B+ −145/+2.4 and +106/−1.4) —
+  **to be read as one Δz field of ±100–170 µm across those disks**, since within a half TZ and RX are strongly
+  anti-correlated: a half spans 180° in φ, so y keeps one sign.
+- The ladder and chip levels are already at 2.1–3.7 µm, i.e. an order below the open z effect: freeing them is a later
+  step, not the next one.
+- Two things not to align away. The peripheral 3-chip ladders at r = 13–16 cm of disks 3–4 (ladders 15/16, and 0/32/33
+  of disk 4) have σ(dr) 42–95 µm and, at B+, σ(rΔφ) 190–280 µm with 1100–2000 entries each: the track prediction at the
+  edge of the acceptance, worse at B+ where q/pt is fitted. Their fitted means (up to +175 µm for h1d3 lad 15) come from
+  a gaussian fit to a markedly non-gaussian distribution and are not displacements. Independently, pede rejected
+  **10.65 %** of the records on the local-fit χ² (3.3 % to 17.1 % depending on the file) with Σχ²/ndf = 0.91: a tail
+  problem (outlier clusters, pileup), `extraClsErr{X,Y}MFT` being already 10 µm. At the 2 µm level of a ladder/chip step
+  that is the dominant error source and should be understood first.
+- **Iteration 2** (`/data1/mftAlg/MFT_RB_iter2.json`) therefore keeps the structure of iteration 1 and frees the
+  out-of-plane DOFs: TZ, RX, RY of the half-disks, and the same three at the half level so that the hierarchical mean
+  constraint of that level pins the common part of its 5 half-disks while the global z scale and tilt stay at level 0,
+  where the vertex measures them (iteration 1: TZ −683 ± 1.5 µm, RX 1427 ± 2.8 µrad). `globalTilt_x/y` are dropped from
+  the halves' `groupModes`: with the half's own RX, RY free the transported mean constraint already removes the
+  "disk TY graded in z vs half tilt" degeneracy — that is what its jacobian cross-terms are for — and keeping both
+  writes a second equation for the same direction. `curl` stays, RZ at level 0 being the only true null direction left.
+  To verify: pede's `Rank of product matrix of constraints is N for N constraint equations` must stay equal (12 for 12
+  in iteration 1), the new TZ/RX/RY errors should land at the µm / tens-of-µrad level with a large per-half TZ–RX
+  correlation, and the h1d1/h1d2 Δz must collapse in the next `MFTResid` pass. Fallback if the rank drops or the fit
+  runs away along TZ–RX: keep the halves fixed in TZ/RX/RY and pin the disks with
+  `"pinChildrenMeanNoCross": ["TZ","RX","RY"]` on the half rule, leaving the common z motion at level 0 only.
+
+## 2026-12-11: MFTResid.C fills both residual frames in parallel
+
+Until now `MFTResid.C` kept one frame per manager, the radial/azimuthal pair by default. For the MFT that choice is not
+the one the measurement suggests: the chip axes are collinear with the lab ones up to the mounting of the half-disk, the
+ALPIDE pitches are comparable in the two directions, so dX and dY are the two nearly uncorrelated and equally resolved
+coordinates, while dr and rΔφ are azimuth-dependent mixtures of them — a chip's σ(dr) then depends on where the chip
+sits. What justifies the rotated pair is the *track*, not the measurement: an MFT track comes out of the beamline, so its
+transverse direction of propagation is radial, which makes the response to the modes we hunt nearly diagonal — a ladder
+Δz gives dr = Δz/|tg λ| with no azimuthal part, a half-disk RZ a constant rΔφ with no radial one, and the half-disk
+TX/TY the cos φ/sin φ modulation of dr whose orthogonal modulation in rΔφ cross-checks it. In the global frame the same
+information is there but Δz and RZ both become φ modulations of both components.
+
+Both are therefore useful for different questions, and neither is a function of the other that can be recovered after
+the fact (the rotation acts on the residual before it is histogrammed). The component index was widened to 4
+(0: dr, 1: rdphi, 2: dX, 3: dY), which the existing ID scheme accommodates unchanged (stride 100 per
+ladder/half-disk/level, `icomp*10` with `+1`/`+2` for mean/sigma). `resFrame` now selects which are booked and filled in
+the one pass over the tree — 0 the rotated pair (what the managers written so far hold, with the same IDs and names),
+1 the global pair, 2 the default and all four — and `drawMFTResid` emits one set of pages per frame some manager has,
+so a new manager and an old `resFrame = 0` one still overlay on the frame they share.
+
+Cost of the default: twice the histograms (3516 instead of ~1800 for a full manager) and twice the pdf pages
+(110 instead of 56 for two managers with the ladder pages); the tree is read once either way.
+
+## 2026-12-11: iteration 2 of the MFT rigid-body fit ran 0.5 mm along the half-antisymmetric transverse mode; the residual pattern vs 1/|tg λ| is a per-ladder Δz field
+
+`MFT_RB_iter2.json` (`/data1/mftAlg/solA2V0`) added TZ, RX, RY to the halves and to the half-disks and dropped
+`globalTilt_x`/`globalTilt_y` from the level-1 `groupModes`, on the argument recorded above that the transported mean
+constraint of a half with its own RX, RY free already removes the "disk TY graded in z vs half tilt" degeneracy. It does
+not. The fallback foreseen in that entry is the one that applies.
+
+What the fit bought: χ² 5.6888e7 → 5.6305e7 (1.0 % over 62.4 M ndf, rejects 10.65 → 10.59 %), the rms of the per-chip
+mean dr from 3.42 to 3.17 µm and of the per-ladder mean dr from 2.70 to 2.15 µm (the initial geometry gives 4.22 and
+3.60). What it paid: the sensor displacement field relative to iteration 1 is a purely half-antisymmetric transverse
+motion of 0.37 mm (disk 0) to 0.62 mm (disk 4) in X and 0.28 to 0.54 mm in Y, half 0 towards −X, −Y and half 1 towards
++X, +Y, i.e. a transverse splitting of the two halves plus the shear that grades it in z, with the mean over the
+sensors preserved (−7 µm in X, +27 µm in Y) by the level-0 constraint. `diagnoseWeakModes` sees it: the rms of the
+displacement field left unexplained by the mode basis goes from 7.8 µm in iteration 1 to 218 µm, with
+`tangentialHarmonic2_sin2phi` 26 → 576 µm, `elliptical_sin2phi` 335 µm and the `longitudinalPolar_*` amplitudes at
+0.6–0.9 mm with 0.3–0.5 mm errors — a continuous φ basis can only render a discontinuity at φ = 0, π as a sin 2φ
+harmonic plus a large remainder. The halves are disjoint telescopes tied only by the common vertex, and a tilt of a half
+about the IP is absorbed by the track slopes except for the σ(z_vtx) term, so "antisymmetric half TX, TY" and
+"antisymmetric half RY, RX" are nearly the same direction: with both free and no mode equation pinning the tilt, 1 % of
+χ² is enough to drag the halves half a millimetre apart. Level 2 is not the culprit — the half-disk TZ/RX/RY stayed at
+the tens of µm the Δz field called for.
+
+Why the patterns vs 1/|tg λ| did not move, in either iteration: they are not a half-disk effect at all. Fitting
+dr = a + b/|tg λ| + c (r − r̄) per ladder over the whole sample — the third term is needed because within a ladder the
+chips sit at different radii and 1/|tg λ| = r/|z − z_v|, so a slope in r leaks into the slope in 1/|tg λ|, which is why
+the plain per-ladder line fits of the `MFTResid` pages have χ²/ndf of 20–55 and an apparent Δz that grows with the
+number of chips in the ladder — gives a per-ladder Δz field of rms 89.6 µm (initial geometry), 87.7 µm (iteration 1) and
+85.9 µm (iteration 2) for a statistical error of 14 µm per ladder, and a per-chip field of 159 / 158 / 157 µm for an
+error of 28 µm. B0 and B+ agree on it ladder by ladder (correlation 0.94, difference rms 31 µm against the 23 µm
+expected from the errors; per chip 0.95 and 51 against 44), so it is real geometry and not a field-dependent bias. It is
+not a measurement-plane depth effect either: the face-antisymmetric part of the per-half-disk mean is ≤ 20 µm with no
+consistent sign, and removing a rigid plane (TZ, RX, RY) per half-disk face takes the per-ladder scatter only from 92 to
+81 µm. The excess of the per-chip over the per-ladder field (√(157² − 86²) ≈ 130 µm) is the gradient along the ladder,
+i.e. an error of its mounting tilt; the geometry already stages the chips of one ladder in z by up to 1.9 mm (median
+0.31 mm), so a few mrad of tilt error is what this amounts to. Everything below the half-disks has been fixed in both
+iterations, so none of this could be absorbed.
+
+Consequence for iteration 3: restore the level-1 rule of iteration 1 (half TX, TY free, `groupModes`
+`["curl", "globalTilt_x", "globalTilt_y"]`), keep the level-2 rule of iteration 2, and free the ladders in TZ, RX, RY —
+280 volumes, 840 parameters, with the hierarchical mean constraint of the half-disk taking the gauge. Their in-plane
+DOFs can stay fixed: the per-ladder in-plane scatter is ~2 µm. No re-recording of the mille binaries is needed, they
+were taken with the wide-open config and carry the ladder labels. This is `MFT_RB_iter3.json`, to be solved into
+`solA3V0`; its rules match 1 + 2 + 10 + 280 volumes, the ladder pattern stopping at the ladders
+(`std::regex_match`, so `MFT_L_[0-9_]+` cannot reach into the chips).
+
+## 2026-12-11: iteration 3 (ladder TZ, RX, RY) diverged, and the residual trees and the mille records disagree about the ladder Δz
+
+`MFT_RB_iter3.json` (`/data1/mftAlg/solA3V0`) restored the level-1 rule of iteration 1, kept the level-2 rule of
+iteration 2 and freed the 280 ladders in TZ, RX, RY. Do not use that geometry. pede's own χ² improved (5.6305e7 →
+5.5069e7, 2.2 %, constraint rank 42/42, rejects 10.40 %) but everything else got worse: refitting the data with the
+result, the rms of the per-chip mean dr went from 3.17 to 3.51 µm and of the per-chip mean rΔφ from 2.32 to 3.45 µm
+(the per-ladder mean dr did improve, 2.15 → 1.20 µm, while its rΔφ went 1.94 → 3.81 µm), and `diagnoseWeakModes` has
+the displacement field unexplained by the mode basis at 1011 µm, against 218 µm for iteration 2 and 7.8 µm for
+iteration 1, with the `longitudinalPolar_*` amplitudes at 10–12 mm. The fitted parameters are not small corrections:
+ladder RX has an rms of 10.9 mrad and reaches 146 mrad (8.4°), ladder TZ an rms of 353 µm reaching 2.1 mm, and the
+levels above followed — level-0 TY 1.65 mm (0.95 µm in iteration 1), half-disk TZ up to 1.9 mm, half-disk RX up to
+4.3 mrad. Against pede's quoted errors (5 µm for ladder TZ, 137/35 µrad for RX/RY) these are 80 σ.
+
+The ladder level is, however, wired up correctly, which `o2-barrel-mille-replay` over the same binaries shows: the
+single-parameter errors 1/√Hp carry the right 1/|tg λ| suppression for the direction normal to the measurement plane at
+every level — ladder TZ 0.70 µm against 0.10–0.11 µm for its in-plane TX, TY, and chip TY (the chip frame being the
+permuted one of `SensorMFT`, its normal is local Y) 1.31 µm against 0.20/0.21 µm for the in-plane TX, TZ — and the
+ladder TZ error is the chip TY error divided by √(chips per ladder). The ladder frame is the TGeo one (a ladder is not
+a leaf), with local Z the normal and the chip line along local X for all 280 of them, so TZ, RX, RY were the right
+triple to free; note that `doc/MFT_RB_example.json` frees ladder `TX, TZ, RY` and calls them "the in-plane shifts
+(local x, z) and the rotation about the normal (local y)", which is the chip convention and is wrong for a ladder.
+
+What does not hold together is this: the data's own single-parameter estimate of each ladder's longitudinal offset,
+b/Hp from the recorded derivatives at the reference geometry, has an rms of 20 µm and a correlation of −0.12 with the
+86 µm rms Δz field that the residuals of that same geometry show, and the iteration-3 fitted ladder TZ correlates with
+nothing measurable at all (−0.08 with that Δz, 0.00 with the per-ladder mean dr, −0.11 with the mean rΔφ). The residual
+side of the comparison is robust: the field is reproducible between B0 and B+ (correlation 0.94, difference rms 31 µm
+for the 23 µm expected from the errors), unchanged by weighting each point by 1/σ of its unbiased residual as pede does
+(89.6 → 85.7 µm), stable to within 30 % against the |dr| window (77 µm at 50 µm, 111 µm at 2 mm) and growing rather
+than shrinking with a pT cut on the B+ sample (95 → 161 µm from 0 to 2 GeV), so it is not an artefact of the unweighted
+mean or of the multiple-scattering tails. Both statements cannot be true at once.
+
+The suspicion this points at is the per-point *value* of the global derivative along the normal, as opposed to its
+scale: a derivative built with the track's reference tg λ, or a mean one, instead of the local one at the point, would
+leave Hp (hence the quoted error) right while making b — and therefore the solution — meaningless, which is exactly the
+observed combination of a precise error with an estimate that correlates with nothing, and of a χ² that improves in
+pede's metric while the refit residuals worsen. It would also explain the global MFT TZ wandering over −683, −442 and
+−766 µm across the three iterations for a quoted error of 2–18 µm, a single well-measured number that unrelated levels
+should not move by 300 µm. Note that the `misAlgJson` closure test cannot settle this: the injection uses the same
+`buildPointGlobals` derivatives as the fit, so a wrong jacobian cancels. The test that does is a geometry-level one —
+displace one ladder by a known amount in TGeo, record a small debug sample with it, and compare the observed change of
+the residual slope vs 1/|tg λ| with the derivative the code reports for that DOF.
+
+### Where the inconsistency actually is (same day, sharpening the entry above)
+
+The comparison quoted above — an 86 µm rms per-ladder Δz from the residual slopes against a 20 µm rms `b/Hp`
+from the records — is not a like-for-like one, and on its own proves nothing. The residual number comes from
+`dr = a + b/|tg λ| + c (r − r̄)` *with* an intercept, while Millepede's `b/Hp` is the no-intercept estimate
+`Σ g r/σ² / Σ g²/σ²` with `g` the derivative along the normal. Since `1/|tg λ|` never comes near zero
+(0.05–0.25 over the MFT), the no-intercept model cannot separate a constant from a slope and is dominated by
+the mean residual, which dilutes it. Both estimators are legitimate; they answer different questions.
+
+Computing Millepede's own estimator on the debug tree instead — same records, same geometry, same parameter,
+`g = 1/tg λ` and `r = dr` per point, with and without the 1/σ² weights — gives an rms of 24.8 µm (weighted
+25.2), against the 19.9 µm of `b/Hp` from the binaries of the same run. The magnitudes agree: both see the same
+amount of longitudinal signal. Their correlation is **+0.08**. That is the inconsistency, now stated
+like-for-like: the two products of one workflow agree on how much ladder-Δz the data contain and disagree
+completely on which ladder needs which shift.
+
+It is specific to the direction normal to the measurement plane. Correlating each ladder DOF's `b/Hp` with the
+per-ladder mean residual projected on the ladder's own axes (local X along the chip line, Y across it, Z the
+normal ≈ global z) gives a dominant diagonal for the in-plane pair — TX vs the residual along local X −0.578,
+TY vs the residual along local Y −0.528, the sign being that of a correction opposing the residual — and
+nothing for the normal one: TZ vs the radial residual −0.073, its largest entry being +0.292 with the
+across-ladder direction. The same holds at the chip level, where `SensorMFT` defines the permuted frame and the
+normal is local Y: TX vs along-X −0.429, TZ vs along-Z −0.538, TY vs radial **+0.048**. So the fault is at the
+leaf, in the normal direction, and the ladder transport merely inherits it; the in-plane DOFs of both levels are
+sound. The magnitude is right at both levels — the single-parameter errors carry the correct 1/|tg λ|
+suppression (ladder TZ 0.70 µm against 0.10–0.11 for its in-plane DOFs, chip TY 1.31 against 0.20/0.21) — which
+is why `Hp`, and hence every error pede quotes, looks healthy while `b`, and hence every solution, does not.
+
+Reading the code did not localise it further: `RigidBodyDOFSet::fillDerivatives` puts the track slopes in the
+normal column (`out(0,TX) = dydx`, `out(1,TX) = dzdx`), `FwdTrackFit.h` fills those with
+`cos φ/tg λ, sin φ/tg λ` for the MFT, which is exactly the radial `Δ/tg λ` the geometry requires, and the
+translation block of `computeJacobianL2T` does not involve the pivot `(frame.x, 0, 0)`, so the fact that for a
+forward sensor that pivot sits on the beam axis rather than at the cluster cannot affect the translations.
+Hence the test, which is set up in `/data1/mftAlg/ladderTest` (see its README): inject a known ladder TZ through
+TGeo, record the binaries and the debug tree in one pass, and ask both for the same number.
+
+### Retraction: there is no derivative problem, the comparison was wrong (same day)
+
+The two sections above claim that the residual trees and the mille records disagree about which ladder needs
+which longitudinal shift, and suspect the global derivative along the normal to the measurement plane. **Both
+claims are withdrawn.** The comparison behind them crossed two frames and two numberings:
+
+* The ladder index of a symbolic name (`MFT_L_h_d_l_l`, and so of every Millepede label) is the **geometry
+  ladder ID**, `GeometryTGeo::getLadderID(disk, ladder)`, while `getSensorID` returns a **sequential** index
+  within the half-disk. They differ for 900 of the 936 chips (h0d0, for instance, maps sequential 1, 2, 5, 6
+  to IDs 10, 11, 23, 1). `MFTResid.C` converts correctly (`lid = getLadderID`, [scripts/MFTResid.C:164]), and
+  so does everything built from its managers; the ad-hoc macros used for the cross-check did not.
+* A ladder TZ is in the ladder's local frame, and the two faces of a half-disk are mounted back to back, so
+  the local z axis is antiparallel to the beam for one of them — 140 ladders of each sign. A longitudinal
+  offset extracted from the residuals in the global frame therefore has the opposite sign to pede's TZ for
+  half of the ladders.
+
+Correcting both: the residual-derived estimate and `b/Hp` from the binaries correlate at **+0.576** over 270
+ladders (24.8 against 19.8 µm rms), and split by face the uncorrected correlation is +0.524 on one and −0.670
+on the other, equal in magnitude and opposite in sign, which is the signature of nothing but that flip. The
++0.08 of the earlier section was a sign flip applied to half the sample on top of a scrambled pairing. The
+in-plane entries of the DOF/direction table survived both faults only because the in-plane mean residual is
+dominated by a smooth half-disk-level pattern, which a within-half-disk scramble largely preserves, whereas the
+Δz field is ladder-specific and does not survive it.
+
+The single-ladder displacement test of `/data1/mftAlg/ladderTest` confirms the writing side end to end: with
+±150 µm of TZ injected into 20 ladders through the alignment object, every chip of exactly those 20 ladders
+moves by exactly 150.0 µm along its ladder's local z and all 868 other chips by 0.00 µm. `result.json` and the
+`MFT_alignment.root` entries carry the injected values, and the geometry reproduces them. So `millepede.res` →
+`result.json` → alignment object → aligned geometry is sound at the ladder level.
+
+What stands from the earlier entries: the iteration-2 and iteration-3 verdicts, which rest on the fitted
+parameters, the displacement fields, `diagnoseWeakModes` and the refitted residual managers, none of which
+involve the broken pairing. Iteration 3 therefore still diverged, and for the reason first suspected: the
+ladder rotations, RX reaching 146 mrad. The per-ladder Δz field is real and pede does see it. The next step is
+the one that was on the table before this detour — free the ladders in TZ only, no rotations.
+
+## 2026-12-11: iteration 4 (halves + half-disks, no ladders) reproduces iteration 2's residuals exactly and shows the half splitting is a free direction, not a fit
+
+`MFT_RB_iter4.json` is iteration 3 minus the ladder rule: level 0 free in TX,TY,TZ,RX,RY; the two halves free in
+TX,TY with the `curl` / `globalTilt_x` / `globalTilt_y` mode equations of iteration 1 restored; the ten half-disks
+free in all six; everything below fixed. Rank 12/12, chi2 5.6369e7, 10.60 % rejects (iter1 5.6888e7 / 10.65 %,
+iter2 5.6305e7 / 10.59 %, iter3 5.5069e7 / 10.40 %).
+
+The refit residuals are *numerically the same* as iteration 2's, to the last 0.01 um:
+
+| rms of the per-volume mean (um) | CDBIni | iter1 | iter2 | iter3 | iter4 |
+|---|---|---|---|---|---|
+| chips, dr        | 4.22 | 3.42 | 3.17 | 3.51 | 3.18 |
+| chips, r dphi    | 3.20 | 2.38 | 2.32 | 3.45 | 2.30 |
+| ladders, dr      | 3.60 | 2.70 | 2.15 | 1.20 | 2.16 |
+| ladders, r dphi  | 2.95 | 2.11 | 1.94 | 3.81 | 1.93 |
+
+and the two geometries differ by a motion that is *almost purely the half-antisymmetric TX mode* that iteration 2 had
+run away along: iter2 -> iter4 moves half 0 by +376 um (disk 0) to +637 um (disk 4) in X and half 1 by the mirror
+amount, with |dY| <= 5 um and |dZ| <= 29 um, and only 32.8 um rms of chip displacement survives the removal of the
+per-half-disk means. Iterations 2 and 4 are therefore the same solution from the half-disks down; the 0.5 mm transverse
+half splitting of iteration 2 bought *nothing* in residuals, which is the definition of a weak mode and confirms the
+iteration-2 diagnosis. The `globalTilt_x/y` equations do suppress it: 0.62 mm -> 0 in X.
+
+What they do not suppress is the TY half of the same mode. Iteration 4's level-1 TY comes out antisymmetric at
++-339.0 um (pede error 1.16 um), against +-11.7 um in iteration 1, whose level-1 rule was identical; the half-disks
+carry TY mean -66 rms 101 um, TZ mean -235 rms 132 um and RX mean -575 rms 344 urad to go with it, and the chip field
+relative to iteration 1 is a half-antisymmetric Y shift growing 281 -> 479 um (half 0) and 319 -> 537 um (half 1) with
+disk number. `diagnoseWeakModes` reads rmsDisplacement 1109.5, afterRigid 687.1, afterModes **171.7** um, against
+7.8 / 218.2 / 1010.9 for iterations 1 / 2 / 3, with `longitudinalPolar_r0t1` -1371 +- 425 um and `r0t2` -1218 +- 354 um
+on top.
+
+The lesson: it is not freeing the half TX/TY that opens the transverse half mode (iteration 1 did that safely) but
+freeing the half-disk *out-of-plane* DOFs (TZ, RX, RY) underneath them. Within one half, y keeps one sign, so a
+half-disk RX tilt and a half TY shift move the sensors the same way to first order; the pair is degenerate, and the
+quoted 1.16 um error on a 339 um shift is the usual optimistic error of pede on a direction fixed only by the
+constraint equations. The half gap itself is only measured by the few tracks crossing y ~ 0.
+
+Consequence for the next iteration: free the ladders in TZ only, with no ladder rotations (iteration 3's failure was
+the rotations, not TZ), and either fix the half TY or give it a `measurement` prior, so the half-disk RX cannot push
+the halves apart. The writing side of the ladder TZ derivatives is verified -- see the retraction entry above and
+the single-ladder injection test in `/data1/mftAlg/ladderTest`.
+
+### Iteration 5, written the same day
+
+`MFT_RB_iter5.json`: level 0 and the halves exactly as in iteration 4, plus a `measurement` prior `TY = 0 +- 50 um`
+on each half; the half-disks reduced to TX,TY,TZ,RZ; the 280 ladders free in **TZ only**. Two arguments beyond the
+ones above fixed the half-disk rule. First, half-disk RX,RY are one half of the degeneracy with the half TY. Second,
+with the ladders free in TZ alone no mean equation would be written for half-disk RX,RY at all: `addChildrenMeanTerms`
+admits a child's free DOF to a parent *rotation* equation only if some free DOF *of the same kind* passes the
+`MinChildrenCoupling` cut, and a ladder TZ is a translation -- while the linear gradient of the ladder TZ field across a
+disk realises precisely those two rotations. Freeing both levels would have left an unconstrained pair, which is very
+likely a part of what iteration 3 (ladders free in TZ,RX,RY, where the rotations *did* make the equations appear) was
+fighting. Expect 19 constraint equations: 2 at level 0 (TX,TY over the halves), 4 at level 1 (TX,TY over the
+half-disks, per half), the 3 mode equations, and 10 half-disk TZ equations over their ladders; 329 free parameters;
+the 2 `Measurement` records are not constraints and do not enter the rank.
+
+## 2026-12-11: iteration 5 (ladder TZ only) -- the ladder Delta-z field is 4x smaller than the residuals suggested, and the unconstrained longitudinal modes take over
+
+`MFT_RB_iter5.json`, run into `/data1/mftAlg/solA5V0`. Rank **22/22** (not the 19 predicted in the note above: `groupModes`
+equations are written once per *matched volume*, so `curl` / `globalTilt_x` / `globalTilt_y` give 3 equations per half,
+6 in all -- the count above was wrong, the configuration was not). chi2 **5.6193e7**, the lowest of any non-divergent
+iteration (iter1 5.6888e7, iter2 5.6305e7, iter4 5.6369e7), 10.58 % rejects.
+
+Three results.
+
+**The half-gap prior worked and the degeneracy diagnosis holds.** Level-1 TY came out at +-80.7 um against iteration 4's
++-339.0 um for the same level-1 rule, the only changes being the 50 um prior and the fixing of the half-disk RX,RY. Most
+of the 339 um was indeed the half-TY / half-disk-RX degeneracy. The remainder sits at 1.6 sigma of the prior, so it is
+not purely prior-driven either; the half gap deserves a survey number rather than a guess.
+
+**The per-ladder Delta-z field is real but much smaller than the residual estimator said.** Ladder TZ: mean +18.7 um,
+rms **22.3 um**, max 85.7 um, pede error 0.73 um -- against the 86-90 um rms that the slope of dr vs 1/|tan lambda|
+gives per ladder. Four times smaller. Together with the +0.576 tree-vs-records correlation of the retraction entry this
+says the two agree in *sign and pattern* but not in scale: the residual-slope estimator is inflated, most plausibly by
+the per-track correlations that a per-ladder fit of dr vs 1/|tan lambda| ignores (each track contributes several points
+of one ladder with a common d0 and tgLambda error) and by the in-ladder chip stagger of up to 1.9 mm. The fitted 22 um
+is the honest number and is the right order for a ladder mounting tolerance.
+
+**The longitudinal modes that nothing constrains took the freedom instead.** Level-0 TZ ran to **+1354 um** (quoted
+error 12.5 um; it was -683, -442, -766, -210 um in iterations 1-4) and the half-disk TZ came out as a clean ramp,
+identical in the two halves:
+
+| half | disk 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| 0 | -586 | -481 | -358 | +119 | +389 |
+| 1 | -632 | -527 | -367 | +100 | +347 |
+
+i.e. ~975 um of stretch over the ~31 cm the disks span, a relative 3e-3 that no silicon/carbon-fibre structure does.
+`diagnoseWeakModes` names it: `zScaling` **-2364.9 +- 62.4 um**, with rmsAfterRigid 1744.8 um -- though rmsAfterModes is
+**39.7 um**, far better than iterations 2 and 4 (218.2, 171.7) and the modes now identified are the ones the mode basis
+covers. The cause is written in `doc/DOFConfig_rules.md` already: zScaling and the `longitudinalPolar` family "have
+little or no handle on stave-level DOFs ... they matter as soon as DOFs distributed in z (modules, chips) are free,
+which is exactly when they must be requested" -- and iteration 5 is the first MFT fit with DOFs distributed in z
+(half-disk TZ *and* ladder TZ) and no `globalModes` clause requesting them. The same omission explains the
+`longitudinalPolar_*` amplitudes of 0.8-1.4 mm in iterations 2 and 4. On top of that, nothing pins the *mean* TZ of the
+five half-disks of a half, because the half TZ is fixed and no `pinChildrenMean` asks for it (the second case of
+"Automatic vs. Optional Constraints"), so that mean is degenerate with the level-0 TZ -- which is why the latter could
+move 1.5 mm from its iteration-4 value.
+
+Residual-wise the trade is visible: dr improved everywhere (chips 3.18 -> **2.92** um, ladders 2.16 -> **0.78** um) while
+r dphi degraded (chips 2.30 -> 2.67, ladders 1.93 -> 2.48), the same direction as iteration 3 but a fifth of the size.
+Whether that is the longitudinal runaway distorting the refit or a genuine cost of the ladder TZ freedom should be
+settled by iteration 6, which has to add `globalModes: ["zScaling", "longitudinalPolar"]` over the half-disks and the
+ladders (5 equations) and `pinChildrenMean: ["TZ"]` on the halves (2 equations).
+
+### Iteration 6, written the same day
+
+`MFT_RB_iter6.json` is iteration 5 plus exactly the two missing constraint clauses: `pinChildrenMean: ["TZ"]` on the
+halves (2 equations, pinning the mean TZ of each half's five disks, which the fixed half TZ left adrift) and
+`globalModes: ["zScaling", "longitudinalPolar"]` on the half-disks *and* the ladders (5 equations: zScaling 1,
+longitudinalPolar 4). Both clauses sit in the same rule as the `rigidBody` that frees the DOFs, which is safe --
+`applyDOFConfig` applies `rigidBody` first within a rule (`Volume.cxx`) -- while the half `measurement` stays in its own
+later rule, as a measurement together with a rigidBody clause is fatal by an explicit check. Flagging the two nested
+levels for the same modes is deliberate: the equation then constrains the total amplitude over both, which is the
+degenerate quantity, and the ladders are the only level whose TZ varies with r inside a disk, so the r^p t^k shapes are
+realised there. Expect **29 equations** (iteration 5's 22 + 2 + 5) and 329 free parameters.
+
+## 2026-12-12: iteration 6 is the first fully conditioned MFT fit, and it proves the dr vs 1/|tg lambda| field is not a ladder Delta-z
+
+`MFT_RB_iter6.json` -> `/data1/mftAlg/solA6V0`. Rank **29/29** as predicted, chi2 5.6285e7 (iteration 5's 5.6193e7 plus
+the cost of the 7 new equations), 10.58 % rejects. Every global quantity came back to the iteration-1 family:
+
+| | iter1 | iter4 | iter5 | **iter6** |
+|---|---|---|---|---|
+| level-0 TZ (um)            | -683 | -210 | +1354 | **-597** |
+| half TY (um, antisym.)     | +-11.7 | +-339.0 | +-80.7 | **+-10.8** |
+| half-disk TZ (um)          | - | mean -235 rms 132 | ramp -632 .. +389 | **max 36** |
+| ladder TZ rms (um)         | - | - | 22.3 | **25.7** |
+| rmsAfterModes (um)         | 7.8 | 171.7 | 39.7 | **34.6** |
+| zScaling (um)              | ~0 | - | -2365 +- 62 | **-141 +- 55** |
+
+So the two clauses did exactly what `doc/DOFConfig_rules.md` says they do, and the half-gap runaway of iterations 2, 4
+and 5 was indeed driven from below -- by the half-disk RX,RY and then by the unconstrained longitudinal modes, not by
+the half TX,TY rule.
+
+**But the residual pattern is untouched.** Recomputing, on every solution's residual managers, the very estimator that
+started this study -- the statistics-weighted slope of <dr> vs 1/|tg lambda| over the 5 bins of each ladder, keyed by
+the geometry ladder ID as the manager names are (`MFTResid.C:164`) -- gives an rms over the 280 ladders of
+
+  CDBIni 96.5, iter1 95.2, iter4 97.0, iter5 101.2, **iter6 101.5** um,
+
+with a statistics-weighted *mean* of -1.6 .. -2.2 um throughout: a pure per-ladder scatter with no common trend, and it
+does not shrink. Two iterations have now moved every ladder along its normal by 22-26 um rms and the field has not
+responded, while pede's own numbers say it could have: the single-parameter error on a ladder TZ is 0.73 um.
+
+Three measurements on the solA6V0 / CDBIni pair, over the 270 ladders with enough statistics (local TZ converted to a
+global dz with the face sign of `ladderTest/ladaxes.txt`):
+
+- initial apparent dz -> fitted TZ in the **local** frame: corr +0.327, regression +0.085 -- pede takes 8.5 % of the
+  amplitude the slope asks for;
+- the same in the **global** frame: corr +0.127. A genuine longitudinal offset must correlate *better* once the face
+  sign is applied, since dr responds to the global dz. It correlates worse, and per face the local-frame correlation is
+  +0.463 (sgn +1) and +0.179 (sgn -1), both the same sign;
+- applied global dz -> change of the apparent dz: regression **+0.560**, where moving a ladder by delta must change its
+  apparent offset by **-1 x delta** by the definition of the estimator.
+
+That last number is contaminated -- the comparison also contains the refit's response to the 597 um of level-0 TZ and
+everything else that moved between the two geometries -- so it is a flag, not a proof. The clean experiment is the one
+already built and never run: `/data1/mftAlg/ladderTest`, which injects +-150 um on 20 ladders and nothing else. Step 1
+(the geometry) passed with `GEOMETRY INJECTION OK`, all 20 ladders at exactly +-150.0 um in the local frame and 0.00 um
+on the other 868 chips; `noint.C` now compiles. Steps 2 and 3 answer in one run what two iterations of pede could not:
+what the slope estimator reports for a known 150 um, and what pede recovers. Until that scale is known, neither the
+98 um field nor pede's 25 um can be called the right answer.
+
+Also worth recording: freeing the ladder TZ improves dr and degrades r dphi at every attempt -- chips 3.18 -> 2.92 ->
+2.97 um and ladders 2.16 -> 0.78 -> 0.79 um for dr, against chips 2.30 -> 2.67 -> 2.75 and ladders 1.93 -> 2.48 -> 2.57
+for r dphi over iterations 4, 5, 6. A pure shift along the normal cannot move r dphi, so either the refit is
+redistributing (there is no free in-plane DOF below the half-disks to re-absorb it) or the ladder TZ parameter is
+absorbing something that is not a longitudinal shift. The injection test separates these too.
+
+## 2026-12-12: the single-ladder injection test clears the chain, and the 1/|tg lambda| pattern turns out to be three structures, one of which no ladder DOF can describe
+
+Steps 2 and 3 of `/data1/mftAlg/ladderTest` finally ran (1000 TFs of B0, every track into the debug tree, mille
+binaries from the same pass). Two script faults had to be fixed first, both worth remembering:
+
+- `--condition-remap` may not be given twice; the URL groups of one value are separated by `;`
+  (`CCDBHelpers::parseRemappings`). And the value must carry its own escaped quotes, because `algwfProc.sh`
+  assembles the whole pipeline into a string and runs it with `eval`, which otherwise re-parses that `;` as a command
+  separator -- it cut the workflow in half, leaving a misleading `Param HBFUtils was not found` from the orphaned tail.
+- `o2-barrel-mille-replay` needs `mp2tree.txt` for the labels, which `MilleData` alone does not write; `02_record.sh`
+  now asks for `MilleData,MilleSteer`, and `03_check.sh` falls back to the steering files of the main recording, whose
+  labels are the same because they depend on the hierarchy and not on the geometry.
+
+**The chain is sound.** On the 20 ladders injected with +-150 um, all three estimators return the correct sign and
+agree with each other: the no-intercept residual estimate recovers 0.44 +- 0.27 of the injection, the with-intercept
+slope 0.44 +- 0.25, and `b/Hp` of the records 0.37 +- 0.23. There is no derivative fault, no frame fault and no sign
+fault anywhere between the geometry, the debug-tree residuals and the mille records. The common shortfall to ~0.4 is a
+flaw of the injection, not of the code: the 20 ladders were picked by ID, and the IDs chosen land in one narrow
+azimuthal band in every disk (half 0: the +150 um set at -75.7, -75.6, -91.6, -79.4, -90.9 deg, the -150 um set at
+-86.3, -86.2, -86.5, -87.2, -87.3 deg), so a track in that band crosses several displaced ladders of both signs at
+once and its refit absorbs most of the displacement. A future injection must spread the ladders in azimuth.
+
+**The estimators were never measuring the same thing.** On the 248-253 *non-injected* ladders of that same sample the
+three read 96.5, 31.0 and 26.4 um rms respectively. Recomputed on the solA6V0 managers, over the 270 ladders with
+enough statistics, and checked against the B+ sample:
+
+| per-ladder estimator | rms B0 | rms B+ | quoted error | corr(B0,B+) | rms of the difference |
+|---|---|---|---|---|---|
+| with-intercept slope of dr vs g | 103.4 | 99.1 | 12.9 | **+0.953** | 31.3 |
+| no-intercept sum(wgr)/sum(wgg)  |   5.7 |  7.0 |  1.9 | +0.646 |  5.5 |
+
+Both are reproducible, so neither is noise. They differ because g = 1/|tg lambda| spans only 0.0248 rms about a mean of
+0.130 inside one ladder: the no-intercept estimate is then essentially <dr>/<g>, which iteration 6 has already driven
+to 0.79 um per ladder, while the slope is the internal trend, which it has not touched. Their implied intercept has
+rms 17.7 um (B0) / 16.8 (B+), corr +0.954, and correlates with the slope at **-0.981**: a nearly degenerate pair whose
+well-measured combination is the mean residual and whose orthogonal direction is the slope.
+
+**Separating r from tg lambda settles what the pattern is.** Inside one ladder g varies both because the ladder spans a
+range of r and because the sample spans a range of vertex z, so `ladsplit.C` fits all three terms per ladder,
+dr = a + b*g + c*(r - <r>), on the debug tree of the test recording (248 non-injected ladders, ladder local frame,
+geometry ladder ID):
+
+| term | meaning | rms | mean error | significance |
+|---|---|---|---|---|
+| b | longitudinal offset       | 87.4 um    | 17.7 | 4.9 sigma |
+| c | radial gradient           | 4.14 um/cm | 0.37 | **11.1 sigma** |
+| a | constant (radial offset)  | 11.3 um    | 2.55 | 4.4 sigma |
+
+All three are real and independent, and the most significant of them is the one that **no rigid motion of a ladder can
+produce**: a gradient of dr along the ladder, ~17 um of dr across a 4 cm ladder. A ladder TZ gives dr = dz*g with no
+constant and no radial gradient; a ladder in-plane shift gives the constant; nothing at ladder level or above gives
+the gradient. Only per-chip in-plane freedom can, the chips of a ladder being strung out in r.
+
+That is the whole answer to why six iterations have not touched the pattern, and it also explains pede's 25.7 um. Its
+ladder model is b*g alone, with no free a and no free c; projected onto g over so narrow a range, the best single b is
+dominated by the mean residual, which a and c between them very nearly cancel. The fitted 25.7 um is therefore not a
+measurement of the 87 um longitudinal term at all, and the r dphi degradation that came with every ladder-TZ iteration
+is the same compromise leaking into the only in-plane freedom the configuration has, the half-disk TX, TY and RZ.
+
+The next step is no longer a constraint question: iteration 7 should give the constant a home by freeing the ladder
+in-plane translations, and the real end point is per-chip in-plane DOFs (for a chip the local Y is the normal, local X
+and Z lie in the measurement plane), which is the only level at which the radial gradient exists.
+
+### Iteration 7, written the same day
+
+`MFT_RB_iter7.json`: the 280 ladders free in **TX, TY, TZ** (the ladder local X runs along the line of chips, i.e.
+radially, Y across it, Z along the normal), the half-disks reduced to the three translations, and `globalModes`
+extended from the two longitudinal entries to every family the MFT data cannot resolve. Dropping the half-disk RZ is
+the same argument that dropped RX,RY in iteration 6: with the ladders free in translation alone no mean equation would
+be written for a parent *rotation*, while the tangential pattern of the ladder shifts across a disk realises exactly
+that rotation -- so the disk rotation is better carried by the ladders, where it is a measured direction rather than
+half of a degenerate pair. The transverse global modes are requested now because the ladder in-plane freedom makes
+them realisable for the first time, and iteration 2's `tangentialHarmonic2_sin2phi` of 576 um is direct evidence that
+they run. `curl` and `globalTilt` stay out of the list: they are group equations on the halves, whose groups cover
+almost exactly the same volumes, and a global equation tiled by its group ones is an exact rank defect. `bowing` and
+`sagitta` stay out as directions the data do measure. Expect **79 equations** -- 6 group (3 per half), 2 at level 0,
+4 at level 1, 2 from `pinChildrenMean`, 30 half-disk (TX,TY,TZ over their ladders) and 35 global -- against **879**
+free parameters. If the rank comes back short, the first suspects are the two harmonic families against the
+hierarchical mean equations.
+
+## 2026-12-12: iteration 7 confirms the decomposition -- everything a ladder DOF can fix is fixed, and what survives is the chip-level radial gradient
+
+`MFT_RB_iter7.json` -> `/data1/mftAlg/solA7V0`. Rank **79/79** as predicted, chi2 **5.6116e7** and **10.56 %** rejects,
+both the lowest of any iteration. The in-plane freedom was the missing piece:
+
+| rms of the per-volume mean (um) | CDBIni | iter1 | iter4 | iter6 | **iter7** |
+|---|---|---|---|---|---|
+| chips, dr        | 4.22 | 3.42 | 3.18 | 2.97 | **2.63** |
+| chips, r dphi    | 3.20 | 2.38 | 2.30 | 2.75 | **2.20** |
+| ladders, dr      | 3.60 | 2.70 | 2.16 | 0.79 | 0.82 |
+| ladders, r dphi  | 2.95 | 2.11 | 1.93 | 2.57 | **1.30** |
+
+r dphi, which had degraded at every ladder-TZ-only attempt, improved by a factor 2 at ladder level and is now the best
+ever at chip level too -- exactly the prediction of the previous entry: the degradation was pede compromising for the
+lack of an in-plane ladder DOF, and the compromise leaked into the half-disk in-plane DOFs. Those have now collapsed to
+where they belong: half-disk TX 1.70, TY 2.19, TZ 8.33 um rms, against the hundreds of um of iterations 4-6. The level-0
+TZ (-597.8 um) and the half TY (+-10.4 um) did not move, and `diagnoseWeakModes` is quiet -- rmsAfterModes 40.0 um,
+`longitudinalPolar_r0t1` 164 +- 99, `zScaling` -70.8 +- 63.0, i.e. everything inside ~2 sigma (`globalTilt_x` +559 um is
+the CDBIni baseline, the same +554 um iteration 1 had, and is a group equation per half).
+
+The fitted ladder amplitudes are TX 4.87, TY 4.53, TZ 41.31 um rms, so pede still takes less than the three-parameter
+per-ladder fit asks for (11.3 um constant, 87.4 um longitudinal) -- as it must, while the third term of that fit has
+nowhere to go.
+
+**And the 1/|tg lambda| field is still there**: the with-intercept slope rms over the 280 ladders reads
+96.5 (CDBIni) -> 95.2 (iter1) -> 97.0 (iter4) -> 101.5 (iter6) -> **93.6** (iter7) um, a 3 % reduction, with the B0/B+
+correlation still +0.939. This is not a failure of iteration 7, it is the decomposition being right. The 11.1-sigma
+term of that fit is a gradient of dr *along* the ladder, which is not a rigid motion of a ladder at any amplitude; only
+the chips, strung out in r inside the ladder, can hold it. The residuals say the same thing independently: the per-chip
+mean residual is now 3.2 times the per-ladder one (2.63 against 0.82 um), i.e. what is left sits almost entirely
+*inside* the ladders.
+
+### Iteration 8, written the same day
+
+`MFT_RB_iter8.json` is iteration 7 plus the 936 chips free in **TX, TZ**. `SensorMFT` uses the permuted forward frame,
+in which the chip's local Y is the normal (~ the beam for all 936) and local X, Z lie in the measurement plane, so
+TX,TZ is the in-plane pair -- the mirror at chip level of the step just taken at ladder level, and the level the whole
+study has converged on: the radial gradient of 4.14 um/cm at 11.1 sigma is a gradient of dr *along* the ladder, which
+no rigid motion of a ladder can make and a differential in-plane shift of its chips makes exactly. The `globalModes`
+list is extended to the chips as well, which adds no equation -- flagging nested levels constrains the total amplitude
+over all of them, which is the degenerate quantity. Statistics are not a concern: `milleReplay` measures 0.20 and
+0.21 um single-parameter errors on a chip TX and TZ. The chip normal (TY) stays fixed, to keep this a single change;
+it is the natural iteration 9.
+
+Expect **639 equations** -- iteration 7's 79, plus the two in-plane mean equations (TX, TY) that each of the 280
+ladders now gets over its chips. The ladder TZ gets none and needs none: a chip free only in its own plane cannot
+realise a motion along the normal, so there is nothing for the ladder TZ to be degenerate with (the unproblematic third
+case of "Automatic vs. Optional Constraints"). Free parameters: **2751**.
+
+## 2026-12-12: iteration 8 (chips in-plane) gives the best residuals yet, and a clean measurement shows why the 1/|tg lambda| plot was never going to move
+
+`MFT_RB_iter8.json` -> `/data1/mftAlg/solA8V0`. 639 equations written, **14 skipped as empty** (`skipemptycons`, 2 per
+ladder for 7 ladders whose chips carry no data), rank **625/625** on the rest. chi2 **5.5624e7**, **10.50 %** rejects,
+both the best of the series. The residuals improved again, substantially:
+
+| rms of the per-volume mean (um) | CDBIni | iter4 | iter6 | iter7 | **iter8** |
+|---|---|---|---|---|---|
+| chips, dr        | 4.22 | 3.18 | 2.97 | 2.63 | **2.29** |
+| chips, r dphi    | 3.20 | 2.30 | 2.75 | 2.20 | **1.77** |
+| ladders, dr      | 3.60 | 2.16 | 0.79 | 0.82 | 0.81 |
+| ladders, r dphi  | 2.95 | 1.93 | 2.57 | 1.30 | 1.36 |
+
+Fitted: chips TX 2.72, TZ 4.87 um rms; ladders TX 7.79, TY 10.59, **TZ 78.24** um rms (it was 41.31 in iteration 7 and
+25.69 in iteration 6). With the chip in-plane offsets free to carry the constant, the ladder longitudinal parameter
+finally takes nearly the full 87.4 um the three-parameter per-ladder fit measures. Half-disks TX 3.08, TY 3.32,
+TZ 33.39; level-0 TZ -623.8 um.
+
+**And the slope field still barely moved**: 96.5 (CDBIni) -> 95.2 (iter1) -> 97.0 (iter4) -> 101.5 (iter6) -> 93.6
+(iter7) -> **81.7** (iter8) um, the largest single step so far at 13 %, with the B0/B+ correlation still +0.922.
+
+The reason is now measured rather than argued. Between solA7V0 and solA8V0 the ladders moved along their normal by an
+extra **67.2 um rms** (the fitted TZ difference, converted to a global dz with the face sign). The apparent slope
+changed by only 30.8 um rms, and the change is **uncorrelated with what was applied**: corr +0.167, regression +0.076,
+where the estimator's own definition demands **-1**. The correlation of the total fitted ladder dz with the remaining
+apparent slope is -0.103. So the manager's per-ladder slope of dr vs 1/|tg lambda| is very nearly *blind* to a
+longitudinal offset of the ladder.
+
+That is exactly what the three-parameter decomposition predicts and the injection test rules out as a bug. `noint.C` on
+the debug tree, with the true per-point g, responds to a known 150 um injection with the right sign and 0.44 of the
+amplitude. The manager estimator differs from it by having no (r - <r>) term: it fits dr = a + b*g only, so its "b"
+is a mixture of the real longitudinal offset (87.4 um, 4.9 sigma) and the radial gradient (4.14 um/cm, **11.1 sigma**),
+and it is dominated by the latter. Correcting the geometry along the normal therefore cannot move it, however well the
+longitudinal offset is fitted -- and iterations 5 to 8 have now fitted it. **The plot everyone has been watching is
+mostly a picture of the radial gradient, not of a longitudinal misalignment.**
+
+What iteration 8 does establish is that the gradient is not a static in-plane offset of the chips either: 1872 free
+chip in-plane parameters took it down by only 13 %, while improving every residual. The rigid-body freedoms left
+untried are the chip normal (TY, the natural iteration 9) and the chip in-plane rotation. Beyond them the hypothesis has
+to move off geometry -- to a cluster-position bias varying with the incidence angle, which would also be ladder-specific
+through the sensor orientation, and which no alignment can remove.
+
+The next measurement, not the next fit, is the one that should settle it: record a debug tree with the solA8V0 geometry
+(`ALGDbgFrac>0`, ~1000 TFs) and re-run `ladsplit.C` on it. If c is still 11 sigma with every chip in-plane offset
+fitted, the cause is not the geometry of the chips.
+
+### The same day, with the solA8V0 debug trees: what the 1/|tg lambda| plot is actually worth
+
+The debug trees under `solA8V0/milleDebug/mille_B*/` allowed the three-parameter fit to be repeated on the iteration-8
+geometry, per ladder and per chip, on both field samples. Per ladder (270 common):
+
+| term | rms B0 | rms B+ | mean err | signif | corr(B0,B+) | before (CDBIni era) |
+|---|---|---|---|---|---|---|
+| b longitudinal | 78.29 | 86.84 | 10.28 | 7.6 | +0.880 | 87.4 um |
+| c radial gradient | 4.08 | 4.18 | 0.22 | 18.8 | +0.968 | 4.14 um/cm |
+| a constant | 10.14 | 11.44 | 1.46 | 6.9 | +0.820 | 11.3 um |
+
+Unchanged, with 1872 chip in-plane parameters fitted and a 78 um rms ladder TZ field applied. Per chip the same fit
+gives b 163.6, c 13.32, a 26.72 with significances 8.2, 24.3, 8.9 and B0/B+ correlations 0.95-0.99 -- *larger* than per
+ladder, which is the clue.
+
+**The coefficients are inflated by a near-degeneracy and are not independent physical amplitudes.** Inside one volume
+g = 1/|tg lambda| is approximately r/|z|, so b*g and c*(r - <r>) are partly collinear, and the shorter the lever arm the
+more both coefficients blow up while their sum stays put. Measuring the structure they jointly describe, model-free
+(`chipmean.C`, the mean dr and r dphi of every chip of the solA8V0 debug tree):
+
+  per-chip mean  dr **1.54 um**, r dphi **1.61 um**;  of that, inside the ladders (ladder mean removed) dr **1.34 um**, r dphi **1.00 um**.
+
+So the "+-90 um of apparent Delta-z" is **about 1.5 um of actual residual**. The arithmetic is immediate: inside a
+ladder g has rms 0.0248 about a mean of 0.130, and 90 um x 0.0248 = 2.2 um. The plot divides a couple of microns of
+residual structure by a lever arm 5.2 times shorter than the one the mean residual uses -- which is also exactly why
+pede never spends a TZ parameter on it: the same parameter buys 5.2 times more chi2 on the mean than on the slope, so
+it always goes to the mean, and the mean is now at 0.8 um per ladder and 1.5 um per chip.
+
+This retracts the reading of the two entries above, that b and c are 5-sigma and 11-sigma *misalignments* waiting for
+the right DOF. The marginal significances are real, but the amplitudes are not separately meaningful and the physics
+they describe is ~1.3 um of intra-ladder structure, reproducible between B0 and B+ and beyond the reach of a
+rigid-body model -- not a 90 um defect. There is nothing anomalous left to chase in that plot.
+
+The result of the campaign, then, is iteration 8: the per-chip mean residual went from 4.22 um (CDBIni) to 1.54 um
+model-free (2.29 um by the manager's binning), with rank 625/625, every global mode inside ~2 sigma, and a DOF
+configuration -- level 0, halves, half-disk translations, ladder translations, chip in-plane translations, with the
+longitudinal and transverse global modes constrained and a 50 um prior on the half gap -- whose derivation is this
+document from 2026-12-11 on. Freeing the chip normal (TY) remains available as iteration 9, but by the 5.2:1 lever
+argument it will improve the means a little and leave the plot where it is; it is no longer a diagnosis, just a
+refinement.
+
+### Iteration 9, written the same day
+
+`MFT_RB_iter9.json` is iteration 8 with the chips free in **TX, TY, TZ** -- the normal (local Y, for `SensorMFT`'s
+permuted forward frame) added to the in-plane pair, the last untried translation, completing the hierarchy.
+**3687** free parameters. Statistics are ample: `milleReplay` measures a 1.31 um single-parameter error on a chip TY
+against 0.20 and 0.21 um in-plane, the 1/|tg lambda| suppression of the normal direction, correctly reproduced at every
+level of the hierarchy.
+
+Equations: iteration 8's 639, plus the TZ mean equation each of the 280 ladders now gets over its chips (iteration 8
+got none, a chip free only in its plane being unable to realise a motion along the normal), so **919 written**, of which
+~21 should again be skipped as empty -- the 7 ladders without chip data now contribute 3 equations each instead of 2 --
+leaving ~898 accepted. Run with `mpSteerV1.txt`: `method inversion` was replaced by `fullMINRES-QLP` for iteration 8
+when the matrix grew past ~2700 parameters. Note that an iterative solver gives no exact covariance, so the parameter
+errors `millepede.res` quotes for solA8V0 and solA9V0 are not the inversion errors the earlier iterations' were and
+should not be compared with them.
+
+Expect a modest improvement of the per-volume means and no change to the dr vs 1/|tg lambda| plot, for the lever-arm
+reason of the entry above. This rule completes the hierarchy; it does not test a hypothesis.
+
+## 2026-12-12: the iteration-8 solution is not converged -- 231 um of leftover pressure on the level-0 TZ, and the panels' response factor is not 1
+
+Two corrections to the entries above, both from questions that would not go away.
+
+**A zero-mean linear rise of dr with 1/|tg lambda| IS a rigid-body motion.** The claim in the previous entry that no DOF
+can produce it is wrong: a radial in-plane shift gives dr = Delta_r (constant) and a shift along the normal gives
+dr = delta*g, so the pair with Delta_r = -delta*<g> is exactly a pure zero-mean slope. Both DOFs have been free since
+iteration 7 at ladder level and iteration 8 at chip level. Worked on the ladder that prompted the question,
+`mft_h0_d1_l10` (p16 of `mftres_Unb_vs_ref.pdf`), whose 5 bins over g = 0.149-0.247 read -4.18, -2.04, +1.07, +1.77,
++4.27 um (errors 0.5-0.9), i.e. 8.45 +- 1.2 um peak-to-peak with a statistics-weighted mean of +0.1 um: the required
+pair is delta ~ 107 um and Delta_r ~ -21 um, both unremarkable.
+
+And `o2-barrel-mille-replay` on the solution says pede fitted precisely that:
+
+```
+MFT_L_0_1_10_10  TX  fitted   -5.06 um   b/Hp  -0.208 um   dchi2 1.87
+MFT_L_0_1_10_10  TY  fitted   +8.75 um   b/Hp  -0.023 um   dchi2 0.02
+MFT_L_0_1_10_10  TZ  fitted -101.94 um   b/Hp  +0.656 um   dchi2 0.76
+```
+
+Sub-micron leftover pressure: at ladder level that fit is at its minimum. Its panel nevertheless went
+84.1 (CDBIni) -> 109.9 (iter7) -> 105.5 (iter8) um of slope.
+
+**The solution is not converged at the top of the hierarchy.** The same replay:
+
+```
+MFT              TZ  fitted -623.81 um   b/Hp +231.005 um   dchi2 6962
+MFT_0/MFT_H_0_0  TX  fitted  -18.95 um   b/Hp   -8.086 um   dchi2  392
+```
+
+Level-0 TZ is free and carries no constraint equation (the halves have no free TZ for it to be degenerate with), so at
+the chi2 minimum its gradient must vanish. It does not, and by the largest dchi2 in the table. The replay's outlier
+treatment (`-dw 4 -dwcut 0.15 -cut 1`) is not identical to the steering's (`chisqcut 20/10`,
+`outlierdownweighting 4`), so b is not exactly pede's gradient -- but not by 231 um. The prime suspect is the solver:
+iteration 8 was run with `method fullMINRES-QLP 4 0.10` after `inversion` was abandoned at ~2700 parameters, and four
+iterations of an iterative method on 2751 parameters need not converge. That single cause would explain the ladder TZ
+field taking only part of its amplitude, `rmsAfterModes` climbing 7.8 -> 40.0 -> 87.5 um as the parameter count grew,
+and the residual panels not following a geometry that carries only part of the correction.
+
+**And the panels' response factor is not 1.** Level-0 TZ moved every chip by -623.8 um along z between CDBIni and
+iteration 8, while the statistics-weighted ensemble-mean apparent Delta-z over the 280 ladders stayed at
+-1.6 -> -2.1 -> -1.2 -> -0.8 um. With dr = Delta_z*g and unit response that mean had to move by 624 um; it moved by
+less than 1. Either the vertex-constrained GBL refit re-absorbs a coherent longitudinal shift into the track slopes --
+plausible, it is `globalShift_z` -- or the response is far below unity; the injection test measured 0.44 for a single
+ladder, and that run's ladders were azimuthally coherent. Until the factor is calibrated the micron scale on those
+panels is not a misalignment, and the 84 -> 105 um "worsening" of the ladder above may not be one either.
+
+Next: iteration 8 is being rerun with `method inversion` (already the active line of `mpSteerV0.txt`; the two steering
+files differ in nothing else). The MINRES solution is preserved under
+`.../scratchpad/solA8V0_minres_backup/` -- `millepede.res`, the labelled copy, `weakModes.json`, the steering files,
+`pede.log`, the four residual managers and the aligned geometry -- so the two solvers can be compared parameter by
+parameter. After that, the injection test gets redone with the ladders spread in azimuth to calibrate the response.
+
+### The cause: pede never solves on the final sample (same day, correcting the entry above)
+
+The solver was exonerated -- `solA8V1`, rerun with `method inversion`, reproduces the MINRES solution (chi2 5.56235e7
+against 5.56243e7, rejects 10.51 against 10.50 %). So was the replay's rejection cut: taking `-cut` from 1 to 4 moves
+the rejection from 16.6 % to 0.8 % and leaves the leftover pressure on the level-0 TZ at 231 -> 234 um. And `MFT TZ`
+(label 1342177538) appears in **zero** of the 625 constraint equations, so at a constrained minimum its gradient has to
+vanish.
+
+The pressure is real, not a modelling artefact. Shifting only that one parameter by the reported +234.1 um drops its
+leftover pressure to **+39.8 um** (dchi2 1597 -> 46), a proper Newton step, and on the identical 297675 accepted
+records `<chi2/ndf>` falls **1.166900 -> 1.166500**.
+
+`pede.log`'s iteration table says why:
+
+```
+it fc   fcn_value dfcn_exp  slpr costh  iit st ls  step cutf rejects   FMS
+ 0  1 0.97744E+08                                       20.0       0  FMS
+ 1  2 0.61002E+08 0.41E+07              316  4          10.0   16765  F / S
+ 2  3 0.60983E+08 0.13E+05              436  4           3.2   16775  F / S
+ 3  4 0.60420E+08 0.21E+04              423  4           1.8   77499  F / S
+ 4  5 0.55626E+08 0.64E+03 0.938 0.011  395  4 -1 1.000  1.0  408528  F / S
+    6 0.55635E+08          2.888               -110.000       409162  F
+    7 0.55624E+08          0.008               1 3.207       408635  F
+```
+
+The chi2 cut factor walks 20, 10, 3.2, 1.8, 1.0, and when it reaches 1.0 -- at the last of the five iterations -- the
+rejection jumps from 77499 to 408528 records. Everything after that jump is line search only: calls 6 and 7 carry `F`
+without `M`/`S`, so **no solution is computed on the final sample**, and the last step is a line search of 3.207 after
+one of -110.000, with `costh 0.011` (search direction nearly orthogonal to the gradient). The solution therefore
+minimises the *previous* sample's normal equations.
+
+Consequence, and it is not small: every fitted amplitude quoted for iterations whose rejection jumped at the final
+step is a pre-final-sample solution. The ladder and chip amplitudes of iterations 5 to 8, and the `weakModes` tables
+built from them, have to be re-read once the fit actually converges. The residual panels are unaffected in that they
+faithfully show the geometry that was written; but how much of the dr vs 1/|tg lambda| structure survives a converged
+fit is open again.
+
+`mpSteerV2.txt` is `mpSteerV0.txt` with `method inversion 10 0.10` in place of 5 and the reason recorded in the file.
+With ten iterations the cut factor descends 20, 10, 3.2, 1.8, 1.33, 1.15, ... so the sample settles gradually and
+several solves follow it. The check to make in the new `pede.log` is that the last two rows show the same `rejects`
+**and** that both carry an `S`.
+
+### Retraction: pede *is* converged, and the replay's b is the thing in question (same day)
+
+`mpSteerV2.txt` changed nothing. `solA8V2`'s iteration table is converged by pede's own criteria --
+
+```
+it  fcn_value  dfcn_exp  costh  cutf  rejects   FMS
+ 4  0.55626E+08 0.62E+03  0.043  1.0  408540   F/S
+ 5  0.55624E+08 0.51E+03  0.027  1.0  408705   F/S
+ 6  0.55623E+08 0.24E+02  0.010  1.0  408750   F/S
+ 7  0.55623E+08 0.50E+01  0.005  1.0  408761   F/S
+```
+
+-- with the rejection stable at ~408.75k over iterations 4 to 7, an `S` on every iteration, and the expected further
+gain down to **5 units of chi2** out of 5.5623e7. The three runs agree to the 5th digit (5.56243, 5.56235, 5.56235e7).
+So the entry above is wrong on its central point: the late rejection jump of the 5-iteration schedule did not leave the
+solution short of the minimum, and the warning that the iteration 5-8 amplitudes and the `weakModes` tables need
+re-reading on convergence grounds is **withdrawn**. (`mpSteerV2.txt` is still the better schedule and its comment block
+still describes what the 5-iteration one does; it simply does not change the answer here.)
+
+What survives is a flat contradiction. On the converged solution the replay reports the free, unconstrained level-0 TZ
+at -626.51 um with `b/Hp` **+241.64 um** and `dchi2` 1700 over 300k records -- some 1.7e4 of available chi2 scaled to
+pede's ~3M -- against pede's remaining 5. Within the replay's own model the gradient is self-consistent: shifting that
+one parameter by the reported amount cut the leftover pressure from +234.1 to +39.8 um and lowered `<chi2/ndf>` on the
+identical 297675 accepted records from 1.166900 to 1.166500. At most one of the two models describes this fit, and
+`b/Hp` should not be used as evidence about an MFT solution until it is known which.
+
+`MFT_RB_iter8pin.json` settles it: iteration 8 plus a 1 um prior pinning the level-0 TZ at -385 um, where the replay
+says the minimum is, run with the same steering and binaries. `Sum(Chi^2)` **below** 55623452 means the replay is right
+and pede's minimum is not where it reports; **above** means pede is right and the replay's b for the top-level
+longitudinal DOF is wrong -- which would point at its treatment of the MFT composed multi-track records
+(`useMultiTrackPVConstraintMFT=2`), the level-0 TZ being precisely the parameter the common vertex pins, and the
+`-pv` categorisation counting none of these records as vertex records because an MFT-only run has no `PVT/meanVertex`
+branch at all.
+
+### Verdict: pede is right, `o2-barrel-mille-replay`'s b is wrong for the MFT top-level TZ (same day)
+
+`MFT_RB_iter8pin.json` -> `/data1/mftAlg/solA8pingV2`, same MINRES steering as `solA8V1`, rank 625/625, rejects 10.51 %:
+
+| | Sum(Chi^2) |
+|---|---|
+| solA8V1, unpinned | 55,623,537 |
+| solA8pingV2, level-0 TZ pinned at -385 um | **55,634,248** |
+
+chi2 **rose by 10,711** when the parameter was moved toward where the replay says the minimum is, where the replay
+predicted it would fall by about 22,000 (-1700 per 300k records, scaled to pede's ~3.89M). Opposite sign, comparable
+magnitude. And the pinned parameter did not even stay put: against a 1 um prior at -385 um it settled at **-427.7 um**,
+43 sigma away, the data dragging it back toward the -626.5 um pede chose on its own. (Roughly 1,800 of the 10,711 is
+the prior's own term; the data-only increase is ~8,900.)
+
+So pede's solution is the chi2 minimum and the replay's single-parameter diagnostic for this DOF is simply wrong.
+**Every inference in the entries above that rested on `b/Hp` is withdrawn**, including "the ladder fit is at its minimum,
+sub-micron leftover pressure" -- that may still be true, ladder DOFs being local, but it is no longer evidence.
+
+The likely mechanism, and the reason it bites this DOF and not the others, is the sample composition that the
+`ProcessingStats` of the two passes exposed:
+
+| | trc | trcPVSel | trcMultiPVAcc | trcSinglePVAcc | trcNoPVAcc | PVGBLAcc |
+|---|---|---|---|---|---|---|
+| mille (mode 4, groups of 8) | 3,263,441 | 1,196,793 | 1,194,607 | 1,566 | 1,886,018 | 88,531 |
+| milleDebug (mode 2, max 4)  |   975,083 |   356,670 |   103,892 |   456 |   813,732 | 26,552 |
+
+The recording carries no `useMultiTrackPVConstraintMFT` override, so it ran on the `Params.h` defaults, **mode 4 /
+max 8**: all PV contributors go into composed multi-track trajectories, 1,194,607 of 1,196,793 of them, 99.8 %. The
+level-0 TZ is the DOF whose information lives almost entirely in those composed records, where several tracks share a
+common vertex as *local* parameters (an MFT-only run has no PVT branch, so the vertex is never a global label -- which
+is also why the replay's `-pv` categorisation counts zero PV records here). If the replay's local elimination does not
+reproduce that structure, the error lands precisely on the vertex-determined DOFs, and the observed `b/Hp` pattern
+agrees: -0.38 um on TX, -0.39 on RX, -0.15 on RY, -2.43 on TY and **+241.64 on TZ**. No record is dropped
+(`nSkip = 0` everywhere), so it is the elimination and not a `-maxloc` overflow. This wants a dedicated look at
+`milleReplay.cxx`.
+
+**And a configuration bug falls out of the same table.** `/data1/mftAlg/produceMilleDebug.sh:14` hardcodes
+`AlignParams.useMultiTrackPVConstraintMFT=2; AlignParams.maxTracksPerMultiTrackPVMFT=4`, so every residual check of
+this campaign was made on a sample where **88.6 %** of accepted tracks (813,732 of 918,080) carry no vertex constraint
+at all, against 61 % in the data the fit used. For a standalone straight forward track a coherent shift of the MFT
+along z is exactly absorbed by the fitted tgLambda, so `globalShift_z` is a null direction for nine tenths of the
+residual sample: the -623.8 um of level-0 TZ between CDBIni and iteration 8 *could not* move the ensemble-mean apparent
+Delta-z, and the entry above that treated its immobility as evidence about the response factor was over-reading. More
+generally, as configured the residual check cannot validate the vertex-determined part of any solution -- the whole
+level-0 block, i.e. the MFT-to-IP placement. The debug pass must use the same mode as the recording.
+
+What none of this touches is the question that started it: with a converged fit, all three translations free at ladder
+and chip level, and the (Delta_r, delta) pair demonstrably able to represent the shape, 39 of 270 ladders still show
+more than 10 um peak-to-peak in dr across their 1/|tg lambda| span against a 1.5 um error.
+
+### The PV-constraint-mode mismatch is not the cause of the residual structure (same day)
+
+The `useMultiTrackPVConstraintMFT=2` override was commented out in `produceMilleDebug.sh` and the `solA8V0/milleDebug`
+pass regenerated, now on the recording's mode (the lane logs confirm `useMultiTrackPVConstraintMFT : 4`,
+`maxTracksPerMultiTrackPVMFT : 8`, and `trcMultiPVAcc/trcPVSel` = 99.8 % as in the recording; the PV-constrained
+fraction of accepted tracks went from 11 % to 39 %). The residuals are unchanged:
+
+| estimator (B0, Unb) | mode 2 / 4 | mode 4 / 8 |
+|---|---|---|
+| per-ladder peak-to-peak of `<dr>`: median / 90 % / max (um) | 4.2 / 11.5 / 33.0 | 4.1 / 11.8 / 31.8 |
+| ladders above 10 um in dr | 39 / 270 | 41 / 270 |
+| per-ladder peak-to-peak of `<r dphi>`: median / 90 % / max (um) | 4.2 / 11.6 / 36.0 | 4.3 / 12.1 / 34.1 |
+| ladders above 10 um in r dphi | 38 / 270 | 38 / 270 |
+| rms of the per-ladder slope of `<dr>` vs 1/|tg lambda| (um) | 81.7 | 82.0 |
+| statistics-weighted mean slope (um) | -1.0 | -1.0 |
+| entries in the per-ladder profiles | 6 408 728 | 6 426 293 |
+
+Ladder by ladder the peak-to-peak moves by -0.10 um on average with an rms of 0.99 um in dr (0.43 um in r dphi),
+i.e. inside the 1.5 um error of the estimator. So the sample mismatch was real and had to be fixed, but it is not an
+explanation of anything under investigation: the per-ladder structure is a property of the data, not of how many of the
+tracks carry a vertex constraint. The fix stands on its own -- the check now exercises the same trajectory composition
+as the fit -- but the open question is untouched.
+
+This also narrows the `o2-barrel-mille-replay` discrepancy: whatever the replay gets wrong about the MFT top-level TZ,
+it is not simply "composed multi-track records exist in the binaries", since those records dominate both passes now and
+the residuals they produce are the same. The suspect remains the local-parameter elimination for such records.
+
+### Retraction: `o2-barrel-mille-replay` is right, it was being run on half the data (same day)
+
+The previous entry's verdict -- "pede is right, the replay's b is wrong for the MFT top-level TZ" -- is wrong. Two
+things were checked.
+
+**1. The local elimination of composed multi-track records is correct.** `RecordProcessor::readRecord` parses the
+whole record into rows and `fitLocals` builds *one* local system per record from every local label appearing in it
+(`mLocIdx`, `mNLoc`), so the local parameters shared by the tracks of a composed trajectory -- the common vertex -- are
+eliminated jointly, as in pede. There is no per-track elimination to blame.
+
+**2. Every replay of this campaign was run on the B0 binaries only.** `rep8_files.txt` lists 10 input files, all
+`mille_B0`, and `-maxrec 150000` capped each of them: 1.5e6 records of a fit that used 20 binaries with no cap.
+Replaying the *other* polarity with the identical solution, steering and options
+(`-res solA8V0/millepede.res -con solA8V0/mp2con.txt -sel 'MFT.*' -maxrec 150000`) gives the opposite pressure on every
+level-0 DOF, and the sums are small:
+
+| level-0 DOF | fitted | shift asked by B0 | by B+ | by the sum | dchi2 of the sum |
+|---|---|---|---|---|---|
+| TX | +10.45 um | -0.15 um | -0.42 um | -0.33 um | 3.8 |
+| TY | -8.38 um | -2.51 um | +1.55 um | +0.23 um | 1.7 |
+| TZ | **-623.81 um** | **+231.00 um** | **-75.94 um** | **-12.03 um** | 90.6 |
+| RX | +1457.80 urad | -17.29 urad | +20.01 urad | +7.82 urad | 5.2 |
+| RY | +203.93 urad | -9.00 urad | +5.18 urad | +0.44 urad | 0.0 |
+
+Summed over the two polarities the top-level TZ is within 12 um of its own single-parameter optimum, with Delta_chi2
+= 91 out of a total chi2 of 5.56e7. The fit is at its minimum, the replay says so, and the +234 um was an artefact of
+giving it one polarity. `doc/MilleReplay.md` states this in point 3 of "How to read the output" ("Datasets asking for
+opposite shifts: tension ... Run all of B0, B+, B-"); it was not followed. `-con` adds only the `Measurement` priors
+(2 of them here), never the 639 `Constraint` rows -- by design, as the same point says -- but that is not what was
+going on either: a pure level-0 TZ shift leaves every child's local DOF value unchanged, so it violates no
+mean-of-children constraint and pede was free to take it.
+
+**What is left is a real observation, and a new one:** the two field polarities disagree about the MFT level-0 block,
+by +231 um against -76 um in z and by -17 against +20 urad in RX. Per `doc/MilleReplay.md` that is the signature of a
+non-geometric effect correlated with the field or the sample -- track model, material, or the vertex itself -- not of a
+misplacement, since a misplacement is the one thing both polarities would agree on. The fitted value is the compromise.
+B- and cosmics would separate a |B| effect from a sign-of-B one.
+
+Standing corrections from this chain, all of them mine: the iteration-8 solution is converged (retracted the
+non-convergence diagnosis); the replay's b is sound (retracted the sign verdict); the reading of the -623.8 um
+non-response in the residual check was explained by the PV-mode mismatch, which has since been shown not to change the
+residuals at all.
+
+### The B0/B+ tension is a track-model difference, not geometry -- and it is unrelated to the 1/|tg lambda| patterns (same day)
+
+Two corrections to the previous entry.
+
+**1. "Opposite shifts between datasets" must not be read here as `doc/MilleReplay.md` reads it.** That point was
+written for the ITS, where the datasets of different polarity are taken far apart in time and the geometry may have
+moved between them. The MFT B0 and B+ samples were recorded a few hours apart, so the geometry is the same and a
+disagreement cannot be absorbed into "the fit is a compromise between two geometries". It has to come from the model.
+
+**2. The model does differ between the two samples, by construction.** At B = 0 the MFT track momentum is not
+measured; `AlignmentSpec::refitMFTTracks` (`src/AlignmentSpecFwd.cxx:155`) calls `fwd::imposeMomentumB0` with
+`Params::meanPtB0MFT` (default **0.45 GeV**), assigning every track the momentum of a pion of that pT at its measured
+rapidity. Everything in the model that depends on p then differs systematically between B0 and B+:
+- the multiple-scattering angle, `fwd::getMSAngle` -> `o2::its::math_utils::MSangle(PionMass, trk.getP(), x2x0)`, hence
+  the kink variances `getKinkVariances` written to GBL as the scatterer precisions, hence the relative weighting of the
+  five disks along the track;
+- the energy loss, `correctForELoss` (`BetheBlochSolidOpt(p/m) * xrho`), which rescales q/pt;
+- the acceptance: `minPMFT` (1 GeV) is applied only when the field is on (`src/AlignmentSpecFwd.cxx:125`), so the two
+  samples do not even contain the same tracks;
+- the ndf, `2*nCls - (mFieldOFF ? 4 : 5)`.
+A wrong mean assumed momentum mis-weights the disks of the B0 tracks relative to each other, which is exactly the kind
+of error that biases the longitudinal DOFs -- the level-0 TZ and RX, the two that disagree. `meanPtB0MFT` should be
+checked against the pT spectrum of the accepted B+ MFT tracks of the same run, and the sensitivity of the level-0 block
+to its value measured by refitting with, say, 0.3 and 0.7 GeV.
+
+**3. None of this is relevant to the 1/|tg lambda| patterns.** They are the same in the two samples. On the
+regenerated `solA8V0` managers, the per-ladder slope of `<dr>` vs 1/|tg lambda| over 270 ladders:
+
+| | B0 | B+ |
+|---|---|---|
+| rms of the per-ladder slope | 83.5 um | 78.2 um |
+| correlation B0 vs B+ | +0.926 | |
+| mean of (B+ - B0) | -0.24 um | |
+| rms of (B+ - B0) | 31.6 um, against 18.5 um of quoted error | |
+
+About 94 % of the variance is common to the two polarities, and what is left is close to the statistical error. The
+pattern is field-independent. Whatever produces it is in the geometry or in the sensor/cluster description that both
+samples share, not in the field, not in the momentum assumption, and not in the vertex constraint (shown separately).
+
+### The 1/|tg lambda| trend lives INSIDE the chips, and the fit is at its minimum on the DOFs that would remove it (same day)
+
+Two hypotheses were dropped on the user's objections, and the measurement that followed excludes a third reading of my
+own.
+
+- *An incidence-angle bias of the cluster centroid* is excluded: all chips use the same topology dictionary and
+  `DetectorMFT::makeClusterPoint` applies no angle-dependent correction, so such a bias would be identical for every
+  chip. `commonprof.C` already showed the common profile over all ladders is flat to 0.2 um and that all of the shape is
+  ladder-specific.
+- *A radial stretch of the ladder, i.e. a radial misplacement of its chips*, is excluded by the fit itself: chip TX and
+  TZ (both in the measurement plane, `SensorMFT` local Y being the normal) are free in iteration 8, so any in-plane chip
+  displacement is representable and would have been taken.
+
+**The decomposition** (`ladderTest/ladinchip.C`, B0 debug tree of solA8V0, 262 ladders): per ladder, the slope of dr vs
+g = 1/|tg lambda| computed twice, raw and with each chip's own mean dr subtracted.
+
+| | mean | rms |
+|---|---|---|
+| slope, raw | -3.01 um | 79.26 um |
+| slope, each chip's mean dr removed | -2.08 um | 67.78 um |
+| correlation of the two | | +0.965 |
+| per-chip mean dr inside a ladder | | 1.31 um |
+
+Removing the chip means leaves the trend intact. The residual therefore varies with g *within a single sensor*, which
+no in-plane displacement of anything can produce (a rigid in-plane motion gives a constant dr over the chip, exactly
+what the chip mean removes) and which a z displacement does produce, since a sensor z shift gives dr = -Delta_z * g and
+g varies among the tracks hitting the same chip. The 1.31 um of per-chip mean dr also confirms that the in-plane chip
+placement after iteration 8 is already at the micron level.
+
+**But the fit is at its minimum on exactly those DOFs.** Replaying both polarities (`-sel 'MFT.*'`) and summing b and Hp
+over B0 and B+, over the 273 ladders:
+
+| ladder DOF | rms of the fitted value | rms of the still-requested shift b/Hp | largest dchi2 | <Hp/Hu> |
+|---|---|---|---|---|
+| TX | 7.89 um | 0.45 um | 78 | 0.544 |
+| TY | 10.72 um | 0.14 um | 13 | 0.539 |
+| TZ | **79.24 um** | **0.97 um** | 12 | 0.520 |
+
+Hp/Hu = 0.52 for TZ, the same as for the in-plane DOFs, so the ladder z shift is not a weakly-determined direction:
+about half of it survives the track refit, as for TX and TY. The data asks for no further ladder motion, in any
+direction, to better than 1 um.
+
+So the two measurements contradict each other: the residual carries a per-ladder trend of 80 um in the form
+dr ~ -Delta_z * g, the fit has the corresponding parameter free and well determined, it has already applied 79 um rms
+of it, and it reports no remaining pull. Together with the earlier non-response measurement (solA7V0 -> solA8V0: extra
+applied ladder dz of 67 um rms against a change of the apparent slope of 31 um rms, correlation +0.167, regression
++0.076 where -1 is expected) this isolates the question to one thing: **the relation between an applied ladder TZ and
+the measured slope of dr vs g.** The geometry is written correctly (`ladz.C`: correlation +0.926 and regression +1.0008
+between the fitted TZ difference and the actual change of the ladder's mean global z), so the discrepancy is between
+the global derivative that enters the fit and the residual that the debug pass reports -- or the panel's statistic is
+not what it is taken to be. That is the next thing to settle, and it is settled by a controlled injection, not by
+another fit.
+
+### The ladder displacement test rebuilt as a response measurement (same day)
+
+The single-ladder displacement test of 2026-12-11 answered its yes/no question (all three estimators returned the
+right sign and agreed with each other, so no derivative, frame or sign fault anywhere) but could not be read
+quantitatively: the recovered fraction came out 0.44 +- 0.27 because the chosen ladder IDs landed in one narrow
+azimuthal band in every disk. A track is nearly radial and crosses the ten ladders of its half -- the two faces of
+each of the five disks -- at almost the same azimuth, so it met displaced ladders of both signs in all five disks
+at once and the result measured the cross-talk, not the response. The test is now a measurement:
+
+- **`ladinfo.C`** (new) tabulates every ladder's azimuth, mean radius, mean z, chip count and the sign of its
+  local z along the beam, which is what the selection needs.
+- **`mkInjection.py`** injects 40 ladders, 4 per half-disk and 2 per face, with three magnitudes
+  (+-60, +-150, +-300 um) rotating over the ten half-disks; each half-disk gets one balanced pair of each of its
+  two magnitudes, so its mean displacement is exactly zero. Both the choice of ladders and the assignment of
+  amplitudes are searched, with a fixed seed, to minimise the worst displacement a radial track can accumulate
+  across the five disks. As built that is 111 um rms and 300 um worst against a largest single injection of
+  300 um, i.e. no azimuth has two displaced ladders adding up -- which is the floor, not a compromise.
+  Three magnitudes at once also test the linearity of the response, distinguishing a missing factor in the chain
+  from a saturation (the displaced ladder being absorbed by the track fit).
+- **`checkTest.py`** reports, for each of the three estimators, the response R -- the regression slope of the
+  estimate on the injected displacement, R = 1 meaning it sees all of it -- overall and per magnitude, against the
+  rms over the non-injected ladders as the floor.
+- **`02_record.sh`** no longer forces `useMultiTrackPVConstraintMFT=2`: the test must exercise the same
+  trajectory composition as the fit it is meant to explain.
+- **`verifyGeom.py`** follows the new `injected.txt` layout; `00_inject.sh` builds the table and the injection.
+
+What the test now decides, given that the fit is demonstrably at its minimum on the ladder TZ (0.97 um rms of
+remaining pull over both polarities, Hp/Hu = 0.52) while the panels show 80 um rms of slope: R ~ 1 on all three
+estimators would mean the 80 um is a real displacement the fit is not correcting, and the contradiction is in the
+fit; R ~ 1 on A and B with Ap far from 1 would mean the with-intercept slope -- the estimator of the residual
+managers and of `MFTResid.C`, the one that started this study -- is simply not a measure of the displacement.
+
+### The response test: the chain is sound, and the per-ladder structure is NOT a longitudinal displacement (same day)
+
+The rebuilt test was run on a 1000-TF B0 recording with the injected geometry (`GEOMETRY INJECTION OK`: all 40
+ladders moved by exactly the injected dz, 0.00 um transverse, 0.00 um on the other 805 chips).
+
+**Every estimator responds at full strength, linearly from 60 to 300 um.**
+
+| estimator | response R | correlation | at 60 / 150 / 300 um |
+|---|---|---|---|
+| A, no-intercept residuals | +1.083 +- 0.028 | +0.988 | 1.17 / 1.08 / 1.08 |
+| Ap, with-intercept slope (the residual managers' and MFTResid.C's estimator) | +0.926 +- 0.075 | +0.894 | 1.58 / 0.79 / 0.93 |
+| B, mille records b/Hp | +0.901 +- 0.021 | +0.990 | 1.00 / 0.88 / 0.90 |
+
+So TGeo -> refit -> residuals -> recorded derivatives all carry a ladder z displacement with no factor lost: no
+sign error, no frame error, no missing jacobian, and -- the branch this was meant to test -- the panels' slope
+*is* a measure of dz. That branch of the README table is closed.
+
+**The floor is not statistical.** Over the 230 non-injected ladders of the same recording:
+
+| estimator | scatter of the undisplaced ladders | quoted statistical error per ladder |
+|---|---|---|
+| A | 47.6 um | **1.5 um** |
+| Ap | 107.1 um | **8.9 um** |
+
+Both are more than ten sigma, so the per-ladder structure of the real geometry is real, not estimator noise.
+(The 107 um of Ap here, on CDBIni plus the injection, matches the 96.5 um measured on the CDBIni managers.)
+
+**And that pair of numbers settles what the structure is not.** The injection shows that a genuine longitudinal
+displacement is seen equally by A and by Ap: R = 1.08 and 0.93, a ratio of 1.2 and both consistent with 1. The
+real per-ladder structure is seen by Ap at 107.1 um and by A at 47.6 um -- a ratio of **2.25**. Two estimators of
+the same quantity, on the same data, with a calibrated response of 1 each, cannot differ by 2.25 if the quantity
+they are measuring is that quantity. **The per-ladder structure is therefore not a ladder z displacement.**
+
+This reconciles everything that looked contradictory:
+- the fit is right that no ladder motion is left to make (0.97 um rms of remaining pull on TZ over both
+  polarities, 0.45 and 0.14 um on TX and TY, Hp/Hu = 0.52 for all three);
+- the panels are right that 80-107 um of apparent slope is there, reproducibly, in both polarities;
+- applying 79 um rms of ladder TZ between iteration 7 and 8 did not change the apparent slope (regression
+  +0.076) because the apparent slope is not made of ladder TZ.
+The earlier framing -- "the residual carries dr ~ -dz*g, so the fit should remove it" -- was wrong in its premise.
+What the residual carries is a shape in (dr, g) which a straight line with a free intercept fits well (hence the
+large Ap) but which the dz direction itself does not describe (hence the small A and the vanishing pull).
+
+What remains is to identify that shape. It is zero-mean per ladder (the statistics-weighted mean slope is
+-1.0 um), its intercept and slope are anticorrelated at -0.981, it is proportional to g within a single sensor
+(removing each chip's own mean leaves it intact, 79.3 -> 67.8 um rms, correlation +0.965), it is the same in both
+field polarities (+0.93), and it is entirely ladder-specific (the common profile over all ladders is flat to
+0.2 um). The next measurement is whether it survives the fit's own weighting: `ladderTest/ladweight.C` computes
+the per-ladder slope unweighted and weighted by 1/sigma^2 of the unbiased residual, with the mean weight of the
+low-g and high-g halves of each ladder, since a bias concentrated where the fit down-weights the points would be
+visible to the panels and invisible to the gradient.
+
+### The weighting is not the explanation, and no rotation has been free since iteration 6 (same day)
+
+`ladderTest/ladweight.C` on the solA8V0 B0 debug tree, 269 ladders: the per-ladder slope of dr vs g computed
+unweighted (the panels' way) and weighted by 1/sigma^2 of the unbiased residual (the fit's way).
+
+| | mean | rms |
+|---|---|---|
+| slope, unweighted | -1.47 um | 79.36 um |
+| slope, weighted | -0.89 um | 75.50 um |
+| correlation | | +0.946 |
+| mean weight of the high-g half of a ladder / of its low-g half | 0.891 (rms 0.090) | |
+
+The weighting changes nothing: only 11 % of down-weighting between the low-g and the high-g half of a ladder, and
+the slope survives it almost untouched. So the idea that the panels show a trend the fit deliberately
+down-weights is dead -- the structure is there in the fit's own metric too.
+
+Putting that next to the response test, the surviving shape has to satisfy all of: proportional to g *within a
+single sensor* (removing each chip's own mean leaves it, 79.3 -> 67.8 um, correlation +0.965, so it is not a
+per-chip constant either), present in the weighted metric, zero-mean per ladder, and yet carrying no gradient
+along the ladder TZ direction (b/Hp = 0.97 um rms over both polarities, with the response to a real TZ calibrated
+at ~1). A **tilt of the ladder about an in-plane axis** satisfies every one of them: it gives
+dr = alpha * g * (r - r_pivot), which is proportional to g at fixed r -- hence a slope inside each chip, not
+removed by subtracting the chip's mean -- varies linearly along the ladder, averages to zero over the ladder if
+the pivot is at its centre, and is a different shape from dr = -dz * g, hence orthogonal to the TZ direction and
+invisible to its gradient. It is also field-independent, as observed.
+
+And it has been fixed all along. The DOFs of `MFT_RB_iter8.json`:
+
+| level | free |
+|---|---|
+| MFT (top) | TX TY TZ RX RY |
+| halves | TX TY (+ pinChildrenMean TZ, + the TY prior) |
+| half-disks | TX TY TZ |
+| ladders | TX TY TZ |
+| chips | TX TZ |
+
+**No rotation is free anywhere below the top volume.** The half-disk RX/RY were dropped in iteration 6 (they
+cannot realise a parent rotation constraint through child translations) and RZ in iteration 7, and no rotation
+was ever given to the ladders or the chips. Every iteration of this campaign has been fitting translations only
+below level 0, against a residual whose remaining per-ladder shape is what a tilt looks like. The next
+configuration to try is the ladder in-plane rotations -- RX and RY in the ladder local frame, whose z is the
+normal -- on top of iteration 8.
+
+### Iteration 10: the ladder in-plane rotations (same day)
+
+`MFT_RB_iter10.json` is iteration 8 with two changes, verified to match 1228/1/2/2/10/280/936 volumes:
+
+- **ladders gain RX and RY**, the two in-plane tilt axes of the ladder local frame (whose z is the normal). RZ
+  stays fixed: a rotation about the normal is a tangential shear of the chips along the ladder, which the chip
+  in-plane DOFs already carry.
+- **half-disks gain `pinChildrenMean: ["RX","RY"]`**. Their own rotations remain fixed, so without this no
+  equation would be written over the new ladder rotations and their mean per half-disk -- a coherent tilt of all
+  the ladders of a disk, a disk rotation in all but name -- would be left free. With the ladders free in rotation
+  a parent rotation equation now finds free child DOFs of the same kind and passes the `MinChildrenCoupling` cut,
+  which is what makes this pinning possible at all. 20 more equations, 2 per half-disk.
+
+3311 free rigid-body parameters, 2751 + 2 x 280 as expected; ~659 constraint equations against iteration 8's 639
+written (14 skipped as empty there). Added to `batSolPede.sh` as `solA10V0`, with `mpSteerV1.txt`
+(fullMINRES-QLP), the steering of solA8V0; `solA8pingV2` commented out above it.
+
+The prediction to test: if the per-ladder structure is a differential ladder tilt, the with-intercept slope field
+should collapse from ~80 um rms towards its ~9 um statistical error, while the no-intercept estimator and the
+replay's b/Hp -- already at ~1 um -- stay where they are, and chi2 should fall by appreciably more than the 560
+new parameters would buy by themselves. If instead the slope field survives at 80 um with the fitted ladder
+rotations small, the tilt hypothesis is wrong too and what is left is not a rigid motion of a ladder at all.
+
+### Iteration 10 (solA10V0): the data want the freedom, the ladder tilt is the wrong way to give it (same day)
+
+Rank 645/645, 14 equations skipped as empty, 3311 free parameters.
+
+| | iteration 8 | iteration 10 |
+|---|---|---|
+| Sum(Chi^2) | 55 624 301 | **53 227 056** |
+| records rejected | 408 635 | 395 997 |
+| chi2/ndf (down-weighted) | -- | 0.853 (0.915) |
+| per-ladder with-intercept slope of dr vs g, rms | 83.5 um (err 12.8) | **65.7 um** (err 12.8) |
+| the same on B+ | 78.2 um | 69.2 um |
+| per-ladder no-intercept estimate, rms | 4.9 um | **11.1 um** |
+| panel peak-to-peak of `<dr>`: median / 90 % / max | 4.1 / 11.8 / 31.8 um | 4.8 / 12.0 / 29.2 um |
+| ladders above 10 um in dr | 41 / 270 | 45 / 270 |
+
+chi2 fell by 2.40e6 for 560 new parameters -- four thousand units of chi2 per parameter, so the data genuinely
+ask for this freedom and it is not noise-fitting -- and 12 638 records that iteration 8 rejected now pass the cut.
+But the fitted amplitudes are impossible:
+
+| fitted | rms | max |
+|---|---|---|
+| ladder RX | **11 986 urad** | 107 880 urad = 6.2 deg |
+| ladder RY | 6 413 urad | 49 136 urad |
+| ladder TZ | **428 um** (78 um in iteration 8) | 2 532 um |
+| half-disk TZ | 220 um (33 um in iteration 8) | 375 um |
+| chip TX / TZ | 14.6 / 10.7 um (2.7 / 4.9 in iteration 8) | 101 / 70 um |
+
+and they behave exactly like an unconstrained direction. Split by the number of chips of the ladder:
+
+| chips | ladders | rms RX (urad) | rms RY (urad) | rms TZ (um) |
+|---|---|---|---|---|
+| 2 | 31 | **30 722** | 13 960 | **725** |
+| 3 | 130 | 5 740 | 5 561 | 389 |
+| 4 | 96 | 7 008 | 3 194 | 342 |
+| 5 | 16 | 7 768 | 3 544 | 426 |
+
+The two-chip ladders, which have almost no lever arm, run five times further than the rest, and
+corr(ladder RY, ladder TZ) = **+0.63**: a tilt about the tangential axis is a z gradient along the line of chips
+and is only separated from a z offset of the whole ladder by that lever arm. RX is worse still -- it tilts the
+ladder about the radial axis, across which a ladder is one chip wide (~1.5 cm) -- and is essentially free.
+
+So the prediction stated before the run failed in its specific form: the slope field did not collapse to its
+error (83.5 -> 65.7 um against an error of 12.8), the no-intercept estimator did not stay put but got **worse**
+(4.9 -> 11.1 um, which is the shift that appeared in the panels, e.g. h0 d1 lad11 lr2), and the panels' own
+figure of merit degraded slightly in dr. What the run does establish is that the residual contains a real
+component beyond the translations -- 2.4e6 of chi2 and 12 638 records' worth -- which a ladder tilt can absorb
+but only at amplitudes that are not geometry. The next step is therefore not to drop the rotations but to bound
+them: a `measurement` prior at the mechanical tolerance, which is the same diagnostic the half TY prior was
+(a flat direction is pulled to 0 +- prior; a value still far outside it is driven by the data). A rule carrying
+`measurement` may carry no `rigidBody`, so it needs its own rule, as the half TY prior does.
+
+### Iteration 11: the ladder tilts bounded by a prior (same day)
+
+`MFT_RB_iter11.json` is iteration 10 with one rule inserted after the ladder rigid-body rule:
+
+```json
+{ "match": "MFT_0/MFT_H_[01]_[01]/MFT_D_[01]_[0-4]_[0-4]/MFT_L_[0-9_]+",
+  "measurement": { "RX": [0.0, 0.0002], "RY": [0.0, 0.0002] } }
+```
+
+8 rules, matching 1228/1/2/2/10/280/280/936, 3311 free rigid-body parameters as in iteration 10, plus 560
+`Measurement` priors in `mp2con.txt`. Added to `batSolPede.sh` as `solA11V0` with `mpSteerV1.txt`.
+
+200 urad is generous for ~3 cm of silicon on a flex and 60 times below what iteration 10 reached, and the prior
+does the same job as the 50 um half TY prior of iteration 4: it separates a direction the data drive from one
+they do not. Three outcomes and what each means:
+
+- the chi2 gain of 2.40e6 and the drop of the slope field from 83.5 to 65.7 um largely survive, with the tilts
+  inside or near the prior and the ladder TZ back near its iteration-8 value of 78 um rms -- the tilt is real,
+  and iteration 10 merely lacked a scale for it;
+- the tilts sit at many sigma outside the prior with the gain intact -- the data insist on amplitudes that are
+  not geometry, so the component is real but is not a ladder rotation, and the tilt is only acting as a flexible
+  nuisance direction;
+- the gain evaporates and the fit returns to iteration 8 -- iteration 10's 2.4e6 was the null direction being
+  exploited, and the residual component is not a rigid motion of a ladder at all.
+
+The quantities to compare are the ones already tabulated for iterations 8 and 10: Sum(Chi^2), the rejected
+records, the rms of the per-ladder with-intercept slope **and of the no-intercept estimate** (the latter is what
+caught iteration 10's regression, 4.9 -> 11.1 um), the panel peak-to-peak of `<dr>`, and the fitted rms of the
+ladder RX, RY and TZ split by the number of chips of the ladder.
+
+### Iteration 11 measured: the ladder tilt is a nuisance direction, and the study is handed over (same day)
+
+Of the three outcomes written down above, the **second** one happened. `solA11V0`: Sum(Chi^2) 53,529,668
+against 53,227,056 for iteration 10 and 55,624,301 for iteration 8, so 87 % of iteration 10's gain survives
+the prior with the same 3311 free parameters; 396,375 records rejected. The with-intercept slope field stays
+down, 67.5 um (B0) / 66.0 (B+) against 83.5 / 78.2 at iteration 8, and the prior kept the no-intercept
+estimator from the regression iteration 10 showed, 11.1 -> 5.8 um. But the fitted tilts are **16 to 21 sigma
+outside the 200 urad prior** (ladder RX rms 3202 urad, RY 4173 urad), the ladder TZ is still 254 um rms
+against the 78 um of iteration 8, and the residual panels are unchanged: per-ladder peak-to-peak of `<dr>`
+median 4.7 / 90 % 12.0 / max 29.7 um against 4.1 / 11.5 / 31.8 at iteration 8, with 44 ladders above 10 um
+against 42. The amplitudes also scale the way a near-degenerate direction scales and not the way a physical
+tilt would: split by chip count, the 2-chip ladders reach 3859 urad in RX where the 5-chip ladders reach 2694,
+and before the prior it was 30,238 against 7,768.
+
+A 3200 urad tilt over a 3 cm ladder is 50 um of silicon excursion, which is not a ladder. **The ladder
+in-plane rotation absorbs chi2 without describing the residual structure; it should not be freed again
+without a shape model behind it, and iteration 8 remains the best conditioned solution.**
+
+One new measurement was made while collecting the comparison, and it is the only lead that survived: the
+per-ladder slope has **no correlation with any ladder geometric variable** (face sign +0.055, mean radius
+-0.037, `|z|` -0.103, chip count -0.126, `cos(phi)` -0.009, `sin(phi)` -0.053) **but a strong disk
+dependence**, in both iterations: slope rms per disk 78.4 / 41.8 / 41.0 / 60.8 / 133.7 um at iteration 8 and
+77.1 / 36.3 / 35.7 / 43.1 / 103.4 at iteration 11. The ordering `4 > 0 > 3 > 1 ~ 2` is the ordering of
+distance from the middle of the track, not of anything geometric, and disks 0 and 4 are the only two at
+which the unbiased residual comes from extrapolation rather than interpolation. That points at the lever arm
+of the unbiased residual against the fitted track slope -- i.e. against `g` itself -- rather than at the
+geometry, and it would explain why pede, which fits the in-fit residuals, sees no pressure at all on the
+DOFs that would remove the pattern.
+
+The same measurement on the `Pre` residuals is inconclusive by construction (slope rms 269.5 um with a mean
+error of 70.3, so a structure-to-error ratio of 3.8 against 5.3 on `Unb`): `dPre` is taken against the GBL
+seed and is dominated by the seed's own extrapolation error. The clean version of that test uses `dFit`.
+
+The study is at a deadlock and has been handed over in [MFT_tgLambda_handover.md](MFT_tgLambda_handover.md),
+which collects the six established facts with the macro behind each, the nine hypotheses that have been
+tested and killed (so none is retried), the iteration 8 / 10 / 11 comparison, the two leads that are still
+open with the concrete tests for each, and the map of the working area including the two ladder-numbering and
+face-sign traps that produced wrong tables more than once in this campaign.
+
+### The in-chip gradient is a rotation about the sensor normal, a DOF never freed (same day, correcting F1 of the handover)
+
+The inference drawn from `ladinchip.C` -- "a gradient of dr inside one sensor cannot be produced by any rigid-body
+DOF" -- holds for translations only. A rotation of a chip about its normal displaces a point by alpha x (distance from
+the chip centre), i.e. it is a gradient across the sensor with zero chip mean, in both dr and r dphi (their shares set
+by the azimuth of the ladder). The coordinate along the ladder maps onto g = 1/|tg lambda|, hence the trend vs g. That
+DOF (ladder RZ, chip RY in the permuted `SensorMFT` frame) was fixed in all 11 iterations; iteration 10 kept it fixed
+on the argument that the chip in-plane translations carry it, which is true of the chip-to-chip part only. The ladder
+RX, RY freed in iterations 10/11 are the out-of-plane tilts (not "in-plane rotations"): they act through dz * g with
+g ~ 0.1-0.2, are weakly measured, and ran to mrad as a nuisance direction.
+
+Measured on the debug trees (`ladderTest/chipaff.C`: per chip, joint LSQ of the unbiased (dX, dY) to T + alpha (-v, u),
+optionally + (dz + tu u + tv v) g (cos phi_trk, sin phi_trk); u, v from the chip centre; chips with > 3000 points):
+
+| | iteration 8 | iteration 11 |
+|---|---|---|
+| alpha rms (6-par fit), median error | 714 urad, 44 | 710 urad, 44 |
+| chips with abs(alpha) > 5 sigma | 70 % | 69 % |
+| correlation B0 vs B+ (566 chips) | +0.978 | +0.981 |
+| rms of the ladder means / rms within a ladder | 641 / 269 urad | 640 / 270 urad |
+
+Per disk 0..4 (iteration 8): 991, 572, 643, 425, 792 urad. 700 urad over the +-1.5 cm of a chip is +-10 um, the
+amplitude of the panels. Subtracting the per-chip T + alpha alone (3-par fit, alpha rms 833 urad, error 31;
+`ladderTest/ladrot.C`, solA8V0 B0, 244 ladders) takes the per-ladder slope vs g from 74.9 to 29.4 um rms in dr and from
+69.1 to 36.0 um in r dphi, against a statistical error of ~13 um. The remainder of the 6-par fit (dz 154 um rms, tilts
+~5 mrad at 0.4-0.6 mrad error) is mutually correlated with T inside one chip and is not to be read as physical before
+the rotation is fitted. Next configuration: iteration 8 plus the rotation about the normal, see the handover.
+
+### Iteration 12: the chip rotation about its normal, and the constraints it needs (same day)
+
+`MFT_RB_iter12.json` is iteration 8 with a single change: the chips gain **RY** (the normal of the permuted `SensorMFT`
+frame) next to TX, TZ. 3687 free rigid-body parameters, 2751 + 936. No constraint had to be added, checked on the
+steering files generated with `--output MilleSteer` rather than argued:
+
+- the mode equations are summed over every free DOF of the flagged volumes (`collectProjectedModeTerms`), so the new
+  DOF enters them without any change of the rules: all 936 chip RY appear in the two `curl` group equations of the
+  halves (468 each, equal magnitude, sign following the face) and in `twist`, and in the elliptical, harmonic and
+  radial/tangential polar ones; the purely radial or longitudinal fields (`radialScaling`, `zScaling`,
+  `longitudinalPolar`, `globalTilt`) have no rotation about the normal and get none;
+- the only data-null direction the DOF opens is the rotation of a half about the beam (the tracks stay within one
+  half), which is exactly what the per-half `curl` equation closes. A common rotation of the chips of one ladder or of
+  one half-disk is measured by the tracks crossing the other disks, so the ladder and half-disk RZ stay fixed and
+  unpinned on purpose;
+- the equation count is unchanged, 639 `Constraint` + 2 `Measurement` rows as in iteration 8, and the constraint
+  matrix keeps full rank (639/639; smallest normalised singular value 2.6e-3 in both);
+- the 280 ladder TX and TY mean equations now carry the chip RY through the lever arm of each chip origin about the
+  ladder origin (the transported jacobian). This is the correct form: a common rotation of the chips about the ladder
+  origin satisfies it identically.
+
+Not new with this iteration: `twist` is constrained globally only, not per half.
+
+### Iteration 12 (solA12V0): are the large corrections constrained, and what the remaining panels are (same day)
+
+Sum(Chi^2) 49.77e6 (iteration 8: 55.62e6). The residual per-chip rotation about the normal fell from 714 to 333 urad
+rms (`chipaff.C` on the solA12V0 trees). Fitted values: ladder TX/TY/TZ 15/53/97 um rms, chip TX/TZ 58/11 um, chip RY
+1.25 mrad. Four checks of whether these are constrained (outputs in `/data1/mftAlg/ladderTest/split12`):
+
+- **single-parameter errors** (`o2-barrel-mille-replay`, both polarities, 1/sqrt(Hp)): median 0.05 um on a ladder TX/TY,
+  0.38 um on its TZ, 0.1 um on a chip TX/TZ, 11 urad on a chip RY; Hp/Hu ~ 0.5. The exceptions are populated by a few
+  hundred records only: `MFT_L_0_0_11_11` (930 records; TY 320 um, TZ 482 um, chip RY 21.8 mrad at 279 records),
+  `MFT_L_1_0_11_11`, `MFT_L_1_0_1_1`. `entries 25` lets them through.
+- **even vs odd binaries** (two pede fits, same steering): rms difference 0.9 / 2.3 / 8.6 um on the ladder TX/TY/TZ,
+  2.1 / 0.5 um on the chip TX/TZ, 51 urad on the chip RY; correlation >= 0.996 everywhere. That is 5-13 times the
+  single-parameter error, i.e. there are correlated combinations, but nothing is noise-driven at the 100 um level.
+- **B0 only vs B+ only**: 7.2 / 11.4 / 31.1 um on the ladder TX/TY/TZ, 11.2 / 3.5 um on the chip TX/TZ, 272 urad on
+  the chip RY; correlation 0.95-0.98 (0.88 for the ladder TX), and the known level-0 TZ tension of 292 um. The large
+  corrections are reproduced by the two samples; a 10-30 % part of them depends on the sample.
+- **eigenvalues** of the constrained matrix (`method diagonalization`, 2948 of them): 2.3e12 down to 1.9e5, i.e. the
+  weakest direction has a statistical error of 23 um (norm over all its parameters). No null direction is left.
+
+`weakModes.json`: the constrained modes have A = 0 as imposed; the fitted amplitudes B are not usable for the MFT
+(conditioning 3e-17, errors larger than the values).
+
+The remaining panels (their axis unit is 1e-3 cm, the patterns are 2-5 um):
+
+- the zigzag of dr vs g (h1 d2 lad21) is an in-chip slope with the chip mean absorbed by the chip TX: a per-chip
+  offset along the normal. The residual fit gives -413 / +307 / +209 um (+-10) for its three chips, the same in B+,
+  and the same pattern on the neighbouring lad8 and lad9. Allowing an in-plane strain of the chip instead does not take
+  it (the vertex spread separates slope from position; correlation of the two dz estimates +0.95). Over all chips the
+  residual dz is 146 um rms at 16 um error, unchanged from iteration 8 (154), and the tilts 4.1-4.4 mrad at 0.4-0.6.
+  The chip normal (TY) is the next DOF; a 0.7 mm step between adjacent chips of a ladder is mechanically hard to
+  accept and is to be checked on the result.
+- the B0/B+ offset of r dphi (h1 d3 lad0, lad1): over 262 ladders the B0 - B+ difference of the ladder mean is 0.82 um
+  rms in r dphi and 0.44 um in dr, 1.1 um on disk 4, up to 4-5 um on the edge ladders with ~4000 points; the charge
+  split at B+ is 0.70 um rms. It is the compromise of one geometry between two samples, not a geometry term.
+- h1 d0 lad0 and h1 d2 lad25 are edge ladders with 3000-6000 points per sample.
+
+The 10 weakest eigenvectors (`split12/pedeDiag/millepede.eve`, errors 10-23 um) are each 96-97 % ladder TZ of a few
+ladders at the edge of the acceptance (`MFT_L_[01]_0_11_11`, `MFT_L_1_0_12_12`, `MFT_L_[01]_3_15_15`,
+`MFT_L_[01]_4_{15,16,32,33}`): local, poorly populated directions, not a collective deformation.
+
+### Iteration 13: the chip normal, with priors (same day)
+
+`MFT_RB_iter13.json` is iteration 12 plus the chip **TY** (the normal), motivated by the residual per-chip offset along
+the normal of the entry above, and four priors, each in its own `measurement` rule:
+
+| DOF | prior | reason |
+|---|---|---|
+| ladder TZ | 200 um | the weakest eigen-directions of iteration 12 are single edge-ladder TZ; 10-600 times looser than the data elsewhere |
+| chip TX, TZ | 50 um | a chip TX and its TY differ only through the spread of g inside the chip (the chip mean of a normal offset dz is the radial shift dz g), which is how the chip TX reached 58 um rms in iteration 12; the prior makes the fit prefer the normal where the data cannot tell |
+| chip TY | 300 um | measured ~10 times worse than the in-plane pair; also the diagnostic: a value far outside is data-driven |
+| chip RY | 2 mrad | matters only for the chips with a few hundred records |
+
+Steering generated and checked: 4623 free parameters (3687 + 936), 919 constraints (iteration 12's 639 plus the 280
+ladder TZ mean equations over the chips' TY, now written automatically) of full rank, 4026 `Measurement` rows (4 x 936
++ 280 + the 2 half TY). The chip TY enter `zScaling`, the four `longitudinalPolar` and the `globalTilt` group
+equations. `mpSteerV2.txt` is `mpSteerV1.txt` with `entries 1000` instead of 25, so that the volumes with a few hundred
+records (`MFT_L_0_0_11_11` and its chips) are not fitted at all: a prior does not help against a chip whose few tracks
+ask for 21.8 mrad at 144 urad error.
+
+### The chip TY prior tightened to 10 um; the residual "dz" is not chip-coherent with anything (same day)
+
+Objection (R.S.): chips are glued on the ladder, their offset along the normal is the glue thickness, ~10 um, so a
+300 um prior is far too loose. Checked what the residual per-chip dz of solA12V0 (146 um rms, 16 um error, B0/B+
+correlation +0.957) looks like geometrically (`aff_12_B0.txt` + `chip_ref.txt`):
+
+- about the ladder mean it is 102 um rms; about a straight line along the ladder (171 ladders with >= 3 chips, i.e. a
+  ladder tilt, 3.4 mrad rms) still 115 um; adjacent chips differ by 158 um rms, 38 % by more than 100 um;
+- a plane or a quadratic surface per half-disk face removes almost nothing (e.g. h1 d2: 161 -> 153 -> 128 um);
+- no dependence on the position of the chip along the ladder.
+
+So it is a chip-to-chip scatter with no ladder or disk coherence, which no gluing produces. It is statistically real
+but is not credible as a z offset. The lever explains why it need not be one: for tracks from one vertex point a
+normal offset is exactly a radial shift dz*g, and only the spread of the vertex z (g varies by ~10 % at a fixed point
+of the chip) separates them, so 100 um of "dz" is a 1-2 um in-plane effect correlated with the vertex z.
+`MFT_RB_iter13.json` now has the chip TY prior at 10 um, as a diagnostic only (data error ~1.3 um: it cannot hold
+100 um back); `MFT_RB_iter13b.json` is the same with the chip TY fixed, i.e. iteration 12 plus the other priors.
+
+### Iterations 13 and 13b measured; what the `Pre` residuals show (same day)
+
+Both were run with `mpSteerV1.txt` (`entries 25`), not V2. solA13bV0 is solA12V0 to within noise (chi2 49.768e6 vs
+49.766e6, every metric below identical): the priors on DOFs the data hold do nothing, as intended.
+
+| | iteration 12 / 13b | iteration 13 (chip TY free, 10 um prior) |
+|---|---|---|
+| Sum(Chi^2) | 49.77e6 | 49.45e6 (-0.31e6 for 905 parameters) |
+| per-ladder slope vs g, dr / r dphi (B0) | 30.5 / 31.6 um | 27.0 / 31.2 um |
+| residual per-chip fit: alpha / dz | 333 urad / 146 um | 331 urad / 138 um |
+| ladder mean residual rms, B0 - B+ rms (r dphi) | 0.68, 0.82 um | 0.66, 0.80 um |
+| ladder TZ rms | 95 um | 63 um (correlation with 13b 0.67, rms change 70 um) |
+| level-0 TZ, half TY | 586 um, 10 um | 658 um, 24 um |
+| chip TY rms | - | 58 um; 71 % beyond the 10 um prior, 34 % beyond 30 um |
+
+Iteration 13 is the better fit, by a small margin in the residuals. Its stability (outputs in `ladderTest/split13`):
+even vs odd binaries differ by 4.3 um rms on the chip TY (correlation 0.996), 8.8 um on the ladder TZ, the rest as in
+iteration 12; B0 only vs B+ only by 12.9 um on the chip TY (correlation 0.967), 30.8 um on the ladder TZ (0.88, was
+0.95), 249 um on the level-0 TZ. The smallest eigenvalue is 1.8e5 (23 um), as before: no new weak direction. So the
+chip TY is statistically stable and reproduced by both polarities, and yet it is not a geometry one can believe: it
+is 60 um of chip-to-chip scatter with no ladder shape (about a straight line along the ladder still 60 um, about a
+parabola 44 um, adjacent chips differ by 87 um rms), it correlates only +-0.3 with the dz asked by the residual trees
+of iteration 12, and it leaves that dz at 138 um. The replay on solA13V0 shows the fixed chip tilts asking for 1.8 and
+3.2 mrad rms at 90 and 184 urad error. The chip out-of-plane sector absorbs a reproducible effect that is not a rigid
+placement of glued chips.
+
+**`Pre` residuals.** They are taken wrt the GBL seed, and for a track attached to a vertex the seed is the KF state
+updated with the ITS vertex (`vtxMultiTrackRefCovScale` = 1e-2), i.e. a line forced through the vertex. `predisk.C`
+(mean dr per MFT layer 0..9, by track class):
+
+| | tracks w/o vertex | composed (PV) tracks, B0 | composed (PV) tracks, B+ |
+|---|---|---|---|
+| CDBIni | 0.1 .. 8.8 um | -25 .. -29 um, flat | -32 .. -57 um |
+| solA13V0 (= solA12V0) | 0.1 .. 1.6 um | -0.4 rising to +22 um on layers 6-9 | -11 um, flat |
+
+The MFT-internal `Pre` residuals improve everywhere. What looks worse on the first page is the vertex-anchored class:
+its share of the accepted tracks went from 10 % (CDBIni) to 36 % (more tracks pass `MFTMaxDCAPV`), its rms is
+115-210 um against 10-130 um, and its mean is not zero. The B0 / B+ spread on the last two disks is entirely this
+class: +22 um against -11 um. A flat dr is a longitudinal offset between the vertex and the MFT (dr = dz g, ~90 um for
+-11 um), a dr growing with the layer a different slope of the seed, and the two polarities sit on opposite sides: it
+is the level-0 TZ tension (249-292 um between the B0-only and B+-only fits), which the combined fit splits. It is not
+introduced by iteration 12 or 13 and is not a chip- or ladder-level effect.
+
+### `MFTResid.C` gets a track-class selection; the B0/B+ longitudinal tension is not the imposed B=0 momentum (same day)
+
+`MFTResid(..., trkSel)`: 0 all tracks, 1 only those with a vertex point, 2 only those without (see DebugInfo.md);
+`mkMFTResid.sh` takes `ALGTrkSel` and adds `Vtx` / `NoVtx` to the names. On solA13V0 vs CDBIni the `PreNoVtx` first page
+shows the aligned per-chip and per-ladder means collapsed into the central bins for both polarities, the reference
+much wider; the `PreVtx` one holds all of the B0 / B+ displacement.
+
+Question (R.S.): the B+ data with P > 1 GeV have <pT> ~ 0.65 GeV, `meanPtB0MFT` is 0.45; can that be the B0 / B+
+tension? Measured on the `mftdca` tree (KF refit over the MFT clusters alone, no vertex bias; dcaR = dca projected on
+the track azimuth, a longitudinal vertex-to-MFT offset dz gives dcaR = dz g; `dcapt.C`, `dcavz.C`, `stiff.C`):
+
+- the tension is in the data before any alignment: dz = 457 (B0) vs 724 um (B+) in CDBIni, -98 vs +151 um in solA13V0,
+  i.e. 266 and 249 um, the same as between the B0-only and B+-only fits (249-292 um);
+- it does not come from the soft tracks: at B+ dz is 76-120 um below pT 0.4 and 170-190 um above, so the stiffest B+
+  tracks, straight like the B0 ones, are the farthest from B0;
+- the assumed stiffness does not move the B0 extrapolation: the unweighted straight line through the clusters (infinite
+  momentum) and the KF state with the imposed 0.45 GeV differ at z = 0 by 0.6 um radially, 0.9 um in dz, in solA13V0.
+  In CDBIni they differ by 95 um, because there the clusters of a track are not on a line; in an internally aligned MFT
+  the weights no longer bias the mean. Also, the B0 sample has no momentum cut, so its mean pT is below the 0.65 of B+.
+
+So 0.45 -> 0.65 would change the B0 answer at the micron level: regenerating the mille data for it is not worth it.
+The tension is a constant offset: it is the same 210-300 um in every bin of the vertex z, in both geometries. That is
+either a real displacement of the MFT wrt the ITS along z when the field is on (the B0-only and B+-only fits also
+differ by 16-21 um in the level-0 TX, TY and 72 urad in RY), or a field-dependent bias of the ITS vertex z.
+
+A second, separate structure: dz rises with the vertex z by 30-39 um/cm, in both polarities and both geometries
+(solA13V0 B0: -340 um at z_v < -6 cm to +258 um at z_v > 6 cm). That is a 0.3-0.4 % mismatch between the radial slope
+of the MFT tracks and the ITS vertex z, i.e. the `zScaling` that came out at -2.4 mm when left free in iteration 5 and
+is pinned to zero by its mode equation since iteration 6. With a vertex spread of +-10 cm it is measured by the data,
+not a null direction; what the data cannot say is whether it belongs to the MFT z positions, to an MFT radial scale or
+to the z scale of the ITS vertex.
+
+### Correction: the B0 / B+ tension is a constant radial offset at the vertex, not a longitudinal one, and not a z scale (same day)
+
+The "dz" numbers of the entry above were obtained without an intercept (sum(dcaR g) / sum(g g)), the estimator the
+handover warns about. With the intercept free, dcaR = a + b g on the `mftdca` pairs (`dcareg.C`, solA13V0; the same
+pattern in CDBIni):
+
+| | a (independent of the slope) | b = dz |
+|---|---|---|
+| B0 | -38.8 +- 1.3 um | 191.5 +- 10.6 um |
+| B+ | -2.8 +- 1.3 um | 178.1 +- 10.8 um |
+
+The longitudinal term is the same for the two polarities. What differs is a radial offset that does not depend on the
+track slope: in four bins of g from 0.065 to 0.17 the B0 - B+ difference of the mean dcaR is -37, -34, -31, -34 um (a
+longitudinal offset would grow by a factor 2.6 over them). It is a shift of the core, not a tail (medians -20.1 vs
++17.2 um, means -16.5 vs +17.3), it is absent at B+ in every pT bin (a between -12 and +9 um above 0.15 GeV), so it is
+not what the P > 1 GeV cut removes, and it is the same in CDBIni (a = -40 vs 0 um), so the alignment neither made nor
+removed it. The 249-292 um of level-0 TZ between the B0-only and B+-only fits is this offset translated by the only
+DOF available: 34 um / <g> = 0.12 gives 280 um.
+
+The z scale is also much smaller than quoted: with dcaR = a + b g + c g z_v + d z_v the genuine scale term is
+c = (1.6 +- 0.2)e-3 at B0 and (0.5 +- 0.2)e-3 at B+ ((1.0 +- 0.3)e-3 for B+ above 0.6 GeV); most of the rise with z_v
+is d = 3.6 (B0) and 5.4 (B+) um/cm, a radial offset proportional to z_v that does not scale with the slope either.
+A z scaling moves dcaR by eps z_v g, identically for the two polarities, whose vertex distributions are the same
+(<z_v> -0.56 and -0.64 cm): it cannot act on the B0 / B+ difference. Nor can any other geometry DOF, the difference
+being between two samples seen by one geometry; the mode with this signature, `radialPolar_r0t0` (Delta r = const), is
+pinned and would only move the compromise. Also seen: a mean tangential dca rising with g to 42 (B0) and 31 um (B+) in
+the outer g bin, common to both polarities, the signature of a twist.
+
+The mode equations are hard constraints only (`Constraint`); a prior on a mode amplitude would need a `Measurement`
+variant of `writeModeEquation`, which does not exist.
+
+### The B0 / B+ tension is not in the track fit: it is a rigid Y offset of each MFT half wrt the ITS vertex (same day)
+
+**Track fit excluded** (`chord.C`): for every accepted track matched to its retained `mftdca` vertex (by `tfCounter` and
+track index), the transverse distance c_i of each cluster from the ITS vertex is fitted, unweighted, as c = a + t L
+against L = |z_i - z_v|. For a straight line as for a helix from the vertex c = t L, so `a` is the radial offset at the
+vertex with no track model, no momentum and no weights, identically at B = 0 and B != 0. solA13V0: <a> = -15.8 um at B0
+and +21.6 um at B+, against -16.5 and +16.7 um for the dca of the KF; regressed on g, a0 = -37.0 (B0) and -5.6 um (B+)
+with dz = 181 and 235 um. The offset is in the clusters and the vertex, not in the fit. It sits in the well fitted
+tracks (KF chi2/ndf < 1.5: 79 % of the B0 tracks, a0 = -41 um), not in a soft or badly fitted tail.
+
+**Not the same in the two transverse dimensions** (`halfxy.C`, mean dca of the tracks of each half to their vertex):
+
+| | bottom half: dcaX, dcaY | top half: dcaX, dcaY |
+|---|---|---|
+| solA13V0 B0 | +2.1, +21.1 um | -5.9, -1.6 um |
+| solA13V0 B+ | +3.6, -31.9 um | +3.5, +22.8 um |
+| B0 - B+ | -1.5, **+53.0** | -9.4, **-24.4** |
+| CDBIni B0 - B+ | -15.4, **+53.1** | -2.8, **-18.2** |
+
+(errors 0.7-0.8 um each). The difference is in Y only, of opposite sign in the two halves, the same before and after
+the alignment. It does not depend on the slope (bottom: +55.7 um for g < 0.11, +51.0 um above; top: -27.4 and -22.2)
+nor on the vertex z (the slopes vs z_v agree to 0.3 um/cm between the polarities). That is the signature of a rigid
+translation along Y of each half between the two samples: the half gap differs by ~78 um and the common Y by ~14 um.
+The "constant radial offset" of the previous entry is its azimuthal average, and the 249-292 um of level-0 TZ its
+translation by a fit whose half TY carries a 50 um prior and one value for both samples.
+
+### Is the B0 / B+ offset a collective Y movement of the two MFT halves? Mostly, but not only (same day)
+
+Tested on solA13V0 with the unweighted free-line intercept (ax, ay) of the MFT clusters at the retained ITS vertex,
+B0 - B+ (`halfrigid.C`, `halfphi.C`, `halfphiq.C` in `/data1/mftAlg/ladderTest`).
+
+**Each half moves as one body along z.** The mean y residual of every layer to the line through the vertex follows the
+prediction for one shift of all the clusters of the half (dY x <1 - L_i sum(L)/sum(L^2)>) to 0.6 um rms in the bottom
+(dY = +48.6 um; observed +12.8 ... -12.5 um from layer 0 to 9) and 0.7 um in the top (dY = -20.5 um; -5.6 ... +5.1 um):
+no disk-dependent term.
+
+**A Y translation per half is the leading term, not the whole.** In 16 azimuth bins (errors 3-6 um per bin), a
+(TX, TY) per half gives TX, TY = -11.1, -22.7 um (top) and +6.9, +51.7 um (bottom) with chi2/ndf = 154/14 and 161/14,
+12.9 and 14.1 um rms left. An in-plane rotation of the half cannot be the rest: any linear map keeping the vertex
+(rotation about the beam, tilt) maps lines through the vertex to lines through it and leaves the intercept unchanged;
+only a translation does. Adding a term -TZ x (dx/dz, dy/dz) lowers chi2/ndf to 100/13 and 97/13 with the same TZ in
+both halves, -116 +- 16 and -128 +- 16 um, i.e. a radial component of ~13 um at the mean slope (it is what makes dX
+differ between the x < 0 and x > 0 sides, -15 um in both halves), and TY becomes -13.2 (top) and +41.2 um (bottom):
+a common Y of +14 um and a relative Y of the halves of 54 um instead of the 74 um of the fit without TZ. The slope range
+is too narrow to tell a true dz from a slope-independent radial offset (the g scan of the earlier entry favours the latter).
+
+**Caveat of the straight-chord estimate at B+.** Per charge the intercept is +-400 um, azimuthal (the sagitta of the
+helix); B0 - B+ relies on its cancellation between 91830 positive and 94053 negative tracks. With the two charges
+averaged with equal weights the result holds: TX, TY, TZ = -11.4, -8.8, -139 um (top) and +5.5, +36.7, -153 um
+(bottom), chi2/ndf 134/13 and 112/13, 9.0 and 8.5 um rms left. The remainder is mostly azimuthal (dY rising with x,
+dX of the sign of -y, the same in both halves, which is also the TX of opposite sign of the two halves): the positive
+and negative intercepts do not have the same magnitude (e.g. -364 vs +395 um), so their half-sum is not a geometry
+term and no twist should be read from it. The TY and the radial term, even in the charge, are not affected.
+
+Being even in the charge it is not a curvature effect, and being of opposite sign in the two halves for tracks sharing
+the same vertices it is not an ITS vertex bias (which can only make the common +14 um).
+
+### 2026-12-13: why the common b ~ 185 um of dcaR = a + b g is left by the alignment
+
+b is not a tension (191.5 vs 178.1 um) and not a longitudinal offset the fit failed to remove: it is where the level-0
+TZ has to sit given the constant term a. The TZ derivative of the radial DCA is g, and no free DOF has a constant radial
+derivative (`radialPolar_r0t0` is pinned), so the normal equation of TZ zeroes the moment sum(w g dcaR) of the combined
+sample, i.e. the no-intercept estimator, not the slope b. With <g> ~ 0.115 and <g^2> ~ 0.0145 that moment is
+a<g> + b<g^2> = -1.7 um (B0) and +2.3 um (B+), of opposite sign, cancelling to ~1 um in the sum weighted by the track
+numbers: the negative constant offset of B0 is balanced by a positive b common to both samples, b ~ -<a><g>/<g^2>
+(-26 um weighted mean of a gives ~ 200 um). The same numbers give the level-0 TZ of the split fits: B+ alone would move
+by ~ -160 um to zero its moment and B0 alone by ~ +120 um, the 249-292 um seen between them. (Estimate from the
+regression numbers, <g^2> not recomputed; pede weights differ from the unweighted regression.)
+
+### 2026-12-13: solA13bV0BP (iteration 13b, pede on the old B+ data only) against solA13bV0 (B0 + B+)
+
+Material in `/data1/mftAlg/ladderTest/split13bBP` (`cmpsol.py`, `proj.py`, `dcareg3.C`, `laysag.C`, `pedeDiag`, `pedeDiagAll`).
+
+**Parameters.** Level 0: TZ -680 against -586 um, RY +254 against +199 urad, TX +11 against -10 um, TY +9 against 0 um;
+half TX -+23 against -+41 um, TY -+7 against -+10 um. Below: rms difference 2.9/1.2/6.0 um (half-disk TX/TY/TZ),
+6.4/11.8/22.4 um (ladder), 11.7/3.1 um and 322 urad (chip TX/TZ/RY), correlations 0.96-0.99 (0.90 ladder TX); the
+largest differences are the known low-statistics ladders (`MFT_L_0_0_11_11`, `MFT_L_1_0_11_11`, `MFT_L_1_0_12_12`).
+`weakModes.json`: the constraint projections are 0 in both, the fitted amplitudes agree within their errors.
+
+**Eigen-spectrum** (pede diagonalization, 13b steering): the ten weakest directions of the B+-only matrix have errors
+34.9 ... 15.6 um against 22.8 ... 10.2 um with all the data, the ratio ~1.5 of the square root of the record numbers
+(1.32M against 2.91M), and are the same TZ of single ladders at the edge of the acceptance. No collective direction
+enters the weakest ten when B0 is dropped. pede writes only the 10 weakest and 6 strongest eigenvectors, so the rest of
+the spectrum is not compared.
+
+**Vertex offset** (`dcareg3.C`, retained pairs passing the DCA cut, weighted with chi2/dca^2). B+: <dcaR> 13.7 -> 0.7 um
+and the no-intercept dz 155 -> 30 um (1.8 and 38 um on the independent BPlusBis sample); B0: -24.8 -> -34.3 um. The
+intercept-free decomposition a + b g keeps a negative a and a positive b also for B+ alone (a = -18, b = +191 um
+weighted; -11.6, +162 unweighted): the estimate of the previous entry that b would vanish in a B+-only fit was wrong, pede
+zeroes the weighted moment, and a radial shape that is not a rigid motion remains.
+
+**Residuals.** Per-ladder mean unbiased residual, rms over the ladders (rdphi, dr): B+ 0.78, 0.51 um against 0.74, 0.52
+(BPlusBis: 0.63, 0.39), i.e. unchanged; B0 1.84, 1.99 um against 0.71, 0.44 (B0Bis: 1.83, 1.95, correlation 0.98 with
+B0). The B+ difference between the charges is the same in the two geometries (ladder rms of q+ - q- 0.95 against
+0.92 um in rdphi). What the B0 tracks see in the B+-only geometry is, in the bottom half, an arc along z of the mean
+azimuthal residual: -13, -15, -3, +1, +10, +7, +10, +6, -9, -21 urad from layer 0 to 9 (-0.5 ... +0.8 ... -1.9 um),
+against +-3 urad in the combined geometry; no clear arc in the top half, where dr reaches +1.0 um on layer 6. This is
+a shape the free curvature of the B+ tracks absorbs, so the B+ residuals cannot show it in either geometry. It is not a
+flat direction of the matrix (see above) and the B0-only / B+-only split of iteration 13 already differed by 3-8
+times the even/odd one, so it is a systematic difference between the samples rather than noise of a weak mode; which
+of the two geometries is right for it is not decided by the residuals.
+
+## 2026-12-14: four iteration-13 fits on the larger samples, for use on B+ -- B+ alone (13bV1BP) is chosen, B0 without vertex is not yet clean
+
+Four pede solutions on the Bis samples (larger statistics; the old samples were used only for the debug residuals,
+so every check below is out-of-sample): `solA13bV1BP` (13b, BPlusBis with vertex), `solA13bV1BPB0NV` (13b, BPlusBis with
+vertex + B0Bis without vertex, `MFTMaxDCAPV=0`; this sample was also converted with `minMFTClsTrack=7` against the
+default 5), `solA13bV1BPB0` (13b, both with vertex) and `solA13V1BPB0` (13, both with vertex). Material in
+`/data1/mftAlg/ladderTest/eval13V1` (`run.sh`, `qsum.py`, `halfdca.C`, plus the macros of the previous entry).
+
+**pede.** Records 38.3M / 61.4M / 68.6M / 68.6M, rejected 3.0 / 5.9 / 8.6 / 8.5 % (the B0 part alone: 10.7 % without
+vertex, 15.6 % with), chi2/ndf 0.57 / 0.67 / 0.76 / 0.76. All constraints (625, 898 for iteration 13) full rank.
+`weakModes.json`: constraint projections ~0 in all four; amplitudes agree within errors, except that the NV fit flips
+`tangentialHarmonic2_sin` (+9.6 -> -13.9 um, error ~4.5) and the relative half TY (-+7.4 -> +-10.8 um).
+
+**Stability.** 13bV1BP reproduces 13bV0BP (old B+ data, 29 times fewer records) to 0.9/0.4/2.1 um (half-disk
+TX/TY/TZ), 2.1/4.2/12 um (ladder) and 4.9/1.1 um, 138 urad (chip TX/TZ/RY). Adding B0 moves the solution along the
+weakest eigenvectors of the B+-only matrix (single edge-ladder TZ in disk 0: `MFT_L_0_0_11_11`, `MFT_L_1_0_11_11`,
+`MFT_L_1_0_12_12`): by up to 150 um with vertex and by 255-325 um without it, against weakest errors of ~6.5 um expected
+at this statistics (35 um at 1.3M records, scaled with the square root; not recomputed, a diagonalization costs a
+7-9 h pede run). The NV fit has the largest internal changes (ladder TZ 36 um, chip RY 622 urad rms) and puts
+`MFT_L_0_0_11_11` at TY = 477 um. Adding data cannot weaken a direction; this is the B0-without-vertex sample pulling
+the weakest directions.
+
+**B+ vertex** (debug `mftdca`, weighted with chi2/dca^2, per half split by track azimuth). <dcaR> 0.1 (BP), -1.7 (NV),
+10.2 (BPB0), 11.0 um (13 BPB0). Per half (dcaX, dcaY), bottom | top: BP (+18.4, -1.4) | (+4.1, -3.8); NV (+10.3, +0.3) |
+(-2.2, -6.0); BPB0 (+7.8, -17.3) | (+2.8, +7.6); 13 BPB0 (+8.1, -17.2) | (+2.0, +6.4). The fits with B0 at the vertex
+keep the Y tension of the halves. The +18 um bottom dcaX of the B+-only fit is also there in-sample (13bV0BP on its own
+data: +17.9) and is the same on the old and Bis runs: it is not a run difference but a direction B+ does not fix. A
+tangential offset at the vertex is absorbed by the free curvature of the B+ tracks in the composed fit; the straight B0
+tracks fix it, but only through the vertex.
+
+**Residuals** (per-ladder mean unbiased residual, rms over ladders, rdphi / dr). One ladder dominates the rms
+(`MFT_L_0_0_11_11`, 9-12 um rdphi in every fit; dr on B+ -4.0 um in BP, -10.8 um in NV); without it and
+`MFT_L_1_3_15_15`: B+ 0.57/0.37 (BP), 0.58/0.42 (NV), 0.57/0.41 (BPB0), 0.56/0.48 (13 BPB0); B0 1.84/2.04, 1.06/0.45,
+0.83/0.42, 0.80/0.49. The statistical part is 0.17-0.20 um. The B0 bottom-half arc of the B+-only geometry (-22 ...
++10 urad) is gone in NV (within +-3.5 urad, as with B0 at the vertex). The B+ dr per layer is flattest in BP (+-0.13 um);
+the fits with B0 at the vertex show a front/back alternation of +-0.3 um. q+ - q- rdphi ladder rms 0.94-1.02 um in all.
+
+**Choice for B+: 13bV1BP.** It has the best B+ internal residuals, no B0 tension, and reproduces the B+-only fit on
+independent data. Its known limits are the tangential vertex offset (bottom half +18 um in X) and the B0 internal arc,
+which the B+ tracks cannot see. NV fixes the arc and halves the tangential offset, but it pulls the weakest edge-ladder
+directions and makes `MFT_L_0_0_11_11` worse on B+, and its B0 sample differs in the cluster cut. Iteration 13 (chip
+TY free) brings nothing on these data (half-disk TZ correlation with 13b only 0.50, ladder TZ 0.61), so 13b is kept.
+
+## 2026-12-14: minMFTClsTrack=7 of the B0-without-vertex sample removes the B0 tracks from the edge ladders
+
+Per-ladder hit counts of the B0Bis debug trees converted with `minMFTClsTrack=7` (no vertex) and with the default 5
+(with vertex), normalised to the global ratio (0.56): disk-level averages 0.87-1.00, but the ladders at the edge of the
+acceptance keep 4-28 % (`MFT_L_0_0_11_11` 0.04, `MFT_L_1_0_11_11` 0.05, ladder 11 of disk 1 0.15-0.16, ladder 15 of
+disk 3 0.15, ladder 25 of disk 2 0.25-0.28). Tracks there cross fewer disks, so the 7-cluster cut removes them. These
+are the ladders whose TZ forms the weakest eigenvectors and that moved most in the NV fit of the previous entry: in that
+fit they are constrained by B+ alone while their neighbours follow B0, so the NV result mixes the effect of dropping
+the vertex with that of the cut.

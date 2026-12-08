@@ -56,6 +56,34 @@ GBL fit. It is the seed of the GBL linearization; the GBL correction is not appl
 | `gblRefCorr[5]` | the GBL correction to the reference state at the reference point, in the GBL order (q/pt, snp, tgl, Y, Z): the fitted q/pt is `t.getQ2Pt() + t.gblRefCorr[0]` (converted from GBL's curvature parameter q/p and tgl); zero at B=0 (no curvature parameter) or if not available |
 | `points` | `std::vector<DbgPoint>`, the points of the GBL trajectory in the order GBL sees them (from the innermost outward) |
 
+### MFT tracks
+
+The MFT tracks (`t.gid.getSource()` is `MFT`) use the forward model in the same layout: `X` is the z of the reference point,
+`alpha` is 0 and the 5 parameters are (x, y, φ, tanλ, q/pt) in place of (Y, Z, snp, tgl, q/pt), likewise in `inputPar` and
+`kfInnerPar`; `gblRefCorr` is in the order (q/pt, φ, tanλ, x, y). Their points have `x` = z of the point, `alpha` = 0, `snp` = φ,
+the measured `y`, `z` being the global x, y; the kinks are along φ and tanλ. The extra scatterer-only point is at the
+X/X0-weighted mean z of its step, see [MFT.md](MFT.md). Their `kfFit` is that of the KF refit over the MFT clusters only, w/o the
+vertex point: ndf = 2 n<sub>cls</sub> − 5 (− 4 at B=0, q/pt not being constrained).
+
+### `mftdca`: the DCA of every MFT track to every candidate vertex
+
+A separate tree, independent of the `gbltrack` one and of `AlignParams.debugTracksFraction`'s `FwdTrack`-to-GBL bookkeeping, but
+using the same random sampling (`AlignmentSpec::selectForDebug`): one row per (MFT track, candidate vertex) pair tested in
+`assignMFTTracksToVertices`, pass or fail, i.e. it also covers the tracks that end up in `nMFTTrcNoPVAcc` with no vertex point at
+all. Useful e.g. to check a systematic offset between the ITS (vertex) and MFT frames from the `dcaX`/`dcaY` distributions (their
+mean), rather than just the inflated `dca` one.
+
+| field | |
+|---|---|
+| `gid` | the MFT track's `GlobalTrackID` |
+| `ivref` | the candidate vertex reference index (of that TF) |
+| `pass` | the candidate passed `MFTMaxDCAPV`/`MFTMaxDCAChi2PV` |
+| `retained` | `ivref` is the vertex the track was finally attached to (`vtxRef`), i.e. the smallest-chi2 passing one, or, if none passed, the closest candidate (informative only) |
+| `dca`, `dcaX`, `dcaY` | the transverse distance (cm) at z of the vertex, and its global X, Y components (track − vertex) |
+| `chi2` | the DCA chi2 with the track and vertex covariances |
+| `phi`, `tanl`, `pt` | the track's `kfInnerPar` (the state w/o the vertex) |
+| `vtxX`, `vtxY`, `vtxZ` | the candidate vertex position |
+
 ## `DbgTrack::points`: `DbgPoint`
 
 One `DbgPoint` per **GBL point**, which is not the same as one per cluster:
@@ -72,7 +100,7 @@ One `DbgPoint` per **GBL point**, which is not the same as one per cluster:
 
 | Member | Meaning |
 |---|---|
-| `det` | detector index of [Detector.h](../include/O2Align/Detector.h): 0 = PVT (the vertex), 1 = ITS, 2 = TPC, 3 = TRD, 4 = TOF; -1 for the scatterer-only points |
+| `det` | detector index of [Detector.h](../include/O2Align/Detector.h): 0 = PVT (the vertex), 1 = ITS, 2 = TPC, 3 = TRD, 4 = TOF, 5 = MFT; -1 for the scatterer-only points |
 | `sens` | sensor ID within the detector (the volume ID of the Millepede label), -1 for the vertex |
 | `lr` | detector-specific layer-like index (ITS layer, TPC pad row group, ...) |
 | `flags` | `HasMeas` (1): has a measurement; `HasKink` (2): has a scatterer, the kinks are defined; `IsVertex` (4): the primary vertex; `ITSOverlap` (8): the cluster is on an ITS overlap; `SamePoint` (16): a further measurement on the GBL point of the previous entry |
@@ -166,7 +194,7 @@ With `--output MisRes` and `AlignParams.misAlgJson`, one entry per point to whic
 file: the shifted residual `dy,dz`, the injected shift `ddy,ddz`, the detector `det`, sensor `sens`, `z` and `phi`. See
 [MisalignmentTest.md](MisalignmentTest.md).
 
-## TRD / TOF residual histograms
+## TRD / TOF and MFT residual histograms
 
 [scripts/TRDTOFResid.C](../scripts/TRDTOFResid.C) fills from `gbltrack` (a file, or a text file with one root file per line) the `dPre`, `dUnb`
 or `dFit` residuals of the measured TRD and TOF points into an `o2::HistoManager`: per TRD chamber and per TOF sector and Z slice dY vs `snp`
@@ -176,3 +204,36 @@ several managers listed in the `checkresid.ext_*` keys, as `o2-check-resid-workf
 A slice fit with its mean outside the fit window or an unphysical sigma is replaced by the profile mean and spread. The pdf starts with one page per
 TRD layer and one for TOF with the mean and sigma of dY and dZ vs sector (IDs `200000 + Lr*1000 + St*100 + iYZ*10`, `+1`/`+2`), one pad per TRD
 stack or TOF Z slice, with a vertical range common to all the summaries of the same type and detector.
+
+[scripts/MFTResid.C](../scripts/MFTResid.C) is its forward counterpart, with the same two functions (`MFTResid(inp, out, geom, resType, ...)`,
+`drawMFTResid(cfgKeyValues, pdf, ...)`) and the same `checkresid.ext_*` keys. The MFT residuals being in the global (X, Y), it fills every
+histogram for 4 components, `icomp` 0: `dr`, 1: `rdphi` (the radial and azimuthal ones, which the alignment modes act along: a `Delta_z` of a
+ladder gives `dr = Delta_z/|tg(lambda)|` alone, the RZ of a half-disk a constant `rdphi`), 2: `dX`, 3: `dY` (the measured, nearly uncorrelated and
+equally resolved coordinates, for the residual itself -- widths, pulls, comparison with the dca page). `resFrame` selects which are booked and
+filled in the single pass over the tree: 0 the rotated pair, 1 the global pair, 2 (the default) all four. Per ladder they are filled vs
+`1/|tg(lambda)|` of the track -- the
+lever arm separating a radial displacement of a half-disk from a longitudinal one, its per-ladder limits taken from a pre-scan of the tree -- and,
+per half-disk, vs the azimuth of the cluster over all its ladders, where a transverse shift of the disk shows as a cos/sin
+modulation and its rotation about the beam as a constant. It adds the mean and sigma vs ladder of each half-disk and the distributions of the mean
+residual over the chips and over the ladders. `drawMFTResid` draws one set of pages per frame some manager has (4 rows: the mean and sigma of its
+two components), the mean distributions being one page with a column per component. IDs: `1000 + ((half*5 + disk)*34 + ladder)*100 + icomp*10` per ladder,
+`100000 + (half*5 + disk)*100 + icomp*10` vs azimuth, `200000 + ...` the per-ladder summaries, `300000 + level*100 + icomp*10` the mean
+distributions (`+1` mean, `+2` sigma as above).
+
+From the `mftdca` tree of the same file it also fills the `dcaX`, `dcaY` of the MFT tracks to the candidate vertices and their profiles vs the z of
+that vertex over `+-zPVRange` (10 cm): IDs `400000 + icomp*10` (distribution, `+-dcaRange`, drawn with a log Y) and `400100 + icomp*10` (profile),
+`icomp` 0 for X, 1 for Y, the four drawn on one page. Their mean is the ITS (vertex) to MFT frame offset, the slope vs Z_PV the apparent
+longitudinal mismatch. Every row of the tree is free of any vertex bias -- it is written in `assignMFTTracksToVertices`, from the KF refit over the
+MFT clusters alone, before `buildMFTVertexTrajectories` updates with the vertex the reference state of the tracks it puts in a composed trajectory
+or gives a vertex point to -- so by default (`dcaSel = 0`) **all** the pairs are kept: selecting on `pass` or `retained` would be selecting on the
+dca itself (`dcaSel = 1` keeps the closest candidate of the tracks compatible with none, i.e. only `|dca| > MFTMaxDCAPV`, and `dcaSel = 2` the
+retained pair, i.e. only `|dca| < MFTMaxDCAPV`). `zPVRange <= 0` skips the tree.
+
+`trkSel` (the last argument) selects the tracks of `gbltrack`: 0 all, 1 only those with a vertex point, 2 only those without. The GBL seed
+of a track with a vertex point is the KF state updated with the ITS vertex (made to pass through it for a composed trajectory), so its `dPre`
+residuals are taken wrt a line anchored on the vertex and carry the vertex-to-MFT mismatch, with a much larger spread than those of the tracks
+without vertex, whose `dPre` is MFT-internal. The share of the two classes depends on the geometry (`MFTMaxDCAPV`), so `dPre` histograms
+filled with `trkSel = 0` for two geometries do not compare like with like. The histogram names do not depend on `trkSel`.
+
+The helpers of the two macros that are not detector-specific (input, slice fitting with the profile fallback, median/MAD vertical ranges, the page
+of abutting pads) are in [scripts/ResidHistoUtils.h](../scripts/ResidHistoUtils.h).

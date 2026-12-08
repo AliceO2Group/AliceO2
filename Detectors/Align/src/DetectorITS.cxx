@@ -152,13 +152,12 @@ void DetectorITS::prepareData(o2::globaltracking::RecoContainer* recoData)
 {
   const int nLayers = recoData->getITSPerLayer() ? o2::globaltracking::MaxITSLayers : 1;
   const auto& params = Params::Instance();
-  mITSLayerOffsets.fill(0);
-  mITSPointsInfo.clear();
+  mITSPoints.init(nLayers);
   size_t nClusters = 0;
   for (int lr = 0; lr < nLayers; ++lr) {
     nClusters += recoData->getITSClusters(lr).size();
   }
-  mITSPointsInfo.reserve(nClusters);
+  mITSPoints.getClusters().reserve(nClusters);
   // The overlap search relies on the ITS2 chip mapping and topology dictionary. With ITS3 the IDs of
   // the outer barrel chips are shifted by the number of the IB tiles, hence it is not supported.
   const bool findOverlaps = params.ITSOverlapMargin > 0 && !mIsITS3;
@@ -190,8 +189,8 @@ void DetectorITS::prepareData(o2::globaltracking::RecoContainer* recoData)
   std::array<ROFChipEntry, o2::itsmft::ChipMappingITS::getNChips()> chipROFStart{};
 
   for (int lr = 0; lr < nLayers; ++lr) {
-    const int offset = mITSPointsInfo.size();
-    mITSLayerOffsets[lr] = offset;
+    const int offset = mITSPoints.size();
+    mITSPoints.beginLayer(lr);
     const auto clusITS = recoData->getITSClusters(lr);
     const auto clusITSROF = recoData->getITSClustersROFRecords(lr);
     const auto patterns = recoData->getITSClustersPatterns(lr);
@@ -201,7 +200,7 @@ void DetectorITS::prepareData(o2::globaltracking::RecoContainer* recoData)
       edgeClusters.clear();
       for (int ic = rof.getFirstEntry(); ic < maxic; ++ic) {
         const auto& cls = clusITS[ic];
-        auto& pointInfo = mITSPointsInfo.emplace_back(makeClusterPoint(cls, pattIt, findOverlaps));
+        auto& pointInfo = mITSPoints.getClusters().emplace_back(makeClusterPoint(cls, pattIt, findOverlaps));
         const auto sensID = pointInfo.cluster.getSensorID();
         if (findOverlaps && pointInfo.cluster.getBits() && !pointInfo.cluster.isBitSet(DetectorITS::EdgeFlags::Biased)) {
           if (chipROFStart[sensID].rofCount != rofCount) {
@@ -212,7 +211,7 @@ void DetectorITS::prepareData(o2::globaltracking::RecoContainer* recoData)
         }
       }
       for (auto ic : edgeClusters) {
-        auto& cl = mITSPointsInfo[ic].cluster;
+        auto& cl = mITSPoints.getClusters()[ic].cluster;
         const int sensID = cl.getSensorID();
         const auto ovl = mOverlaps[sensID];
         int ovlCount = 0;
@@ -223,8 +222,8 @@ void DetectorITS::prepareData(o2::globaltracking::RecoContainer* recoData)
           const int chipOvl = ovl.rowSide[ir];
           if (chipROFStart[chipOvl].rofCount == rofCount) {
             auto oClusID = edgeClusters[chipROFStart[chipOvl].chipFirstEntry];
-            while (oClusID < static_cast<int>(mITSPointsInfo.size())) {
-              const auto oClus = mITSPointsInfo[oClusID].cluster;
+            while (oClusID < static_cast<int>(mITSPoints.getClusters().size())) {
+              const auto oClus = mITSPoints.getClusters()[oClusID].cluster;
               if (oClus.getSensorID() != chipOvl) {
                 break;
               }
@@ -244,6 +243,7 @@ void DetectorITS::prepareData(o2::globaltracking::RecoContainer* recoData)
       ++rofCount;
     }
   }
+  mITSPoints.finalize();
 }
 
 bool DetectorITS::refitITSTrack(o2::globaltracking::RecoContainer* recoData, GTrackID gidITS, o2::track::TrackParCov& track) const
@@ -261,7 +261,7 @@ bool DetectorITS::refitITSTrack(o2::globaltracking::RecoContainer* recoData, GTr
   o2::track::TrackPar refLin{track};
   const int nCl = trkITS.getNClusters();
   for (int iCl = 0; iCl < nCl; iCl++) { // clusters are stored from outer to inner layers
-    const auto& frame = mITSPointsInfo[flatClusterIndex(itsClRefs[trkITS.getClusterEntry(iCl)])];
+    const auto& frame = mITSPoints[itsClRefs[trkITS.getClusterEntry(iCl)]];
     const auto& cls = frame.cluster;
     if (!(params.useStableRef ? track.rotate(frame.alpha, refLin, bz) : track.rotate(frame.alpha)) ||
         !prop->propagateTo(track, params.useStableRef ? &refLin : nullptr, cls.getX(), true)) {
@@ -338,7 +338,7 @@ bool DetectorITS::prepareTrack(o2::globaltracking::RecoContainer* recoData, cons
       }
       const int clusOvlID = mITSOvlCandidateID[clusIDtoCheck++];
       auto trPropOvl = tr;
-      const auto& frameOvl = mITSPointsInfo[clusOvlID];
+      const auto& frameOvl = mITSPoints.getClusters()[clusOvlID];
       if (!prop->propagateToAlphaX(trPropOvl, nullptr, frameOvl.alpha, frameOvl.x, false, params.maxSnp, params.maxStep, 1, o2::base::PropagatorD::MatCorrType::USEMatCorrNONE)) {
         continue;
       }
@@ -348,14 +348,14 @@ bool DetectorITS::prepareTrack(o2::globaltracking::RecoContainer* recoData, cons
         bestClusID = clusOvlID;
       }
     }
-    return bestClusID >= 0 ? &mITSPointsInfo[bestClusID] : nullptr;
+    return bestClusID >= 0 ? &mITSPoints.getClusters()[bestClusID] : nullptr;
   };
 
   int nPoints = 0;
   bool hasRequestedChip = mRequestedChip.empty();
   auto registerCluster = [&](int composedID) {
-    const int clusID = flatClusterIndex(composedID);
-    auto& curInfo = mITSPointsInfo[clusID];
+    const int clusID = mITSPoints.flatIndex(composedID);
+    auto& curInfo = mITSPoints.getClusters()[clusID];
     if (curInfo.cluster.getBits() && curInfo.cluster.isBitSet(DetectorITS::EdgeFlags::Biased)) {
       return;
     }

@@ -87,21 +87,11 @@
 #include "O2Align/DetectorTPC.h"
 #include "O2Align/DetectorTRD.h"
 #include "O2Align/DetectorTOF.h"
+#include "MFTBase/GeometryTGeo.h"
+#include "AlignmentSpecImpl.h"
 
 namespace o2::align
 {
-using namespace o2::framework;
-using DetID = o2::detectors::DetID;
-using DataRequest = o2::globaltracking::DataRequest;
-using PVertex = o2::dataformats::PrimaryVertex;
-using V2TRef = o2::dataformats::VtxTrackRef;
-using VTIndex = o2::dataformats::VtxTrackIndex;
-using GTrackID = o2::dataformats::GlobalTrackID;
-using GlobalIDSet = std::array<GTrackID, GTrackID::NSources>;
-using TrackD = o2::track::TrackParCovD;
-using ClusterD = o2::BaseCluster<double>;
-using ClusterF = o2::BaseCluster<float>;
-
 namespace
 {
 DerivativeContext makeDerivativeContext(const FrameInfoExt& frame, const TrackD& trk)
@@ -188,19 +178,6 @@ void countDetectorPoints(ProcessingStats& stats, const Track& track)
   }
 }
 
-/// precision matrix of a 2D measurement in the tracking frame, accounting for the Y-Z correlation
-/// (e.g. the pad tilt of the TRD). Returns false if the covariance is not positive definite.
-bool getMeasurementPrecision(const o2::BaseCluster<float>& cluster, Eigen::Matrix2d& prec)
-{
-  Eigen::Matrix2d cov;
-  cov << cluster.getSigmaY2(), cluster.getSigmaYZ(), cluster.getSigmaYZ(), cluster.getSigmaZ2();
-  if (cov(0, 0) <= 0. || cov.determinant() <= 0.) {
-    return false;
-  }
-  prec = cov.inverse();
-  return true;
-}
-
 /// two frames at the same position (same alpha and X, e.g. with the ideal TPC map the clusters of one pad row on both sides of
 /// the central electrode, in the mirror sectors s and s+18): the 2nd is a further measurement on the GBL point of the 1st
 bool isSamePosition(double x1, double alpha1, double x2, double alpha2)
@@ -241,7 +218,21 @@ float getMSAngle(const TrackD& trk, double x2x0, double logX2X0, double minLogX2
   return static_cast<float>(0.0136 * z * std::sqrt(x2x0) * logTerm * energy / (p * p));
 }
 
-/// reorder the ALICE (Y,Z,Snp,Tgl,Q/Pt) transport jacobian to the GBL (Q/Pt,Snp,Tgl,Y,Z) convention (with field toCurvQP then changes Q/Pt to Q/P)
+} // namespace
+
+namespace detail
+{
+bool getMeasurementPrecision(const o2::BaseCluster<float>& cluster, Eigen::Matrix2d& prec)
+{
+  Eigen::Matrix2d cov;
+  cov << cluster.getSigmaY2(), cluster.getSigmaYZ(), cluster.getSigmaYZ(), cluster.getSigmaZ2();
+  if (cov(0, 0) <= 0. || cov.determinant() <= 0.) {
+    return false;
+  }
+  prec = cov.inverse();
+  return true;
+}
+
 gbl::Matrix5d toGBLOrder(const gbl::Matrix5d& jacALICE)
 {
   constexpr int perm[5] = {4, 2, 3, 0, 1};
@@ -253,6 +244,11 @@ gbl::Matrix5d toGBLOrder(const gbl::Matrix5d& jacALICE)
   }
   return jacGBL;
 }
+
+} // namespace detail
+
+namespace
+{
 
 /// d(q/p)/d(q/pt) and d(q/p)/d(tgl) at the state (q2pt, tgl), q/p = q/pt / sqrt(1 + tgl^2)
 std::pair<double, double> getQPDerivatives(double q2pt, double tgl)
@@ -284,234 +280,6 @@ double toQ2PtCorrection(double dqp, double dtgl, double q2pt, double tgl)
   return (dqp - b * dtgl) / a;
 }
 } // namespace
-
-class AlignmentSpec final : public Task
-{
- public:
-  /// statistics of the GBL trajectories construction and fit
-  struct GBLStat {
-    int failedProp{0};       // tracks lost on the propagation between the points
-    int construct{0};        // trajectories which could not be constructed
-    int fit{0};              // successfully fitted trajectories
-    int fitFail{0};          // failed fits
-    int chi2Rej{0};          // fits rejected by the chi2/ndf cut
-    double chi2Sum{0};       // sum of the chi2 of the accepted fits
-    double lostWeightSum{0}; // sum of the lost weights of the accepted fits
-    int ndfSum{0};           // sum of the ndf of the accepted fits
-    int lastMSLost{0};       // trajectories whose step to the last point could not be split: its material is not accounted
-    void print(const std::string& prefix) const
-    {
-      LOGP(info, "\t{} GBL SUMMARY: fitted {}, constr.failed {}, fit failed {}, chi2Ndf rej {}, prop.failed {} GBL Chi2/Ndf = {:.3f}, LostWeight = {:.3f}, last-step MS lost {}",
-           prefix, fit, construct, fitFail, chi2Rej, failedProp, ndfSum ? chi2Sum / ndfSum : -1., lostWeightSum, lastMSLost);
-    }
-  };
-
-  ~AlignmentSpec() final = default;
-  AlignmentSpec(const AlignmentSpec&) = delete;
-  AlignmentSpec(AlignmentSpec&&) = delete;
-  AlignmentSpec& operator=(const AlignmentSpec&) = delete;
-  AlignmentSpec& operator=(AlignmentSpec&&) = delete;
-  AlignmentSpec(std::shared_ptr<DataRequest> dr, std::shared_ptr<o2::base::GRPGeomRequest> gr, GTrackID::mask_t src, DetID::mask_t dmask, std::vector<DetID::mask_t> detCombinations, bool cosmicsExt, bool useMC, bool withITS3, o2::align::OutputEnum out)
-    : mDataRequest(dr), mGGCCDBRequest(gr), mTracksSrcMask(src), mDetCombinations(std::move(detCombinations)), mObligatoryDets(dmask), mCosmicsExt(cosmicsExt), mUseMC(useMC), mIsITS3(withITS3), mOutOpt(out)
-  {
-    for (const auto& combination : mDetCombinations) { // the detectors present in every accepted combination
-      mObligatoryDets &= combination;
-    }
-    if (dmask[DetID::ITS]) {
-      mITS = std::make_unique<DetectorITS>(withITS3);
-      mDetectors.push_back(mITS.get());
-    }
-    if (dmask[DetID::TPC]) {
-      mTPC = std::make_unique<DetectorTPC>();
-      mDetectors.push_back(mTPC.get());
-    }
-    if (dmask[DetID::TRD]) {
-      mTRD = std::make_unique<DetectorTRD>();
-      mDetectors.push_back(mTRD.get());
-    }
-    if (dmask[DetID::TOF]) {
-      mTOF = std::make_unique<DetectorTOF>();
-      mDetectors.push_back(mTOF.get());
-    }
-    mPVT = std::make_unique<DetectorPVT>(); // virtual, always created: it has no data of its own
-    mDetectors.push_back(mPVT.get());
-  }
-
-  void init(InitContext& ic) final;
-  void run(ProcessingContext& pc) final;
-  void endOfStream(EndOfStreamContext& ec) final;
-  void finaliseCCDB(ConcreteDataMatcher& matcher, void* obj) final;
-  void process();
-  void processCosmicExt(); // cosmic TrackCosmicsExtended input
-
- private:
-  void updateTimeDependentParams(ProcessingContext& pc);
-  void buildHierarchy();
-
-  // fill resTrack with the points of the cosmic and the KF fit of them, the reference state is at the highest point
-  bool prepareCosmicTrack(const o2::dataformats::TrackCosmicsExtended& cosm, Track& resTrack);
-  bool collectCosmicFrames(const o2::dataformats::TrackCosmicsExtended& cosm, const std::array<const TrackD*, 2>& refLeg, std::array<std::vector<FrameInfoExt>, 2>& frames, DetID::mask_t& contributed, std::string& why);
-  bool getCosmicHitAvailability(const o2::dataformats::TrackCosmicsExtended& cosm, DetID::mask_t& available) const;
-  bool canFormDetCombination(DetID::mask_t available) const;
-  bool fitCosmicLegs(Track& resTrack, const TrackD& refDown, int nTop, int nTot, std::string& why);
-  void setCosmicTPCTransformation(const o2::dataformats::CosmicsTFInfo& tfInfo);
-
-  // write mp2tree.txt/mp2con.txt/mp2param.txt. statWeighted is forwarded to
-  // Volume::writeRigidBodyConstraints: false for the immediate, data-independent write done from
-  // init() when stat-weighting was not requested (or could not be, for lack of usable statistics);
-  // true for the deferred write done from endOfStream() once this lane's per-volume track counts are
-  // accumulated, or for the standalone case once they are loaded back from Params::statInFile.
-  void writeMilleSteerFiles(bool statWeighted);
-
-  // load each volume's getDataCounter() from a ProcessingStats ROOT file written by a previous
-  // ProcessData run (Params::statFile) -- see Params::statInFile. Returns
-  // false (nothing is set) if the file or the object inside it can't be read.
-  bool loadVolumeStatistics(const std::string& fname);
-
-  // ProcessData: keep in the ProcessingStats the mean-vertex prior of the active calibration slot
-  void recordMeanVertexPrior();
-  // MilleRes: give the mean-vertex volume the priors of its slots recorded in Params::mvPriorStatFile
-  // and report prior, fitted correction and absolute value of every slot
-  void loadMeanVertexPriors(const std::map<uint32_t, double>& fitted);
-
-  // calculate the transport jacobian for points FROM and TO numerically via ridder's method
-  // this assumes the track is already at point FROM and will be extrapolated to TO's x (xTo)
-  // method does not modify the original track
-  // invertFirst: the track is inverted (TrackParCov::invert, the direction of the motion is reversed) before the propagation,
-  // the jacobian then links the parameters in the original and in the inverted parametrisation
-  bool getTransportJacobian(const TrackD& track, double xTo, double alphaTo, gbl::Matrix5d& jac, gbl::Matrix5d& err, bool invertFirst = false, int eLossSign = 0);
-
-  // decide whether the step from the current state of `track` to `frame` should get an extra,
-  // scatterer-only point inserted at its radius midpoint instead of lumping all crossed material
-  // into a single thin scatterer at `frame` (see Params::splitMSThreshold/splitMSStepMinDX).
-  // Runs only a cheap, jacobian-free trial propagation; on true, xMid/alphaMid locate the split
-  // point in the track's current (pre-step) tracking frame, radius being frame-independent.
-  // lastPoint: the step to the last point of the trajectory, which cannot carry a scatterer: split whenever it crosses material, the mid
-  // point in the pre-step frame or, if not reachable there, in the frame of `frame`; msFull (if not null) gets the scattering angle of
-  // the whole step whenever it is computed. eLossSign: as Propagator signCorr.
-  bool needsSplitScatterer(const TrackD& track, const FrameInfoExt& frame, double& xMid, double& alphaMid, bool lastPoint = false, float* msFull = nullptr, int eLossSign = 0) const;
-
-  // refit the primary vertex vtxOrig (reference ivref) with its contributors, each refitted with its
-  // own ITS clusters independently of the tracks prepared for the alignment, the result is put to
-  // vtxRefit. Only the tracks passing Params::minPtPV and Params::minITSClsPV are used.
-  // Returns false if the vertex has too few usable contributors or the refit failed.
-  bool refitPV(const PVertex& vtxOrig, int ivref, PVertex& vtxRefit);
-
-  // fill the GBL points of the track frames from the ipStart slot outward
-  // mvPriorCovScale > 0: impose on the vertex point, besides the refitted vertex, the mean vertex prior
-  // with the luminous region covariance scaled by this factor (per-track PV constraint mode)
-  // dbgPoints (if not null): the debug record of every GBL point, in the order of `points`
-  bool fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMeas, std::vector<gbl::GblPoint>& points, std::vector<Volume*>& contributingVolumes, GBLStat& gblStat, double mvPriorCovScale = 0., std::vector<DbgPoint>* dbgPoints = nullptr);
-
-  // fit the constructed trajectory and store it to gblTraj if the Mille data is requested
-  // fitDone (if not null) is set if the fit itself succeeded, fitOut is then filled also for the tracks rejected by the chi2 cut
-  bool fitGBLTrajectory(gbl::GblTrajectory& traj, float kfChi2Ndf, std::vector<gbl::GblTrajectory>& gblTraj, FitInfo& fitOut, GBLStat& gblStat, bool* fitDone = nullptr);
-  // with field the GBL curvature parameter is q/p (toCurvQP); without field there is no curvature parameter
-  bool useCurvQP() const { return !mFieldOFF; }
-
-  // debug output of the randomly selected tracks (Params::debugTracksFraction)
-  bool selectForDebug();
-  // complete the debug points with the GBL fit results, the labels of the 1st point being firstLabel (1-based)
-  void fillDbgFitResults(gbl::GblTrajectory& traj, unsigned int firstLabel, std::vector<gbl::GblPoint>& points, std::vector<DbgPoint>& dbgPoints, std::array<float, 5>& refCorr) const;
-  void writeDbgTrack(const Track& resTrack, bool composed, bool accepted, const FitInfo& fit, std::vector<DbgPoint>&& dbgPoints, const std::array<float, 5>& refCorr);
-
-  // build and fit the GBL trajectory of a single track, accounting its frames from the ipStart slot outward
-  bool buildGBLTrack(Track& resTrack, int ipStart, std::vector<gbl::GblTrajectory>& gblTraj, double mvPriorCovScale = 0.);
-
-  // d(local offsets at the vertex point) / d(vertex position) of the track, which is at the same
-  // time the derivative of the local position of the mean vertex wrt its global position
-  static Eigen::MatrixXd computeVertexTransformation(const Track& resTrack);
-  static Eigen::MatrixXd makeZeroFieldInnerTransformation(const Eigen::MatrixXd& vtxTrans, int iTrk, int nTrk);
-
-  // the last measurement added to vtxPoint moves with the mean vertex position and slope (for
-  // whichever of the 5 DOFs are free)
-  void addMeanVertexDerivatives(const Track& resTrack, gbl::GblPoint& vtxPoint, const Eigen::MatrixXd& trans);
-  // impose the prior of the mean interaction point on the vertex point of one track of a collision
-  void addMeanVertexPrior(const Track& resTrack, const Eigen::MatrixXd& trans, gbl::GblPoint& vtxPoint, double covScale = 1.);
-
-  // build and fit a single composed GBL trajectory for the selected tracks of one collision,
-  // with their common vertex position as parameters shared by all of them
-  size_t buildGBLVertex(const std::vector<Track*>& contributors, std::vector<gbl::GblTrajectory>& gblTraj, double mvPriorCovScale = 1.);
-
-  void collectVertexTracks(const V2TRef& trackRef, bool useVertexConstraint, std::unordered_map<GTrackID, bool>& ambigTable, std::vector<Track>& resTracks);
-  void refitTracks(std::vector<Track>& resTracks, bool useVertexConstraint);
-  bool isAcceptedDetCombination(DetID::mask_t contributing) const;
-  bool constrainWithVertex(const PVertex& vtx, int ivref, std::vector<Track>& resTracks, std::vector<std::vector<Track*>>& commonVertexGroups);
-  void splitCommonVertexTracks(const std::vector<Track*>& tracks, std::vector<std::vector<Track*>>& commonVertexGroups) const;
-  void buildVertexTrajectories(std::vector<Track>& resTracks, bool hasPVConstraint, const std::vector<std::vector<Track*>>& commonVertexGroups, std::vector<gbl::GblTrajectory>& gblTraj);
-  void writeMilleRecords(std::vector<gbl::GblTrajectory>& gblTraj);
-
-  /// global (alignment + calibration) derivatives of one measured point, with their labels
-  struct PointGlobals {
-    std::vector<int> labels;
-    Eigen::MatrixXd der;
-  };
-
-  // inject the misalignment of mMisalignment into the residual of a measured point: the linear part
-  // through the derivatives of the point (globals), the exact ITS3 model, if requested, by its own
-  // evaluators. The exact Legendre shift can push a measurement outside of the ITS3 acceptance:
-  // false is to discard the track.
-  bool applyMisalignment(Eigen::Vector2d& res, const FrameInfoExt& frame, const TrackD& wTrk, GTrackID itsGID, const PointGlobals& globals);
-  bool applyExactMisalignment(Eigen::Vector2d& res, const FrameInfoExt& frame, const TrackD& wTrk, GTrackID itsGID, const Volume& halfBarrel, const SensorMisalignment& model);
-  // fit result minus the reference run and the injected misalignment, label by label
-  std::map<uint32_t, double> subtractInjected(const std::map<uint32_t, double>& fitted) const;
-  // sensor-level closure summary of the subtracted result, logged and written to Params::closureOutJson
-  void writeClosureReport(const std::map<uint32_t, double>& relative) const;
-
-  // combine the fitted rigid-body corrections with the initial alignment and write them as AlignParam
-  // vector, regularized if OutputOpt::Regularize is requested
-  void writeAlignParams(const std::map<uint32_t, double>& labelToValue) const;
-
-  PointGlobals buildPointGlobals(const FrameInfoExt& frame, const TrackD& wTrk, std::vector<Volume*>& contributingVolumes);
-
-  // steps of updateTimeDependentParams
-  void initOnFirstTF();
-  void initVertexer();
-  void updateTPCCalibration(ProcessingContext& pc);
-
-  long mTimeStamp{0}; // current TF time stamp in ms
-  o2::framework::TimingInfo mTimeInfo;
-  o2::align::OutputEnum mOutOpt;
-  std::unique_ptr<o2::utils::TreeStreamRedirector> mDBGOut;
-  std::mt19937 mDbgRng;                       // selection of the tracks for the debug output
-  std::unique_ptr<Mille::MilleRecord> mMille; // Millepede binary, open for the whole run
-  bool mIsITS3{true};
-  o2::globaltracking::RecoContainer* mRecoData = nullptr;
-  std::unique_ptr<steer::MCKinematicsReader> mcReader;
-  o2::vertexing::PVertexer mVertexer; // used to refit the PV with the tracks refitted in the current alignment
-
-  std::unique_ptr<DetectorPVT> mPVT; // virtual detector of the mean vertex, owner of its calibration state
-  std::unique_ptr<DetectorITS> mITS;
-  std::unique_ptr<DetectorTPC> mTPC;
-  std::unique_ptr<DetectorTRD> mTRD;
-  std::unique_ptr<DetectorTOF> mTOF;
-  std::vector<Detector*> mDetectors; // all created detectors, in the order of the detector index
-
-  o2::gpu::aligned_unique_buffer_ptr<o2::gpu::TPCFastTransformPOD> mCosmicTPCMap; // ideal TPC transformation for cosmics
-  std::unique_ptr<o2::gpu::GPUParam> mTPCParam;                                   // TPC cluster error parametrization, field-dependent
-  o2::tpc::VDriftHelper mTPCVDriftHelper{};                                       // drift calibration accounted by the correction maps
-  std::shared_ptr<DataRequest> mDataRequest;
-  std::shared_ptr<o2::base::GRPGeomRequest> mGGCCDBRequest;
-  std::unique_ptr<Volume> mHierarchy;   // single tree-hierarchy of all detectors, rooted in a virtual volume
-  Volume::SensorMapping mChip2Hiearchy; // global label mapping to leaves in the tree
-  ProcessingStats mProcessingStats;
-  GBLStat mGBLStatSingle{}; // GBL construction and fit statistics for single tracks
-  GBLStat mGBLStatVertex{}; // GBL construction and fit statistics for the vertex trajectories
-  bool mFieldOFF{false};    // set per TF
-  bool mUseMC{false};
-  bool mUsePVConstraint{false}; // use PV as additional constraint in a given track refit  //RSTODO: this should be a per-track decision, not global, should not be datamember
-  GTrackID::mask_t mTracksSrcMask;
-  std::vector<DetID::mask_t> mDetCombinations; // accepted sets of the detectors contributing to a track (empty: any)
-  DetID::mask_t mObligatoryDets;               // detectors entering all mDetCombinations: a track is lost if any of them fails (all detectors if no combinations)
-  bool mCosmicsExt{false};                     // read TrackCosmicsExtended instead of the collision data
-  std::vector<int> mTrackSources;
-  int mNThreads{1};
-  const Params* mParams{nullptr};
-  int mLane = 0;
-  int mNLanes = 1;
-  std::string mMilleOutName{};
-  std::optional<MisalignmentConfig> mMisalignment; // injected misalignment, if AlignParams.misAlgJson is given
-};
 
 void AlignmentSpec::init(InitContext& ic)
 {
@@ -653,6 +421,34 @@ bool AlignmentSpec::canFormDetCombination(DetID::mask_t available) const
   return mDetCombinations.empty() || std::any_of(mDetCombinations.begin(), mDetCombinations.end(), [&](auto required) {
            return (available & required) == required;
          });
+}
+
+// the barrel tracks are processed if a --detectors combination (any if none) is not the MFT, whose combinations contain only it
+bool AlignmentSpec::withBarrelTracks() const
+{
+  return mDetCombinations.empty() || std::any_of(mDetCombinations.begin(), mDetCombinations.end(), [](auto comb) { return !comb[DetID::MFT]; });
+}
+
+// ITS loaded only for the vertex of the MFT tracks (ITS in no --detectors combination) has no data in the fit: all its DOFs are fixed,
+// whatever dofConfigJson frees, not to leave free Millepede parameters w/o measurements
+void AlignmentSpec::fixImplicitITS()
+{
+  const bool itsAligned = mDetCombinations.empty() || std::any_of(mDetCombinations.begin(), mDetCombinations.end(), [](auto comb) { return comb[DetID::ITS]; });
+  if (!mMFT || !mITS || mITS->getTopVolume() == nullptr || itsAligned) {
+    return;
+  }
+  int nFixed = 0;
+  mITS->getTopVolume()->traverse([&nFixed](Volume* vol) {
+    for (auto* dofs : {vol->getRigidBody(), vol->getCalib()}) {
+      if (dofs) {
+        nFixed += dofs->nFreeDOFs();
+        dofs->setAllFree(false);
+      }
+    }
+  });
+  if (nFixed > 0) {
+    LOGP(warn, "ITS is loaded only for the vertex of the MFT tracks: its {} DOFs freed by dofConfigJson are fixed", nFixed);
+  }
 }
 
 // Collect both legs with track-dependent quantities evaluated from their references. Drop only the points
@@ -807,6 +603,7 @@ void AlignmentSpec::process() // collisions
   std::unordered_map<GTrackID, bool> ambigTable;
   const int nvRefs = primVer2TRefs.size();
   mProcessingStats.nPV += nvRefs - 1;
+  std::vector<std::optional<PVertex>> refitPVs(nvRefs); // per vertex reference: the vertex refitted with ITS, if usable for the constraint
   for (int ivref = 0; ivref < nvRefs; ivref++) {
     // the last reference holds the tracks not attached to any vertex
     const PVertex* vtx = (ivref < nvRefs - 1) ? &primVertices[ivref] : nullptr;
@@ -827,6 +624,9 @@ void AlignmentSpec::process() // collisions
       mProcessingStats.nPVRefitAcc++;
       useVertexConstraint = true; // the tracks of this vertex are fitted with the vertex point
     }
+    if (useVertexConstraint && vtx) {
+      refitPVs[ivref] = vtxRefit; // the same vertex is used by the MFT tracks
+    }
     collectVertexTracks(primVer2TRefs[ivref], useVertexConstraint, ambigTable, resTracks);
     refitTracks(resTracks, useVertexConstraint);
     std::vector<std::vector<Track*>> commonVertexGroups;
@@ -835,9 +635,16 @@ void AlignmentSpec::process() // collisions
     }
     buildVertexTrajectories(resTracks, useVertexConstraint, commonVertexGroups, gblTraj);
   }
+  if (mMFT) {
+    processMFT(refitPVs, gblTraj);
+  }
   LOGP(info, "Processing stats: {}", mProcessingStats.asString());
   mGBLStatSingle.print("Single-track");
   mGBLStatVertex.print("Multi-track ");
+  if (mMFT) {
+    mGBLStatMFTSingle.print("MFT single-track");
+    mGBLStatMFTVertex.print("MFT multi-track ");
+  }
   writeMilleRecords(gblTraj);
 }
 
@@ -848,6 +655,11 @@ void AlignmentSpec::collectVertexTracks(const V2TRef& trackRef, bool useVertexCo
   const auto primVerGIs = mRecoData->getPrimaryVertexMatchedTracks();
   resTracks.clear();
   for (int src : mTrackSources) {
+    // the MFT tracks are processed by processMFT; the sources of a detector loaded only implicitly (ITS for the vertex of the MFT
+    // tracks) cannot give an accepted combination
+    if (src == GTrackID::MFT || !canFormDetCombination(GTrackID::getSourceDetectorsMask(src))) {
+      continue;
+    }
     const int start = trackRef.getFirstEntryOfSource(src), end = start + trackRef.getEntriesOfSource(src);
     for (int ti = start; ti < end; ti++) {
       const auto trackIndex = primVerGIs[ti];
@@ -1176,6 +988,9 @@ void AlignmentSpec::initOnFirstTF()
   if (mITS) {
     o2::its::GeometryTGeo::Instance()->fillMatrixCache(o2::math_utils::bit2Mask(o2::math_utils::TransformType::T2L, o2::math_utils::TransformType::L2G, o2::math_utils::TransformType::T2G));
   }
+  if (mMFT) {
+    o2::mft::GeometryTGeo::Instance()->fillMatrixCache(o2::math_utils::bit2Mask(o2::math_utils::TransformType::L2G));
+  }
   buildHierarchy();
   if (mITS) {
     if (!mParams->ITSSensRequest.empty()) {
@@ -1194,7 +1009,7 @@ void AlignmentSpec::initOnFirstTF()
   if (!mOutOpt[o2::align::OutputOpt::MilleRes] && !mCosmicsExt) { // the vertexer is not used for cosmics
     initVertexer();
   }
-  if (mParams->corrType == static_cast<int>(o2::base::PropagatorD::MatCorrType::USEMatCorrTGeo) && mNThreads > 1) {
+  if ((mParams->corrType == static_cast<int>(o2::base::PropagatorD::MatCorrType::USEMatCorrTGeo) || mMFT) && mNThreads > 1) { // the MFT always uses TGeo
     // per-thread TGeo navigators: mutex-free material queries from the OpenMP regions. Serial call, done last,
     // after every initialisation which touches the geometry (TGeo creates the per-thread data only once)
     o2::base::GeometryManager::setMaxThreads(mNThreads);
@@ -1216,14 +1031,13 @@ void AlignmentSpec::initVertexer()
 // The base derivative is computed in the tracking frame while the alignment is done in the local
 // one, dr/da_(LOC) = dr/da_(TRK) * da_(TRK)/da_(LOC), and is then transported level by level with
 // the local-to-parent jacobian of each child.
-AlignmentSpec::PointGlobals AlignmentSpec::buildPointGlobals(const FrameInfoExt& frame, const TrackD& wTrk, std::vector<Volume*>& contributingVolumes)
+AlignmentSpec::PointGlobals AlignmentSpec::buildPointGlobals(const FrameInfoExt& frame, const DerivativeContext& derCtx, std::vector<Volume*>& contributingVolumes)
 {
   const auto volIt = mChip2Hiearchy.find(frame.label); // as assigned by the detector owning the frame
   if (volIt == mChip2Hiearchy.end()) {
     LOGP(fatal, "Cannot find global label: {}", frame.label.asString());
   }
   auto* tileVol = volIt->second;
-  const auto derCtx = makeDerivativeContext(frame, wTrk);
 
   // count rigid body columns: only volumes with real DOFs (not DOFPseudo).
   // The chain walks up to the common root of all detectors, which owns no DOFs: the top
@@ -1306,8 +1120,8 @@ void AlignmentSpec::buildHierarchy()
   // detectors as unrelated as the mean vertex and the TPC, are not mutually constrained.
   mHierarchy = Volume::makeRoot();
   for (auto* det : mDetectors) {
-    if (det->getDetIdx() == Detector::DetPVT && (mParams->usePVConstraintMinTracks <= 0 || mCosmicsExt)) {
-      continue; // w/o the PV constraint (and for cosmics) the mean vertex is neither used nor aligned
+    if (det->getDetIdx() == Detector::DetPVT && (mParams->usePVConstraintMinTracks <= 0 || mCosmicsExt || !withBarrelTracks())) {
+      continue; // w/o the PV constraint, for cosmics and w/o barrel tracks (MFT only, not using it) the mean vertex is neither used nor aligned
     }
     // the calibration slots must be known before the hierarchy is built: a detector calibrated per
     // time slot prepares the labels of all its slots on the volume owning the DOFs
@@ -1324,6 +1138,7 @@ void AlignmentSpec::buildHierarchy()
     // top volume of any detector: no DOF is fixed or freed by the hierarchy construction itself
     Volume::applyDOFConfig(mHierarchy.get(), mParams->dofConfigJson);
   }
+  fixImplicitITS();
 
   mHierarchy->finalise();
   for (auto* det : mDetectors) {
@@ -1414,7 +1229,6 @@ bool AlignmentSpec::loadVolumeStatistics(const std::string& fname)
 bool AlignmentSpec::getTransportJacobian(const TrackD& track, double xTo, double alphaTo, gbl::Matrix5d& jac, gbl::Matrix5d& err, bool invertFirst, int eLossSign)
 {
   auto prop = o2::base::PropagatorD::Instance();
-  const auto minStep = std::sqrt(std::numeric_limits<double>::epsilon());
   const gbl::Vector5d x0(track.getParams());
 
   auto propagate = [&](gbl::Vector5d& p) -> bool {
@@ -1437,76 +1251,7 @@ bool AlignmentSpec::getTransportJacobian(const TrackD& track, double xTo, double
   };
 
   const auto calculateColumn = [&](int iPar) -> bool {
-    // step size
-    double h = std::min(mParams->ridderMaxIniStep[iPar], std::max(minStep, std::abs(track.getParam(iPar)) * mParams->ridderRelIniStep[iPar]) * std::pow(mParams->ridderShrinkFac, mParams->ridderMaxExtrap / 2));
-    // Romberg tableau
-    Eigen::MatrixXd cur(track::kNParams, mParams->ridderMaxExtrap);
-    Eigen::MatrixXd pre(track::kNParams, mParams->ridderMaxExtrap);
-    double normErr = std::numeric_limits<double>::max();
-    gbl::Vector5d bestDeriv = gbl::Vector5d::Constant(std::numeric_limits<double>::max());
-    for (int iExt{0}; iExt < mParams->ridderMaxExtrap; ++iExt) {
-      gbl::Vector5d xPlus = x0, xMinus = x0;
-      xPlus(iPar) += h;
-      xMinus(iPar) -= h;
-      if (!propagate(xPlus) || !propagate(xMinus)) {
-        // a perturbed track may leave the propagation limits (maxSnp): at the 1st extrapolation the step is shrunk (down to minStep)
-        // and retried; at a later one the best estimate so far is kept
-        bool ok = false;
-        if (iExt == 0) {
-          for (int iShrink = 0; iShrink < 12 && !ok && h / mParams->ridderShrinkFac >= minStep; ++iShrink) {
-            h /= mParams->ridderShrinkFac;
-            xPlus = x0;
-            xMinus = x0;
-            xPlus(iPar) += h;
-            xMinus(iPar) -= h;
-            ok = propagate(xPlus) && propagate(xMinus);
-          }
-        }
-        if (!ok) {
-          if (iExt > 0) {
-            break; // bestDeriv holds the estimate of the previous extrapolations
-          }
-          return false;
-        }
-      }
-      cur.col(0) = (xPlus - xMinus) / (2.0 * h);
-      if (!iExt) {
-        bestDeriv = cur.col(0);
-      }
-      // shrink step in next iteration
-      h /= mParams->ridderShrinkFac;
-      // richardson extrapolation
-      double fac = mParams->ridderShrinkFac * mParams->ridderShrinkFac;
-      for (int k{1}; k <= iExt; ++k) {
-        cur.col(k) = (fac * cur.col(k - 1) - pre.col(k - 1)) / (fac - 1.0);
-        fac *= mParams->ridderShrinkFac * mParams->ridderShrinkFac;
-        double e = std::max((cur.col(k) - cur.col(k - 1)).norm(), (cur.col(k) - pre.col(k - 1)).norm());
-        if (e <= normErr) {
-          normErr = e;
-          bestDeriv = cur.col(k);
-          if (normErr < mParams->ridderEps) {
-            break;
-          }
-        }
-      }
-      if (normErr < mParams->ridderEps) {
-        break;
-      }
-      // check stability
-      if (iExt > 0) {
-        double tableauErr = (cur.col(iExt) - pre.col(iExt - 1)).norm();
-        if (tableauErr >= 2.0 * normErr) {
-          break;
-        }
-      }
-      std::swap(cur, pre);
-    }
-    if (bestDeriv.isApproxToConstant(std::numeric_limits<double>::max())) {
-      return false;
-    }
-    jac.col(iPar) = bestDeriv;
-    err.col(iPar) = gbl::Vector5d::Constant(normErr);
-    return true;
+    return detail::ridderColumn(*mParams, x0, iPar, propagate, jac, err);
   };
 
   bool parallel = false;
@@ -1738,7 +1483,7 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
           return false;
         }
         msErrOut = getMSAngle(wTrk, lt.getX2X0(), mParams->msLogX2X0, mParams->msLogMinX2X0);
-        jacGBL = toGBLOrder(jacALICE);
+        jacGBL = detail::toGBLOrder(jacALICE);
         if (useCurvQP()) {
           jacGBL = toCurvQP(jacGBL, trkFrom, wTrk);
         }
@@ -1825,7 +1570,7 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
     // serve to inject the misalignment
     PointGlobals globals;
     if (!frame.isVertex()) {
-      globals = buildPointGlobals(frame, wTrk, contributingVolumes);
+      globals = buildPointGlobals(frame, makeDerivativeContext(frame, wTrk), contributingVolumes);
     }
     // measurement
     const auto& cluster = frame.cluster;
@@ -1839,7 +1584,7 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
       if (mMisalignment && !frame.isVertex() && !applyMisalignment(res, frame, wTrk, itsGID, globals)) {
         return false;
       }
-      if (!getMeasurementPrecision(cluster, prec)) {
+      if (!detail::getMeasurementPrecision(cluster, prec)) {
         LOGP(warn, "Abandon track {}: non-positive covariance of the point {}", resTrack.gid.asString(), frame.asString());
         return false;
       }
@@ -1933,7 +1678,7 @@ bool AlignmentSpec::fitGBLTrajectory(gbl::GblTrajectory& traj, float kfChi2Ndf, 
   if (fitDone) {
     *fitDone = false;
   }
-  const bool multiTrack = &gblStat == &mGBLStatVertex;
+  const bool multiTrack = &gblStat == &mGBLStatVertex || &gblStat == &mGBLStatMFTVertex;
   auto& nTried = multiTrack ? mProcessingStats.nGBLFitMulti : mProcessingStats.nGBLFitSingle;
   auto& nFailed = multiTrack ? mProcessingStats.nGBLFitMultiFail : mProcessingStats.nGBLFitSingleFail;
   ++nTried;
@@ -2329,18 +2074,30 @@ void AlignmentSpec::writeDbgTrack(const Track& resTrack, bool composed, bool acc
 bool AlignmentSpec::applyMisalignment(Eigen::Vector2d& res, const FrameInfoExt& frame, const TrackD& wTrk, GTrackID itsGID, const PointGlobals& globals)
 {
   const Eigen::Vector2d resOrig = res;
-  for (size_t k = 0; k < globals.labels.size(); ++k) {
-    if (const double val = mMisalignment->getLinearValue(static_cast<uint32_t>(globals.labels[k])); val != 0.) {
-      res += globals.der.col(k) * val;
-    }
-  }
+  applyLinearMisalignment(res, globals);
   const auto* leaf = mChip2Hiearchy.at(frame.label); // the same volume as in buildPointGlobals
   if (const auto* exact = mMisalignment->getExact(leaf->getParent())) {
     if (!applyExactMisalignment(res, frame, wTrk, itsGID, *leaf->getParent(), *exact)) {
       return false;
     }
   }
+  writeMisalignmentDbg(res, resOrig, frame);
+  return true;
+}
 
+void AlignmentSpec::applyLinearMisalignment(Eigen::Vector2d& res, const PointGlobals& globals) const
+{
+  for (size_t k = 0; k < globals.labels.size(); ++k) {
+    if (const double val = mMisalignment->getLinearValue(static_cast<uint32_t>(globals.labels[k])); val != 0.) {
+      res += globals.der.col(k) * val;
+    }
+  }
+}
+
+// the "mis" tree: z and phi are the cluster Z and alpha of the tracking frame, for the MFT the global y and 0
+void AlignmentSpec::writeMisalignmentDbg(const Eigen::Vector2d& res, const Eigen::Vector2d& resOrig, const FrameInfoExt& frame)
+{
+  const auto* leaf = mChip2Hiearchy.at(frame.label);
   if (mOutOpt[o2::align::OutputOpt::MisRes] && mDBGOut && res != resOrig) {
     (*mDBGOut) << "mis"
                << "dy=" << res[0]
@@ -2353,7 +2110,6 @@ bool AlignmentSpec::applyMisalignment(Eigen::Vector2d& res, const FrameInfoExt& 
                << "phi=" << frame.alpha
                << "\n";
   }
-  return true;
 }
 
 // Non-linear deformation of an ITS3 half barrel (see MisalignmentConfig, "model": "exact"):
@@ -2645,6 +2401,13 @@ void AlignmentSpec::finaliseCCDB(ConcreteDataMatcher& matcher, void* obj)
     return;
   }
 #endif
+  if (matcher == ConcreteDataMatcher("MFT", "CLUSDICT", 0)) {
+    LOG(info) << "mft cluster dictionary updated";
+    if (mMFT) {
+      mMFT->setTopologyDictionary((const o2::itsmft::TopologyDictionary*)obj);
+    }
+    return;
+  }
   if (matcher == ConcreteDataMatcher("TRD", "CALVDRIFTEXB", 0)) {
     LOG(info) << "TRD CalVdriftExB updated";
     mTRD->setCalVdriftExB((const o2::trd::CalVdriftExB*)obj);
@@ -2659,7 +2422,7 @@ void AlignmentSpec::finaliseCCDB(ConcreteDataMatcher& matcher, void* obj)
   }
 }
 
-DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t detectors, const std::vector<DetID::mask_t>& detCombinations, bool cosmicsExt, bool useMC, bool withITS3, bool requestCTPLumi, o2::align::OutputEnum out, bool itsStag)
+DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t detectors, const std::vector<DetID::mask_t>& detCombinations, bool cosmicsExt, bool useMC, bool withITS3, bool requestCTPLumi, o2::align::OutputEnum out, bool itsStag, bool mftStag)
 {
 #ifndef ENABLE_UPGRADES
   if (withITS3) {
@@ -2668,6 +2431,7 @@ DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t 
 #endif
   auto dataRequest = std::make_shared<DataRequest>();
   dataRequest->setITSPerLayer(itsStag);
+  dataRequest->setMFTPerLayer(mftStag);
   std::shared_ptr<o2::base::GRPGeomRequest> ggRequest{nullptr};
   auto detMask = GTrackID::getSourcesDetectorsMask(detectors);
 

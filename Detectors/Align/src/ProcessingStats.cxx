@@ -62,6 +62,15 @@ Long64_t ProcessingStats::Merge(TCollection* collection)
     }
     nTPCPoints += other->nTPCPoints;
     nTOFPoints += other->nTOFPoints;
+    for (size_t iLayer = 0; iLayer < nMFTLrPoints.size(); ++iLayer) {
+      nMFTLrPoints[iLayer] += other->nMFTLrPoints[iLayer];
+    }
+    nMFTTrc += other->nMFTTrc;
+    nMFTTrcPVSel += other->nMFTTrcPVSel;
+    nMFTPVGBLAcc += other->nMFTPVGBLAcc;
+    nMFTTrcMultiPVAcc += other->nMFTTrcMultiPVAcc;
+    nMFTTrcSinglePVAcc += other->nMFTTrcSinglePVAcc;
+    nMFTTrcNoPVAcc += other->nMFTTrcNoPVAcc;
     for (const auto& [label, count] : other->nTrcByLabel) {
       nTrcByLabel[label] += count;
     }
@@ -80,15 +89,22 @@ Long64_t ProcessingStats::Merge(TCollection* collection)
 
 std::string ProcessingStats::asString() const
 {
-  return fmt::format("TF={}, PV={} PVRefitAcc={} PVGBLAcc={} trc={} trcMultiPVAcc={} trcSinglePVAcc={} trcNoPVAcc={}",
-                     nTF, nPV, nPVRefitAcc, nPVGBLAcc, nTrc, nTrcMultiPVAcc, nTrcSinglePVAcc, nTrcNoPVAcc);
+  // trc/trcMultiPVAcc/trcSinglePVAcc/trcNoPVAcc/PVGBLAcc are the barrel (non-MFT) counters, 0 with no barrel --detectors
+  // combination (e.g. MFT-only runs); the MFT path has its own track and PV counters, nMFT*
+  auto str = fmt::format("TF={}, PV={} PVRefitAcc={}\n\tBarrel: trc={} trcMultiPVAcc={} trcSinglePVAcc={} trcNoPVAcc={} PVGBLAcc={}",
+                         nTF, nPV, nPVRefitAcc, nTrc, nTrcMultiPVAcc, nTrcSinglePVAcc, nTrcNoPVAcc, nPVGBLAcc);
+  if (nMFTTrc) {
+    str += fmt::format("\n\tMFT: trc={} trcPVSel={} trcMultiPVAcc={} trcSinglePVAcc={} trcNoPVAcc={} PVGBLAcc={}",
+                       nMFTTrc, nMFTTrcPVSel, nMFTTrcMultiPVAcc, nMFTTrcSinglePVAcc, nMFTTrcNoPVAcc, nMFTPVGBLAcc);
+  }
+  return str;
 }
 
 TH1F ProcessingStats::createStatHisto(const std::string& pattern) const
 {
   const geomutils::VolumePattern volumePattern(pattern);
-  constexpr int nBaseCounters = 8;
-  constexpr int nDetectorCounters = 7 + 7 + 6 + 2;
+  constexpr int nBaseCounters = 14;
+  constexpr int nDetectorCounters = 7 + 7 + 6 + 2 + 10;
   int nVolumeCounters{0};
   for (const auto& [label, count] : nTrcByLabel) {
     const auto nameIt = labelToSymName.find(label);
@@ -100,8 +116,10 @@ TH1F ProcessingStats::createStatHisto(const std::string& pattern) const
   constexpr int nCounters = nBaseCounters + nDetectorCounters;
   TH1F histogram("Stats", fmt::format("statistics: {}", pattern).c_str(), nCounters + nVolumeCounters, 0., nCounters + nVolumeCounters);
   histogram.SetDirectory(nullptr);
-  const uint32_t counterValues[] = {nTF, nPV, nPVRefitAcc, nPVGBLAcc, nTrc, nTrcMultiPVAcc, nTrcSinglePVAcc, nTrcNoPVAcc};
-  const char* counterNames[] = {"nTF", "nPV", "nPVRefitAcc", "nPVGBLAcc", "nTrc", "nTrcMultiPVAcc", "nTrcSinglePVAcc", "nTrcNoPVAcc"};
+  const uint32_t counterValues[] = {nTF, nPV, nPVRefitAcc, nPVGBLAcc, nTrc, nTrcMultiPVAcc, nTrcSinglePVAcc, nTrcNoPVAcc,
+                                    nMFTTrc, nMFTTrcPVSel, nMFTPVGBLAcc, nMFTTrcMultiPVAcc, nMFTTrcSinglePVAcc, nMFTTrcNoPVAcc};
+  const char* counterNames[] = {"nTF", "nPV", "nPVRefitAcc", "nPVGBLAcc", "nTrc", "nTrcMultiPVAcc", "nTrcSinglePVAcc", "nTrcNoPVAcc",
+                                "nMFTTrc", "nMFTTrcPVSel", "nMFTPVGBLAcc", "nMFTTrcMultiPVAcc", "nMFTTrcSinglePVAcc", "nMFTTrcNoPVAcc"};
   int bin{1};
   for (size_t iCounter = 0; iCounter < nBaseCounters; ++iCounter) {
     histogram.SetBinContent(bin, counterValues[iCounter]);
@@ -122,6 +140,7 @@ TH1F ProcessingStats::createStatHisto(const std::string& pattern) const
   histogram.GetXaxis()->SetBinLabel(bin++, "nTPCPoints");
   histogram.SetBinContent(bin, nTOFPoints);
   histogram.GetXaxis()->SetBinLabel(bin++, "nTOFPoints");
+  addArrayCounters("nMFTLrPoints", nMFTLrPoints);
   for (const auto& [label, count] : nTrcByLabel) {
     const auto nameIt = labelToSymName.find(label);
     if (nameIt == labelToSymName.end() || !matchesVolumePattern(volumePattern, nameIt->second)) {
@@ -145,6 +164,9 @@ void ProcessingStats::Print(Option_t* option) const
   }
   for (size_t iLayer = 0; iLayer < nTRDLrPoints.size(); ++iLayer) {
     LOGP(info, "\tTRD layer {}: points={}", iLayer, nTRDLrPoints[iLayer]);
+  }
+  for (size_t iLayer = 0; iLayer < nMFTLrPoints.size(); ++iLayer) {
+    LOGP(info, "\tMFT layer {}: points={}", iLayer, nMFTLrPoints[iLayer]);
   }
   const std::string pattern = option == nullptr ? std::string{} : std::string{option};
   if (!pattern.empty()) {
