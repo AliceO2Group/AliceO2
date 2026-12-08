@@ -1160,11 +1160,12 @@ void GPUQA::RunQA(bool matchOnly, const std::vector<o2::tpc::TrackTPC>* tracksEx
             const int32_t lowestRow = lowestCl.row;
             mPadRow[0]->Fill(lowestPadRow[i], lowestRow, 1.f);
             mPadRow[1]->Fill(CAMath::ATan2(trk.GetParam().GetY(), trk.GetParam().GetX()), lowestRow, 1.f);
+            const auto& cl = clNative->clustersLinear[lowestCl.num];
+            float x, y, z;
+            mTracking->GetTPCTransform()->Transform(lowestCl.sector, lowestCl.row, cl.getPad(), cl.getTime(), x, y, z, trk.GetParam().GetTOffset());
+            const float phi = CAMath::ATan2(y, x);
+            mPadRowNTracks += CAMath::Abs(phi) < 0.15;
             if (lowestPadRow[i] < 10 && lowestRow > lowestPadRow[i] + 3) {
-              const auto& cl = clNative->clustersLinear[lowestCl.num];
-              float x, y, z;
-              mTracking->GetTPCTransform()->Transform(lowestCl.sector, lowestCl.row, cl.getPad(), cl.getTime(), x, y, z, trk.GetParam().GetTOffset());
-              float phi = CAMath::ATan2(y, x);
               mPadRow[2]->Fill(phi, lowestRow, 1.f);
               if (CAMath::Abs(phi) < 0.15) {
                 const float time = cl.getTime();
@@ -2414,6 +2415,9 @@ int32_t GPUQA::DrawQAHistograms(TObjArray* qcout)
         total[l] = sumDen[l] > 0. ? 100. * sumNum[l] / sumDen[l] : 0.;
       }
       GPUInfo("QA Stats: %-13s - Eff %5.2f (%6.2f) - Clone %5.2f (%6.2f) - Fake %5.2f (%6.2f)", names[j], avg[0], total[0], avg[1], total[1], avg[2], total[2]);
+    }
+    if (mQATasks & taskClusterAttach) {
+      fprintf(stdout, "\t%40s: %'12" PRIu64 " (%6.2f%%)\n", "Tracks w/o inner row", (uint64_t)mPadRow[3]->GetEntries(), mPadRowNTracks ? 100. * mPadRow[3]->GetEntries() / mPadRowNTracks : 0.);
     }
   }
 

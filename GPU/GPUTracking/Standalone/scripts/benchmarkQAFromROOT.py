@@ -11,7 +11,7 @@
 # or submit itself to any jurisdiction.
 
 # Usage: benchmarkQAFromROOT.py RESULT_DIR [RUN], to be run in the environment of the standalone build (prepare.sh, needs PyROOT).
-# For results of old commits whose qa.txt lacks the "QA Stats" lines (efficiency / clone / fake rate vs pt): recomputes them from the histograms in plots/output.root, as GPUQA.cxx does, and appends them to qa.txt, so that benchmarkAnalyze.py reads them.
+# For results of old commits whose qa.txt lacks the "QA Stats" lines (efficiency / clone / fake rate vs pt, tracks w/o inner row): recomputes them from the histograms in plots/output.root, as GPUQA.cxx does, and appends the missing ones to qa.txt, so that benchmarkAnalyze.py reads them.
 # Without RUN only prints the lines.
 
 import os
@@ -23,10 +23,7 @@ NAMES = ["Prim findable", "Prim all", "Sec findable", "Sec all"]
 FINDABLE_NAMES = ["All", "Findable"]  # Histogram names of GPUQA.cxx: index 0 ("All") are the findable tracks
 
 
-def qaStats(fileName):
-    f = ROOT.TFile.Open(fileName)
-    if not f or f.IsZombie():
-        return None
+def qaStats(f):
     lines = ["QA Stats: Tracking performance vs Pt: average over the Pt bins (all tracks) - recomputed from plots/output.root (efficiency in brackets without pt bins with 0 reconstructed tracks)"]
     for j, name in enumerate(NAMES):
         base = "%s%s" % (FINDABLE_NAMES[j % 2], ["Prim", "Sec"][j // 2])
@@ -54,8 +51,12 @@ def qaStats(fileName):
         avg = [100. * sumRatio[l] / nBins[l] if nBins[l] else 0. for l in range(3)]
         tot = [100. * sumNum[l] / sumDen[l] if sumDen[l] > 0 else 0. for l in range(3)]
         lines.append("QA Stats: %-13s - Eff %5.2f (%6.2f) - Clone %5.2f (%6.2f) - Fake %5.2f (%6.2f)" % (name, avg[0], tot[0], avg[1], tot[1], avg[2], tot[2]))
-    f.Close()
     return lines
+
+
+def padRow(f):
+    h = f.Get("padrow3")  # The percentage is not available, its reference count is not stored
+    return ["\t%40s: %12s   (recomputed from plots/output.root)" % ("Tracks w/o inner row", f"{int(h.GetEntries()):,}")] if h else None
 
 
 if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "RUN"):
@@ -67,16 +68,21 @@ for c in sorted(os.listdir(resultDir)):
     if not os.path.isfile(qaFile):
         continue
     with open(qaFile, errors="replace") as fQA:
-        if any(l.startswith("QA Stats: Prim findable") for l in fQA):
-            continue
-    lines = qaStats(rootFile) if os.path.isfile(rootFile) else None
-    if lines is None:
-        print("%s: no usable %s" % (c, rootFile))
+        text = fQA.read()
+    missing = [fn for key, fn in (("\nQA Stats: Prim findable", qaStats), ("Tracks w/o inner row:", padRow)) if key not in "\n" + text]
+    if not missing:
+        continue
+    f = ROOT.TFile.Open(rootFile) if os.path.isfile(rootFile) else None
+    lines = [l for fn in missing for l in (fn(f) if f and not f.IsZombie() else None) or []]
+    if f:
+        f.Close()
+    if not lines:
+        print("%s: nothing usable in %s" % (c, rootFile))
         nFailed += 1
         continue
     print(c + ":\n  " + "\n  ".join(lines))
     if len(sys.argv) == 3:
         with open(qaFile, "a") as fQA:
-            fQA.write("\n".join(lines) + "\n")
+            fQA.write(("" if text.endswith("\n") else "\n") + "\n".join(lines) + "\n")
     nDone += 1
 print("%d qa.txt files %s, %d without usable output.root" % (nDone, "extended" if len(sys.argv) == 3 else "to extend", nFailed))

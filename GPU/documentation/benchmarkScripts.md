@@ -85,10 +85,10 @@ Values taken from the outputs:
 - `pipelined.txt`: average number of output tracks (rounded to an integer), pipeline wall time per event.
 - `taskTimes.txt` (last run): total and CPU time per step, DMA transfer times.
 - `kernelTimes.txt` (last run): time per kernel.
-- `qa.txt`: average number of output tracks (rounded to an integer), efficiency, clone and fake rate (average over the pt bins) of primary findable and of all secondary tracks; fractions of correctly attached (also their number), fake attached, adjacent and fake adjacent clusters.
+- `qa.txt`: average number of output tracks (rounded to an integer), efficiency, clone and fake rate (average over the pt bins) of primary findable and of all secondary tracks; fractions of correctly attached (also their number), fake attached, adjacent and fake adjacent clusters; number of tracks without inner row (line `Tracks w/o inner row` after the `QA Stats` lines: tracks whose lowest cluster is more than 3 rows above the lowest row of their MC clusters (below row 10), at |phi| < 0.15, the entries of the QA histogram `padrow3`).
 
 Output files in `RESULT_DIR`:
-- `benchmarkResults.csv`: one line per included commit with all parsed values. Step and kernel filters apply only to the HTML table and the plots.
+- `benchmarkResults.csv`: one line per included commit with all parsed values. Step and kernel filters, `noqa` and `nokernels` apply only to the HTML table and the plots.
 - `benchmarkResults.html`: table with one row per commit, column groups commit (number = position in the git history of the range, so it jumps over commits that are not shown; message), physics (tracks of the pipelined run and of the QA run, QA), pipeline time, step times, kernel times (sorted by their time in the last commit). Hovering over a value shows the column name, the previous value and the change. Commit numbers in red mark failed builds or runs, except for a QA-only failure, which appears in the tooltip and CSV status. The last row shows the change between the first and the last commit (difference in percent points for percentages, relative change in percent otherwise).
 - `benchmarkPlots.html`: interactive plots of the total wall time per event (the pipeline time, over the commit number and over the date), step times, the slowest kernels, QA efficiencies / rates and QA cluster fractions. The axis maxima are rounded up to at most 2 non-zero digits (e.g. 980). The x axis is the commit number in the git history; the date plot uses the author date of the first commit, then for each commit max(its author date, date of the previous commit + 1 h). The QA values are shown as change relative to the first commit, curve k starts on grid line k; the left axis has a fixed step per grid line, the step of the right axis (dashed curves) is the smallest value of 1, 1.5, 2, 3, ..., 9 times a power of 10 (at least 0.1 percent points) that fits all right curves into the range of the left axis.
 - `benchmarkPlot_{pipeline,pipeline_date,steps,kernels,qa_tracks,qa_clusters}.pdf`: the same plots. The PDF of a plot without data is removed.
@@ -117,9 +117,10 @@ Removes all commit folders in `RESULT_DIR/benchmarkResults` that are not in the 
 benchmarkQAFromROOT.py RESULT_DIR [RUN]
 ```
 
-For results of old commits, whose `qa.txt` lacks the `QA Stats` lines (efficiency, clone and fake rate vs pt, read by `benchmarkAnalyze.py`): recomputes them from the histograms in `plots/output.root` in the same way as the QA, and appends them to `qa.txt`, with a header line saying so. Files that already have the lines are not touched, so it can be run repeatedly. Without `RUN`, it only prints the lines. Needs PyROOT (`prepare.sh` environment).
+For results of old commits, whose `qa.txt` lacks the `QA Stats` lines (efficiency, clone and fake rate vs pt, tracks without inner row, read by `benchmarkAnalyze.py`): recomputes the missing ones from the histograms in `plots/output.root` in the same way as the QA, and appends them to `qa.txt`, with a header line saying so. Files that already have the lines are not touched, so it can be run repeatedly. Without `RUN`, it only prints the lines. Needs PyROOT (`prepare.sh` environment).
 
 - Clone and fake rates come from the histograms of reconstructed, clone and fake tracks. The histogram of the MC tracks is not stored, so the efficiency is taken from the stored efficiency graph (rec / MC per pt bin). The bin averages are exact (all values identical to the original lines in a test on commits that have them); in the total efficiency in brackets, pt bins without reconstructed tracks are missing (not used by `benchmarkAnalyze.py`).
+- Tracks without inner row: the number of entries of the histogram `padrow3`, without the percentage (its reference count is not stored).
 - Other missing QA values (e.g. cluster counts) are not recovered.
 
 # 5. Example
