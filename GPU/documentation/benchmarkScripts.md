@@ -78,6 +78,8 @@ benchmarkAnalyze.py RESULT_DIR GIT_REPO FIRST_COMMIT LAST_COMMIT [OPTIONS]
   - `allkernels`: keep the kernels whose maximum is below 0.1 % of the pipeline time per event (dropped by default).
   - `minKernelTime=n`: drop the kernels whose maximum is below n us instead.
   - `kernelFilter=xxx`: keep only kernels whose name contains xxx.
+  - `noqa`: no QA columns (including the QA track count) and no QA plots.
+  - `nokernels`: no kernel columns and no kernel plot.
 
 Values taken from the outputs:
 - `pipelined.txt`: average number of output tracks (rounded to an integer), pipeline wall time per event.
