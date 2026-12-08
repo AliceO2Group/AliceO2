@@ -5,7 +5,7 @@ The standalone benchmark (`./ca`, or `o2-gpu-standalone-benchmark` in O2) has a 
 # 1. Syntax
 
 ```
-./ca -e <dataset> --benchmark [sync|async|combined|alldetectors]-[gpu|cpu]-[wall|kernel] (--runs N | -n N) [--gpuType CUDA|HIP|OCL|CPUDEVICE|...] [-s S]
+./ca -e <dataset> --benchmark [sync|async|combined|alldetectors]-[gpu|cpu]-[wall|steps|kernel] (--runs N | -n N) [--gpuType CUDA|HIP|OCL|CPUDEVICE|...] [-s S]
 ```
 
 The benchmark string has 3 parts, separated by `-`:
@@ -19,6 +19,7 @@ The benchmark string has 3 parts, separated by `-`:
 | Device | `gpu` | Run on a GPU backend (`-g`). CPUDevice counts as GPU. |
 | | `cpu` | Run on the CPU backend (`-c`). |
 | Timing | `wall` | Measure the wall time of the processing of a time frame (TF) (`--debug 0`). |
+| | `steps` | Measure the time of the reconstruction steps (`--PROCrecoTaskTiming 1`, `--debug 0`). |
 | | `kernel` | Measure the time of the individual GPU kernels / CPU tasks (`--debug 1`). |
 
 Options that must or may be given in addition:
@@ -38,7 +39,7 @@ The following are checked and give an error:
 - an unknown benchmark string,
 - `--sync` / `--async` not matching the processing mode, `--syncAsync`,
 - `--recoSteps` (the steps must not be changed, `--recoStepsGPU` is allowed),
-- `--debug` other than the value of the timing mode (0 for `wall`, 1 for `kernel`),
+- `--debug` other than the value of the timing mode (0 for `wall` and `steps`, 1 for `kernel`),
 - neither `-n` nor `--runs`, `-n` and `--runs` disagreeing, too few iterations, not enough TFs in the dataset,
 - a device that does not match the benchmark (checked after the backend is created, e.g. `--gpuType CPU` with `gpu`),
 - input data not matching the processing mode.
@@ -195,6 +196,50 @@ Maximum Memory Allocation: Host 687,669,248 / Device 10,403,805,184
 - `Total Wall Time` (49.8 s) is much larger than in the wall benchmark, due to the synchronization after every kernel; it is not a meaningful wall time.
 - With the `CPUDEVICE` backend, the `TPC Compression` step shows millions of small DMA transfers to the host: CPUDevice uses the CPU parameters, which gather the compressed clusters to the host element-wise. Real GPUs gather them on the GPU (`COMP_GATHER_MODE` 3) and transfer one block.
 
+## combined-gpu-steps
+
+This example was made with the CUDA backend on an NVIDIA RTX 5090, on the `reference_50kHz` dataset (one 32-orbit TF of the `50kHz` type).
+
+```
+$ ./ca --benchmark combined-gpu-steps -e reference_50kHz -n 1 --runs 30
+Reading events from Directory reference_50kHz
+GPU Tracker library loaded and GPU tracker object created sucessfully
+Created GPUReconstruction instance for device type CUDA (2)
+Read event settings from dir events/reference_50kHz/ (solenoidBz: 5.006668, constBz 0, maxTimeBin 14257)
+Standalone Test Framework for CA Tracker - Using GPU
+Using RTC cache file rtc.cuda.cache.69DD3EA1AB
+CUDA Initialization successful (Device 0: NVIDIA GeForce RTX 5090 (Frequency 2527000, Cores 170), 1073741824 / 12000000000 bytes host / global memory, Constant memory 27815)
+GPU Tracker initialization successful
+Rescaling buffer size limits from 20500000000 to 12000000000 bytes of memory (factor 0.585366)
+Using random seed -1106932893
+Loading time: 238,225 us
+Processing Event 0
+Run 1 (thread 0)
+Event has 253799 8kb TPC ZS pages (version 4), 888107032 digits
+Event has 92327129 TPC Clusters, 0 TRD Tracklets
+Output Tracks (O2): 713880 - Clusters: 49476879 / 92327129 / 85477091 / 0 / 0 (attached / total / compressed / fitted / adjacent)
+[... Run 2 to 29 ...]
+Run 30 (thread 0)
+Event has 253799 8kb TPC ZS pages (version 4), 888107032 digits
+Event has 92327129 TPC Clusters, 0 TRD Tracklets
+Output Tracks (O2): 713884 - Clusters: 49474361 / 92327129 / 85478111 / 0 / 0 (attached / total / compressed / fitted / adjacent)
+Execution Time: Step              :       Tasks                     TPC Transformation Time:          0 us                                                                  ( Total Time :              3 us, CPU Time :              3 us,    1.00x )
+Execution Time: Step              :       Tasks                    TPC Sector Tracking Time:          0 us                                                                  ( Total Time :         99,007 us, CPU Time :         99,069 us,    1.00x )
+Execution Time: Step              :       Tasks              TPC Track Merging and Fit Time:          0 us                                                                  ( Total Time :        455,476 us, CPU Time :        455,647 us,    1.00x )
+Execution Time: Step              :       Tasks                        TPC Compression Time:          0 us                                                                  ( Total Time :        102,831 us, CPU Time :        102,863 us,    1.00x )
+Execution Time: Step              :       Tasks                    TPC Cluster Finding Time:          0 us                                                                  ( Total Time :        211,293 us, CPU Time :        211,430 us,    1.00x )
+Execution Time: General Step      :                                            Prepare Time:     14,810 us
+Execution Time: Total   :                                         Total Wall Time:    869,183 us ( CPU Time :    869,583 us,    1.00x )    (average of 29 runs)
+Sync phase: 1.01 sec per 32 orbit TF, 355.8 GPUs required (Measured wall time - Extrapolated from 92327129 clusters to 107546607)
+Maximum Memory Allocation: Host 507,510,784 / Device 10,496,210,943
+CUDA Uninitialized
+```
+
+- No double pipeline: one instance processes the TF 30 times, the result is the average over runs 2 to 30 (`average of 29 runs`).
+- `Step ... Tasks` lines: `Total Time` is the wall time per TF of each reconstruction step, `CPU Time` the CPU time of the process during the step, with the ratio CPU time / total time. The kernel time (`Time: 0 us`) is not measured, since `--debug` is 0. The GPU is synchronized only at the end of each step, not after each kernel, so the sum of the steps is close to the `Total Wall Time` (868 ms vs 869 ms here).
+- `Prepare` is the time of `GPUReconstruction::PrepareEvent` (memory setup of the TF) and of counting the digits in the ZS pages for the cluster finder (`TPCClusterizerDecodeZSCount`).
+- `Total Wall Time` is the wall time per TF. It is the time of a single TF without double pipeline (with a synchronization after each step), not the pipeline throughput of `wall` mode. The `Sync phase` line extrapolates it as above.
+
 # 3. Settings applied by the benchmark mode, and how to run the benchmarks manually
 
 The benchmark mode applies these settings (before all other option processing, since they enable further settings):
@@ -206,8 +251,9 @@ The benchmark mode applies these settings (before all other option processing, s
 | `-g` / `-c`, `--runGPUforce 1` | GPU / CPU, no fall back to the CPU | always |
 | `--runTRD` | 0 | `sync`, `combined` |
 | `--runTRD` | 1 | `alldetectors` |
-| `--tfTime` | 1 | `wall` |
-| `--debug` | 0 / 1 | `wall` / `kernel` |
+| `--tfTime` | 1 | `wall`, `steps` |
+| `--debug` | 0 / 1 | `wall`, `steps` / `kernel` |
+| `--PROCrecoTaskTiming` | 1 | `steps` |
 | `--PROCdebugSilent` | 1, cleared for the last iteration without double pipeline | always |
 | `--PROCdoublePipeline` | 1 | `gpu` with `sync` or `combined`, and `wall` |
 | `--memSize` | 12000000000 | `gpu`, if not set |
@@ -229,10 +275,15 @@ The equivalent manual command lines with the CUDA backend (`50kHz` is a dataset 
 ./ca -e 50kHz -g --gpuType CUDA --runGPUforce 1 --sync --runTRD 0 --tfTime --debug 0 --PROCdoublePipeline 1 --memSize 12000000000 --inputMemory 6000000000 --outputMemory 10000000000 --RTCenable 1 --RTCcacheOutput 1 -n 10 --runs 10 --preloadEvents
 # sync-gpu-kernel
 ./ca -e 50kHz -g --gpuType CUDA --runGPUforce 1 --sync --runTRD 0 --debug 1 --memSize 12000000000 --inputMemory 6000000000 --outputMemory 10000000000 --RTCenable 1 --RTCcacheOutput 1 --runs 5
+# sync-gpu-steps (no double pipeline)
+./ca -e 50kHz -g --gpuType CUDA --runGPUforce 1 --sync --runTRD 0 --tfTime --debug 0 --PROCrecoTaskTiming 1 --memSize 12000000000 --inputMemory 6000000000 --outputMemory 10000000000 --RTCenable 1 --RTCcacheOutput 1 --runs 5
 # combined-gpu-wall
 ./ca -e 50kHz -g --gpuType CUDA --runGPUforce 1 --runTRD 0 --tfTime --debug 0 --PROCdoublePipeline 1 --memSize 12000000000 --inputMemory 6000000000 --outputMemory 10000000000 --RTCenable 1 --RTCcacheOutput 1 --runs 10
 # combined-gpu-kernel
 ./ca -e 50kHz -g --gpuType CUDA --runGPUforce 1 --runTRD 0 --debug 1 --memSize 12000000000 --inputMemory 6000000000 --outputMemory 10000000000 --RTCenable 1 --RTCcacheOutput 1 --runs 5
+# combined-gpu-steps
+./ca -e 50kHz -g --gpuType CUDA --runGPUforce 1 --runTRD 0 --tfTime --debug 0 --PROCrecoTaskTiming 1 --memSize 12000000000 --inputMemory 6000000000 --outputMemory 10000000000 --RTCenable 1 --RTCcacheOutput 1 --runs 5
+# async-gpu-* / alldetectors-gpu-*: steps like wall, plus --PROCrecoTaskTiming 1
 # async-gpu-wall / async-gpu-kernel (no double pipeline, --runTRD unchanged)
 ./ca -e 50kHz-ctf -g --gpuType CUDA --runGPUforce 1 --async --tfTime --debug 0 --memSize 12000000000 --inputMemory 6000000000 --outputMemory 10000000000 --RTCenable 1 --RTCcacheOutput 1 --runs 5
 ./ca -e 50kHz-ctf -g --gpuType CUDA --runGPUforce 1 --async --debug 1 --memSize 12000000000 --inputMemory 6000000000 --outputMemory 10000000000 --RTCenable 1 --RTCcacheOutput 1 --runs 5
@@ -256,17 +307,19 @@ Differences of the manual commands to the benchmark mode:
 - `-g` / `-c` with `--runGPUforce 1`: select the GPU / CPU backend; with `--runGPUforce` the benchmark fails instead of falling back to the CPU if the GPU backend is not available.
 - `--runTRD 0` / `1`: disable / enable TRD tracking. The TPC benchmarks (`sync`, `combined`) disable it, since it is not part of the TPC processing and the double pipeline does not support it; `alldetectors` enables it.
 - `--debug 0` / `--debug 1`: the timing mode, see below.
+- `--PROCrecoTaskTiming 1`: measure the time of each reconstruction step (`steps` mode), see below.
 - `--PROCdebugSilent 1`: suppress the per-TF output of the debug levels (timing tables, wall time, debug messages), but still run the debug code paths. The benchmark clears it for the last iteration, so the timing is printed once, as average over all iterations except the first.
-- `--tfTime`: print the time extrapolated to a 50 kHz Pb-Pb TF (see below), only in `wall` mode.
+- `--tfTime`: print the time extrapolated to a 50 kHz Pb-Pb TF (see below), only in `wall` and `steps` mode.
 - `--memSize`: size of the GPU memory pool. The reconstruction allocates all its GPU memory once at initialization and manages it itself, the pool must be large enough for the largest TF. 12 GB are sufficient for 32-orbit 50 kHz Pb-Pb TFs.
 - `--inputMemory` / `--outputMemory`: size of the external input / output buffers in host memory, allocated once and registered (page-locked) for the GPU, as O2 does with its shared memory. The input buffer holds the raw input of the TF (not used with `--preloadEvents`), the output buffer the output (tracks, clusters, compressed clusters). With double pipeline, there is one output buffer per pipeline instance.
 - `--RTCenable 1 --RTCcacheOutput 1`: run-time compilation (RTC) of the GPU code, as used in O2 production. At initialization, the GPU code is compiled again with the actual configuration, in which all settings marked as RTC options become compile-time constants (`--RTCoptConstexpr`, default on), and code that is not needed in the current mode (e.g. sync) is removed (`--RTCoptSpecialCode`, default: on in sync mode). This gives faster kernels with fewer registers. The compilation takes from tens of seconds to minutes and is not part of the measured time. With `--RTCcacheOutput`, the result is stored in a cache file `rtc.<backend>.cache.<id>` in `--RTCTECHcacheFolder` (default `./rtccache/`) and reused by the next run with the same configuration (the id is a hash of the source code, the parameters, the compiler commands and versions, and the RTC settings). The log says `Using RTC cache file ...` or `Storing RTC compilation result in cache file ...`. Backends without RTC (OpenCL, Metal) run the precompiled code. Details: [run-time-compilation.md](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/documentation/run-time-compilation.md).
-- `--PROCdoublePipeline 1`: two reconstruction instances (master and slave) share the GPU and its memory pool and process consecutive TFs alternately, as the GPU reconstruction in O2 does in synchronous processing. While one instance finishes its TF (output transfer to the host and host-side finalization), the other one already transfers and processes the input of the next TF, so the GPU does not idle between TFs. A pipeline worker thread of the master coordinates the two instances. This measures the throughput of the GPU in production-like conditions, which is better than the inverse of the wall time of a single TF. Not used for `async` (no such overlap in async processing), `alldetectors`, and `kernel` timing (`--debug 1` synchronizes the GPU after each kernel, so there is no overlap, and the per-kernel times would be split between the instances). Details of the mechanism: the double-pipeline code in `GPUReconstruction` (`EnqueuePipeline`, `RunPipelineWorker`).
+- `--PROCdoublePipeline 1`: two reconstruction instances (master and slave) share the GPU and its memory pool and process consecutive TFs alternately, as the GPU reconstruction in O2 does in synchronous processing. While one instance finishes its TF (output transfer to the host and host-side finalization), the other one already transfers and processes the input of the next TF, so the GPU does not idle between TFs. A pipeline worker thread of the master coordinates the two instances. This measures the throughput of the GPU in production-like conditions, which is better than the inverse of the wall time of a single TF. Not used for `async` (no such overlap in async processing), `alldetectors`, `steps` timing, and `kernel` timing (`--debug 1` synchronizes the GPU after each kernel, so there is no overlap, and the per-kernel times would be split between the instances). Details of the mechanism: the double-pipeline code in `GPUReconstruction` (`EnqueuePipeline`, `RunPipelineWorker`).
 - `--preloadEvents`: load all TFs into host memory before the processing, needed for the double pipeline to cycle through different TFs.
 
 What is measured:
 - `wall` without double pipeline: `Total Wall Time` is the wall time of `GPUReconstruction::RunChains()`, i.e. of the complete processing of one TF: transfer of the input to the GPU, all reconstruction steps, transfer of the output to the host. Not included: loading the TF from disk (`Loading time`), the initialization (incl. RTC compilation and memory allocation), and the QA. It is averaged over all iterations except the first (`--runsInit`), which includes one-time overheads (e.g. first kernel launches, page faults).
 - `wall` with double pipeline: `Pipeline wall time` is the elapsed time from the start of the 3rd iteration until the end of the last one, divided by the number of these iterations (`runs - 2`). The first 2 iterations (one per instance) run one after the other as warm-up. This is the average time per TF at full pipeline throughput. The `Total Wall Time` of the single TFs is not printed (they overlap).
+- `steps`: `--PROCrecoTaskTiming 1` measures each reconstruction step (cluster finding, sector tracking, merging and fit, compression, ...) with a host timer, and synchronizes the GPU at the end of each step. The output lists per step the total (wall) time and the CPU time per TF, the `Prepare` time, and the `Total Wall Time`, all averaged over all iterations except the first. The kernels are not synchronized individually, so the step times add up to about the `Total Wall Time`. Use it to see which step takes how much of the wall time.
 - `kernel`: `--debug 1` synchronizes after every GPU kernel and measures each kernel with GPU timers (`deviceTimers`) (on the CPU: each task with a host timer), and the time of the DMA transfers per reconstruction step. The output lists per kernel the number of calls and the time per TF, per step the summed kernel time (`Tasks`), the total time and the CPU time, and the DMA transfers with their bandwidth. `Total Kernel Time` is the sum of all kernel times per TF, i.e. the pure GPU compute time without the gaps between kernels, the transfers and the host work. The `Total Wall Time` in `kernel` mode is larger than in `wall` mode due to the synchronization and the timer overhead and should not be used as wall time.
 - `--tfTime` line: `<Sync phase|...>: X sec per 32 orbit TF, Y GPUs required (Measured wall time - Extrapolated from N clusters to M)`. The measured time (pipeline time per TF with double pipeline, otherwise `Total Wall Time`) is scaled linearly with the number of TPC clusters from the `N` clusters of the TF to the `M` = 107,546,607 clusters of a 32-orbit TF of Pb-Pb collisions at 50 kHz (755,851 clusters per collision, 11245 Hz orbit frequency). `Y` = time per TF / duration of the TF (32 / 11245 s) is the number of GPUs (or CPUs) needed to process 50 kHz Pb-Pb in real time.
 
@@ -286,7 +339,7 @@ What is measured:
 ## Further output options
 
 - `--PROCdebugCSV <file>` appends the timing table of `kernel` mode to a CSV file, `--PROCdebugMarkdown 1` prints it as markdown table.
-- `--PROCrecoTaskTiming 1` prints the time per reconstruction step also in `wall` mode (enabled automatically with `--debug 1`).
+- `--PROCrecoTaskTiming 1` prints the time per reconstruction step (set by `steps` mode, enabled automatically with `--debug 1`).
 - `--memoryStat` prints memory statistics; `Maximum Memory Allocation: Host ... / Device ...` at the end shows the peak use of the memory pools, which helps to choose `--memSize`.
 
 ## Memory
