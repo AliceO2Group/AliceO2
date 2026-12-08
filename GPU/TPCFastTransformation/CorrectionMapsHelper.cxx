@@ -23,6 +23,8 @@ void CorrectionMapsHelper::clear()
   mLumiCTPAvailable = false;
   mCorrMap = nullptr;
   mCorrMapRef = nullptr;
+  mCorrMapSecEdgeFluc = nullptr;
+  mCorrMapSecEdgeFlucLower = nullptr;
   mCorrMapMShape.reset();
   mUpdatedFlags = 0;
   mInstLumiCTP = 0.f;
