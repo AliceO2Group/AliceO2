@@ -34,6 +34,7 @@ import asyncio
 import collections
 import datetime
 import json
+import math
 import os
 import re
 import sys
@@ -509,6 +510,33 @@ def _summarize_sig(sig) -> str:
     return ", ".join(f"{n}x {k}" for k, n in sorted(c.items()))
 
 
+def _composition_sig(dataset, wagons) -> tuple:
+    """Composition signature: dataset + multiset of (workflow, analysis_id)."""
+    return (dataset, tuple(sorted((w.get("work_flow_name") or "?",
+                                   w.get("analysis_id")) for w in wagons)))
+
+
+def _composition_diff(sig_a, sig_b) -> list[str]:
+    """Spell out what differs between two composition signatures.
+
+    A bare "composition mismatch" says the comparison is confounded but not by
+    what, which is the one thing needed to judge whether it matters — a swapped
+    workflow under test is the point of the comparison, an unrelated extra wagon
+    is a confounder. So report the dataset change and the per-workflow counts.
+    """
+    if sig_a is None or sig_b is None:
+        return ["composition could not be resolved for one of the trains"]
+    lines = []
+    if sig_a[0] != sig_b[0]:
+        lines.append(f"dataset: {sig_a[0]} -> {sig_b[0]}")
+    ca = collections.Counter(f"{wf} [{aid}]" for wf, aid in sig_a[1])
+    cb = collections.Counter(f"{wf} [{aid}]" for wf, aid in sig_b[1])
+    for k in sorted(set(ca) | set(cb)):
+        if ca[k] != cb[k]:
+            lines.append(f"{k}: {ca[k]} -> {cb[k]}")
+    return lines or ["identical"]
+
+
 async def _match_compositions(train_ids: list[int]):
     """Group trains by (dataset, multiset of (workflow, analysis_id)).
 
@@ -520,9 +548,7 @@ async def _match_compositions(train_ids: list[int]):
     async def one(tid: int):
         try:
             ds, wagons = await _train_composition(tid)
-            sig = (ds, tuple(sorted((w.get("work_flow_name") or "?",
-                                     w.get("analysis_id")) for w in wagons)))
-            return tid, sig
+            return tid, _composition_sig(ds, wagons)
         except Exception:
             return tid, None
 
@@ -578,6 +604,24 @@ async def validate_train_composition(train_ids: list[int]) -> str:
     return "\n".join(out)
 
 
+async def _job_tpc(train_id: int) -> tuple[str, list[float]]:
+    """(creation date, per-job ``throughput_per_core``) for a train.
+
+    The individual jobs behind the grid-statistics histogram; the train average
+    collapses their spread to one number. Shared by grid_job_bands and
+    compare_trains so both read the distribution the same way.
+    """
+    t = await _get("trains/train.jsp", {"train_id": train_id})
+    t = t[0] if isinstance(t, list) else t
+    tpc = [j["throughput_per_core"] for j in (t.get("jobResults") or [])
+           if (j.get("throughput_per_core") or 0) > 0]
+    created = t.get("created")
+    date = (datetime.datetime.fromtimestamp(
+        created / 1000, datetime.timezone.utc).strftime("%Y-%m-%d")
+        if created else "?")
+    return date, tpc
+
+
 def _percentiles(vals: list[float], ps=(0, 5, 10, 25, 50, 75, 90, 95, 100)) -> dict:
     """Nearest-rank percentiles of a value list (no numpy in the server env)."""
     s = sorted(vals)
@@ -591,6 +635,89 @@ def _percentiles(vals: list[float], ps=(0, 5, 10, 25, 50, 75, 90, 95, 100)) -> d
         lo, hi = int(k), min(int(k) + 1, n - 1)
         out[p] = s[lo] + (s[hi] - s[lo]) * (k - lo)
     return out
+
+
+def _mean_sd(vals: list[float]) -> tuple[float, float, float]:
+    """(mean, sample sd, standard error of the mean); sd/se are 0.0 for n < 2."""
+    n = len(vals)
+    if n == 0:
+        return 0.0, 0.0, 0.0
+    mean = sum(vals) / n
+    if n < 2:
+        return mean, 0.0, 0.0
+    sd = (sum((v - mean) ** 2 for v in vals) / (n - 1)) ** 0.5
+    return mean, sd, sd / (n ** 0.5)
+
+
+def _betacf(a: float, b: float, x: float) -> float:
+    """Continued fraction for the incomplete beta function (Lentz's method)."""
+    tiny = 1e-30
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c, d = 1.0, 1.0 - qab * x / qap
+    d = 1.0 / (tiny if abs(d) < tiny else d)
+    h = d
+    for m in range(1, 201):
+        m2 = 2 * m
+        for aa in (m * (b - m) * x / ((qam + m2) * (a + m2)),
+                   -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))):
+            d = 1.0 + aa * d
+            c = 1.0 + aa / c
+            d = tiny if abs(d) < tiny else d
+            c = tiny if abs(c) < tiny else c
+            d = 1.0 / d
+            h *= d * c
+        if abs(d * c - 1.0) < 3e-12:
+            break
+    return h
+
+
+def _betai(a: float, b: float, x: float) -> float:
+    """Regularized incomplete beta I_x(a, b) — backs the t-distribution tail."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    lb = (math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+          + a * math.log(x) + b * math.log(1.0 - x))
+    if x < (a + 1.0) / (a + b + 2.0):
+        return math.exp(lb) * _betacf(a, b, x) / a
+    return 1.0 - math.exp(lb) * _betacf(b, a, 1.0 - x) / b
+
+
+def _welch(a: list[float], b: list[float]) -> dict:
+    """Welch's unequal-variance t-test on two samples; ``diff`` is mean(b)-mean(a).
+
+    There is no scipy in the server env, so the two-sided p comes from the
+    incomplete beta above. ``floor95`` is 1.96 * se: with the observed spread and
+    sample sizes, a difference smaller than that cannot be told from noise
+    whichever way the means fall. Grid tests run a handful of jobs, so quote it
+    before reading a few-percent gap in the medians as an effect.
+    """
+    ma, sda, sea = _mean_sd(a)
+    mb, sdb, seb = _mean_sd(b)
+    se = (sea ** 2 + seb ** 2) ** 0.5
+    out = {"mean_a": ma, "mean_b": mb, "sd_a": sda, "sd_b": sdb,
+           "n_a": len(a), "n_b": len(b), "diff": mb - ma, "se": se,
+           "t": None, "df": None, "p": None, "floor95": 1.96 * se}
+    if se <= 0 or len(a) < 2 or len(b) < 2:
+        return out
+    va, vb = sda ** 2 / len(a), sdb ** 2 / len(b)
+    df = (va + vb) ** 2 / (va ** 2 / (len(a) - 1) + vb ** 2 / (len(b) - 1))
+    t = (mb - ma) / se
+    out["t"], out["df"] = t, df
+    out["p"] = _betai(df / 2.0, 0.5, df / (df + t * t))
+    return out
+
+
+def _delta_row(label: str, va: float, vb: float, fmt: str = "num") -> str:
+    """One 'metric | A | B | delta | B/A' row for the comparison tables."""
+    show = _fmt_bytes if fmt == "bytes" else (lambda v: f"{v:,.0f}")
+    d = vb - va
+    dtxt = show(d) if fmt == "bytes" else f"{d:+,.0f}"
+    if fmt == "bytes" and d > 0:
+        dtxt = "+" + dtxt
+    return (f"{label:<26}{show(va):>16}{show(vb):>16}{dtxt:>14}"
+            f"{(f'{vb / va:.3f}' if va else 'n/a'):>9}")
 
 
 @mcp.tool()
@@ -617,21 +744,15 @@ async def grid_job_bands(train_ids: list[int], check_composition: bool = True) -
             return "Could not resolve composition for any train: " + \
                    ", ".join(map(str, train_ids))
         dropped = [t for t in train_ids if t not in matched]
+        sig_by_tid = {t: sg for sg, ts in groups.items() for t in ts}
         keep = matched
     else:
         keep, dropped = list(train_ids), []
+        ref, sig_by_tid = None, {}
 
     async def fetch(tid: int):
         try:
-            t = await _get("trains/train.jsp", {"train_id": tid})
-            t = t[0] if isinstance(t, list) else t
-            jr = t.get("jobResults") or []
-            tpc = [j["throughput_per_core"] for j in jr
-                   if (j.get("throughput_per_core") or 0) > 0]
-            created = t.get("created")
-            date = (datetime.datetime.fromtimestamp(
-                created / 1000, datetime.timezone.utc).strftime("%Y-%m-%d")
-                if created else "?")
+            date, tpc = await _job_tpc(tid)
             return tid, date, tpc
         except Exception as e:
             return tid, None, str(e)
@@ -645,7 +766,15 @@ async def grid_job_bands(train_ids: list[int], check_composition: bool = True) -
     out = ["Per-job grid throughput bands (KB/s/core), over individual jobs "
            "(not train average):\n"]
     if dropped:
-        out.append(f"Dropped (composition mismatch): {', '.join(map(str, dropped))}\n")
+        # Naming the trains is not enough: without the actual diff there is no way
+        # to tell a confounder from the very change under test.
+        out.append(f"Dropped ({len(dropped)} of {len(train_ids)}) — "
+                   f"composition differs from the reference, as follows:")
+        for tid in dropped:
+            out.append(f"  {tid}: " +
+                       "; ".join(_composition_diff(ref, sig_by_tid.get(tid))))
+        out.append("  (pass check_composition=False to band them anyway, or use "
+                   "compare_trains for a two-train head-to-head)\n")
     out.append(f"{'date':<11}{'train':>8}{'jobs':>6}"
                f"{'p0':>8}{'p10':>8}{'p50':>8}{'p90':>8}{'p100':>8}")
     out.append("-" * 65)
@@ -657,6 +786,27 @@ async def grid_job_bands(train_ids: list[int], check_composition: bool = True) -
                    f"{k[0]:>8.0f}{k[10]:>8.0f}{k[50]:>8.0f}{k[90]:>8.0f}{k[100]:>8.0f}")
         jsonl.append(json.dumps({"date": date, "train": tid,
                                  "n": len(tpc), "tpc": tpc}))
+    # With a handful of jobs the medians move several percent on noise alone, so
+    # state what the sample can actually resolve rather than leaving the reader to
+    # eyeball the p50 column.
+    small = [(tid, tpc) for tid, _, tpc in good if len(tpc) < 30]
+    if small:
+        out.append("")
+        out.append("Resolvability (few jobs — read before calling a shift real):")
+        for tid, tpc in small:
+            m, sd, se = _mean_sd([v / 1e3 for v in tpc])
+            floor = 1.96 * se
+            out.append(f"  {tid}: n={len(tpc)} mean={m:,.0f} sd={sd:,.0f} "
+                       f"se={se:,.0f} -> differences below ±{floor:,.0f} KB/s/core "
+                       f"(±{(100 * floor / m if m else 0):.1f}%) are not resolvable")
+        if len(good) == 2:
+            (ta, _, tpa), (tb, _, tpb) = good
+            w = _welch([v / 1e3 for v in tpa], [v / 1e3 for v in tpb])
+            out.append(f"  {ta} vs {tb}: diff={w['diff']:+,.0f} ± {w['se']:,.0f}"
+                       + (f"  p={w['p']:.3f}" if w["p"] is not None else "")
+                       + ("  -> NOT significant" if (w["p"] or 1) >= 0.05
+                          else "  -> significant (p < 0.05)"))
+
     out.append("\nData (write to a .jsonl and feed the band plot):")
     out.append("```jsonl")
     out.extend(jsonl)
@@ -1055,47 +1205,334 @@ async def composition_trend(analysis_ids: str = "21674,50446,50462,50570",
     return "\n".join(lines)
 
 
-@mcp.tool()
-async def test_metrics(train_id: int, per_device: bool = False) -> str:
-    """Resource metrics for one test train (from performanceMetrics_processed.json).
+# performanceMetrics_processed.json carries a train-level AGGREGATE row alongside
+# the per-device ones. It is not an extra process: its cpuUsedAbsolute and PSS
+# already cover every device, and it is where processed_size/timeframes_consumed
+# live. Summing it in with the devices (which test_metrics did until the
+# per-device coverage check made the arithmetic visible) roughly DOUBLES the
+# reported CPU and memory.
+AGGREGATE_DEVICE = "__full_train__"
 
-    Aggregates per-device CPU (`cpuUsedAbsolute`) and peak PSS, plus the input
-    actually processed. With `per_device=True`, lists the heaviest devices — the
-    hot spots. Call across the train IDs from `analysis_trains` to build a trend
-    (these tests are time-limited, so CPU/PSS move with optimizations while raw
-    throughput is often I/O-bound and flat).
+
+async def _perf_devices(train_id: int) -> tuple[dict, dict, dict]:
+    """(totals, per-device metrics, whole-train aggregate) for a test train.
+
+    totals: ``cpu`` (cpuUsedAbsolute), ``instr``, ``pss`` (sum of per-device max),
+    ``processed`` (input bytes) — summed over the real devices ONLY, with
+    :data:`AGGREGATE_DEVICE` held back so it cannot double-count.
+
+    devices: name -> {cpu, instr, pss, wagon}. EVERY device the file reports is in
+    there, including the ones that do not start with "o2-" (the AOD reader and
+    writer). The reader is routinely the single largest CPU consumer on a train,
+    so a table that dropped it could not account for the totals printed above it —
+    which invites pinning a delta on devices that hold a fraction of it.
     """
-    try:
-        d = await _get_workdir_json(train_id, "performanceMetrics_processed.json")
-    except Exception as e:
-        return f"No performance metrics for test {train_id} ({e})."
-    devs = []
-    tot_cpu = tot_pss = tot_instr = 0.0
-    proc = None
+    d = await _get_workdir_json(train_id, "performanceMetrics_processed.json")
+
+    def metrics(m: dict) -> dict:
+        return {"cpu": _series_sum(m.get("cpuUsedAbsolute")),
+                "instr": _series_sum(m.get("cpuInstructions")),
+                "pss": (m.get("proportionalSetSize_summary") or {}).get("max", 0.0) or 0.0,
+                "wagon": m.get("wagon_id")}
+
+    devices: dict[str, dict] = {}
+    agg: dict = {}
+    tot = {"cpu": 0.0, "instr": 0.0, "pss": 0.0, "processed": None}
     for name, m in d.items():
         if not isinstance(m, dict):
             continue
-        cpu = _series_sum(m.get("cpuUsedAbsolute"))
-        instr = _series_sum(m.get("cpuInstructions"))
-        pss = (m.get("proportionalSetSize_summary") or {}).get("max", 0.0)
-        tot_cpu += cpu
-        tot_instr += instr
-        tot_pss += pss
-        if "processed_size" in m:
-            proc = _series_max(m["processed_size"]) or proc
-        if name.startswith("o2-") and (cpu or pss):
-            devs.append((name, cpu, instr, pss, m.get("wagon_id")))
-    lines = [f"Test {train_id}: total cpuAbs={tot_cpu:,.0f}"
-             + (f"  instr={tot_instr:,.0f}" if tot_instr else "")
-             + f"  PSS(sum dev max)={_fmt_bytes(tot_pss)}"
+        mm = metrics(m)
+        size = _series_max(m["processed_size"]) if "processed_size" in m else None
+        if name == AGGREGATE_DEVICE:
+            agg = dict(mm, processed=size)
+            tot["processed"] = size or tot["processed"]
+            continue
+        for k in ("cpu", "instr", "pss"):
+            tot[k] += mm[k]
+        if size and not tot["processed"]:
+            tot["processed"] = size
+        if mm["cpu"] or mm["pss"]:
+            devices[name] = mm
+    return tot, devices, agg
+
+
+@mcp.tool()
+async def test_metrics(train_id: int, per_device: bool = False,
+                       top_devices: int = 18) -> str:
+    """Resource metrics for one test train (from performanceMetrics_processed.json).
+
+    Aggregates per-device CPU (`cpuUsedAbsolute`) and peak PSS, plus the input
+    actually processed, and normalises CPU by that input — two trains rarely read
+    the same number of bytes, so raw totals are not comparable on their own. With
+    `per_device=True`, lists the heaviest devices followed by a coverage line
+    saying how much of each total those rows actually account for. Call across the
+    train IDs from `analysis_trains` to build a trend (these tests are
+    time-limited, so CPU/PSS move with optimizations while raw throughput is often
+    I/O-bound and flat). To compare two trains, use `compare_trains`.
+    """
+    try:
+        tot, devices, agg = await _perf_devices(train_id)
+    except Exception as e:
+        return f"No performance metrics for test {train_id} ({e})."
+    proc = tot["processed"]
+    lines = [f"Test {train_id}: total cpuAbs={tot['cpu']:,.0f}"
+             + (f"  instr={tot['instr']:,.0f}" if tot["instr"] else "")
+             + f"  PSS(sum dev max)={_fmt_bytes(tot['pss'])}"
              + (f"  processed={_fmt_bytes(proc)}" if proc else "")]
+    if proc:
+        gb = proc / 1e9
+        lines.append(f"Normalised: cpuAbs/GB={tot['cpu'] / gb:,.0f}"
+                     + (f"  instr/GB={tot['instr'] / gb:,.0f}" if tot["instr"] else "")
+                     + "  (use these to compare trains — raw totals scale with input)")
+    else:
+        lines.append("Normalised: processed input unknown — raw totals above are NOT "
+                     "comparable against another train.")
+    if agg.get("cpu"):
+        # Independent figure for the same quantity: if the two disagree badly, the
+        # per-device sum is missing devices (or counting something twice).
+        lines.append(f"Cross-check ({AGGREGATE_DEVICE} aggregate): "
+                     f"cpuAbs={agg['cpu']:,.0f} ({agg['cpu'] / tot['cpu']:.2f}x the "
+                     f"device sum)  PSS={_fmt_bytes(agg['pss'])}")
     if per_device:
-        devs.sort(key=lambda x: -x[1])
+        devs = sorted(devices.items(), key=lambda kv: -kv[1]["cpu"])
+        shown = devs[:top_devices]
         lines.append(f"\n{'device':<46} {'cpuAbs':>13} {'instr':>15} {'PSS':>10} {'wagon':>7}")
-        for name, cpu, instr, pss, wid in devs[:18]:
-            lines.append(f"{name[:46]:<46} {cpu:>13,.0f} {instr:>15,.0f} "
-                         f"{_fmt_bytes(pss):>10} {str(wid or ''):>7}")
+        for name, m in shown:
+            lines.append(f"{name[:46]:<46} {m['cpu']:>13,.0f} {m['instr']:>15,.0f} "
+                         f"{_fmt_bytes(m['pss']):>10} {str(m['wagon'] or ''):>7}")
+        cov_cpu = sum(m["cpu"] for _, m in shown)
+        cov_pss = sum(m["pss"] for _, m in shown)
+        lines.append(
+            f"coverage: these {len(shown)} of {len(devs)} devices hold "
+            f"{(100 * cov_cpu / tot['cpu'] if tot['cpu'] else 0):.0f}% of total cpuAbs and "
+            f"{(100 * cov_pss / tot['pss'] if tot['pss'] else 0):.0f}% of total PSS"
+            + (f" — raise top_devices to see the remaining {len(devs) - len(shown)}"
+               if len(devs) > len(shown) else ""))
     return "\n".join(lines)
+
+
+def _group_devices(devices: dict, groups: list[str]) -> dict:
+    """Merge devices into synthetic rows. Each ``groups`` entry is one row, given
+    as a comma-separated list of name substrings.
+
+    A change that MOVES work between devices rather than adding it shows up as a
+    large delta on each device involved, in opposite directions, and neither
+    number means what it appears to. propagation-service-v2 is the worked example:
+    it shifts CCDB fetching into the AOD reader (which starts publishing
+    CCDB-object tables), so the reader gains memory the propagation device never
+    held. Reading either row alone attributes the cost to the wrong place;
+    grouping the devices a change spans restores a figure that can be read.
+    """
+    out: dict[str, dict] = {}
+    labels = [(g, [t.strip() for t in g.split(",") if t.strip()]) for g in groups]
+    for name, m in devices.items():
+        key = name
+        for g, terms in labels:
+            if any(t in name for t in terms):
+                key = f"group({g})"
+                break
+        row = out.setdefault(key, {"cpu": 0.0, "instr": 0.0, "pss": 0.0,
+                                   "wagon": m.get("wagon")})
+        for k in ("cpu", "instr", "pss"):
+            row[k] += m[k]
+    return out
+
+
+@mcp.tool()
+async def compare_trains(train_a: int, train_b: int, top_devices: int = 14,
+                         group_devices: list[str] | None = None) -> str:
+    """Head-to-head comparison of two test trains: per-device CPU/PSS deltas,
+    input-normalised totals, the composition diff, and per-job throughput with
+    its uncertainty.
+
+    This is the comparison that `test_metrics` + `grid_job_bands` + `train_wagons`
+    otherwise have to be assembled into by hand, which is where the misreadings
+    come from:
+
+    * totals are normalised by the input actually processed, because the two trains
+      rarely read the same number of bytes;
+    * the per-device table covers every device and reports how much of each total
+      its rows account for, so a delta is never pinned on devices that hold only a
+      fraction of it — the totals are frequently dominated by the AOD reader/writer
+      rather than by any analysis device;
+    * the composition diff is spelled out, since any wagon difference confounds
+      everything above it;
+    * the throughput difference carries a standard error, a p-value and the 95%
+      resolvable floor, because these tests run a handful of jobs and a
+      several-percent gap between the medians is routinely noise.
+
+    `train_a` is the baseline: every delta and percentage reads "B relative to A".
+
+    `group_devices` merges devices into one row — each entry is a comma-separated
+    list of name substrings, e.g. `["propagationservice,reader"]`. Use it when the
+    change moves work between devices instead of adding it, which makes the
+    individual rows unreadable; the tool warns when it detects that shape.
+    """
+    pa, pb, ca, cb, ja, jb = await asyncio.gather(
+        _perf_devices(train_a), _perf_devices(train_b),
+        _train_composition(train_a), _train_composition(train_b),
+        _job_tpc(train_a), _job_tpc(train_b),
+        return_exceptions=True)
+
+    out = [f"Comparing test trains: A={train_a} (baseline) vs B={train_b}",
+           "All deltas and percentages read 'B relative to A'.\n",
+           "Composition"]
+
+    # --- composition: a difference here confounds every number below ---------
+    if isinstance(ca, BaseException) or isinstance(cb, BaseException):
+        bad = ca if isinstance(ca, BaseException) else cb
+        out.append(f"  could not resolve ({bad}) — treat the rest as unguarded")
+    else:
+        sa, sb = _composition_sig(*ca), _composition_sig(*cb)
+        diff = [d for d in _composition_diff(sa, sb) if d != "identical"]
+        # The signature is (workflow, analysis_id), so two DIFFERENT wagons running
+        # the SAME workflow with different configuration look identical to it. That
+        # is exactly the kind of silent confounder worth naming, so diff the wagon
+        # ids/names too.
+        wa = {w.get("id"): (w.get("name") or "?") for w in ca[1]}
+        wb = {w.get("id"): (w.get("name") or "?") for w in cb[1]}
+        for wid in sorted(set(wa) - set(wb), key=lambda x: str(x)):
+            diff.append(f"wagon {wid} '{wa[wid]}' only in A")
+        for wid in sorted(set(wb) - set(wa), key=lambda x: str(x)):
+            diff.append(f"wagon {wid} '{wb[wid]}' only in B")
+        if not diff:
+            out.append(f"  identical: {len(ca[1])} wagons, dataset={ca[0]} ✓")
+        else:
+            out.append("  DIFFERS — everything below is confounded by:")
+            out.extend(f"    {d}" for d in diff)
+            out.append("  (if only the workflow under test differs the comparison "
+                       "still holds; any other difference is a confounder)")
+    out.append("")
+
+    # --- totals, normalised by the input actually processed ------------------
+    if isinstance(pa, BaseException) or isinstance(pb, BaseException):
+        bad = pa if isinstance(pa, BaseException) else pb
+        out.append(f"Resource metrics unavailable ({bad})")
+        return "\n".join(out)
+    ta, da, agga = pa
+    tb, db, aggb = pb
+
+    out.append("Totals")
+    out.append("  " + f"{'metric':<26}{'A':>16}{'B':>16}{'delta':>14}{'B/A':>9}")
+    out.append("  " + "-" * 81)
+    for label, key, fmt in (("cpuAbs", "cpu", "num"),
+                            ("cpuInstructions", "instr", "num"),
+                            ("PSS (sum dev max)", "pss", "bytes"),
+                            ("processed input", "processed", "bytes")):
+        va, vb = ta.get(key) or 0.0, tb.get(key) or 0.0
+        if va or vb:
+            out.append("  " + _delta_row(label, va, vb, fmt))
+    if ta.get("processed") and tb.get("processed"):
+        ga, gb = ta["processed"] / 1e9, tb["processed"] / 1e9
+        out.append("  " + "-" * 81)
+        for label, key in (("cpuAbs per GB", "cpu"), ("cpuInstr per GB", "instr")):
+            if ta.get(key) or tb.get(key):
+                out.append("  " + _delta_row(label, ta[key] / ga, tb[key] / gb))
+        out.append("  ^ the per-GB rows are the like-for-like comparison; the raw "
+                   "totals scale with the input, which differs here."
+                   if abs(ga - gb) / max(ga, gb) > 0.01 else
+                   "  ^ both trains read essentially the same input, so raw and "
+                   "per-GB agree.")
+    else:
+        out.append("  processed input unknown for one train — the totals above are "
+                   "NOT normalised and may not be comparable.")
+    if agga.get("cpu") and aggb.get("cpu"):
+        out.append("  " + "-" * 81)
+        out.append("  " + _delta_row(f"{AGGREGATE_DEVICE} cpuAbs",
+                                     agga["cpu"], aggb["cpu"]))
+        out.append("  " + _delta_row(f"{AGGREGATE_DEVICE} PSS",
+                                     agga["pss"], aggb["pss"], "bytes"))
+        out.append("  ^ train-level aggregate, an independent measure of the same "
+                   "quantity — it is NOT added to the device sums above.")
+    out.append("")
+
+    # --- per-device deltas, with honest coverage -----------------------------
+    if group_devices:
+        da = _group_devices(da, group_devices)
+        db = _group_devices(db, group_devices)
+    names = sorted(set(da) | set(db),
+                   key=lambda n: -abs((db.get(n) or {}).get("cpu", 0.0)
+                                      - (da.get(n) or {}).get("cpu", 0.0)))
+    shown = names[:top_devices]
+    out.append(f"Per-device deltas ({len(shown)} of {len(names)} devices, "
+               f"largest |cpuAbs| change first)")
+    out.append("  " + f"{'device':<40}{'cpuAbs A':>13}{'cpuAbs B':>13}"
+                      f"{'dCPU%':>8}{'PSS A':>10}{'PSS B':>10}{'dPSS':>11}")
+    out.append("  " + "-" * 105)
+    for n in shown:
+        ma, mb = da.get(n) or {}, db.get(n) or {}
+        cpa, cpb = ma.get("cpu", 0.0), mb.get("cpu", 0.0)
+        pa_, pb_ = ma.get("pss", 0.0), mb.get("pss", 0.0)
+        dcpu = f"{100 * (cpb - cpa) / cpa:+.1f}" if cpa else ("new" if cpb else "-")
+        dpss = _fmt_bytes(pb_ - pa_)
+        if pb_ - pa_ > 0:
+            dpss = "+" + dpss
+        tag = "" if (n in da and n in db) else ("  (B only)" if n in db else "  (A only)")
+        out.append(f"  {n[:40]:<40}{cpa:>13,.0f}{cpb:>13,.0f}{dcpu:>8}"
+                   f"{_fmt_bytes(pa_):>10}{_fmt_bytes(pb_):>10}{dpss:>11}{tag}")
+    cov = {}
+    for key, tot_a, tot_b in (("cpuAbs", ta["cpu"], tb["cpu"]),
+                              ("PSS", ta["pss"], tb["pss"])):
+        k = "cpu" if key == "cpuAbs" else "pss"
+        sa_ = sum((da.get(n) or {}).get(k, 0.0) for n in shown)
+        sb_ = sum((db.get(n) or {}).get(k, 0.0) for n in shown)
+        cov[key] = (100 * sa_ / tot_a if tot_a else 0.0,
+                    100 * sb_ / tot_b if tot_b else 0.0,
+                    (sb_ - sa_), (tot_b - tot_a))
+    out.append("  " + "-" * 105)
+    only = sorted((set(da) ^ set(db)) & set(shown))
+    if only and not group_devices:
+        # A device present on one side only means work was relocated, not
+        # necessarily added. Its delta then reads as the whole cost of the change
+        # while the other half of that cost sits on some device that merely grew.
+        out.append("  CAUTION: " + ", ".join(only) + " appears on one side only, so "
+                   "work may have MOVED between devices rather than been added.")
+        out.append("  Per-device deltas cannot be read in isolation here — a device "
+                   "that merely grew may be absorbing that work. Re-run with "
+                   "group_devices=[\"dev1,dev2\"] to combine the devices the change "
+                   "spans, and trust the train totals above for the net effect.")
+    for key, (pct_a, pct_b, shown_delta, total_delta) in cov.items():
+        fmt = _fmt_bytes if key == "PSS" else (lambda v: f"{v:,.0f}")
+        line = (f"  coverage {key}: rows above = {pct_a:.0f}% of A's total, "
+                f"{pct_b:.0f}% of B's; they explain {fmt(shown_delta)} of the "
+                f"{fmt(total_delta)} total change")
+        if total_delta and abs(shown_delta) < 0.5 * abs(total_delta):
+            line += " — MOST OF THE CHANGE IS NOT IN THESE ROWS (raise top_devices)"
+        out.append(line)
+    out.append("")
+
+    # --- per-job throughput, with what the sample can actually resolve -------
+    out.append("Per-job grid throughput (KB/s/core)")
+    if isinstance(ja, BaseException) or isinstance(jb, BaseException):
+        bad = ja if isinstance(ja, BaseException) else jb
+        out.append(f"  unavailable ({bad})")
+        return "\n".join(out)
+    ak = [v / 1e3 for v in ja[1]]
+    bk = [v / 1e3 for v in jb[1]]
+    if len(ak) < 2 or len(bk) < 2:
+        out.append(f"  too few jobs to compare (A n={len(ak)}, B n={len(bk)})")
+        return "\n".join(out)
+    out.append("  " + f"{'train':<10}{'n':>5}{'mean':>12}{'sd':>12}{'median':>12}")
+    for lab, tid, vals in (("A", train_a, ak), ("B", train_b, bk)):
+        m, sd, _ = _mean_sd(vals)
+        out.append(f"  {f'{lab} {tid}':<10}{len(vals):>5}{m:>12,.0f}{sd:>12,.0f}"
+                   f"{_percentiles(vals, (50,))[50]:>12,.0f}")
+    w = _welch(ak, bk)
+    pct = 100 * w["diff"] / w["mean_a"] if w["mean_a"] else 0.0
+    out.append(f"\n  difference (B-A): {w['diff']:+,.0f} ± {w['se']:,.0f} "
+               f"({pct:+.1f}%)")
+    if w["p"] is not None:
+        out.append(f"  Welch t={w['t']:.2f}  df={w['df']:.1f}  p={w['p']:.3f}")
+    floor_pct = 100 * w["floor95"] / w["mean_a"] if w["mean_a"] else 0.0
+    out.append(f"  95% resolvable floor: ±{w['floor95']:,.0f} KB/s/core "
+               f"(±{floor_pct:.1f}%) at n={len(ak)}/{len(bk)}")
+    if w["p"] is None or w["p"] >= 0.05:
+        out.append("  verdict: NOT resolvable at this sample size — the medians may "
+                   "differ by several percent on noise alone; do not report it as "
+                   "an effect.")
+    else:
+        out.append("  verdict: resolvable (p < 0.05).")
+    return "\n".join(out)
 
 
 async def _daily_tests(analysis_ids: list[int], days: int) -> dict:
@@ -1181,6 +1618,10 @@ async def wagon_trend(device: str = "", analysis_ids: str = "21674,50446,50462,5
         hit = False
         for name, m in pj.items():
             if not isinstance(m, dict) or (key and key not in name.lower()):
+                continue
+            if name == AGGREGATE_DEVICE and not key:
+                # Unfiltered: the train-level aggregate already covers every
+                # device, so summing it in would double the series.
                 continue
             hit = True
             matched.add(name)
