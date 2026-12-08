@@ -16,6 +16,8 @@
 #   minKernelTime=n: keep kernels whose maximum is at least n us instead (overrides the fraction)
 #   kernelFilter=xxx: keep only kernels whose name contains xxx
 #   allcommits: keep commits whose compilation failed or that compiled nothing (nochange.txt)
+#   noqa: no QA columns (incl. the QA tracks) and QA plots
+#   nokernels: no kernel columns and kernel plot
 # Processes the folders RESULT_DIR/benchmarkResults/<hash>/ (created by benchmarkCommits.py) of the commits in the range FIRST_COMMIT..LAST_COMMIT (both included, any git revisions of GIT_REPO, one must be an ancestor of the other),
 # ordered as benchmarkCommits.py processes them: ancestors before descendants, commits without such a relation (only with merges) by commit date.
 # Needs matplotlib (available in the environment of prepare.sh). Writes RESULT_DIR/benchmarkPlots.html (interactive), RESULT_DIR/benchmarkPlot_<plot>.pdf,
@@ -56,7 +58,7 @@ SMALL_FRACTION_KERNELS = 0.001
 TOP_PIPELINE, TOP_OTHER = 0.95, 0.9  # Fraction of the plot height reached by the maximum of the pipeline time / of the steps or kernels with the pipeline time on the second axis
 MESSAGE_WIDTH = "30em"  # Display width of the commit message column in the table, longer messages are cut with "..." by the browser
 PLOT_KERNELS = 10  # Number of slowest kernels (in table order) in the kernel plot
-OPTIONS = ("allsteps", "allkernels", "allcommits", "minKernelTime=", "kernelFilter=")
+OPTIONS = ("allsteps", "allkernels", "allcommits", "minKernelTime=", "kernelFilter=", "noqa", "nokernels")
 
 # QA values taken from qa.txt: (column name, regex with the value as group 1, +1 if higher is better, -1 if lower is better, 0 neutral, threshold category)
 # Eff / clone / fake: the first number of the QA Stats line, the average over the pt bins (the number in brackets is the ratio of the sums over all tracks)
@@ -74,6 +76,7 @@ QA_VALUES = [
     ("QA Fake attached clusters (%)", (RE_QA_CLUSTERS % "Fake attached clusters", 2), -1, "qa"),
     ("QA Adjacent clusters (not rejected) (%)", (RE_QA_CLUSTERS % "Adjacent clusters \\(not rejected\\)", 2), 0, "qa"),
     ("QA Fake adjacent clusters (not rejected) (%)", (RE_QA_CLUSTERS % "Fake adjacent clusters \\(not rejected\\)", 2), -1, "qa"),
+    ("QA Tracks w/o inner row", (r"^\s*Tracks w/o inner row: +([\d,]+)", 1), -1, "qacount"),  # Tracks whose lowest cluster is > 3 rows above the lowest MC row (< 10), |phi| < 0.15 (padrow3 histogram of the QA)
 ]
 QA_EFF_PLOT = ([n for n, _, _, _ in QA_VALUES[3:6]], [n for n, _, _, _ in QA_VALUES[:3]])  # Plot with eff / clone / fake: Sec all on the left, Prim findable on the right axis
 QA_DELTA_STEPS = (1, 0.1)  # QA plots: change in percent points per grid line on the left / right axis
@@ -509,12 +512,16 @@ def main():
         kernelNames = [n for n in kernelNames if maxValue(results, "kernels", n) >= limit]
     if "kernelFilter" in options:
         kernelNames = [n for n in kernelNames if options["kernelFilter"] in n]
+    if "nokernels" in options:
+        kernelNames = []
+    if "noqa" in options:
+        qaNames = []
 
     qaBetter = {n: (b, c) for n, _, b, c in QA_VALUES}
     tableSteps = [n for n in stepNames if not n.endswith(" CPU")]  # Table: total time per step, DMA and general steps as they are
     # Column groups: (title, [(column name, getter, category, better)]), better: +1 higher is better, -1 lower is better, 0 neutral
     groups = [("Commit", [("Commit", None, None, 0), ("Message", None, None, 0)]),
-              ("Physics", [("Tracks (average) - pipelined", lambda r: r["pipeline"].get("Tracks (average)"), "tracks", 0), ("Tracks (average) - QA", lambda r: r["qaTracks"], "qacount", 0)] + [(n, (lambda n: lambda r: r["qa"].get(n))(n), qaBetter[n][1], qaBetter[n][0]) for n in qaNames]),
+              ("Physics", [("Tracks (average) - pipelined", lambda r: r["pipeline"].get("Tracks (average)"), "tracks", 0), ("Tracks (average) - QA", lambda r: r["qaTracks"], "qacount", 0)][:1 if "noqa" in options else 2] + [(n, (lambda n: lambda r: r["qa"].get(n))(n), qaBetter[n][1], qaBetter[n][0]) for n in qaNames]),
               ("Time (us)", [("Pipeline time per event (us)", lambda r: r["pipeline"].get("Pipeline time per event (us)"), "pipeline", -1)]),
               ("Steps (us)", [("Step " + n, (lambda n: lambda r: r["steps"].get(n))(n), "step", -1) for n in tableSteps]),
               ("Kernels (us)", [("Kernel " + n, (lambda n: lambda r: r["kernels"].get(n))(n), "kernel", -1) for n in kernelNames])]
