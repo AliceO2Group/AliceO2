@@ -1,12 +1,13 @@
 # Benchmarking a range of commits
 
-Three Python scripts in [GPU/GPUTracking/Standalone/scripts](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/GPUTracking/Standalone/scripts) measure the performance and the physics results of the GPU reconstruction for every commit in a range, using the standalone benchmark (see [build-standalone.md](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/documentation/build-standalone.md)), and summarize the results:
+Four Python scripts in [GPU/GPUTracking/Standalone/scripts](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/GPUTracking/Standalone/scripts) measure the performance and the physics results of the GPU reconstruction for every commit in a range, using the standalone benchmark (see [build-standalone.md](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/documentation/build-standalone.md)), and summarize the results:
 
 | Script | Purpose |
 |--------|---------|
 | `benchmarkCommits.py` | Checks out, builds and benchmarks every commit of a range, stores the outputs per commit. |
 | `benchmarkAnalyze.py` | Parses the outputs of all benchmarked commits, writes a CSV file, an HTML table with the changes marked, and plots. |
 | `benchmarkCleanup.py` | Removes the results of commits outside a range. |
+| `benchmarkQAFromROOT.py` | Adds the efficiency / clone / fake rate lines to old QA outputs that lack them. |
 
 All scripts work on a result folder `RESULT_DIR`, which must contain a folder `benchmarkResults`. The results of a commit are stored in `RESULT_DIR/benchmarkResults/<full commit hash>/`.
 
@@ -108,7 +109,18 @@ benchmarkCleanup.py RESULT_DIR GIT_REPO FIRST_COMMIT LAST_COMMIT [RUN]
 
 Removes all commit folders in `RESULT_DIR/benchmarkResults` that are not in the range `FIRST_COMMIT` .. `LAST_COMMIT` (same definition as for `benchmarkCommits.py`, both included). It keeps any result referenced by the `nochange.txt` of a kept commit and reports it. It takes no locks: do not run it with `RUN` while `benchmarkCommits.py` is writing to the same result folder. Without `RUN`, it only lists the folders that would be removed.
 
-# 4. Example
+# 4. benchmarkQAFromROOT.py
+
+```
+benchmarkQAFromROOT.py RESULT_DIR [RUN]
+```
+
+For results of old commits, whose `qa.txt` lacks the `QA Stats` lines (efficiency, clone and fake rate vs pt, read by `benchmarkAnalyze.py`): recomputes them from the histograms in `plots/output.root` in the same way as the QA, and appends them to `qa.txt`, with a header line saying so. Files that already have the lines are not touched, so it can be run repeatedly. Without `RUN`, it only prints the lines. Needs PyROOT (`prepare.sh` environment).
+
+- Clone and fake rates come from the histograms of reconstructed, clone and fake tracks. The histogram of the MC tracks is not stored, so the efficiency is taken from the stored efficiency graph (rec / MC per pt bin). The bin averages are exact (all values identical to the original lines in a test on commits that have them); in the total efficiency in brackets, pt bins without reconstructed tracks are missing (not used by `benchmarkAnalyze.py`).
+- Other missing QA values (e.g. cluster counts) are not recovered.
+
+# 5. Example
 
 ```
 mkdir -p /data/bench/benchmarkResults
