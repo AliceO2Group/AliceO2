@@ -110,6 +110,8 @@ class Clusterer
     std::vector<std::pair<int, uint32_t>> pixels;
     std::vector<int> preClusterHeads;
     std::vector<int> preClusterIndices;
+    std::vector<int> nextInGroup; ///< next pre-cluster of the same cluster, filled at the clusters building
+    std::vector<int> groupTail;   ///< last pre-cluster so far of the cluster rooted at this pre-cluster
     uint16_t currCol = 0xffff;
     bool noLeftCol = true;
 
