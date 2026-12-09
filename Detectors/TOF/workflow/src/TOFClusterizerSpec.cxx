@@ -37,6 +37,7 @@
 #include "TSystem.h"
 
 #include <memory> // for make_shared, make_unique, unique_ptr
+#include <mutex>
 #include <vector>
 
 // RSTODO to remove once the framework will start propagating the header.firstTForbit
@@ -78,10 +79,6 @@ class TOFDPLClustererTask
     LOG(debug) << "DeltaTime for clusterization = " << mTimeWin << " ps";
     LOG(debug) << "Is cosmics? " << mIsCosmic;
 
-    mClusterer.setCalibFromCluster(mIsCalib);
-    mClusterer.setDeltaTforClustering(mTimeWin);
-    mClusterer.setCalibStored(mForCalib);
-
     mMultPerLongBC.resize(o2::base::GRPGeomHelper::instance().getNHBFPerTF() * o2::constants::lhc::LHCMaxBunches);
     std::fill(mMultPerLongBC.begin(), mMultPerLongBC.end(), 0);
   }
@@ -107,9 +104,19 @@ class TOFDPLClustererTask
 
   void run(framework::ProcessingContext& pc)
   {
+    // only the timer, the calibration and the CCDB updates are shared by the TFs being processed, under mMutex:
+    // the rest is per TF, so that several TFs can be clustered at once (DPL label "reentrant")
+    std::unique_lock lock(mMutex);
     mTimer.Start(false);
-    // reset multiplicity counters
-    std::fill(mMultPerLongBC.begin(), mMultPerLongBC.end(), 0);
+    auto multPerLongBC = mMultPerLongBC; // multiplicity counters, all zero
+    DigitDataReader reader;
+    auto clusterer = std::make_unique<Clusterer>();
+    clusterer->setCalibFromCluster(mIsCalib);
+    clusterer->setDeltaTforClustering(mTimeWin);
+    clusterer->setCalibStored(mForCalib);
+    CosmicProcessor cosmicProcessor;
+    std::vector<Cluster> clustersArray;
+    MCLabelContainer clsLabels;
 
     // get digit data
     auto digits = pc.inputs().get<gsl::span<o2::tof::Digit>>("tofdigits");
@@ -118,14 +125,14 @@ class TOFDPLClustererTask
     auto patterns = pc.inputs().get<pmr::vector<unsigned char>>("patterns");
     updateTimeDependentParams(pc);
     const auto& tinfo = pc.services().get<o2::framework::TimingInfo>();
-    mClusterer.setFirstOrbit(tinfo.firstTForbit);
+    clusterer->setFirstOrbit(tinfo.firstTForbit);
 
     auto labelvector = std::make_shared<std::vector<o2::dataformats::MCTruthContainer<o2::MCCompLabel>>>();
     if (mUseMC) {
       auto digitlabels = pc.inputs().get<std::vector<o2::dataformats::MCTruthContainer<o2::MCCompLabel>>*>("tofdigitlabels");
       *labelvector.get() = std::move(*digitlabels);
-      mClusterer.setMCTruthContainer(&mClsLabels);
-      mClsLabels.clear();
+      clusterer->setMCTruthContainer(&clsLabels);
+      clsLabels.clear();
     }
 
     if (!mUseCCDB && !mCalibApi) { // calibration objects set to zero
@@ -143,27 +150,29 @@ class TOFDPLClustererTask
       }
       mCalibApi = new o2::tof::CalibTOFapi(long(0), lhcPhaseDummy, channelCalibDummy);
     }
+    auto calibApi = std::make_unique<o2::tof::CalibTOFapi>(*mCalibApi); // its TRM errors and time stamp are per TF
+    lock.unlock();
 
-    mCalibApi->setTimeStamp(tinfo.creation / 1000);
+    calibApi->setTimeStamp(tinfo.creation / 1000);
 
-    mClusterer.setCalibApi(mCalibApi);
+    clusterer->setCalibApi(calibApi.get());
 
-    mClusterer.clearDiagnostic();
-    mClusterer.addDiagnostic(*dia);
+    clusterer->clearDiagnostic();
+    clusterer->addDiagnostic(*dia);
 
     // call actual clustering routine
-    mClustersArray.clear();
+    clustersArray.clear();
     if (mIsCalib) {
-      mClusterer.getInfoFromCluster()->clear();
+      clusterer->getInfoFromCluster()->clear();
     }
 
     if (mIsCosmic) {
-      mCosmicProcessor.clear();
+      cosmicProcessor.clear();
     }
 
     for (unsigned int i = 0; i < row.size(); i++) {
       //fill trm pattern but process them in clusterize since they are for readout windows
-      mCalibApi->resetTRMErrors();
+      calibApi->resetTRMErrors();
 
       // loop over crates
       int kw = 0;
@@ -174,7 +183,7 @@ class TOFDPLClustererTask
         for (; kw < nwords; kw++) {
           if (patterns[kw] > 28) { // new slot
             if (slot > -1) {       // fill previous
-              mCalibApi->processError(crate, slot, eword);
+              calibApi->processError(crate, slot, eword);
             }
             slot = patterns[kw] - 28;
             eword = 0;
@@ -191,25 +200,25 @@ class TOFDPLClustererTask
 
       //printf("# TOF readout window for clusterization = %d/%lu (N digits = %d)\n", i, row.size(), row[i].size());
       auto digitsRO = row[i].getBunchChannelData(digits);
-      mReader.setDigitArray(&digitsRO);
+      reader.setDigitArray(&digitsRO);
 
       if (mIsCosmic) {
-        mCosmicProcessor.process(mReader, i != 0);
+        cosmicProcessor.process(reader, i != 0);
       }
 
       if (mUseMC) {
-        mClusterer.process(mReader, mClustersArray, &(labelvector->at(i)));
+        clusterer->process(reader, clustersArray, &(labelvector->at(i)));
       } else {
-        mClusterer.process(mReader, mClustersArray, nullptr);
+        clusterer->process(reader, clustersArray, nullptr);
       }
     }
     LOG(debug) << "TOF CLUSTERER : TRANSFORMED " << digits.size()
-               << " DIGITS TO " << mClustersArray.size() << " CLUSTERS";
+               << " DIGITS TO " << clustersArray.size() << " CLUSTERS";
 
     // fill multiplicty counters
     int det[5];
     float pos[3];
-    for (const auto& cls : mClustersArray) {
+    for (const auto& cls : clustersArray) {
       double timeCl = cls.getTime();
       int channel = cls.getMainContributingChannel();                                          // channel index
       o2::tof::Geo::getVolumeIndices(channel, det);                                            // detector index
@@ -217,34 +226,35 @@ class TOFDPLClustererTask
       timeCl -= sqrt(pos[0] * pos[0] + pos[1] * pos[1] + pos[2] * pos[2]) * 33.3564095 - 3000; // subtract minimal arrival time (keeping 3 ns of margin)
 
       int longBC = int(timeCl * o2::tof::Geo::BC_TIME_INPS_INV);
-      if (longBC < 0 || longBC >= mMultPerLongBC.size()) {
+      if (longBC < 0 || longBC >= multPerLongBC.size()) {
         continue;
       }
-      mMultPerLongBC[longBC]++;
+      multPerLongBC[longBC]++;
     }
 
     // send clusters
-    pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERS", 0}, mClustersArray);
-    pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERSMULT", 0}, mMultPerLongBC);
+    pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERS", 0}, clustersArray);
+    pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERSMULT", 0}, multPerLongBC);
     // send labels
     if (mUseMC) {
-      pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERSMCTR", 0}, mClsLabels);
+      pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERSMCTR", 0}, clsLabels);
     }
 
     if (mIsCalib) {
-      std::vector<CalibInfoCluster>* clusterCalInfo = mClusterer.getInfoFromCluster();
+      std::vector<CalibInfoCluster>* clusterCalInfo = clusterer->getInfoFromCluster();
       pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "INFOCALCLUS", 0}, *clusterCalInfo);
     }
 
     if (mIsCosmic) {
-      std::vector<CosmicInfo>* cosmicInfo = mCosmicProcessor.getCosmicInfo();
+      std::vector<CosmicInfo>* cosmicInfo = cosmicProcessor.getCosmicInfo();
       pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "INFOCOSMICS", 0}, *cosmicInfo);
-      std::vector<CalibInfoTrackCl>* cosmicTrack = mCosmicProcessor.getCosmicTrack();
+      std::vector<CalibInfoTrackCl>* cosmicTrack = cosmicProcessor.getCosmicTrack();
       pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "INFOTRACKCOS", 0}, *cosmicTrack);
-      std::vector<int>* cosmicTrackSize = mCosmicProcessor.getCosmicTrackSize();
+      std::vector<int>* cosmicTrackSize = cosmicProcessor.getCosmicTrackSize();
       pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "INFOTRACKSIZE", 0}, *cosmicTrackSize);
     }
 
+    lock.lock();
     mTimer.Stop();
   }
 
@@ -265,6 +275,7 @@ class TOFDPLClustererTask
       for (auto bc : bcs) {
         o2::tof::Utils::addInteractionBC(bc, true);
       }
+      o2::tof::Geo::Init(); // before the TFs being processed use it
     }
 
     if (mUseCCDB) { // read calibration objects from ccdb
@@ -297,17 +308,13 @@ class TOFDPLClustererTask
     }
   }
 
-  DigitDataReader mReader; ///< Digit reader
-  Clusterer mClusterer;    ///< Cluster finder
-  CosmicProcessor mCosmicProcessor; ///< Cosmics finder
   TStopwatch mTimer;
+  std::mutex mMutex; ///< guards mTimer, mCalibApi and the CCDB updates
 
-  std::vector<Cluster> mClustersArray; ///< Array of clusters
-  MCLabelContainer mClsLabels;
   std::vector<CalibInfoCluster> mClusterCalInfo; ///< Array of clusters
   bool mForCalib = false;
 
-  std::vector<int> mMultPerLongBC; ///< MultiplicityPerLongBC
+  std::vector<int> mMultPerLongBC; ///< MultiplicityPerLongBC, all zero (copied for each TF)
 };
 
 o2::framework::DataProcessorSpec getTOFClusterizerSpec(bool useMC, bool useCCDB, bool doCalib, bool isCosmic, std::string ccdb_url, bool isForCalib)
