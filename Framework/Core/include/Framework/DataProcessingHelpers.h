@@ -47,6 +47,10 @@ struct DataProcessingHelpers {
   static bool sendOldestPossibleTimeframe(ServiceRegistryRef const& ref, OutputChannelInfo const& info, OutputChannelState& state, size_t timeslice);
   /// Broadcast the oldest possible timeslice to all channels in output
   static void broadcastOldestPossibleTimeslice(ServiceRegistryRef const& ref, size_t timeslice);
+  /// An ordered consumer skips the timeslices from @a from to @a to, excluded: report them as dropped.
+  static void skipTimeslices(ServiceRegistryRef const& ref, int64_t from, int64_t to);
+  /// An ordered consumer consumes @a timeslice: report what was skipped before in the same source lane.
+  static void consumeTimeslice(ServiceRegistryRef const& ref, int64_t timeslice);
   /// change the device StreamingState to newState
   static void switchState(ServiceRegistryRef const& ref, StreamingState newState);
   /// check if spec is a source devide
