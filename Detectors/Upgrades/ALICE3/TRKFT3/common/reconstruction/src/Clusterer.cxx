@@ -305,9 +305,23 @@ void Clusterer<DetID>::ClustererThread::finishChip(gsl::span<const Digit> digits
       preClusterIndices[i] = preClusterIndices[preClusterIndices[i]];
     }
   }
-  for (size_t i1 = 0; i1 < preClusterHeads.size(); ++i1) {
-    auto ci = preClusterIndices[i1];
-    if (ci < 0) {
+  // chain the pre-clusters merged to the same cluster, otherwise the whole tail of the pre-clusters
+  // would have to be scanned for every cluster built
+  const int nPreClusters = preClusterIndices.size();
+  nextInGroup.clear();
+  nextInGroup.resize(nPreClusters, -1);
+  groupTail.resize(nPreClusters);
+  for (int i = 0; i < nPreClusters; i++) {
+    int root = preClusterIndices[i]; // always <= i, i.e. the root was already accounted for
+    if (root == i) {
+      groupTail[i] = i;
+    } else {
+      nextInGroup[groupTail[root]] = i;
+      groupTail[root] = i;
+    }
+  }
+  for (int i1 = 0; i1 < nPreClusters; ++i1) {
+    if (preClusterIndices[i1] != i1) { // not a root, will be accounted for via the chain of its cluster
       continue;
     }
     BBox bbox(chipID);
@@ -332,15 +346,8 @@ void Clusterer<DetID>::ClustererThread::finishChip(gsl::span<const Digit> digits
       }
     };
 
-    collectPixels(preClusterHeads[i1]);
-    preClusterIndices[i1] = -1;
-
-    for (size_t i2 = i1 + 1; i2 < preClusterHeads.size(); ++i2) {
-      if (preClusterIndices[i2] != ci) {
-        continue;
-      }
-      collectPixels(preClusterHeads[i2]);
-      preClusterIndices[i2] = -1;
+    for (int ipc = i1; ipc >= 0; ipc = nextInGroup[ipc]) { // all pre-clusters of this cluster
+      collectPixels(preClusterHeads[ipc]);
     }
 
     // Determine geometry info
@@ -446,7 +453,9 @@ void Clusterer<DetID>::ClustererThread::streamCluster(const BBox& bbox,
   const uint16_t colSpanW = bbox.colSpan();
 
   // Encode the pixel pattern bitmap (rowSpan, colSpan, bytes...)
-  std::array<unsigned char, o2::itsmft::ClusterPattern::MaxPatternBytes> patt{};
+  std::array<unsigned char, o2::itsmft::ClusterPattern::MaxPatternBytes> patt;
+  const int nBytes = (rowSpanW * colSpanW + 7) / 8; // only this many bytes of the pattern are used
+  std::memset(patt.data(), 0, nBytes);
   for (const auto& [r, c] : pixbuf) {
     uint32_t ir = r - bbox.rowMin, ic = c - bbox.colMin;
     int nbit = ir * colSpanW + ic;
@@ -454,7 +463,6 @@ void Clusterer<DetID>::ClustererThread::streamCluster(const BBox& bbox,
   }
   patterns.emplace_back(static_cast<unsigned char>(rowSpanW));
   patterns.emplace_back(static_cast<unsigned char>(colSpanW));
-  int nBytes = (rowSpanW * colSpanW + 7) / 8;
   patterns.insert(patterns.end(), patt.begin(), patt.begin() + nBytes);
 
   ClusterType cluster;
