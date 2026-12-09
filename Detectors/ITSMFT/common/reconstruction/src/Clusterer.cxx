@@ -383,12 +383,11 @@ void Clusterer::ClustererThread::updateChip(const ChipPixelData* curChipData, ui
     }
   } else {
     // row above should be always checked
-    int nnb = 0, lowestIndex = curr[row - 1], *nbrCol[4], nbrRow[4];
-    if (lowestIndex >= 0) {
+    int nnb = 0, *nbrCol[4], nbrRow[4], nbrIdx[4];
+    if (curr[row - 1] >= 0) {
       nbrCol[nnb] = curr;
-      nbrRow[nnb++] = row - 1;
-    } else {
-      lowestIndex = 0x7ffff;
+      nbrRow[nnb] = row - 1;
+      nbrIdx[nnb++] = curr[row - 1];
     }
 #ifdef _ALLOW_DIAGONAL_ALPIDE_CLUSTERS_
     for (int i : {-1, 0, 1}) {
@@ -396,32 +395,43 @@ void Clusterer::ClustererThread::updateChip(const ChipPixelData* curChipData, ui
       if (v >= 0) {
         nbrCol[nnb] = prev;
         nbrRow[nnb] = row + i;
-        if (v < lowestIndex) {
-          lowestIndex = v;
-        }
-        nnb++;
+        nbrIdx[nnb++] = v;
       }
     }
 #else
     if (prev[row] >= 0) {
       nbrCol[nnb] = prev;
       nbrRow[nnb] = row;
-      if (prev[row] < lowestIndex) {
-        lowestIndex = prev[row];
-      }
-      nnb++;
+      nbrIdx[nnb++] = prev[row];
     }
 #endif
     if (!nnb) {                  // no neighbours, create new precluster
       addNewPrecluster(ip, row); // start new precluster
-    } else {
-      expandPreCluster(ip, row, lowestIndex); // attach to the adjascent precluster with smallest index
-      if (nnb > 1) {
-        for (int inb = 0; inb < nnb; inb++) { // reassign precluster index to smallest one, replicating updated values to columns caches
-          auto& prevIndex = (nbrCol[inb])[nbrRow[inb]];
-          prevIndex = preClusters[prevIndex].index = lowestIndex;
-        }
+      return;
+    }
+    bool same = true; // all neighbours refer to the same precluster: nothing to merge, no need to resolve the roots
+    for (int inb = 1; inb < nnb; inb++) {
+      if (nbrIdx[inb] != nbrIdx[0]) {
+        same = false;
+        break;
       }
+    }
+    if (same) { // covers also the single neighbour case
+      expandPreCluster(ip, row, nbrIdx[0]);
+      return;
+    }
+    // the minimum must be taken over the roots of the merge chains and not over the raw values cached in the
+    // column buffers: the latter may refer to preclusters merged to another one after they were cached, in which
+    // case relinking them directly would destroy the earlier merge and split the cluster in two
+    int lowestIndex = 0x7fffffff;
+    for (int inb = 0; inb < nnb; inb++) {
+      nbrIdx[inb] = findRoot(nbrIdx[inb]);
+      lowestIndex = std::min(lowestIndex, nbrIdx[inb]);
+    }
+    expandPreCluster(ip, row, lowestIndex); // attach to the adjascent precluster with smallest index
+    for (int inb = 0; inb < nnb; inb++) {   // reassign precluster index to smallest one, replicating updated values to columns caches
+      preClusters[nbrIdx[inb]].index = lowestIndex;
+      (nbrCol[inb])[nbrRow[inb]] = lowestIndex;
     }
   }
 }
