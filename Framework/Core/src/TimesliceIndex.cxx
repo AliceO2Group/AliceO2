@@ -164,8 +164,12 @@ TimesliceIndex::OldestInputInfo TimesliceIndex::setOldestPossibleInput(Timeslice
       result = {a, ChannelIndex{ci}};
     }
   }
-  if (TimesliceId::isValid(result.timeslice) == false) {
-    // Every channel completed: nothing can arrive anymore.
+  // A timer (Pull) channel counts in wall-clock time: once the data channels completed, it must not move
+  // the oldest possible input out of the timeslice numbering, here and downstream.
+  auto isData = [](InputChannelInfo const& info) { return info.channelType == ChannelAccountingType::DPL && info.state != InputChannelState::Pull; };
+  bool dataDone = std::ranges::any_of(mChannels, isData) && std::ranges::none_of(mChannels, [&](InputChannelInfo const& info) { return isData(info) && !done(info); });
+  if (TimesliceId::isValid(result.timeslice) == false || dataDone) {
+    // Every data channel completed: nothing can arrive anymore.
     result = mOldestPossibleInput;
   }
   if (changed && mOldestPossibleInput.timeslice.value != result.timeslice.value) {

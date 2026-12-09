@@ -160,3 +160,31 @@ TEST_CASE("TestOldestPossibleTimeslice")
   index.updateOldestPossibleOutput(false);
   REQUIRE(index.getOldestPossibleOutput().timeslice.value == 10);
 }
+
+/// A device with a timer input, e.g. a QC task in a forwarding chain: once its
+/// timeframe channels completed, the oldest possible input must not move to the
+/// wall-clock time of the timer, or ordered consumers downstream skip to it.
+TEST_CASE("TestOldestPossibleTimesliceWithTimer")
+{
+  using namespace o2::framework;
+  uint64_t now = 1796641632269055;
+  std::vector<InputChannelInfo> infos{3};
+  infos[2].state = InputChannelState::Pull;
+  TimesliceIndex index{1, infos};
+  (void)index.setOldestPossibleInput({now}, {2});
+  (void)index.setOldestPossibleInput({561}, {0});
+  REQUIRE(index.setOldestPossibleInput({555}, {1}).timeslice.value == 555);
+  // A completed channel does not hold back the others.
+  infos[1].state = InputChannelState::Completed;
+  REQUIRE(index.setOldestPossibleInput({555}, {1}).timeslice.value == 561);
+  // Only the timer is left.
+  infos[0].state = InputChannelState::Completed;
+  REQUIRE(index.setOldestPossibleInput({561}, {0}).timeslice.value == 561);
+  REQUIRE(index.setOldestPossibleInput({now + 1}, {2}).timeslice.value == 561);
+
+  // With only a timer, it sets the oldest possible input.
+  std::vector<InputChannelInfo> timerOnly{1};
+  timerOnly[0].state = InputChannelState::Pull;
+  TimesliceIndex timerIndex{1, timerOnly};
+  REQUIRE(timerIndex.setOldestPossibleInput({now}, {0}).timeslice.value == now);
+}
