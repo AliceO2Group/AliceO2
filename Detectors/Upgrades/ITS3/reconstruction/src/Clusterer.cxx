@@ -218,44 +218,39 @@ void Clusterer::ClustererThread::finishChip(ChipPixelData* curChipData, CompClus
       preClusters[i].index = preClusters[preClusters[i].index].index;
     }
   }
+  // chain the preclusters merged to the same cluster, otherwise the whole tail of the preclusters
+  // would have to be scanned for every cluster built
+  nextInGroup.clear();
+  nextInGroup.resize(nPreclusters, -1);
+  groupTail.resize(nPreclusters);
+  for (int i = 0; i < nPreclusters; i++) {
+    int root = preClusters[i].index; // always <= i, i.e. the root was already accounted for
+    if (root == i) {
+      groupTail[i] = i;
+    } else {
+      nextInGroup[groupTail[root]] = i;
+      groupTail[root] = i;
+    }
+  }
   for (int i1 = 0; i1 < nPreclusters; ++i1) {
-    auto& preCluster = preClusters[i1];
-    auto ci = preCluster.index;
-    if (ci < 0) {
+    if (preClusters[i1].index != i1) { // not a root, will be accounted for via the chain of its cluster
       continue;
     }
     BBox bbox(curChipData->getChipID());
     int nlab = 0;
-    int next = preCluster.head;
     pixArrBuff.clear();
-    while (next >= 0) {
-      const auto& pixEntry = pixels[next];
-      const auto pix = pixData[pixEntry.second];
-      pixArrBuff.push_back(pix); // needed for cluster topology
-      bbox.adjust(pix.getRowDirect(), pix.getCol());
-      if (labelsClusPtr) {
-        fetchMCLabels(curChipData->getDigitID(pixEntry.second), labelsDigPtr, nlab);
-      }
-      next = pixEntry.first;
-    }
-    preCluster.index = -1;
-    for (int i2 = i1 + 1; i2 < nPreclusters; ++i2) {
-      auto& preCluster2 = preClusters[i2];
-      if (preCluster2.index != ci) {
-        continue;
-      }
-      next = preCluster2.head;
+    for (int ipc = i1; ipc >= 0; ipc = nextInGroup[ipc]) { // all preclusters of this cluster
+      int next = preClusters[ipc].head;
       while (next >= 0) {
         const auto& pixEntry = pixels[next];
-        const auto pix = pixData[pixEntry.second]; // PixelData
-        pixArrBuff.push_back(pix);                 // needed for cluster topology
+        const auto pix = pixData[pixEntry.second];
+        pixArrBuff.push_back(pix); // needed for cluster topology
         bbox.adjust(pix.getRowDirect(), pix.getCol());
         if (labelsClusPtr) {
           fetchMCLabels(curChipData->getDigitID(pixEntry.second), labelsDigPtr, nlab);
         }
         next = pixEntry.first;
       }
-      preCluster2.index = -1;
     }
     if (bbox.isAcceptableSize()) {
       const bool isIB = constants::detID::isDetITS3(curChipData->getChipID());
@@ -318,7 +313,8 @@ void Clusterer::ClustererThread::finishChipSingleHitFast(uint32_t hit, ChipPixel
   auto ib = constants::detID::isDetITS3(curChipData->getChipID());
 
   // add to compact clusters, which must be always filled
-  unsigned char patt[ClusterPattern::MaxPatternBytes]{0x1 << (7 - (0 % 8))}; // unrolled 1 hit version of full loop in finishChip
+  unsigned char patt[ClusterPattern::MaxPatternBytes]; // unrolled 1 hit version of full loop in finishChip:
+  patt[0] = 0x1 << (7 - (0 % 8));                      // a single byte is used for the 1x1 topology
   uint16_t pattID = (parent->mPattIdConverter.size(ib) == 0) ? CompCluster::InvalidPatternID : parent->mPattIdConverter.findGroupID(1, 1, ib, patt);
   if ((pattID == CompCluster::InvalidPatternID || parent->mPattIdConverter.isGroup(pattID, ib)) && patternsPtr) {
     patternsPtr->emplace_back(1); // rowspan
