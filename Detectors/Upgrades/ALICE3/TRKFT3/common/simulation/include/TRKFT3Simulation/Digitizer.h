@@ -75,6 +75,9 @@ class Digitizer
     for (auto& chip : mChips) {
       chip.getPixelStates().clear(); // signal times are relative to the TF start: states do not survive a new TF
     }
+    for (auto& firings : mFiringsNextROF) {
+      firings.clear(); // times relative to the TF start: they do not survive a new TF
+    }
   }
 
   const o2::trkft3::DigiParams<DetID>& getDigitParams() const { return mParams; }
@@ -177,6 +180,14 @@ class Digitizer
   long mNPreCharged = 0, mNLEAfterEnd = 0, mNSameROF = 0, mNMovedROF = 0, mNDeadTime = 0;
   long mNOutsidePM = 0; // particle contributions dropped in the (temporary) dead zone outside the Pixel Macros
 
+  // Pixel Macro statistics of the layer, printed at the final flush
+  long mNPMEvents = 0;      ///< digits opening an event
+  long mNAckPileUp = 0;     ///< digits of a PM joining an event of its PM column before the ACK
+  long mNStorePileUp = 0;   ///< digits merged into the event of their (silent) PM
+  long mNMovedNextROF = 0;  ///< leading edges moved to the next ROF, the ACK of their event being after the end of the frame
+  double mSumTagShift = 0.; ///< sum over the digits of (pixel ToA - time tag of its event), ns
+  float mMaxTagShift = 0.f; ///< max over the digits of (pixel ToA - time tag of its event), ns
+
   o2::trkft3::DigiParams<DetID> mParams;   ///< digitization parameters
   o2::InteractionTimeRecord mEventTime;    ///< global event time and interaction record
   o2::InteractionRecord mIRFirstSampledTF; ///< IR of the 1st sampled IR, noise-only ROFs will be inserted till this IR only
@@ -213,6 +224,8 @@ class Digitizer
   std::vector<o2::trkft3::ChipDigitsContainer> mChips; ///< Array of chips digits containers
   std::deque<std::unique_ptr<ExtraDig>> mExtraBuff;    ///< buffer (per roFrame) for extra digits
   std::vector<PixelFiring> mFirings;                   //! leading edges of one chip in the ROF currently written to output (mROFrameMin); filled by addFiring, emptied by processPixelMacros, reused for all chips and ROFs
+
+  std::vector<std::vector<PixelFiring>> mFiringsNextROF; //! per chip: leading edges of the events acknowledged after the end of the frame, processed again in the next ROF (toa < 0)
 
   std::vector<o2::trkft3::Digit>* mDigits = nullptr;                       //! output digits
   std::vector<o2::trkft3::ROFRecord>* mROFRecords = nullptr;               //! output ROF records

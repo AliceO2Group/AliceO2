@@ -26,6 +26,8 @@
 #include <fairlogger/Logger.h> // for LOG
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <unordered_map>
 
 using o2::trkft3::Digit;
 using o2::trkft3::Hit;
@@ -44,6 +46,7 @@ void Digitizer<DetID>::init()
   }
   mNumberOfChips = mGeometry->getNumberOfChips();
   mChips.resize(mNumberOfChips); /// temporary, to not make it crash
+  mFiringsNextROF.resize(mNumberOfChips);
   for (int i = mNumberOfChips; i--;) {
     mChips[i].setChipIndex(i);
     if (mNoiseMap) {
@@ -334,10 +337,12 @@ void Digitizer<DetID>::fillOutputContainer(uint32_t frameLast, int layer)
     // pending digits never written: leading edge in a ROF which was not flushed. Expected only for the
     // noise of the last flushed ROF, since noise is generated only in the flushed ROFs
     long nPendingParticle = 0, nPendingNoise = 0;
+    long nNextROFLeft = 0; // leading edges moved to a ROF which was not flushed: never written
     for (auto& chip : mChips) {
       if (layer >= 0 && getROFLayer(chip.getChipIndex()) != layer) {
         continue;
       }
+      nNextROFLeft += mFiringsNextROF[chip.getChipIndex()].size();
       for (const auto& [key, st] : chip.getPixelStates()) {
         if (!st.pending) {
           continue;
@@ -348,10 +353,15 @@ void Digitizer<DetID>::fillOutputContainer(uint32_t frameLast, int layer)
     }
     LOGP(info, "{} layer {}: digits {}, moved to a later ROF by the time walk {}, threshold crossings on a pre-charged pixel {}, contributions in the dead time {} | edges discarded: leading edge after signal end {}, second edge in the same ROF {} | pending noise digits not written {} | contributions outside the Pixel Macros {}",
          mGeometry->getName(), layer, mNDigits, mNMovedROF, mNPreCharged, mNDeadTime, mNLEAfterEnd, mNSameROF, nPendingNoise, mNOutsidePM);
+    LOGP(info, "{} layer {}: Pixel Macros: events {}, ACK pile-up (joining an event of the PM column before its ACK) {}, store pile-up (merged in a silent PM) {}, moved to the next ROF (ACK after the frame end) {}, never written (moved to a ROF not flushed) {} | pixel ToA - time tag: mean {:.2f} ns, max {:.2f} ns",
+         mGeometry->getName(), layer, mNPMEvents, mNAckPileUp, mNStorePileUp, mNMovedNextROF, nNextROFLeft, mNDigits > 0 ? mSumTagShift / mNDigits : 0., mMaxTagShift);
     if (nPendingParticle > 0) {
       LOGP(warning, "{} layer {}: {} pending digits from particles never written (leading edge in a ROF which was not flushed)", mGeometry->getName(), layer, nPendingParticle);
     }
     mNDigits = mNPreCharged = mNLEAfterEnd = mNSameROF = mNMovedROF = mNDeadTime = mNOutsidePM = 0;
+    mNPMEvents = mNAckPileUp = mNStorePileUp = mNMovedNextROF = 0;
+    mSumTagShift = 0.;
+    mMaxTagShift = 0.f;
   }
 }
 
@@ -643,10 +653,82 @@ void Digitizer<DetID>::addFiring(uint16_t row, uint16_t col, int charge, float t
 template <int DetID>
 void Digitizer<DetID>::processPixelMacros(o2::trkft3::ChipDigitsContainer& chip, int layer)
 {
-  // Turn the leading edges of the chip in the ROF being flushed into digits.
-  // No Pixel Macro logic yet: every leading edge gives a digit with its own ToA
-  for (const auto& f : mFirings) {
-    writeDigit(chip, f, f.toa, layer);
+  // Pixel Macro (PM) readout logic of ALMIRA, applied to the leading edges of the chip in the ROF being
+  // flushed (mROFrameMin = one frame). The leading edges are taken in time order:
+  // - a leading edge in a PM which is not silent opens a new event, with its time as time tag. The EoC of its
+  //   PM column acknowledges the event (ACK) nAckDelayCycles clock cycles later. The fall of the column
+  //   fast-OR after the ACK is assumed instantaneous (no re-check by the EoC)
+  // - ACK pile-up: a PM with a leading edge while an event of its PM column waits for the ACK joins that event
+  // - store pile-up: a PM which joined an event is silent until the end of the frame: its further leading
+  //   edges (other pixels) are merged into that event. A second edge in the same pixel is already excluded
+  //   by the edge detector (one digit per pixel per ROF)
+  // - if the ACK falls after the end of the frame, the PMs of the event do not shift at the end of this frame:
+  //   the event is moved to the next frame, keeping its time tag (to be confirmed)
+  // Each digit gets the time tag of its event, while firing.toa keeps the ToA of the pixel
+  const int chipID = chip.getChipIndex();
+  auto& nextROF = mFiringsNextROF[chipID];
+  if (!nextROF.empty()) { // events of the previous frame acknowledged in this one (toa < 0)
+    mFirings.insert(mFirings.begin(), std::make_move_iterator(nextROF.begin()), std::make_move_iterator(nextROF.end()));
+    nextROF.clear();
+  }
+  if (mFirings.empty()) {
+    return;
+  }
+  const int subDetID = mGeometry->getSubDetID(chipID), chipLayer = mGeometry->getLayer(chipID), rofLayer = getROFLayer(chipID);
+  const float rofLength = mParams.getROFrameLength(rofLayer);
+  const float ackDelay = Segmentation::getAckDelayCycles(subDetID) * mParams.getClockPeriod(rofLayer);
+
+  enum : char { NewEvent,
+                AckPileUp,
+                StorePileUp };
+  struct Event {
+    float tag;  ///< time tag: time of the leading edge opening the event (ns, w.r.t. the ROF start)
+    float tAck; ///< time of the acknowledge
+  };
+  std::vector<Event> events;
+  std::unordered_map<int, int> pmEvent, columnEvent; // PM -> event joined in this frame, PM column -> its last event
+  const size_t n = mFirings.size();
+  std::vector<int> order(n), firingEvent(n);
+  std::vector<char> firingType(n);
+  std::iota(order.begin(), order.end(), 0);
+  std::stable_sort(order.begin(), order.end(), [this](int a, int b) { return mFirings[a].toa < mFirings[b].toa; });
+  for (int i : order) {
+    const auto& f = mFirings[i];
+    const int pm = Segmentation::getPMIndex(f.row, f.col, subDetID, chipLayer);
+    if (auto itPM = pmEvent.find(pm); itPM != pmEvent.end()) { // silent PM
+      firingEvent[i] = itPM->second;
+      firingType[i] = StorePileUp;
+      continue;
+    }
+    const int column = Segmentation::getPMColumnIndex(f.row, f.col, subDetID, chipLayer);
+    if (auto itCol = columnEvent.find(column); itCol != columnEvent.end() && f.toa <= events[itCol->second].tAck) { // column fast-OR still up
+      firingEvent[i] = itCol->second;
+      firingType[i] = AckPileUp;
+    } else {
+      firingEvent[i] = events.size();
+      firingType[i] = NewEvent;
+      events.push_back({f.toa, f.toa + ackDelay});
+      columnEvent[column] = firingEvent[i];
+    }
+    pmEvent[pm] = firingEvent[i];
+  }
+
+  for (size_t i = 0; i < n; ++i) { // same order as the leading edges were collected
+    auto& f = mFirings[i];
+    const auto& ev = events[firingEvent[i]];
+    if (ev.tAck >= rofLength) { // ACK after the end of the frame: the leading edge goes to the next ROF
+      f.toa -= rofLength;
+      nextROF.push_back(std::move(f));
+      ++mNMovedNextROF;
+      continue;
+    }
+    writeDigit(chip, f, ev.tag, layer);
+    mNPMEvents += firingType[i] == NewEvent;
+    mNAckPileUp += firingType[i] == AckPileUp;
+    mNStorePileUp += firingType[i] == StorePileUp;
+    const float shift = f.toa - ev.tag;
+    mSumTagShift += shift;
+    mMaxTagShift = std::max(mMaxTagShift, shift);
   }
   mFirings.clear();
 }
