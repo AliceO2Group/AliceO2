@@ -237,25 +237,51 @@ void Clusterer<DetID>::ClustererThread::updateChip(gsl::span<const Digit> digits
       return;
     }
   } else {
+    int nnb = 0, *nbrCol[4], nbrRow[4], nbrIdx[4];
+    if (curr[row - 1] >= 0) {
+      nbrCol[nnb] = curr;
+      nbrRow[nnb] = row - 1;
+      nbrIdx[nnb++] = curr[row - 1];
+    }
+    if (prev[row] >= 0) {
+      nbrCol[nnb] = prev;
+      nbrRow[nnb] = row;
+      nbrIdx[nnb++] = prev[row];
+    }
 #ifdef _ALLOW_DIAGONAL_TRK_CLUSTERS_
-    int neighbours[]{curr[row - 1], prev[row], prev[row + 1], prev[row - 1]};
-#else
-    int neighbours[]{curr[row - 1], prev[row]};
+    for (int i : {-1, 1}) {
+      if (prev[row + i] >= 0) {
+        nbrCol[nnb] = prev;
+        nbrRow[nnb] = row + i;
+        nbrIdx[nnb++] = prev[row + i];
+      }
+    }
 #endif
-    for (auto pci : neighbours) {
-      if (pci < 0) {
-        continue;
+    if (nnb) {
+      orphan = false;
+      bool same = true; // all neighbours refer to the same pre-cluster: nothing to merge, no need to resolve the roots
+      for (int inb = 1; inb < nnb; inb++) {
+        if (nbrIdx[inb] != nbrIdx[0]) {
+          same = false;
+          break;
+        }
       }
-      if (orphan) {
-        expandPreCluster(ip, row, pci);
-        orphan = false;
-        continue;
-      }
-      // merge two pre-clusters: assign the smaller index to both
-      if (preClusterIndices[pci] < preClusterIndices[curr[row]]) {
-        preClusterIndices[curr[row]] = preClusterIndices[pci];
+      if (same) { // covers also the single neighbour case
+        expandPreCluster(ip, row, nbrIdx[0]);
       } else {
-        preClusterIndices[pci] = preClusterIndices[curr[row]];
+        // merge the pre-clusters: the minimum must be taken over the roots of the merge chains and not over the
+        // raw values cached in the column buffers, since the latter may refer to pre-clusters merged to another
+        // one after they were cached. Relinking them directly would destroy the earlier merge and split the cluster
+        int lowestIndex = 0x7fffffff;
+        for (int inb = 0; inb < nnb; inb++) {
+          nbrIdx[inb] = findRoot(nbrIdx[inb]);
+          lowestIndex = std::min(lowestIndex, nbrIdx[inb]);
+        }
+        expandPreCluster(ip, row, lowestIndex);
+        for (int inb = 0; inb < nnb; inb++) { // relink the roots only, replicating updated values to the column caches
+          preClusterIndices[nbrIdx[inb]] = lowestIndex;
+          (nbrCol[inb])[nbrRow[inb]] = lowestIndex;
+        }
       }
     }
   }
@@ -273,6 +299,12 @@ void Clusterer<DetID>::ClustererThread::finishChip(gsl::span<const Digit> digits
 {
   const uint16_t chipID = digits[pixels[0].second].getChipIndex();
 
+  // account for the eventual reindexing of pre-clusters: Id2 might have been reindexed to Id1, which later was reindexed to Id0
+  for (size_t i = 1; i < preClusterIndices.size(); i++) {
+    if (preClusterIndices[i] != int(i)) { // reindexing is always done towards smallest index
+      preClusterIndices[i] = preClusterIndices[preClusterIndices[i]];
+    }
+  }
   for (size_t i1 = 0; i1 < preClusterHeads.size(); ++i1) {
     auto ci = preClusterIndices[i1];
     if (ci < 0) {
