@@ -18,7 +18,7 @@ benchmarkCommits.py RESULT_DIR STANDALONE_DIR FIRST_COMMIT LAST_COMMIT [ca optio
 ```
 
 - `RESULT_DIR`: folder containing `benchmarkResults`.
-- `STANDALONE_DIR`: installation folder of a standalone build (as created by `build.sh`): it must contain the `build` folder, a makefile, a symlink `config.cmake` to the config file, and a symlink `src` to the sources in the O2 repository. The sources must have no uncommitted changes.
+- `STANDALONE_DIR`: installation folder of a standalone build (as created by `build.sh`): it must contain the `build` folder, a makefile, a symlink `config.cmake` to the config file, and a symlink `src` to the sources in the O2 repository. The sources must have no uncommitted changes, unless `HOOK_BEFORE_CHECKOUT` is set (then the hooks are responsible for them).
 - `FIRST_COMMIT`, `LAST_COMMIT`: any git revisions (hash, branch, tag, `HEAD~2`, ...). The range consists of `FIRST_COMMIT` and all commits up to `LAST_COMMIT` (`git rev-list FIRST_COMMIT..LAST_COMMIT`), both included. A reversed order is accepted.
 - `ca options`: additional options for all `./ca` runs, e.g. `-g --gpuType CUDA`.
 
@@ -28,6 +28,9 @@ Environment variables:
 - `BENCHMARK_QA_ARGUMENTS`: if set, its content (split like a shell command line) replaces the `ca options` for the QA run. If set but empty, the QA run gets no additional options.
 - `BENCHMARK_QA_RUNDIR`: if set, a second standalone folder (same requirements as `STANDALONE_DIR`, its `src` must point to the same sources) used for the QA run. It has its own `config.cmake` (e.g. CPU only, or other compile options), and both builds stay incremental.
 - `REDO_COMMITS`: comma-separated list of commits (any git revision) in the range, or `ALL` for all commits of the range, which are processed again like new commits even if they have results: their result folder is removed when the commit is processed. As in a normal run, a commit for which nothing was compiled is not benchmarked again (it gets `nochange.txt`, except for the first built commit of a run without reference build, see below).
+- `HOOK_BEFORE_CHECKOUT`, `HOOK_AFTER_CHECKOUT`: shell commands run in the top folder of the git repository before / after every `git checkout` (the commits of the range, the reference build of the last skipped commit, and the final restore of the original branch).
+- `HOOK_AFTER_BUILD`: shell command run in `STANDALONE_DIR` after every successful build there (incl. the reference build), not after the build in `BENCHMARK_QA_RUNDIR`.
+- The hooks get the commit hash in the environment variable `BENCHMARK_COMMIT` (for the final restore the original branch name or hash). A non-zero return value of a hook stops the script like a failing git command: the source is restored (with the checkout hooks), the commit being processed keeps `running.tmp` and is redone at the next run.
 
 Recommended setup:
 - `STANDALONE_DIR`: an optimized build (`GPUCA_BUILD_DEBUG 0`) for the performance runs, with `GPUCA_RTC_NO_COMPILED_KERNELS 1` in its `config.cmake` to speed up the builds (the kernels are then only compiled at run time).
@@ -73,7 +76,7 @@ benchmarkAnalyze.py RESULT_DIR GIT_REPO FIRST_COMMIT LAST_COMMIT [OPTIONS]
 - Order of the commits: as `benchmarkCommits.py` processes them (`git rev-list --date-order --reverse`): ancestors before descendants; commits without such a relation, which exist only with merges, by commit date.
 - matplotlib is required (available in the `prepare.sh` environment), the script exits with an error at the start without it.
 - `OPTIONS`: comma separated, no spaces:
-  - `allcommits`: keep commits whose compilation failed or that compiled nothing (`nochange.txt`), both are dropped by default.
+  - `allcommits`: keep commits whose compilation failed, whose runs all failed (neither QA nor timing results), or that compiled nothing (`nochange.txt`); these are dropped by default.
   - `allsteps`: keep the `Total Wall` and `Prepare` steps (`Prepare` is noisy) and the steps whose maximum is below 1 % of the pipeline time per event (dropped by default).
   - `allkernels`: keep the kernels whose maximum is below 0.1 % of the pipeline time per event (dropped by default).
   - `minKernelTime=n`: drop the kernels whose maximum is below n us instead.
@@ -117,7 +120,7 @@ Removes all commit folders in `RESULT_DIR/benchmarkResults` that are not in the 
 benchmarkQAFromROOT.py RESULT_DIR [RUN]
 ```
 
-For results of old commits, whose `qa.txt` lacks the `QA Stats` lines (efficiency, clone and fake rate vs pt, tracks without inner row, read by `benchmarkAnalyze.py`): recomputes the missing ones from the histograms in `plots/output.root` in the same way as the QA, and appends them to `qa.txt`, with a header line saying so. Files that already have the lines are not touched, so it can be run repeatedly. Without `RUN`, it only prints the lines. Needs PyROOT (`prepare.sh` environment).
+For results of old commits, whose `qa.txt` lacks the `QA Stats` lines (efficiency, clone and fake rate vs pt, tracks without inner row, read by `benchmarkAnalyze.py`): recomputes the missing ones from the histograms in `plots/output.root` in the same way as the QA, and appends them to `qa.txt`, with a header line saying so. Files that already have the lines are not touched, so it can be run repeatedly. Without `RUN`, it only prints the lines. For each commit it also lists the histograms it needed but did not find in `output.root` (or that the file is missing or unreadable); the lines that can be computed from the others are still appended. Needs PyROOT (`prepare.sh` environment).
 
 - Clone and fake rates come from the histograms of reconstructed, clone and fake tracks. The histogram of the MC tracks is not stored, so the efficiency is taken from the stored efficiency graph (rec / MC per pt bin). The bin averages are exact (all values identical to the original lines in a test on commits that have them); in the total efficiency in brackets, pt bins without reconstructed tracks are missing (not used by `benchmarkAnalyze.py`).
 - Tracks without inner row: the number of entries of the histogram `padrow3`, without the percentage (its reference count is not stored).

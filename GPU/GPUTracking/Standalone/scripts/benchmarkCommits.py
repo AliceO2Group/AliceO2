@@ -20,6 +20,8 @@
 # If the environment variable REDO_COMMITS is set (comma-separated git revisions of commits in the range, or ALL for all commits of the range), these commits are processed again like new ones (their old results are removed when they are processed).
 # Recommended: STANDALONE_DIR with an optimized build with GPUCA_RTC_NO_COMPILED_KERNELS enabled (faster builds) for the performance runs, and BENCHMARK_QA_RUNDIR with a second build without GPU backends and with GPUCA_DETERMINISTIC_MODE=GPU for the qa.
 # If the build of a commit compiles nothing (from the second built commit on), the file nochange.txt with the hash of the last benchmarked commit is written: the binaries and thus the results are the same.
+# Hooks: the environment variables HOOK_BEFORE_CHECKOUT / HOOK_AFTER_CHECKOUT are shell commands run in the top folder of the git repository before / after every git checkout, HOOK_AFTER_BUILD in STANDALONE_DIR after every successful build there (not after the build in BENCHMARK_QA_RUNDIR). If HOOK_BEFORE_CHECKOUT is set, uncommitted changes in the source tree are allowed.
+# The hooks get the commit being checked out / built in BENCHMARK_COMMIT (for the final restore the original branch or hash). A non-zero return value of a hook stops the script like a failing git command.
 # If the commit before the first one to process was already benchmarked successfully before (skipped at the beginning of the range), it is built first (only in STANDALONE_DIR), so that the first processed commit can already be marked as nochange.txt.
 # The qa folder is only checked for changes once it was built in this run, before that only STANDALONE_DIR decides.
 
@@ -66,6 +68,20 @@ def git(src, *args, check=True):
     if check and p.returncode:
         sys.exit("git " + " ".join(args) + " failed: " + p.stderr.strip())
     return p.stdout.strip() if check else p.returncode
+
+
+def hook(name, cwd, commit):
+    cmd = os.environ.get(name)
+    if cmd:
+        ret = run(cmd, shell=True, cwd=cwd, env=dict(os.environ, BENCHMARK_COMMIT=commit))[0]
+        if ret:
+            sys.exit("%s (%s) failed with return value %d" % (name, cmd, ret))
+
+
+def checkout(commit, *args):
+    hook("HOOK_BEFORE_CHECKOUT", repoDir, commit)
+    git(src, "checkout", "-q", *args, commit)
+    hook("HOOK_AFTER_CHECKOUT", repoDir, commit)
 
 
 if len(sys.argv) < 5:
@@ -119,7 +135,8 @@ def progress(message):
         print(message, file=f, flush=True)
 
 
-if git(src, "status", "--porcelain", "--untracked-files=no"):
+repoDir = git(src, "rev-parse", "--show-toplevel")
+if not os.environ.get("HOOK_BEFORE_CHECKOUT") and git(src, "status", "--porcelain", "--untracked-files=no"):  # with a checkout hook, local changes are handled by the hooks
     sys.exit("Source folder " + os.path.realpath(src) + " has uncommitted changes")
 origHead = git(src, "rev-parse", "--abbrev-ref", "HEAD")  # branch name, or the hash if detached
 if origHead == "HEAD":
@@ -146,13 +163,15 @@ for d in sorted({caDir, qaDir}) if todo else []:
         sys.exit("make clean failed in " + d)
 
 
-def build(d, logFile):
-    """Returns (success, compiled): compiled is False if make had nothing to do."""
+def build(d, logFile, commit):
+    """Returns (success, compiled): compiled is False if make had nothing to do. Runs HOOK_AFTER_BUILD after a successful build in caDir."""
     ret, out = run(["make", "-j", str(os.cpu_count())], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if ret:
         with open(logFile, "wb") as f:
             f.write(out)
         progress("Compilation failed in " + d)
+    elif d == caDir:
+        hook("HOOK_AFTER_BUILD", caDir, commit)
     return ret == 0, ret != 0 or RE_COMPILED.search(out) is not None
 
 
@@ -163,9 +182,9 @@ try:
     prevDir = os.path.join(resultDir, commits[iPrev]) if iPrev >= 0 else None
     if prevDir and "compilation.failed" not in os.listdir(prevDir):  # Skipped commit before the first to process: build it as reference for nochange.txt
         prev = commits[iPrev]
-        git(src, "checkout", "-q", "--detach", prev)
+        checkout(prev, "--detach")
         progress("Building last skipped commit %s as reference" % prev)
-        if build(caDir, os.devnull)[0]:
+        if build(caDir, os.devnull, prev)[0]:
             refFile = os.path.join(prevDir, "nochange.txt")
             with open(refFile) if os.path.exists(refFile) else open(os.devnull) as f:
                 lastBenchmarked = f.read().strip() or prev  # The commit holding the results
@@ -178,12 +197,12 @@ try:
         shutil.copyfile(os.path.join(caDir, "config.cmake"), os.path.join(commitDir, "config.cmake"))  # follows symlinks
         if qaDir != caDir:
             shutil.copyfile(os.path.join(qaDir, "config.cmake"), os.path.join(commitDir, "config.cmake.qa"))
-        git(src, "checkout", "-q", "--detach", commit)
+        checkout(commit, "--detach")
         date, subject = git(src, "log", "-1", "--format=%cd%x09%s", "--date=format:%Y-%m-%d %H:%M", commit).split("\t", 1)
         progress("Building commit %d/%d (%s, %s: %s)" % (iCommit + 1, len(todo), commit, date, subject[:100]))
-        ok, compiled = build(caDir, os.path.join(commitDir, "compilation.failed"))
+        ok, compiled = build(caDir, os.path.join(commitDir, "compilation.failed"), commit)
         if ok and not compiled and qaDir != caDir and qaBuilt:
-            compiled = build(qaDir, os.devnull) != (True, False)  # A failure is handled as failed qa run below
+            compiled = build(qaDir, os.devnull, commit) != (True, False)  # A failure is handled as failed qa run below
         if ok and not compiled and lastBenchmarked:
             with open(os.path.join(commitDir, "nochange.txt"), "w") as f:
                 f.write(lastBenchmarked + "\n")
@@ -196,7 +215,7 @@ try:
                     if runDir != caDir:
                         progress("Building commit %d/%d (%s) in %s" % (iCommit + 1, len(todo), commit, runDir))
                         qaBuilt = True
-                        if not build(runDir, os.path.join(commitDir, name + ".failed"))[0]:  # Build log as failed run
+                        if not build(runDir, os.path.join(commitDir, name + ".failed"), commit)[0]:  # Build log as failed run
                             continue
                     cmd = ["./ca"] + args + (["--QAplotsDir", os.path.join(commitDir, "plots")] + qaArgs if name == "qa" else userArgs)
                     progress("Benchmarking commit %d/%d (%s), runs %d/%d (%s)" % (iCommit + 1, len(todo), commit, iRun + 1, len(RUNS), shlex.join(cmd)))
@@ -219,5 +238,5 @@ try:
                         progress("Run failed with return value %d%s" % (ret, detail))
         os.remove(os.path.join(commitDir, RUNNING_FILE))
 finally:
-    git(src, "checkout", "-q", origHead)
+    checkout(origHead)
     progress("Restored source to " + origHead + " (the builds in " + " and ".join(sorted({caDir, qaDir})) + " are from the last benchmarked commit)")

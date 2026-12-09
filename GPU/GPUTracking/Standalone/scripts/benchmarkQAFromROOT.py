@@ -23,14 +23,23 @@ NAMES = ["Prim findable", "Prim all", "Sec findable", "Sec all"]
 FINDABLE_NAMES = ["All", "Findable"]  # Histogram names of GPUQA.cxx: index 0 ("All") are the findable tracks
 
 
-def qaStats(f):
-    lines = ["QA Stats: Tracking performance vs Pt: average over the Pt bins (all tracks) - recomputed from plots/output.root (efficiency in brackets without pt bins with 0 reconstructed tracks)"]
-    for j, name in enumerate(NAMES):
+def get(f, name, absent):  # absent collects the names of missing objects for the report
+    o = f.Get(name)
+    if not o:
+        absent.append(name)
+    return o
+
+
+def qaStats(f, absent):
+    nAbsent = len(absent)
+    hists = []
+    for j in range(4):
         base = "%s%s" % (FINDABLE_NAMES[j % 2], ["Prim", "Sec"][j // 2])
-        h = {t: f.Get("tracks%s%sVsPt" % (t, base)) for t in ("Rec", "Clone", "Fake")}
-        gEff = f.Get("tracksRec%sVsPt_eff" % base)  # rec / MC per bin with MC > 0, the MC histogram is not stored
-        if not all(h.values()) or not gEff:
-            return None
+        hists.append(({t: get(f, "tracks%s%sVsPt" % (t, base), absent) for t in ("Rec", "Clone", "Fake")}, get(f, "tracksRec%sVsPt_eff" % base, absent)))  # eff: rec / MC per bin with MC > 0, the MC histogram is not stored
+    if len(absent) > nAbsent:
+        return None
+    lines = ["QA Stats: Tracking performance vs Pt: average over the Pt bins (all tracks) - recomputed from plots/output.root (efficiency in brackets without pt bins with 0 reconstructed tracks)"]
+    for name, (h, gEff) in zip(NAMES, hists):
         sumNum, sumDen, sumRatio, nBins = [0.] * 3, [0.] * 3, [0.] * 3, [0] * 3
         for b in range(1, h["Rec"].GetNbinsX() + 1):
             rec, clone, fake = (h[t].GetBinContent(b) for t in ("Rec", "Clone", "Fake"))
@@ -54,8 +63,8 @@ def qaStats(f):
     return lines
 
 
-def padRow(f):
-    h = f.Get("padrow3")  # The percentage is not available, its reference count is not stored
+def padRow(f, absent):
+    h = get(f, "padrow3", absent)  # The percentage is not available, its reference count is not stored
     return ["\t%40s: %12s   (recomputed from plots/output.root)" % ("Tracks w/o inner row", f"{int(h.GetEntries()):,}")] if h else None
 
 
@@ -73,14 +82,18 @@ for c in sorted(os.listdir(resultDir)):
     if not missing:
         continue
     f = ROOT.TFile.Open(rootFile) if os.path.isfile(rootFile) else None
-    lines = [l for fn in missing for l in (fn(f) if f and not f.IsZombie() else None) or []]
+    absent = []
+    lines = [l for fn in missing for l in fn(f, absent) or []] if f and not f.IsZombie() else []
+    if not f or f.IsZombie():
+        absent.append("the file itself (missing or not readable)")
     if f:
         f.Close()
+    report = "  not found in %s: %s" % (rootFile, ", ".join(absent)) if absent else None
     if not lines:
-        print("%s: nothing usable in %s" % (c, rootFile))
+        print("%s: nothing usable\n%s" % (c, report or "  no lines computed"))
         nFailed += 1
         continue
-    print(c + ":\n  " + "\n  ".join(lines))
+    print(c + ":\n  " + "\n  ".join(lines) + ("\n" + report if report else ""))
     if len(sys.argv) == 3:
         with open(qaFile, "a") as fQA:
             fQA.write(("" if text.endswith("\n") else "\n") + "\n".join(lines) + "\n")
