@@ -64,3 +64,11 @@ sizes, and invalid replacement data. Only changed contents should compile; an
 invalid replacement must fail before switching sessions.
 No ROOT/O2/SOFIE build or generated-model GPU test was run while implementing
 this change. Small direct hipBLAS capability probes are not end-to-end validation.
+
+## CI test
+
+`GPU/GPUTracking/test/sofie-inference` contains a CI test for SOFIE, analogous to the ONNXRuntime execution-provider test in `Common/ML/test/onnxruntime-inference`.
+It compiles `net.onnx` for the installed GPU with SOFIE, runs a batch through it on the GPU and compares the result to ONNXRuntime on the CPU.
+It is built with `BUILD_TESTING` and `GPUCA_BUILD_SOFIE`, registered as the ctest `GPU/GPUTracking/sofie-inference`, and installed to `share/test/sofie-inference`.
+`run-ci-sofie-inference-test.sh` is the entry point used by the alidist `O2-GPU-test` recipe. Like the other GPU CI checks, it requires the backends in `O2GPUCI_BACKENDS` (or those detected by `gpu-system`) and fails if none is available.
+The GPU architecture is taken from the installed device (`rocminfo` / `nvidia-smi`), and can be overridden with `SOFIE_INFERENCE_TEST_ARCH`. A model compiled for a different architecture than the device fails with `hipErrorInvalidDeviceFunction`.

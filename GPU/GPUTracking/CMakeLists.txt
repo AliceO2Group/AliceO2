@@ -439,6 +439,45 @@ if(ALIGPU_BUILD_TYPE STREQUAL "O2")
                          LABELS its COMPILE_ONLY)
 
   add_subdirectory(Interface)
+
+  if(BUILD_TESTING AND GPUCA_BUILD_SOFIE)
+    # Inference test of SOFIE on the GPU, compared to ONNXRuntime on the CPU. Uses the same model as the ONNXRuntime execution-provider test.
+    set(SOFIE_INFERENCE_TEST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/test/sofie-inference)
+    set(SOFIE_INFERENCE_TEST_MODEL ${CMAKE_SOURCE_DIR}/Common/ML/test/onnxruntime-inference/net.onnx)
+    o2_add_executable(sofie-inference
+                      SOURCES ${SOFIE_INFERENCE_TEST_DIR}/sofie_gpu_inference.cxx
+                      COMPONENT_NAME gpu
+                      IS_TEST
+                      NO_INSTALL
+                      TARGETVARNAME sofieInferenceTestTarget
+                      PUBLIC_LINK_LIBRARIES SOFIE::SOFIE_core SOFIE::SOFIE_parsers)
+    target_link_libraries(${sofieInferenceTestTarget} PRIVATE ${CMAKE_DL_LIBS}) # o2_add_executable only accepts namespaced targets
+    target_compile_features(${sofieInferenceTestTarget} PRIVATE cxx_std_20)
+    if(onnxruntime_FOUND)
+      target_compile_definitions(${sofieInferenceTestTarget} PRIVATE SOFIE_TEST_WITH_ORT)
+      target_link_libraries(${sofieInferenceTestTarget} PRIVATE onnxruntime::onnxruntime)
+    endif()
+
+    set(SOFIE_INFERENCE_INSTALL_DIR share/test/sofie-inference)
+    install(TARGETS ${sofieInferenceTestTarget}
+            RUNTIME DESTINATION ${SOFIE_INFERENCE_INSTALL_DIR})
+    install(PROGRAMS
+            ${SOFIE_INFERENCE_TEST_DIR}/run-ci-sofie-inference-test.sh
+            ${SOFIE_INFERENCE_TEST_DIR}/run-sofie-all-backends.sh
+            ${SOFIE_INFERENCE_TEST_DIR}/run-sofie-cuda.sh
+            ${SOFIE_INFERENCE_TEST_DIR}/run-sofie-hip.sh
+            DESTINATION ${SOFIE_INFERENCE_INSTALL_DIR})
+    install(FILES ${SOFIE_INFERENCE_TEST_MODEL}
+            DESTINATION ${SOFIE_INFERENCE_INSTALL_DIR})
+
+    o2_add_test_command(NAME GPU/GPUTracking/sofie-inference
+                        COMMAND ${SOFIE_INFERENCE_TEST_DIR}/run-sofie-all-backends.sh
+                        COMMAND_LINE_ARGS ${SOFIE_INFERENCE_TEST_MODEL}
+                        ENVIRONMENT
+                          "SOFIE_INFERENCE_TEST_BINARY=$<TARGET_FILE:${sofieInferenceTestTarget}>"
+                        LABELS gpu sofie
+                        TIMEOUT 600)
+  endif()
 endif()
 
 # Main CMake part for Standalone
