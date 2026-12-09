@@ -611,7 +611,6 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
     // Find most probable BCs and RMS for pile-up correction and error. Same BC is assumed for all tracklets
     float maxProb = 0.f;
     // The uncertainty is the RMS wrt the default correction of all possible corrections weighted by their probability
-    float sumCorr = 0.f;
     float sumCorr2 = 0.f;
     float sumProb = 0.f;
     mTCorrPileUp_weightedMean = 0.f;
@@ -635,7 +634,6 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
       }
       // get pile-up probability
       float probBC = mRecoParam.getPileUpProbTrack(deltaBC, q0, q1);
-      sumCorr += probBC * deltaBC;
       sumCorr2 += probBC * deltaBC * deltaBC;
       sumProb += probBC;
       mTCorrPileUp_weightedMean -= deltaBC * probBC;
@@ -645,8 +643,8 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
       }
     }
     if (sumProb > 1e-6) {
-      mTErrPileUp2 = sumCorr2 / sumProb - 2 * mTCorrPileUp * sumCorr / sumProb + mTCorrPileUp * mTCorrPileUp;
       mTCorrPileUp_weightedMean /= sumProb;
+      mTErrPileUp2 = sumCorr2 / sumProb - mTCorrPileUp_weightedMean * mTCorrPileUp_weightedMean;
     }
 
     auto start_track_refit_time = std::chrono::high_resolution_clock::now();
@@ -1051,27 +1049,19 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
 
     // Correction of y position based on angular pull
     if (mRec->GetParam().rec.trd.useAngularPull == 3 || mRec->GetParam().rec.trd.useAngularPull == 4) {
-      float corrPull = -angularPull * mRecoParam.getCorrYDy(trkParam->getSnp());
+      float corrPull = -std::min(std::max(angularPull, -5.f), 5.f) * mRecoParam.getCorrYDy(trkParam->getSnp());
       yPosCorrUp += corrPull;
+    }
+    
+    float overlapScore = 1.f;
+    if (mRec->GetParam().rec.trd.tagBadTrackletCharges == 2) {
+      overlapScore = mRecoParam.getOverlapScore(mTrackletsRaw[trkltId].getQ0(), mTrackletsRaw[trkltId].getQ1(), mTrackletsRaw[trkltId].getQ2(), dEdxTotTPC, nTrackletsChamber);
     }
 
     std::array<float, 2> trkltPosUp{yPosCorrUp, zPosCorrUp};
     std::array<float, 3> trkltCovUp;
-    mRecoParam.recalcTrkltCov(tilt, trkParam->getSnp(), pad->getRowSize(mTrackletsRaw[trkltId].getPadRow()), trkltCovUp, (mRec->GetParam().rec.trd.useAngularPull != 0 ? angularPull : 0.), nTrackletsChamber);
+    mRecoParam.recalcTrkltCov(tilt, trkParam->getSnp(), pad->getRowSize(mTrackletsRaw[trkltId].getPadRow()), trkltCovUp, (mRec->GetParam().rec.trd.useAngularPull != 0 ? angularPull : 0.), mRec->GetParam().rec.trd.tagBadTrackletCharges != 2 ? nTrackletsChamber : 0, overlapScore);
     trkltCovUp[0] += yAddErrPileUp2;
-    
-    if (mRec->GetParam().rec.trd.tagBadTrackletCharges == 2) {
-      // In this case, we add additional 1cm error to overlap candidates
-      if (dEdxTotTPC <= 1e-6f) {
-        LOGF(warn, "This track has no dEdxTot from TPC, cannot do tagging based on charge: %f", dEdxTotTPC);
-      }
-      else {
-        if (!mRecoParam.getIsGoodTrackletCharges(mTrackletsRaw[trkltId].getQ0(), mTrackletsRaw[trkltId].getQ1(), mTrackletsRaw[trkltId].getQ2(), dEdxTotTPC)) {
-          float addErrorOverlap = 1.;
-          trkltCovUp[0] += addErrorOverlap * addErrorOverlap;
-        }
-      }
-    }
 
     chi2 += trkParam->getPredictedChi2(trkltPosUp, trkltCovUp);
     if (!trkParam->update(trkltPosUp, trkltCovUp)) {

@@ -95,8 +95,8 @@ void manualCalibFit(int runNumber = 563335, bool usePreCorrFromCCDB = false)
   }
   std::cout << counter << " good entries in the CCDB " << std::endl;
   mFitFunctor.mAnodePlane = 3.35; // don't really care as long as it's not zero, this parameter could  be removed
-  mFitFunctor.lowerBoundAngleFit = 80 * TMath::DegToRad();
-  mFitFunctor.upperBoundAngleFit = 100 * TMath::DegToRad();
+  mFitFunctor.lowerBoundAngleFit = 87 * TMath::DegToRad();
+  mFitFunctor.upperBoundAngleFit = 107 * TMath::DegToRad();
   if (!usePreCorrFromCCDB) {
     mFitFunctor.vdPreCorr.fill(1.546);
     mFitFunctor.laPreCorr.fill(0.0);
@@ -119,15 +119,19 @@ void manualCalibFit(int runNumber = 563335, bool usePreCorrFromCCDB = false)
   //----------------------------------------------------
   int nEntriesDetTotal[540] = {};
   for (int iDet = 0; iDet < 540; ++iDet) {
+    std::cout<<"n entries per bin: ";
     for (int iBin = 0; iBin < 25; ++iBin) {
       auto angleDiffSum = mHistogramEntriesSum[iDet * 25 + iBin];
       auto nEntries = mNEntriesPerBinSum[iDet * 25 + iBin];
       nEntriesDetTotal[iDet] += nEntries;
+      mFitFunctor.nEntriesPerBin[iDet * o2::trd::constants::NBINSANGLEDIFF + iBin] = nEntries;
       if (nEntries > 0) { // skip entries which have no entries; ?
         // add to the respective profile for fitting later on
         mFitFunctor.profiles[iDet]->Fill(2 * iBin - 25.f, angleDiffSum / nEntries, nEntries);
+        std::cout<<iBin<<" "<<nEntries<<"  ";
       }
     }
+    std::cout<<std::endl;
     printf("Det %d: nEntries=%d \n", iDet, nEntriesDetTotal[iDet]);
   }
 
@@ -141,10 +145,14 @@ void manualCalibFit(int runNumber = 563335, bool usePreCorrFromCCDB = false)
   TH1F* hVd = new TH1F("hVd", "v drift", 150, 0.5, 2.);
   TH1F* hLa = new TH1F("hLa", "lorentz angle", 200, -25., 25.);
   o2::trd::CalVdriftExB* calObjectOut = new o2::trd::CalVdriftExB();
+  
+  TH1F* hFits[540];
+  for (int i = 0; i < 540; i++) hFits[i] = new TH1F(Form("fits_%d", i), "fit; impact angle; fitted value", 25, -25., 25.);
 
   for (int iDet = 0; iDet < 540; ++iDet) {
-    if (nEntriesDetTotal[iDet] < 75)
+    if (nEntriesDetTotal[iDet] < 75) {
       continue;
+    }
     mFitFunctor.currDet = iDet;
     ROOT::Fit::Fitter fitter;
     double paramsStart[2];
@@ -166,13 +174,22 @@ void manualCalibFit(int runNumber = 563335, bool usePreCorrFromCCDB = false)
     auto fitResult = fitter.Result();
     laFitResults[iDet] = fitResult.Parameter(0);
     vdFitResults[iDet] = fitResult.Parameter(1);
-    if (fitResult.MinFcnValue() > 0.03)
+    if (fitResult.MinFcnValue() > 0.03) {
       continue;
+    }
     printf("Det %d: la=%.3f \tvd=%.3f \t100*minValue=%f \tentries=%d\n", iDet, laFitResults[iDet] * TMath::RadToDeg(), vdFitResults[iDet], 100 * fitResult.MinFcnValue(), nEntriesDetTotal[iDet]);
     hVd->Fill(vdFitResults[iDet]);
     hLa->Fill(laFitResults[iDet] * TMath::RadToDeg());
     calObjectOut->setVdrift(iDet, vdFitResults[iDet]);
     calObjectOut->setExB(iDet, laFitResults[iDet]);
+    // visualization of fit results
+    for (int j = 1; j <= hFits[iDet]->GetNbinsX(); j++) {
+      float impactAngle = (hFits[iDet]->GetXaxis()->GetBinCenter(j) + 90) * TMath::DegToRad();
+      if (impactAngle < mFitFunctor.lowerBoundAngleFit || impactAngle > mFitFunctor.upperBoundAngleFit || TMath::Abs(mFitFunctor.profiles[iDet]->GetBinContent(j)) < 1e-7) {
+        continue;
+      }
+      hFits[iDet]->SetBinContent(j, mFitFunctor.calculateDeltaAlphaSim(vdFitResults[iDet], laFitResults[iDet], impactAngle) * TMath::RadToDeg());
+    }
   }
   printf("-------- Finished fits\n");
 
@@ -188,6 +205,10 @@ void manualCalibFit(int runNumber = 563335, bool usePreCorrFromCCDB = false)
   hVd->Write();
   hLa->Write();
   outFilePtr->WriteObjectAny(calObjectOut, "o2::trd::CalVdriftExB", "calObject");
-  for (auto& p : mFitFunctor.profiles)
-    p->Write();
+  for (int i = 0; i < 540; i++) {
+    mFitFunctor.profiles[i]->Write();
+    hFits[i]->SetLineColor(kRed);
+    hFits[i]->SetLineWidth(2);
+    hFits[i]->Write();
+  }
 }

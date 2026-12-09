@@ -115,7 +115,6 @@ void Tracking::checkTrack(const TrackTRD& trkTrd, bool isTPCTRD)
     }
     // get pile-up probability
     float probBC = mRecoParam.getPileUpProbTrack(deltaBC, q0, q1);
-    sumCorr += probBC * deltaBC;
     sumCorr2 += probBC * deltaBC * deltaBC;
     sumProb += probBC;
     tCorrPileUp_weightedMean -= probBC * deltaBC;
@@ -125,8 +124,8 @@ void Tracking::checkTrack(const TrackTRD& trkTrd, bool isTPCTRD)
     }
   }
   if (sumProb > 1e-6) {
-    tErrPileUp2 = sumCorr2 / sumProb - 2 * tCorrPileUp * sumCorr / sumProb + tCorrPileUp * tCorrPileUp;
     tCorrPileUp_weightedMean /= sumProb;
+    tErrPileUp2 = sumCorr2 / sumProb - tCorrPileUp_weightedMean * tCorrPileUp_weightedMean;
   }
 
   for (int iLayer = 0; iLayer < NLAYER; ++iLayer) {
@@ -168,7 +167,7 @@ void Tracking::checkTrack(const TrackTRD& trkTrd, bool isTPCTRD)
 
     float angularPull = (mTrackletsCalib[trkltId].getDy() + dyTiltCorr - mRecoParam.convertAngleToDy(trk.getSnp())) / std::sqrt(mRecoParam.getDyRes(trk.getSnp(), 0));
     // Correction of y position based on angular pull
-    float corrPull = -angularPull * mRecoParam.getCorrYDy(trk.getSnp());
+    float corrPull = -std::min(std::max(angularPull, -5.f), 5.f) * mRecoParam.getCorrYDy(trk.getSnp());
     yPosCorrUp += corrPull;
 
     std::array<float, 2> trkltPosUp{yPosCorrUp, zPosCorrUp};

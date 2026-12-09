@@ -45,6 +45,7 @@ struct FitFunctor {
   std::array<std::unique_ptr<TProfile>, constants::MAXCHAMBER> profiles; ///< profile histograms for each TRD chamber
   std::array<double, constants::MAXCHAMBER> vdPreCorr;                   ///< vDrift from previous Run
   std::array<double, constants::MAXCHAMBER> laPreCorr;                   ///< LorentzAngle from previous Run
+  std::array<int, constants::MAXCHAMBER * constants::NBINSANGLEDIFF> nEntriesPerBin;    ///< LorentzAngle from previous Run
   int currDet;                                                           ///< the current TRD chamber number
   float lowerBoundAngleFit;                                              ///< lower bound for fit angle
   float upperBoundAngleFit;                                              ///< upper bound for fit angle
