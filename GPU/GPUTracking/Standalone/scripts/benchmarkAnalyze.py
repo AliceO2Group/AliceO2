@@ -15,7 +15,7 @@
 #   allkernels: keep kernels whose maximum is below SMALL_FRACTION_KERNELS of the pipeline time
 #   minKernelTime=n: keep kernels whose maximum is at least n us instead (overrides the fraction)
 #   kernelFilter=xxx: keep only kernels whose name contains xxx
-#   allcommits: keep commits whose compilation failed or that compiled nothing (nochange.txt)
+#   allcommits: keep commits whose compilation failed, whose runs all failed (neither QA nor timing results), or that compiled nothing (nochange.txt)
 #   noqa: no QA columns (incl. the QA tracks) and QA plots
 #   nokernels: no kernel columns and kernel plot
 # Processes the folders RESULT_DIR/benchmarkResults/<hash>/ (created by benchmarkCommits.py) of the commits in the range FIRST_COMMIT..LAST_COMMIT (both included, any git revisions of GIT_REPO, one must be an ancestor of the other),
@@ -484,10 +484,13 @@ def main():
 
     if "allcommits" not in options:
         n = len(results)
-        nFailed = sum(r["status"] == "compilation failed" for r in results)
-        results = [r for r in results if r["status"] not in ("compilation failed", "no change")]
+        for r in results:
+            if r["status"].startswith("failed") and r["qaTracks"] is None and not any(v is not None for k in ("pipeline", "qa", "steps", "kernels") for v in r[k].values()):
+                r["status"] = "no results"  # all runs failed
+        nDrop = {s: sum(r["status"] == s for r in results) for s in ("compilation failed", "no results", "no change")}
+        results = [r for r in results if r["status"] not in nDrop]
         if n != len(results):
-            print("Dropping %d commits (%d * compilation failed, %d * no code changes)" % (n - len(results), nFailed, n - len(results) - nFailed))
+            print("Dropping %d commits (%d * compilation failed, %d * all runs failed, %d * no code changes)" % (n - len(results), *nDrop.values()))
 
     pipelineNames = mergeNames(results, "pipeline")
     stepNames = mergeNames(results, "steps")
@@ -638,7 +641,7 @@ document.querySelectorAll("td").forEach(td => {
     # Plot specs: name (PDF file), title, series (left axis), series2 (right axis), scale (value / scale on the axis), unit (tooltip), axis labels
     plotDates = []  # Author date of the first commit, then max(author date, previous date + 1 h)
     for r in results:
-        d = datetime.datetime.fromisoformat(r["dates"][0])
+        d = datetime.datetime.fromisoformat(r["dates"][0].replace("Z", "+00:00"))  # Python < 3.11 does not accept Z
         plotDates.append(d if not plotDates else max(d, plotDates[-1] + datetime.timedelta(hours=1)))
     plots = [dict(timePlot, name="pipeline", title="Total wall time per event", series=[pipeline], series2=[]),
              dict(timePlot, name="pipeline_date", title="Total wall time per event vs. date", series=[pipeline], series2=[], dates=plotDates, xlabel="author date (at least 1 h after the previous commit)"),
