@@ -50,6 +50,7 @@ class Digitizer
   void setDigits(std::vector<o2::trkft3::Digit>* dig) { mDigits = dig; }
   void setMCLabels(o2::dataformats::MCTruthContainer<o2::MCCompLabel>* mclb) { mMCLabels = mclb; }
   void setROFRecords(std::vector<o2::trkft3::ROFRecord>* rec) { mROFRecords = rec; }
+  void setMCTimestamps(std::vector<uint16_t>* ts) { mMCTimestamps = ts; } // nullptr: not filled
   void setResponseName(const std::string& name) { mRespName = name; }
 
   o2::trkft3::DigiParams<DetID>& getParams() { return mParams; }
@@ -230,6 +231,7 @@ class Digitizer
   std::vector<o2::trkft3::Digit>* mDigits = nullptr;                       //! output digits
   std::vector<o2::trkft3::ROFRecord>* mROFRecords = nullptr;               //! output ROF records
   o2::dataformats::MCTruthContainer<o2::MCCompLabel>* mMCLabels = nullptr; //! output labels
+  std::vector<uint16_t>* mMCTimestamps = nullptr;                          //! output MC timestamps, one per digit: pixel ToA before the Pixel Macro logic, encoded as Digit::timestamp
 
   const o2::itsmft::NoiseMap* mDeadChanMap = nullptr;
   const o2::itsmft::NoiseMap* mNoiseMap = nullptr;

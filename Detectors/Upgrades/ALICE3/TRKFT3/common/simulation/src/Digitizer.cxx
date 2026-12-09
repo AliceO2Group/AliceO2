@@ -742,6 +742,9 @@ void Digitizer<DetID>::writeDigit(o2::trkft3::ChipDigitsContainer& chip, const P
   int digID = mDigits->size();
   mDigits->emplace_back(chip.getChipIndex(), firing.row, firing.col, firing.charge, mParams.encodeTimestamp(toaInROF, mROFrameMin, layer));
   ++mNDigits;
+  if (mMCTimestamps) { // MC truth of the time: ToA of the pixel itself, not the time tag of its Pixel Macro event
+    mMCTimestamps->push_back(mParams.encodeTimestamp(firing.toa, mROFrameMin, layer));
+  }
   LOG(debug) << "Adding digit ID: " << digID << " with chipID: " << chip.getChipIndex() << ", row: " << firing.row << ", col: " << firing.col << ", charge: " << firing.charge << ", ToA: " << toaInROF;
   const auto& lbls = firing.labels;
   for (size_t i = 0; i < lbls.size(); ++i) {
