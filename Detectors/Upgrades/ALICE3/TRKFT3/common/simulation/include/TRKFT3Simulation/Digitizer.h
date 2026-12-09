@@ -99,8 +99,18 @@ class Digitizer
   void processHit(const o2::trkft3::Hit& hit, uint32_t& maxFr, int evID, int srcID, int rofLayer, std::vector<float>& respMatrix);
   void registerDigits(o2::trkft3::ChipDigitsContainer& chip, uint32_t roFrame, float toaInROF,
                       uint16_t row, uint16_t col, int nEle, o2::MCCompLabel& lbl, int layer);
-  void writeDigit(o2::trkft3::ChipDigitsContainer& chip, uint16_t row, uint16_t col, int charge, float toaInROF,
-                  o2::trkft3::PixelState& state, int layer);
+
+  /// leading edge of a pixel in the ROF being flushed, before the Pixel Macro logic turns it into a digit
+  struct PixelFiring {
+    uint16_t row = 0;
+    uint16_t col = 0;
+    int charge = 0;                      ///< charge of the signal at the threshold crossing
+    float toa = 0.f;                     ///< leading edge of the pixel w.r.t. the start of the ROF (ns), before the PM logic
+    std::vector<o2::MCCompLabel> labels; ///< labels of the contributions up to the threshold crossing
+  };
+  void addFiring(uint16_t row, uint16_t col, int charge, float toa, o2::trkft3::PixelState& state);
+  void processPixelMacros(o2::trkft3::ChipDigitsContainer& chip, int layer);
+  void writeDigit(o2::trkft3::ChipDigitsContainer& chip, const PixelFiring& firing, float toaInROF, int layer);
 
   ExtraDig* getExtraDigBuffer(uint32_t roFrame)
   {
@@ -202,6 +212,7 @@ class Digitizer
 
   std::vector<o2::trkft3::ChipDigitsContainer> mChips; ///< Array of chips digits containers
   std::deque<std::unique_ptr<ExtraDig>> mExtraBuff;    ///< buffer (per roFrame) for extra digits
+  std::vector<PixelFiring> mFirings;                   //! leading edges of one chip in the ROF currently written to output (mROFrameMin); filled by addFiring, emptied by processPixelMacros, reused for all chips and ROFs
 
   std::vector<o2::trkft3::Digit>* mDigits = nullptr;                       //! output digits
   std::vector<o2::trkft3::ROFRecord>* mROFRecords = nullptr;               //! output ROF records

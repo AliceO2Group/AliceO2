@@ -231,7 +231,7 @@ void Digitizer<DetID>::fillOutputContainer(uint32_t frameLast, int layer)
         auto& st = it->second;
         if (st.pending && st.pendingROF == mROFrameMin) {
           const uint16_t row = it->first & 0xffff, col = it->first >> 16; // inverse of getPixelKey
-          writeDigit(chip, row, col, st.pendingCharge, st.pendingToA, st, layer);
+          addFiring(row, col, st.pendingCharge, st.pendingToA, st);
           st.pending = false;
         }
         if (!st.pending && st.tEnd <= rofStart) {
@@ -242,6 +242,7 @@ void Digitizer<DetID>::fillOutputContainer(uint32_t frameLast, int layer)
       }
       auto& buffer = chip.getPreDigits();
       if (buffer.empty()) {
+        processPixelMacros(chip, layer); // the pending leading edges collected above
         continue;
       }
       const int thr = mParams.getChargeThreshold();
@@ -305,7 +306,7 @@ void Digitizer<DetID>::fillOutputContainer(uint32_t frameLast, int layer)
             continue;
           }
           if (rofLE == mROFrameMin) {
-            writeDigit(chip, preDig.row, preDig.col, state.charge, toaLE, state, layer);
+            addFiring(preDig.row, preDig.col, state.charge, toaLE, state);
           } else { // the leading edge falls in a later ROF: the digit waits in the pixel state
             state.pending = true;
             state.pendingROF = rofLE;
@@ -316,6 +317,7 @@ void Digitizer<DetID>::fillOutputContainer(uint32_t frameLast, int layer)
         }
       }
       buffer.erase(itBeg, iter);
+      processPixelMacros(chip, layer);
     }
     // finalize ROF record
     rcROF.setNEntries(mDigits->size() - rcROF.getFirstEntry()); // number of digits
@@ -627,23 +629,44 @@ void Digitizer<DetID>::registerDigits(o2::trkft3::ChipDigitsContainer& chip, uin
 
 //________________________________________________________________________________
 template <int DetID>
-void Digitizer<DetID>::writeDigit(o2::trkft3::ChipDigitsContainer& chip, uint16_t row, uint16_t col, int charge, float toaInROF,
-                                  o2::trkft3::PixelState& state, int layer)
+void Digitizer<DetID>::addFiring(uint16_t row, uint16_t col, int charge, float toa, o2::trkft3::PixelState& state)
 {
-  // Write the digit of the pixel in the ROF being flushed (mROFrameMin), with the labels of the
-  // contributions up to the threshold crossing, each label written once
+  // Register a leading edge in the ROF being flushed (mROFrameMin): the digit is written later by
+  // processPixelMacros. The labels move to the firing and the pixel is marked as fired in this ROF
+  // (one digit per pixel per ROF)
+  mFirings.push_back({row, col, charge, toa, std::move(state.labels)});
+  state.labels.clear(); // moved-from vector: make sure it is empty
+  state.lastDigitROF = mROFrameMin;
+}
+
+//________________________________________________________________________________
+template <int DetID>
+void Digitizer<DetID>::processPixelMacros(o2::trkft3::ChipDigitsContainer& chip, int layer)
+{
+  // Turn the leading edges of the chip in the ROF being flushed into digits.
+  // No Pixel Macro logic yet: every leading edge gives a digit with its own ToA
+  for (const auto& f : mFirings) {
+    writeDigit(chip, f, f.toa, layer);
+  }
+  mFirings.clear();
+}
+
+//________________________________________________________________________________
+template <int DetID>
+void Digitizer<DetID>::writeDigit(o2::trkft3::ChipDigitsContainer& chip, const PixelFiring& firing, float toaInROF, int layer)
+{
+  // Write the digit of a pixel in the ROF being flushed (mROFrameMin) with the given ToA, and the labels
+  // of the contributions up to the threshold crossing, each label written once
   int digID = mDigits->size();
-  mDigits->emplace_back(chip.getChipIndex(), row, col, charge, mParams.encodeTimestamp(toaInROF, mROFrameMin, layer));
+  mDigits->emplace_back(chip.getChipIndex(), firing.row, firing.col, firing.charge, mParams.encodeTimestamp(toaInROF, mROFrameMin, layer));
   ++mNDigits;
-  LOG(debug) << "Adding digit ID: " << digID << " with chipID: " << chip.getChipIndex() << ", row: " << row << ", col: " << col << ", charge: " << charge << ", ToA: " << toaInROF;
-  const auto& lbls = state.labels;
+  LOG(debug) << "Adding digit ID: " << digID << " with chipID: " << chip.getChipIndex() << ", row: " << firing.row << ", col: " << firing.col << ", charge: " << firing.charge << ", ToA: " << toaInROF;
+  const auto& lbls = firing.labels;
   for (size_t i = 0; i < lbls.size(); ++i) {
     if (std::find(lbls.begin(), lbls.begin() + i, lbls[i]) == lbls.begin() + i) { // not already written
       mMCLabels->addElement(digID, lbls[i]);
     }
   }
-  state.labels.clear();
-  state.lastDigitROF = mROFrameMin;
 }
 
 template class o2::trkft3::Digitizer<o2::detectors::DetID::TRK>;
