@@ -657,7 +657,7 @@ DataProcessorSpec getSTFDecoderSpec(const STFDecoderInp& inp)
       {"rof-length-error-freq", VariantType::Float, 60.f, {"do not report ROF length error more frequently than this value, disable if negative"}},
       {"ignore-cluster-dictionary", VariantType::Bool, false, {"do not use cluster dictionary, always store explicit patterns"}}},
     // With a DPL thread pool, a decoder for each stream, decoding a TF each at once.
-    .labels = inp.origin == o2::header::gDataOriginITS ? std::vector<DataProcessorLabel>{{"per-stream"}} : std::vector<DataProcessorLabel>{}};
+    .labels = {{"per-stream"}}};
 }
 
 } // namespace itsmft
