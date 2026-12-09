@@ -181,6 +181,7 @@ void Digitizer::processHit(const o2::itsmft::Hit& hit, int evID, int srcID)
         continue;
       }
       double smearedTime = smearTime(hitTimeWrtBC + avgTime[irow][icol], avgHitLocalX[irow][icol] - xPixelCenter, avgHitLocalZ[irow][icol] - zPixelCenter);
+       LOG(debug) << "hitTimeWrtBC = " << hitTimeWrtBC << "\t avgTime = " << avgTime[irow][icol];
 
       const int nElectronsSampled = gRandom->Poisson(electronsPerStep * nEleResp);
       // Noise can be added here if needed
@@ -339,7 +340,8 @@ void Digitizer::stepping(const o2::itsmft::Hit& hit, float**& respMatrix, float*
     // Sizes of avgHitLocalX, avgHitLocalZ
     avgHitLocalX[irow][icol] = 0.5f * (pixelStartPosLocal.X() + pixelCurrentPosLocal.X() - nSkipPassive * stepVector.X());
     avgHitLocalZ[irow][icol] = 0.5f * (pixelStartPosLocal.Z() + pixelCurrentPosLocal.Z() - nSkipPassive * stepVector.Z());
-    avgTime[irow][icol] = tstart + nSteps * dt;
+    avgTime[irow][icol] = tstart + 0.5 * nSteps * dt;
+    LOG(debug) << "avgTime = " << avgTime[irow][icol];
   }
 }
 
