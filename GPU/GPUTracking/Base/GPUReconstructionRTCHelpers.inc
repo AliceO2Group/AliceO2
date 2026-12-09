@@ -166,7 +166,7 @@ static void compile(const GPUSettingsProcessing& proc, uint32_t nCompile, const 
   }
 }
 
-class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with rtctech.ignoreCacheValid) (if rtc.cacheOutput), id from the SHAs of the inputs, locked per backend while the object exists. Usage: if (!cache.load(...)) { compile; cache.store(...); }
+class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with rtctech.ignoreCacheValid) (if rtc.cacheOutput), id from the SHAs of the inputs, symlink rtc.<backend>.cache.latest to the last stored one, locked per backend while the object exists. Usage: if (!cache.load(...)) { compile; cache.store(...); }
 {
  public:
   static constexpr uint32_t N_SHA = 6;
@@ -207,17 +207,13 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
     if (!mProc.rtc.cacheOutput) {
       return false;
     }
-    unique_file fp(fopen(mFile.c_str(), "rb"));
-    if (!fp) {
-      return false;
+    std::error_code ec;
+    if (std::filesystem::exists(mFile, ec) || !mProc.rtctech.cacheLoadLatest || mProc.rtctech.ignoreCacheValid) {
+      return tryLoad(mFile, mFileName, filename, binExtension, nCompile);
     }
-    bool retVal = read(fp.get(), filename, binExtension, nCompile);
-    if (retVal) {
-      GPUInfo("Using RTC cache file %s", mFileName.c_str());
-      std::error_code ec;
-      std::filesystem::last_write_time(mFile, std::filesystem::file_time_type::clock::now(), ec);
-    }
-    return retVal;
+    // TODO: Implement partial rebuild: if only some kernel files changed, take the unchanged binaries from the latest cache file and recompile only the changed kernels
+    const std::string latestTarget = std::filesystem::read_symlink(mProc.rtctech.cacheFolder + "/" + mPrefix + "latest", ec).string();
+    return !ec && latestTarget != mFileName && tryLoad(mProc.rtctech.cacheFolder + "/" + latestTarget, latestTarget, filename, binExtension, nCompile); // Same content under another id, e.g. after a change of the padding of the settings
   }
 
   void store(const std::string& filename, const char* binExtension, uint32_t nCompile)
@@ -254,10 +250,35 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
         throw std::runtime_error("Error writing cache file");
       }
     }
+    if (!mProc.rtctech.ignoreCacheValid) { // Replace the latest symlink atomically
+      const std::string latest = mProc.rtctech.cacheFolder + "/" + mPrefix + "latest", tmp = std::format("{}.tmp{}", latest, getpid());
+      std::error_code ec;
+      std::filesystem::remove(tmp, ec);
+      std::filesystem::create_symlink(mFileName, tmp, ec);
+      if (!ec) {
+        std::filesystem::rename(tmp, latest, ec);
+      }
+      if (ec) {
+        GPUWarning("Cannot update RTC cache symlink %s: %s", latest.c_str(), ec.message().c_str());
+        std::filesystem::remove(tmp, ec);
+      }
+    }
     removeOldFiles();
   }
 
  private:
+  bool tryLoad(const std::string& file, const std::string& name, const std::string& filename, const char* binExtension, uint32_t nCompile)
+  {
+    unique_file fp(fopen(file.c_str(), "rb"));
+    if (!fp || !read(fp.get(), filename, binExtension, nCompile)) {
+      return false;
+    }
+    GPUInfo("Using RTC cache file %s", name.c_str());
+    std::error_code ec;
+    std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now(), ec);
+    return true;
+  }
+
   void removeOldFiles() const // Keeps the rtctech.cacheSize most recent cache files of this backend, including the one just written
   {
     if (mProc.rtctech.cacheSize == 0 || mProc.rtctech.ignoreCacheValid) {
@@ -267,7 +288,7 @@ class Cache // RTC cache file <cacheFolder>/rtc.<backend>.cache.<id> (no id with
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator(mProc.rtctech.cacheFolder)) {
       const std::string name = entry.path().filename().string();
-      if (name.starts_with(mPrefix) && name != mFileName && entry.is_regular_file(ec)) {
+      if (name.starts_with(mPrefix) && name != mFileName && !entry.is_symlink(ec) && entry.is_regular_file(ec)) { // Not the latest symlink
         files.emplace_back(entry.last_write_time(ec), entry.path());
       }
     }
