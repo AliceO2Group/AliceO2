@@ -126,6 +126,22 @@ class Clusterer
     ///< swap current and previous column buffers
     void swapColumnBuffers() { std::swap(prev, curr); }
 
+    ///< pre-cluster the given one was eventually merged to: the column buffers may still refer to a
+    ///< pre-cluster which was merged to another one after its index was stored there
+    int findRoot(int preClusterIndex)
+    {
+      int root = preClusterIndex;
+      while (preClusterIndices[root] != root) {
+        root = preClusterIndices[root];
+      }
+      while (preClusterIndices[preClusterIndex] != preClusterIndex) { // path compression: links always point to a smaller index
+        int next = preClusterIndices[preClusterIndex];
+        preClusterIndices[preClusterIndex] = root;
+        preClusterIndex = next;
+      }
+      return root;
+    }
+
     ///< append pixel ip to the pre-cluster headed at preClusterIndex
     void expandPreCluster(uint32_t ip, uint16_t row, int preClusterIndex)
     {
