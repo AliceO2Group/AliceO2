@@ -53,7 +53,7 @@ GBL fit. It is the seed of the GBL linearization; the GBL correction is not appl
 | `tfCounter`, `firstTForbit`, `runNumber` | timing info of the TF |
 | `inputPar` | (`TrackPar`) the input track of the reconstruction before any refit, e.g. `t.inputPar.getPt()`; for cosmics the downward seed |
 | `kfInnerPar` | (`TrackPar`) the state after the inward KF refit, before the eventual vertex update; w/o vertex it equals the reference state. With `AlignParams.CollGBLSeedITSOnly` (collisions) this refit uses the ITS points only, starting from the outward refit state at the outermost ITS point, and `kfFit` counts only these points |
-| `gblRefCorr[5]` | the GBL correction to the reference state at the reference point, in the GBL order (q/pt, snp, tgl, Y, Z): the fitted q/pt is `t.getQ2Pt() + t.gblRefCorr[0]`; zero at B=0 (no curvature parameter) or if not available |
+| `gblRefCorr[5]` | the GBL correction to the reference state at the reference point, in the GBL order (q/pt, snp, tgl, Y, Z): the fitted q/pt is `t.getQ2Pt() + t.gblRefCorr[0]` (converted from GBL's curvature parameter q/p and tgl); zero at B=0 (no curvature parameter) or if not available |
 | `points` | `std::vector<DbgPoint>`, the points of the GBL trajectory in the order GBL sees them (from the innermost outward) |
 
 ## `DbgTrack::points`: `DbgPoint`
@@ -118,8 +118,11 @@ of the measured point; the lab `Z` is `z`. `hasMeas()` and `hasKink()` test the 
 **Kinks.** The kink is the change of direction at the scatterer, which stands for the material crossed since the previous point
 (thin scatterer at the point). `kinkY` and `kinkZ` are the fitted values (not GBL's "residual", which has the opposite sign) along the
 `snp` and `tgl` of the tracking frame, in rad. They are expected to be zero on average and to have the width given by the
-multiple scattering of the crossed material. The pull should have unit RMS if the material and the cluster errors are right: a
-pull RMS above 1 means that the scattering is underestimated or that the points around it are not well described. The pulls are
+multiple scattering of the crossed material: θ0 = 0.0136/(βp)·|z|·√(x/X0)·(1 + 0.038 ln(x'·z²/β²)) (Highland, PDG form), x/X0 the material
+since the previous scatterer. In the log term x' is that x/X0 (default), max(x/X0, `AlignParams.msLogMinX2X0`), or a fixed
+`AlignParams.msLogX2X0` > 0 (the floor is then ignored); `msLogX2X0` < 0 drops the log term. In all cases with a log term, also the
+default one, x' is at least 1e-6 (applied before the factor z²/β²): use max(x', 1e-6) to recompute θ0 of very thin scatterers.
+The pull should have unit RMS if the material and the cluster errors are right: a pull RMS above 1 means that the scattering is underestimated or that the points around it are not well described. The pulls are
 given in the diagonal basis of the scatterer, which is the `snp`/`tgl` basis here.
 
 **Fit quality.** `kfFit.chi2Ndf` is the chi2 per ndf of the KF refit; `gblFit.chi2Ndf` should be close to 1 for good tracks. For the tracks of a

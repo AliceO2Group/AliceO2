@@ -104,6 +104,13 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   float meanPtB0Cosm = 4.f;        // impose this pT on cosmic tracks for B=0 (ignore if <=0)
   float maxChi2Ndf = 15;           // maximum Chi2/Ndf allowed for GBL fit
   float minMS = 1e-6f;             //  minimum scattering to account for
+  // x/X0 in the logarithmic term 1 + 0.038 ln(x/X0 z^2/beta^2) of the scattering angle of each GBL scatterer: 0 = the x/X0 of the scatterer
+  // (the material since the previous point); > 0 = this value for every scatterer; < 0 = no logarithmic term.
+  // The x/X0 in the logarithmic term is never below 1e-6, also by default
+  float msLogX2X0 = 0.f;
+  // only with msLogX2X0 = 0 (ignored with a warning otherwise): the x/X0 in that logarithmic term is max(x/X0 of the scatterer, msLogMinX2X0);
+  // 0 = no floor. 3e-3 is below the ITS2 layers (>= 3.6e-3) but above the ITS3 inner ones (~8e-4)
+  float msLogMinX2X0 = 0.f;
   // A step whose material would otherwise be lumped into a single thin scatterer at its far end is
   // instead split into two (one extra scatterer-only point at the radius midpoint) when both the
   // crossed material and the radial gap are large, e.g. the ITS-TPC transition: lumping biases the
