@@ -216,10 +216,10 @@ void Digitizer::stepping(const o2::itsmft::Hit& hit, float**& respMatrix, float*
   auto stepVector = (xyzPositionEnd - xyzPositionStart) / digitizerParams.nSimSteps;
   xyzPositionStart = xyzPositionStart + stepVector * 0.5f; // center the start position in the middle of the step
 
-  const auto mom = std::hypot(hit.GetPx(), hit.GetPy(), hit.GetPz());
-  float velocity = o2::constants::physics::LightSpeedCm2NS * mom / hit.GetE(); // neglect energy loss TODO: to be investigated
-  float dt = std::hypot(stepVector.X(), stepVector.Y(), stepVector.Z()) / velocity;
-  LOG(debug) << "Velocity = " << velocity << "\t dt = " << dt << "\t t_in = " << dt * digitizerParams.nSimSteps;
+  const float mom2 = hit.GetPx() * hit.GetPx() + hit.GetPy() * hit.GetPy() + hit.GetPz() * hit.GetPz();
+  const float step2 = stepVector.Mag2();
+  float dt = std::sqrt(step2 / mom2) * hit.GetE() / o2::constants::physics::LightSpeedCm2NS; // neglect dE/dx TODO: investigate impact
+  LOG(debug) << "dt = " << dt << "\t t_in = " << dt * digitizerParams.nSimSteps;
 
   rowStart = -1;
   colStart = -1;
