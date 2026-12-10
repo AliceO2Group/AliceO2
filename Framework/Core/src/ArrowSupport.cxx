@@ -145,6 +145,10 @@ auto offerResources(ResourceState& resourceState,
                     void* signpostId) -> void
 {
   O2_SIGNPOST_ID_FROM_POINTER(sid, rate_limiting, signpostId);
+  // Use the current metrics, not the availability from the previous invocation.
+  resourceState.available = resourceSpec.maxAvailable +
+                            ((disposedResourceCurrentValue - acquiredResourceCurrentValue) / resourceSpec.metricOfferScaleFactor) -
+                            (resourceState.offered - (offerExpiredCurrentValue + offerConsumedCurrentValue) / resourceSpec.metricOfferScaleFactor);
   /// We loop over the devices, starting from where we stopped last time
   /// offering the minimum offer to each one
   int64_t lastCandidate = -1;
