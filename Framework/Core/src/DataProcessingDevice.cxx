@@ -273,6 +273,7 @@ void run_completion(uv_work_t* handle, int status)
   state.offerConsumers.clear();
   quotaEvaluator.handleExpired(reportExpiredOffer);
   quotaEvaluator.dispose(task->id.index);
+  DataProcessingDevice::doHousekeeping(ref);
   task->running = false;
 }
 
@@ -1706,13 +1707,30 @@ void DataProcessingDevice::doRun(ServiceRegistryRef ref)
   if (DataProcessingDevice::tryDispatchComputation(ref, streamContext.completed)) {
     state.lastActiveDataProcessor.store(&context);
   }
+}
+
+// Everything which is not the dispatch itself: expiring dangling inputs creates
+// data, and the end of stream talks to the channels, so both belong to whoever
+// owns them rather than to a pool thread. Runs on the loop, from run_completion.
+void DataProcessingDevice::doHousekeeping(ServiceRegistryRef ref)
+{
+  auto& context = ref.get<DataProcessorContext>();
+  auto& streamContext = ref.get<StreamContext>();
+  O2_SIGNPOST_ID_FROM_POINTER(dpid, device, &context);
+  auto& state = ref.get<DeviceState>();
+  auto& spec = ref.get<DeviceSpec const>();
+
+  if (state.streaming == StreamingState::Idle) {
+    return;
+  }
+
   DanglingContext danglingContext{ref};
 
   context.preDanglingCallbacks(danglingContext);
   if (state.lastActiveDataProcessor.load() == nullptr) {
     ref.get<CallbackService>().call<CallbackService::Id::Idle>();
   }
-  auto activity = ref.get<DataRelayer>().processDanglingInputs(context.expirationHandlers, ServiceRegistryRef{*context.registry}, true);
+  auto activity = ref.get<DataRelayer>().processDanglingInputs(context.expirationHandlers, ref, true);
   if (activity.expiredSlots > 0) {
     state.lastActiveDataProcessor = &context;
   }
@@ -1746,7 +1764,7 @@ void DataProcessingDevice::doRun(ServiceRegistryRef ref)
     auto& decongestion = ref.get<DecongestionService>();
     while (true) {
       while (DataProcessingDevice::tryDispatchComputation(ref, streamContext.completed, true) && shouldProcess) {
-        relayer.processDanglingInputs(context.expirationHandlers, ServiceRegistryRef{*context.registry}, false);
+        relayer.processDanglingInputs(context.expirationHandlers, ref, false);
       }
       // No input can arrive anymore, so an ordered consumer must not wait for the timeslices it misses.
       if (!shouldProcess || !decongestion.orderedCompletionPolicyActive) {
@@ -1781,7 +1799,6 @@ void DataProcessingDevice::doRun(ServiceRegistryRef ref)
     EndOfStreamContext eosContext{ref, ref.get<DataAllocator>()};
 
     context.preEOSCallbacks(eosContext);
-    auto& streamContext = ref.get<StreamContext>();
     streamContext.preEOSCallbacks(eosContext);
     ref.get<CallbackService>().call<CallbackService::Id::EndOfStream>(eosContext);
     streamContext.postEOSCallbacks(eosContext);
@@ -2490,7 +2507,7 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
     auto& spec = ref.get<DeviceSpec const>();
     InputRecord record{spec.inputs,
                        span,
-                       ServiceRegistryRef{*context.registry}};
+                       ref};
     ProcessingContext processContext{record, ref, ref.get<DataAllocator>()};
     {
       // Notice this should be thread safe and reentrant
