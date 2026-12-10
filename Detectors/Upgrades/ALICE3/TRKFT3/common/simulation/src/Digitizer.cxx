@@ -351,9 +351,9 @@ void Digitizer<DetID>::fillOutputContainer(uint32_t frameLast, int layer)
         onlyNoise ? ++nPendingNoise : ++nPendingParticle;
       }
     }
-    LOGP(info, "{} layer {}: digits {}, moved to a later ROF by the time walk {}, threshold crossings on a pre-charged pixel {}, contributions in the dead time {} | edges discarded: leading edge after signal end {}, second edge in the same ROF {} | pending noise digits not written {} | contributions outside the Pixel Macros {}",
+    LOGP(debug, "{} layer {}: digits {}, moved to a later ROF by the time walk {}, threshold crossings on a pre-charged pixel {}, contributions in the dead time {} | edges discarded: leading edge after signal end {}, second edge in the same ROF {} | pending noise digits not written {} | contributions outside the Pixel Macros {}",
          mGeometry->getName(), layer, mNDigits, mNMovedROF, mNPreCharged, mNDeadTime, mNLEAfterEnd, mNSameROF, nPendingNoise, mNOutsidePM);
-    LOGP(info, "{} layer {}: Pixel Macros: events {}, ACK pile-up (first hit -> ACK, same PM column) {}, store pile-up (ACK -> frame end, same PM) {}, moved to the next ROF (ACK after the frame end) {}, never written (moved to a ROF not flushed) {} | pixel ToA - time tag: mean {:.2f} ns, max {:.2f} ns",
+    LOGP(debug, "{} layer {}: Pixel Macros: events {}, ACK pile-up (first hit -> ACK, same PM column) {}, store pile-up (ACK -> frame end, same PM) {}, moved to the next ROF (ACK after the frame end) {}, never written (moved to a ROF not flushed) {} | pixel ToA - time tag: mean {:.2f} ns, max {:.2f} ns",
          mGeometry->getName(), layer, mNPMEvents, mNAckPileUp, mNStorePileUp, mNMovedNextROF, nNextROFLeft, mNDigits > 0 ? mSumTagShift / mNDigits : 0., mMaxTagShift);
     if (nPendingParticle > 0) {
       LOGP(warning, "{} layer {}: {} pending digits from particles never written (leading edge in a ROF which was not flushed)", mGeometry->getName(), layer, nPendingParticle);
