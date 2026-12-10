@@ -74,6 +74,7 @@ struct GPURecoWorkflowSpec_PipelineInternals {
   std::atomic<bool> runStarted = false;
   std::atomic<bool> shouldTerminate = false;
   std::atomic<bool> pipelineAbort = false;
+  std::atomic<bool> dataProcessingExpired = false; // DPL STOP transition timeout for processing reached
   std::mutex stateMutex, receiveMutex, regionInfoMutex;
   std::condition_variable stateNotify;
 
