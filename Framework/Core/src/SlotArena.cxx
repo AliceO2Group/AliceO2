@@ -1,0 +1,145 @@
+// Copyright 2019-2026 CERN and copyright holders of ALICE O2.
+// See https://alice-o2.web.cern.ch/copyright for details of the copyright holders.
+// All rights not expressly granted are reserved.
+//
+// This software is distributed under the terms of the GNU General Public
+// License v3 (GPL Version 3), copied verbatim in the file "COPYING".
+//
+// In applying this license CERN does not waive the privileges and immunities
+// granted to it by virtue of its status as an Intergovernmental Organization
+// or submit itself to any jurisdiction.
+
+#include "Framework/SlotArena.h"
+#include <cassert>
+
+namespace o2::framework
+{
+
+SlotArena::SlotArena(size_t numInputs)
+  : inputs(numInputs)
+{
+}
+
+void SlotArena::resize(size_t numInputs)
+{
+  clear();
+  inputs.resize(numInputs);
+}
+
+std::span<fair::mq::MessagePtr> SlotArena::cell(size_t i)
+{
+  assert(i < inputs.size());
+  auto& c = inputs[i];
+  return {messages.data() + c.offset, c.count};
+}
+
+std::span<fair::mq::MessagePtr const> SlotArena::cell(size_t i) const
+{
+  assert(i < inputs.size());
+  auto& c = inputs[i];
+  return {messages.data() + c.offset, c.count};
+}
+
+void SlotArena::appendToInput(size_t i, std::span<fair::mq::MessagePtr> src)
+{
+  assert(i < inputs.size());
+  if (src.empty()) [[unlikely]] {
+    return;
+  }
+  // Reserve only when the cell is empty, i.e. when this span becomes the whole
+  // of it: one allocation for the lot. On a cell that is being extended,
+  // reserving exactly size + src.size() each time would defeat the vector's
+  // geometric growth and make N small appends reallocate N times (O(N^2)
+  // copies), so there let push_back grow it.
+  bool const firstArrival = inputs[i].count == 0;
+  auto ref = prepareAppend(i);
+  if (firstArrival) [[unlikely]] {
+    ref.reserve(src.size());
+  }
+  for (auto& msg : src) {
+    ref.push_back(std::move(msg));
+  }
+  ref.finish();
+}
+
+SlotArena::AppendRef SlotArena::prepareAppend(size_t i)
+{
+  assert(i < inputs.size());
+  auto& c = inputs[i];
+  if (c.count == 0) [[unlikely]] {
+    c.offset = messages.size();
+  } else if (c.offset + c.count != messages.size()) [[unlikely]] {
+    size_t newOffset = messages.size();
+    messages.reserve(newOffset + c.count);
+    for (size_t j = 0; j < c.count; ++j) {
+      messages.emplace_back(std::move(messages[c.offset + j]));
+    }
+    c.offset = newOffset;
+  }
+  return {messages, c.count, messages.size()};
+}
+
+void SlotArena::dropInput(size_t i)
+{
+  assert(i < inputs.size());
+  auto& c = inputs[i];
+  for (size_t j = 0; j < c.count; ++j) {
+    messages[c.offset + j].reset();
+  }
+  c.count = 0;
+}
+
+void SlotArena::clearInput(size_t i)
+{
+  assert(i < inputs.size());
+  auto& c = inputs[i];
+  if (c.count == 0) {
+    return;
+  }
+  messages.erase(messages.begin() + c.offset,
+                 messages.begin() + c.offset + c.count);
+  // Update offsets of cells that were after this one
+  for (size_t k = 0; k < inputs.size(); ++k) {
+    if (k != i && inputs[k].count > 0 && inputs[k].offset > c.offset) {
+      inputs[k].offset -= c.count;
+    }
+  }
+  c.offset = 0;
+  c.count = 0;
+}
+
+bool SlotArena::empty(size_t i) const
+{
+  assert(i < inputs.size());
+  return inputs[i].count == 0;
+}
+
+size_t SlotArena::totalMessages() const
+{
+  size_t total = 0;
+  for (auto const& c : inputs) {
+    total += c.count;
+  }
+  return total;
+}
+
+size_t SlotArena::arenaSize() const
+{
+  return messages.size();
+}
+
+size_t SlotArena::numInputs() const
+{
+  return inputs.size();
+}
+
+void SlotArena::clear()
+{
+  messages.clear();
+  for (auto& c : inputs) {
+    c.offset = 0;
+    c.count = 0;
+  }
+}
+
+} // namespace o2::framework

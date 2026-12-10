@@ -68,6 +68,7 @@ o2_add_library(Framework
                        src/SourceInfoHeader.cxx
                        src/DataProcessor.cxx
                        src/DataRelayer.cxx
+                       src/SlotArena.cxx
                        src/DataRelayerHelpers.cxx
                        src/DataSpecUtils.cxx
                        src/DeviceConfigInfo.cxx
@@ -259,6 +260,7 @@ add_executable(o2-test-framework-core
               test/test_RootConfigParamHelpers.cxx
               test/test_ResourcesMonitoringHelpers.cxx
               test/test_Services.cxx
+              test/test_SlotArena.cxx
               test/test_StringHelpers.cxx
               test/test_StaticFor.cxx
               test/test_TableSpawner.cxx
