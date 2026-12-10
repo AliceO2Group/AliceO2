@@ -53,6 +53,7 @@ o2_add_executable(dump
 
 add_executable(o2-test-framework-aod-native
                test/test_Codecs.cxx
+               test/test_Container.cxx
                test/test_Objects.cxx
                test/test_Decoder.cxx
                test/test_ReadPlan.cxx
