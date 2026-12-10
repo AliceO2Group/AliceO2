@@ -594,7 +594,7 @@ void TrackerTraits<NLayers>::computeVertices(const int iteration)
       }
     }
 
-    // sort by z, ties by line index as RofZLess
+    // sort by z, ties by line index as RofZKey
     bounded_vector<int> LI(n, mMemoryPool.get());
     std::iota(LI.begin(), LI.end(), 0);
     std::sort(LI.begin(), LI.end(), [&](const int a, const int b) { return zc[a] != zc[b] ? zc[a] < zc[b] : a < b; });

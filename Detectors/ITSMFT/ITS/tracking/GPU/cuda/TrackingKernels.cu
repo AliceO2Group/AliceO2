@@ -1530,16 +1530,15 @@ void TrackingKernels<NLayers>::linearizeCellsToLinesHandler(const int nCells,
     linePt);
 }
 
-// Orders lines by (ROF, z, line index): a total order, so equal z keep the line order as on the CPU
-struct RofZLess {
+// (ROF, z) of a line as one 64-bit key: the stable radix sort keeps equal keys in line order, as on the CPU
+struct RofZKey {
   const int* rof;
   const float* z;
-  GPUhdi() bool operator()(const int a, const int b) const
+  GPUd() uint64_t operator()(const int i) const
   {
-    if (rof[a] != rof[b]) {
-      return rof[a] < rof[b];
-    }
-    return z[a] != z[b] ? z[a] < z[b] : a < b;
+    const uint32_t bits = z[i] == 0.f ? 0u : o2::gpu::CAMath::Float2UIntReint(z[i]); // -0 == +0, as for operator<
+    const uint32_t ordered = (bits & 0x80000000u) ? ~bits : (bits | 0x80000000u);    // unsigned order == float order
+    return (static_cast<uint64_t>(rof[i]) << 32) | ordered;
   }
 };
 
@@ -1557,8 +1556,10 @@ void TrackingKernels<NLayers>::sortLinesHandler(const int nLines,
     return;
   }
   auto policy = THRUST_NAMESPACE::par_nosync(gpu::TypedAllocator<char>(alloc)).on(stream.get());
+  auto keys = gpu::TypedAllocator<uint64_t>(alloc).allocate(nLines);
+  thrust::transform(policy, thrust::make_counting_iterator(0), thrust::make_counting_iterator(nLines), keys, RofZKey{lineRof, soa.z});
   thrust::sequence(policy, soa.idx, soa.idx + nLines);
-  thrust::sort(policy, soa.idx, soa.idx + nLines, RofZLess{lineRof, soa.z});
+  thrust::stable_sort_by_key(policy, keys, keys + nLines, soa.idx);
   gpu::gatherSortedLinesKernel<NLayers><<<gpu::gridBlocks(gpu::DefaultBlocksPerComputeUnit), gpu::GPUThreads, 0, stream.get()>>>(nLines, soa, sortedSoa);
   auto rofSorted = thrust::make_permutation_iterator(lineRof, soa.idx);
   thrust::lower_bound(policy, rofSorted, rofSorted + nLines,
