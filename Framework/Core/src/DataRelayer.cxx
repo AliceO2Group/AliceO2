@@ -321,6 +321,8 @@ void sendVariableContextMetrics(VariableContext& context, TimesliceSlot slot, Da
 
 void DataRelayer::setOldestPossibleInput(TimesliceId proposed, ChannelIndex channel)
 {
+  // Called from the loop while a pool thread may be completing a slot.
+  std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
   auto newOldest = mTimesliceIndex.setOldestPossibleInput(proposed, channel);
   LOGP(debug, "DataRelayer::setOldestPossibleInput {} from channel {}", newOldest.timeslice.value, newOldest.channel.value);
   static bool dontDrop = getenv("DPL_DONT_DROP_OLD_TIMESLICE") && atoi(getenv("DPL_DONT_DROP_OLD_TIMESLICE"));
@@ -400,6 +402,7 @@ TimesliceIndex::OldestOutputInfo DataRelayer::getOldestPossibleOutput() const
 
 void DataRelayer::prunePending(OnDropCallback onDrop)
 {
+  std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
   for (auto& op : mPruneOps) {
     this->pruneCache(op.slot, onDrop);
   }
@@ -408,6 +411,7 @@ void DataRelayer::prunePending(OnDropCallback onDrop)
 
 void DataRelayer::pruneCache(TimesliceSlot slot, OnDropCallback onDrop)
 {
+  std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
   // We need to prune the cache from the old stuff, if any. Otherwise we
   // simply store the payload in the cache and we mark relevant bit in the
   // hence the first if.
