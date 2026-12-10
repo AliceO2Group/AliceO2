@@ -353,7 +353,7 @@ void Digitizer<DetID>::fillOutputContainer(uint32_t frameLast, int layer)
     }
     LOGP(info, "{} layer {}: digits {}, moved to a later ROF by the time walk {}, threshold crossings on a pre-charged pixel {}, contributions in the dead time {} | edges discarded: leading edge after signal end {}, second edge in the same ROF {} | pending noise digits not written {} | contributions outside the Pixel Macros {}",
          mGeometry->getName(), layer, mNDigits, mNMovedROF, mNPreCharged, mNDeadTime, mNLEAfterEnd, mNSameROF, nPendingNoise, mNOutsidePM);
-    LOGP(info, "{} layer {}: Pixel Macros: events {}, ACK pile-up (joining an event of the PM column before its ACK) {}, store pile-up (merged in a silent PM) {}, moved to the next ROF (ACK after the frame end) {}, never written (moved to a ROF not flushed) {} | pixel ToA - time tag: mean {:.2f} ns, max {:.2f} ns",
+    LOGP(info, "{} layer {}: Pixel Macros: events {}, ACK pile-up (first hit -> ACK, same PM column) {}, store pile-up (ACK -> frame end, same PM) {}, moved to the next ROF (ACK after the frame end) {}, never written (moved to a ROF not flushed) {} | pixel ToA - time tag: mean {:.2f} ns, max {:.2f} ns",
          mGeometry->getName(), layer, mNPMEvents, mNAckPileUp, mNStorePileUp, mNMovedNextROF, nNextROFLeft, mNDigits > 0 ? mSumTagShift / mNDigits : 0., mMaxTagShift);
     if (nPendingParticle > 0) {
       LOGP(warning, "{} layer {}: {} pending digits from particles never written (leading edge in a ROF which was not flushed)", mGeometry->getName(), layer, nPendingParticle);
@@ -658,9 +658,10 @@ void Digitizer<DetID>::processPixelMacros(o2::trkft3::ChipDigitsContainer& chip,
   // - a leading edge in a PM which is not silent opens a new event, with its time as time tag. The EoC of its
   //   PM column acknowledges the event (ACK) nAckDelayCycles clock cycles later. The fall of the column
   //   fast-OR after the ACK is assumed instantaneous (no re-check by the EoC)
-  // - ACK pile-up: a PM with a leading edge while an event of its PM column waits for the ACK joins that event
-  // - store pile-up: a PM which joined an event is silent until the end of the frame: its further leading
-  //   edges (other pixels) are merged into that event. A second edge in the same pixel is already excluded
+  // - ACK pile-up: a leading edge in the PM column of an event before its ACK (the column fast-OR is already up)
+  //   joins that event, in another PM or in another pixel of a PM which already joined it
+  // - store pile-up: a PM which joined an event is silent until the end of the frame: its leading edges after
+  //   the ACK (other pixels) are merged into that event. A second edge in the same pixel is already excluded
   //   by the edge detector (one digit per pixel per ROF)
   // - if the ACK falls after the end of the frame, the PMs of the event do not shift at the end of this frame:
   //   the event is moved to the next frame, keeping its time tag (to be confirmed)
@@ -695,9 +696,9 @@ void Digitizer<DetID>::processPixelMacros(o2::trkft3::ChipDigitsContainer& chip,
   for (int i : order) {
     const auto& f = mFirings[i];
     const int pm = Segmentation::getPMIndex(f.row, f.col, subDetID, chipLayer);
-    if (auto itPM = pmEvent.find(pm); itPM != pmEvent.end()) { // silent PM
+    if (auto itPM = pmEvent.find(pm); itPM != pmEvent.end()) { // PM already in an event: ACK pile-up until the ACK, then silent (store pile-up)
       firingEvent[i] = itPM->second;
-      firingType[i] = StorePileUp;
+      firingType[i] = f.toa <= events[itPM->second].tAck ? AckPileUp : StorePileUp;
       continue;
     }
     const int column = Segmentation::getPMColumnIndex(f.row, f.col, subDetID, chipLayer);

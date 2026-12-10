@@ -183,8 +183,8 @@ class Digitizer
 
   // Pixel Macro statistics of the layer, printed at the final flush
   long mNPMEvents = 0;      ///< digits opening an event
-  long mNAckPileUp = 0;     ///< digits of a PM joining an event of its PM column before the ACK
-  long mNStorePileUp = 0;   ///< digits merged into the event of their (silent) PM
+  long mNAckPileUp = 0;     ///< digits joining an event of their PM column before its ACK, other than the first one (window: first hit -> ACK)
+  long mNStorePileUp = 0;   ///< digits of a silent PM after the ACK, merged into its event (window: ACK -> end of the frame)
   long mNMovedNextROF = 0;  ///< leading edges moved to the next ROF, the ACK of their event being after the end of the frame
   double mSumTagShift = 0.; ///< sum over the digits of (pixel ToA - time tag of its event), ns
   float mMaxTagShift = 0.f; ///< max over the digits of (pixel ToA - time tag of its event), ns
