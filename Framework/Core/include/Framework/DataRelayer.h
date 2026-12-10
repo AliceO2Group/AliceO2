@@ -17,6 +17,7 @@
 #include "Framework/ForwardRoute.h"
 #include "Framework/CompletionPolicy.h"
 #include <fairmq/Message.h>
+#include "Framework/SlotArena.h"
 #include "Framework/TimesliceIndex.h"
 #include "Framework/Tracing.h"
 #include "Framework/TimesliceSlot.h"
@@ -114,7 +115,7 @@ class DataRelayer
   ActivityStats processDanglingInputs(std::vector<ExpirationHandler> const&,
                                       ServiceRegistryRef context, bool createNew);
 
-  using OnDropCallback = std::function<void(TimesliceSlot, std::vector<std::span<fair::mq::MessagePtr>>&, TimesliceIndex::OldestOutputInfo info)>;
+  using OnDropCallback = std::function<void(TimesliceSlot, SlotArena&, TimesliceIndex::OldestOutputInfo info)>;
 
   // Callback for when some messages are about to be owned by the the DataRelayer
   using OnInsertionCallback = std::function<void(ServiceRegistryRef&, std::span<fair::mq::MessagePtr>&)>;
@@ -154,11 +155,13 @@ class DataRelayer
   /// @returns the actions ready to be performed.
   void getReadyToProcess(std::vector<RecordAction>& completed);
 
-  /// Returns an input registry associated to the given timeslice and gives
-  /// ownership to the caller. This is because once the inputs are out of the
-  /// DataRelayer they need to be deleted once the processing is concluded.
-  std::vector<std::vector<fair::mq::MessagePtr>> consumeAllInputsForTimeslice(TimesliceSlot id);
-  std::vector<std::vector<fair::mq::MessagePtr>> consumeExistingInputsForTimeslice(TimesliceSlot id);
+  /// Hands the arena holding this timeslice's messages to the caller, by value.
+  /// The slot is left with a fresh empty arena and is immediately reusable by
+  /// relay(). Nothing in the relayer aliases the returned storage afterwards,
+  /// so the caller may keep it for as long as it likes, on any thread.
+  SlotArena consumeAllInputsForTimeslice(TimesliceSlot id);
+  /// As above, but the messages are copied out and the slot keeps its data.
+  SlotArena consumeExistingInputsForTimeslice(TimesliceSlot id);
 
   /// Returns how many timeslices we can handle in parallel
   [[nodiscard]] size_t getParallelTimeslices() const;
@@ -193,7 +196,7 @@ class DataRelayer
   /// e.g. as consequnce of an OOB event.
   void rescan() { mTimesliceIndex.rescan(); };
 
-  [[nodiscard]] size_t getCacheSize() const { return mCache.size(); }
+  [[nodiscard]] size_t getCacheSize() const { return mArenas.size() * mDistinctRoutesIndex.size(); }
   [[nodiscard]] size_t getNumberOfTimeslices() const { return mTimesliceIndex.size(); }
   [[nodiscard]] size_t getNumberOfUniqueInputs() const { return mDistinctRoutesIndex.size(); }
 
@@ -204,7 +207,11 @@ class DataRelayer
   /// Notice that we store them as a NxM sized vector, where
   /// N is the maximum number of inflight timeslices, while
   /// M is the number of inputs which are requested.
-  std::vector<std::vector<fair::mq::MessagePtr>> mCache;
+  /// One arena per timeslice slot. Within an arena every input's messages are
+  /// contiguous, so a cell is a span and a slot costs one allocation rather
+  /// than one per input. Keeping a slot's storage in a single object is also
+  /// what makes per-slot locking expressible, should the relayer grow it.
+  std::vector<SlotArena> mArenas;
 
   /// This is the index which maps a given timestamp to the associated
   /// cacheline.
