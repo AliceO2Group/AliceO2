@@ -88,6 +88,7 @@ class DataProcessingDevice : public fair::mq::Device
 
   // Processing functions are now renetrant
   static void doRun(ServiceRegistryRef);
+  static void doHousekeeping(ServiceRegistryRef);
   static void doPrepare(ServiceRegistryRef);
   static void handleData(ServiceRegistryRef, InputChannelInfo&);
   /// @a drainingAtEndOfStream: the caller sends the end of stream itself, once all is processed.
@@ -113,8 +114,8 @@ class DataProcessingDevice : public fair::mq::Device
   uint64_t mBeginIterationTimestamp = 0;                 /// The timestamp of when the current ConditionalRun was started
   std::vector<fair::mq::RegionInfo> mPendingRegionInfos; /// A list of the region infos not yet notified.
   std::mutex mRegionInfoMutex;
-  std::vector<uv_work_t> mHandles;        /// Handles to use to schedule work.
-  std::vector<TaskStreamInfo> mStreams;   /// Information about the task running in the associated mHandle.
+  std::vector<uv_work_t> mHandles;      /// Handles to use to schedule work.
+  std::vector<TaskStreamInfo> mStreams; /// Information about the task running in the associated mHandle.
   /// Handle to wake up the main loop from other threads
   /// e.g. when FairMQ notifies some callback in an asynchronous way
   uv_async_t* mAwakeHandle = nullptr;
