@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "GPUChainTracking.h"
+#include "GPUChainTrackingNN.h"
 #include "GPUChainTrackingGetters.inc"
 #include "GPUReconstructionIO.h"
 #include "GPUChainTrackingDefs.h"
@@ -95,6 +96,7 @@ GPUChainTracking::~GPUChainTracking()
   if (mDisplayRunning) {
     GetProcessingSettings().eventDisplay->StopDisplay();
   }
+  ReleaseNNClusterizer();
 }
 
 void GPUChainTracking::RegisterPermanentMemoryAndProcessors()
@@ -114,10 +116,7 @@ void GPUChainTracking::RegisterPermanentMemoryAndProcessors()
     if (GetRecoSteps() & RecoStep::TPCClusterFinding) {
       processors()->tpcClusterer[i].mISector = i;
       mRec->RegisterGPUProcessor(&processors()->tpcClusterer[i], GetRecoStepsGPU() & RecoStep::TPCClusterFinding);
-#ifdef GPUCA_HAS_ONNX
-      processors()->tpcNNClusterer[i].mISector = i;
-      mRec->RegisterGPUProcessor(&processors()->tpcNNClusterer[i], GetRecoStepsGPU() & RecoStep::TPCClusterFinding);
-#endif
+      RegisterNNProcessor(i);
     }
   }
   if (GetRecoSteps() & RecoStep::TPCMerging) {
@@ -175,9 +174,7 @@ void GPUChainTracking::RegisterGPUProcessors()
   if (GetRecoStepsGPU() & RecoStep::TPCClusterFinding) {
     for (uint32_t i = 0; i < NSECTORS; i++) {
       mRec->RegisterGPUDeviceProcessor(&processorsShadow()->tpcClusterer[i], &processors()->tpcClusterer[i]);
-#ifdef GPUCA_HAS_ONNX
-      mRec->RegisterGPUDeviceProcessor(&processorsShadow()->tpcNNClusterer[i], &processors()->tpcNNClusterer[i]);
-#endif
+      RegisterNNDeviceProcessor(i);
     }
   }
   if (GetRecoStepsGPU() & RecoStep::Refit) {
@@ -443,6 +440,7 @@ int32_t GPUChainTracking::Init()
     }
   }
 
+  InitSofieClusterizer(true);
   return 0;
 }
 
@@ -520,6 +518,7 @@ int32_t GPUChainTracking::ForceInitQA()
 
 int32_t GPUChainTracking::Finalize()
 {
+  ReleaseNNClusterizer();
   if (GetProcessingSettings().runQA && GetQA()->IsInitialized() && !(mConfigQA && mConfigQA->shipToQC) && !mQAFromForeignChain) {
     GetQA()->UpdateChain(this);
     GetQA()->DrawQAHistograms();

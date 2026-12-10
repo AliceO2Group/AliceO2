@@ -132,6 +132,9 @@ void* GPUTPCNNClusterizer::setIOPointers(void* mem)
     LOG(info) << std::format("(NNCLUS, GPUTPCNNClusterizer, this={}) Total scratch allocation in setIOPointers: {} bytes ({:.3f} MB)", (void*)this, allocatedBytes, allocatedMB);
   }
 
+  if (mSofieWorkspaceSize) {
+    computePointerWithAlignment<256>(mem, mSofieWorkspace, mSofieWorkspaceSize);
+  }
   return mem;
 }
 

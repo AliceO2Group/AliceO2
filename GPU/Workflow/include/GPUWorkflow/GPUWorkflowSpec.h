@@ -49,6 +49,7 @@ struct ClusterGroupHeader;
 class VDriftHelper;
 class CorrectionMapsLoader;
 class DeadChannelMapCreator;
+class ORTRootSerializer;
 } // namespace tpc
 
 namespace trd
@@ -260,6 +261,7 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   bool mTRDRecoParamCreated = false;
   bool mPropagatorInstanceCreated = false;
   int32_t mTPCCutAtTimeBin = -1;
+  const o2::tpc::ORTRootSerializer* mNNClusterizerNetworksApplied[3] = {nullptr, nullptr, nullptr}; // NN clusterizer networks last passed to the GPU reconstruction
 };
 
 } // end namespace gpu

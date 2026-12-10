@@ -10,6 +10,14 @@
 # or submit itself to any jurisdiction.
 
 set(MODULE GPUTracking)
+option(GPUCA_BUILD_SOFIE "Enable experimental SOFIE GPU inference" OFF)
+option(GPUCA_BUILD_ORT "Enable ONNXRuntime inference in GPUTracking" ON)
+if(NOT GPUCA_BUILD_ORT)
+  set(onnxruntime_FOUND OFF)
+endif()
+if(GPUCA_BUILD_SOFIE)
+  find_package(SOFIE CONFIG REQUIRED)
+endif()
 
 # set(CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UPPER} "${CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UPPER}} -O0") # to uncomment if needed, tired of typing this...
 # set(GPUCA_BUILD_DEBUG 1)
@@ -111,6 +119,7 @@ set(SRCS_NO_H SectorTracker/GPUTPCTrackerDump.cxx
               Base/GPUReconstructionLibrary.cxx
               Base/GPUReconstructionDebug.cxx
               Global/GPUChainTrackingClusterizer.cxx
+              Global/GPUChainTrackingNN.cxx
               Global/GPUChainTrackingTransformation.cxx
               Global/GPUChainTrackingTRD.cxx
               Global/GPUChainTrackingRefit.cxx
@@ -211,7 +220,7 @@ set(SRCS_NO_CINT ${SRCS_NO_CINT}
     Refit/GPUTrackingRefitKernel.cxx
     Merger/GPUTPCGMO2Output.cxx)
 
-if(onnxruntime_FOUND)
+if(onnxruntime_FOUND OR GPUCA_BUILD_SOFIE)
   list(APPEND SRCS_NO_CINT TPCClusterFinder/GPUTPCNNClusterizerKernels.cxx TPCClusterFinder/GPUTPCNNClusterizer.cxx TPCClusterFinder/GPUTPCNNClusterizerHost.cxx)
 endif()
 
@@ -349,6 +358,7 @@ set(HDRS_CINT_DATATYPES ${HDRS_CINT_DATATYPES} ${HDRS_TMP})
 unset(HDRS_TMP)
 
 set(INCDIRS
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Common/ML/include
     ${ON_THE_FLY_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/Definitions
@@ -406,7 +416,6 @@ if(ALIGPU_BUILD_TYPE STREQUAL "O2")
                                        O2::TPCFastTransformation
                                        O2::DetectorsRaw
                                        O2::Steer
-                                       O2::ML
                  PUBLIC_INCLUDE_DIRECTORIES ${INCDIRS}
                  SOURCES ${SRCS} ${SRCS_NO_CINT} ${SRCS_NO_H})
 
@@ -430,6 +439,45 @@ if(ALIGPU_BUILD_TYPE STREQUAL "O2")
                          LABELS its COMPILE_ONLY)
 
   add_subdirectory(Interface)
+
+  if(BUILD_TESTING AND GPUCA_BUILD_SOFIE)
+    # Inference test of SOFIE on the GPU, compared to ONNXRuntime on the CPU. Uses the same model as the ONNXRuntime execution-provider test.
+    set(SOFIE_INFERENCE_TEST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/test/sofie-inference)
+    set(SOFIE_INFERENCE_TEST_MODEL ${CMAKE_SOURCE_DIR}/Common/ML/test/onnxruntime-inference/net.onnx)
+    o2_add_executable(sofie-inference
+                      SOURCES ${SOFIE_INFERENCE_TEST_DIR}/sofie_gpu_inference.cxx
+                      COMPONENT_NAME gpu
+                      IS_TEST
+                      NO_INSTALL
+                      TARGETVARNAME sofieInferenceTestTarget
+                      PUBLIC_LINK_LIBRARIES SOFIE::SOFIE_core SOFIE::SOFIE_parsers)
+    target_link_libraries(${sofieInferenceTestTarget} PRIVATE ${CMAKE_DL_LIBS}) # o2_add_executable only accepts namespaced targets
+    target_compile_features(${sofieInferenceTestTarget} PRIVATE cxx_std_20)
+    if(onnxruntime_FOUND)
+      target_compile_definitions(${sofieInferenceTestTarget} PRIVATE SOFIE_TEST_WITH_ORT)
+      target_link_libraries(${sofieInferenceTestTarget} PRIVATE onnxruntime::onnxruntime)
+    endif()
+
+    set(SOFIE_INFERENCE_INSTALL_DIR share/test/sofie-inference)
+    install(TARGETS ${sofieInferenceTestTarget}
+            RUNTIME DESTINATION ${SOFIE_INFERENCE_INSTALL_DIR})
+    install(PROGRAMS
+            ${SOFIE_INFERENCE_TEST_DIR}/run-ci-sofie-inference-test.sh
+            ${SOFIE_INFERENCE_TEST_DIR}/run-sofie-all-backends.sh
+            ${SOFIE_INFERENCE_TEST_DIR}/run-sofie-cuda.sh
+            ${SOFIE_INFERENCE_TEST_DIR}/run-sofie-hip.sh
+            DESTINATION ${SOFIE_INFERENCE_INSTALL_DIR})
+    install(FILES ${SOFIE_INFERENCE_TEST_MODEL}
+            DESTINATION ${SOFIE_INFERENCE_INSTALL_DIR})
+
+    o2_add_test_command(NAME GPU/GPUTracking/sofie-inference
+                        COMMAND ${SOFIE_INFERENCE_TEST_DIR}/run-sofie-all-backends.sh
+                        COMMAND_LINE_ARGS ${SOFIE_INFERENCE_TEST_MODEL}
+                        ENVIRONMENT
+                          "SOFIE_INFERENCE_TEST_BINARY=$<TARGET_FILE:${sofieInferenceTestTarget}>"
+                        LABELS gpu sofie
+                        TIMEOUT 600)
+  endif()
 endif()
 
 # Main CMake part for Standalone
@@ -486,12 +534,19 @@ if(GPUCA_QA)
 endif()
 
 target_link_libraries(${targetName} PRIVATE TBB::tbb)
+if(GPUCA_BUILD_SOFIE)
+  target_compile_definitions(${targetName} PRIVATE GPUCA_HAS_SOFIE=1)
+  target_link_libraries(${targetName} PRIVATE SOFIE::SOFIE_core SOFIE::SOFIE_parsers)
+endif()
 
 target_compile_options(${targetName} PRIVATE -Wno-instantiation-after-specialization)
 
 if (onnxruntime_FOUND)
   target_compile_definitions(${targetName} PRIVATE GPUCA_HAS_ONNX=1)
   target_link_libraries(${targetName} PRIVATE onnxruntime::onnxruntime)
+  if(TARGET O2::ML)
+    target_link_libraries(${targetName} PRIVATE O2::ML)
+  endif()
 endif()
 
 # Add CMake recipes for GPU Tracking librararies
