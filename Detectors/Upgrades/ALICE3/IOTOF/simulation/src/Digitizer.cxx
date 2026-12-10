@@ -181,7 +181,7 @@ void Digitizer::processHit(const o2::itsmft::Hit& hit, int evID, int srcID)
         continue;
       }
       double smearedTime = smearTime(hitTimeWrtBC + avgTime[irow][icol], avgHitLocalX[irow][icol] - xPixelCenter, avgHitLocalZ[irow][icol] - zPixelCenter);
-       LOG(debug) << "hitTimeWrtBC = " << hitTimeWrtBC << "\t avgTime = " << avgTime[irow][icol];
+      LOG(debug) << "hitTimeWrtBC = " << hitTimeWrtBC << "\t avgTime = " << avgTime[irow][icol];
 
       const int nElectronsSampled = gRandom->Poisson(electronsPerStep * nEleResp);
       // Noise can be added here if needed
