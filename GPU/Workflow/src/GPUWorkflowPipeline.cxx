@@ -21,6 +21,8 @@
 
 #include "Framework/Logger.h"
 #include "Framework/RawDeviceService.h"
+#include "Framework/CallbackService.h"
+#include "Framework/DeviceState.h"
 
 #include <fairmq/Device.h>
 #include <fairmq/Channel.h>
@@ -65,6 +67,17 @@ void GPURecoWorkflowSpec::initPipeline(o2::framework::InitContext& ic)
       mPipeline->completionPolicyNotify.wait(lk, [pipeline = mPipeline.get()] { return pipeline->pipelineSenderTerminating || !pipeline->completionPolicyQueue.empty(); });
       return !mPipeline->completionPolicyQueue.empty() && mPipeline->completionPolicyQueue.front() == timeslice;
     };
+    auto* deviceState = &ic.services().get<DeviceState>();
+    ic.services().get<CallbackService>().set<CallbackService::Id::ClockTick>([this, deviceState]() {
+      const bool expired = deviceState->allowedProcessing == DeviceState::CalibrationOnly;
+      if (expired != mPipeline->dataProcessingExpired) {
+        {
+          std::lock_guard lk(mPipeline->mayInjectMutex);
+          mPipeline->dataProcessingExpired = expired;
+        }
+        mPipeline->mayInjectCondition.notify_all();
+      }
+    });
     mPipeline->receiveThread = std::thread([this]() { RunReceiveThread(); });
     for (uint32_t i = 0; i < mPipeline->workers.size(); i++) {
       mPipeline->workers[i].thread = std::thread([this, i]() { RunWorkerThread(i); });
@@ -106,8 +119,8 @@ void GPURecoWorkflowSpec::enqueuePipelinedJob(GPUTrackingInOutPointers* ptrs, GP
 {
   {
     std::unique_lock lk(mPipeline->mayInjectMutex);
-    mPipeline->mayInjectCondition.wait(lk, [this, context]() { return mPipeline->shouldTerminate || (mPipeline->mayInject && mPipeline->mayInjectTFId == context->mTFId); });
-    if (mPipeline->shouldTerminate) {
+    mPipeline->mayInjectCondition.wait(lk, [this, context, inputFinal]() { return mPipeline->shouldTerminate || (!inputFinal && mPipeline->dataProcessingExpired) || (mPipeline->mayInject && mPipeline->mayInjectTFId == context->mTFId); });
+    if (mPipeline->shouldTerminate || (!inputFinal && mPipeline->dataProcessingExpired)) {
       return;
     }
     mPipeline->mayInjectTFId = mPipeline->mayInjectTFId + 1;
