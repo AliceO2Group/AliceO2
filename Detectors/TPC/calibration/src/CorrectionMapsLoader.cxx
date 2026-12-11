@@ -39,6 +39,7 @@ void CorrectionMapsLoader::extractCCDBInputs(ProcessingContext& pc, float tpcSca
 
   if (mApplySecEdgeFlucCorr) {
     pc.inputs().get<o2::gpu::TPCFastTransform*>("tpcCorrMapSecFluc");
+    pc.inputs().get<o2::gpu::TPCFastTransform*>("tpcCorrMapSecFlucLo");
     pc.inputs().get<TTree*>("tpcSecFlucInfo");
   }
 
@@ -119,8 +120,9 @@ void CorrectionMapsLoader::requestCCDBInputs(std::vector<InputSpec>& inputs, con
 
   // load sector edge fluctuation correction only for data
   if (gloOpts.enableSecEdgeFlucCorrection) {
-    addInput(inputs, {"tpcCorrMapSecFluc", o2::header::gDataOriginTPC, "CorrMapSecFluc", 0, Lifetime::Condition, ccdbParamSpec(CDBTypeMap.at(CDBType::CalSecEdgeCorrection), {}, 1)}); // time-dependent
-    addInput(inputs, {"tpcSecFlucInfo", o2::header::gDataOriginTPC, "InfoMapSecFluc", 0, Lifetime::Condition, ccdbParamSpec(CDBTypeMap.at(CDBType::CalSecEdgeInfo), {}, 1)});          // time-dependent
+    addInput(inputs, {"tpcCorrMapSecFluc", o2::header::gDataOriginTPC, "CorrMapSecFluc", 0, Lifetime::Condition, ccdbParamSpec(CDBTypeMap.at(CDBType::CalSecEdgeCorrection), {}, 1)});    // time-dependent
+    addInput(inputs, {"tpcCorrMapSecFlucLo", o2::header::gDataOriginTPC, "CorrMapSecFlucLo", 0, Lifetime::Condition, ccdbParamSpec(CDBTypeMap.at(CDBType::CalSecEdgeCorrLower), {}, 1)}); // time-dependent
+    addInput(inputs, {"tpcSecFlucInfo", o2::header::gDataOriginTPC, "InfoMapSecFluc", 0, Lifetime::Condition, ccdbParamSpec(CDBTypeMap.at(CDBType::CalSecEdgeInfo), {}, 1)});             // time-dependent
   }
 
   if (gloOpts.requestCTPLumi) {
@@ -242,6 +244,12 @@ bool CorrectionMapsLoader::accountCCDBInputs(const ConcreteDataMatcher& matcher,
     setCorrMapSecEdgeFluc((o2::gpu::TPCFastTransform*)obj);
     mCorrMapSecEdgeFluc->rectifyAfterReadingFromFile();
     setUpdatedMapSecEdgeFluc();
+    return true;
+  }
+  if (matcher == ConcreteDataMatcher(o2::header::gDataOriginTPC, "CorrMapSecFlucLo", 0)) {
+    setCorrMapSecEdgeFlucLower((o2::gpu::TPCFastTransform*)obj);
+    mCorrMapSecEdgeFlucLower->rectifyAfterReadingFromFile();
+    setUpdatedMapSecEdgeFlucLower();
     return true;
   }
   if (matcher == ConcreteDataMatcher(o2::header::gDataOriginTPC, "InfoMapSecFluc", 0)) {
