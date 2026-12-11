@@ -83,6 +83,7 @@ benchmarkAnalyze.py RESULT_DIR GIT_REPO FIRST_COMMIT LAST_COMMIT [OPTIONS]
   - `kernelFilter=xxx`: keep only kernels whose name contains xxx.
   - `noqa`: no QA columns (including the QA track count) and no QA plots.
   - `nokernels`: no kernel columns and no kernel plot.
+  - `listmissing`: before the analysis, prints author date, hash and the first 150 characters of the commit message of every commit in the range without a result folder (folders still containing `running.tmp` are listed too, marked as such).
 
 Values taken from the outputs:
 - `pipelined.txt`: average number of output tracks (rounded to an integer), pipeline wall time per event.
