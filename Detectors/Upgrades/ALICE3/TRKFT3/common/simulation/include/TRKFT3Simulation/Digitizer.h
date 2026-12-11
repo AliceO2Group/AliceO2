@@ -18,6 +18,7 @@
 #include <deque>
 #include <memory>
 #include <type_traits>
+#include <unordered_map>
 
 #include "Rtypes.h"  // for Digitizer::Class
 #include "TObject.h" // for TObject
@@ -112,6 +113,16 @@ class Digitizer
     float toa = 0.f;                     ///< leading edge of the pixel w.r.t. the start of the ROF (ns), before the PM logic
     std::vector<o2::MCCompLabel> labels; ///< labels of the contributions up to the threshold crossing
   };
+
+  /// event of the Pixel Macro logic: one acknowledge (ACK) of the End-of-Column of a PM column
+  struct PMEvent {
+    float tag;  ///< time tag: time of the leading edge opening the event (ns, w.r.t. the ROF start)
+    float tAck; ///< time of the acknowledge (ns, w.r.t. the ROF start)
+  };
+  enum PMFiringType : char { NewEvent,
+                             AckPileUp,
+                             StorePileUp };
+
   void addFiring(uint16_t row, uint16_t col, int charge, float toa, o2::trkft3::PixelState& state);
   void processPixelMacros(o2::trkft3::ChipDigitsContainer& chip, int layer);
   void writeDigit(o2::trkft3::ChipDigitsContainer& chip, const PixelFiring& firing, float toaInROF, int layer);
@@ -227,6 +238,14 @@ class Digitizer
   std::vector<PixelFiring> mFirings;                   //! leading edges of one chip in the ROF currently written to output (mROFrameMin); filled by addFiring, emptied by processPixelMacros, reused for all chips and ROFs
 
   std::vector<std::vector<PixelFiring>> mFiringsNextROF; //! per chip: leading edges of the events acknowledged after the end of the frame, processed again in the next ROF (toa < 0)
+
+  // scratch buffers of processPixelMacros, cleared at each call and reused for all chips and ROFs
+  std::vector<PMEvent> mPMEvents;                //! events of the chip in the ROF
+  std::vector<int> mPMOrder;                     //! leading edges in time order
+  std::vector<int> mPMFiringEvent;               //! event of each leading edge
+  std::vector<char> mPMFiringType;               //! type of each leading edge (PMFiringType)
+  std::unordered_map<int, int> mPMEventOfPM;     //! PM -> event joined in this frame
+  std::unordered_map<int, int> mPMEventOfColumn; //! PM column -> its last event
 
   std::vector<o2::trkft3::Digit>* mDigits = nullptr;                       //! output digits
   std::vector<o2::trkft3::ROFRecord>* mROFRecords = nullptr;               //! output ROF records
