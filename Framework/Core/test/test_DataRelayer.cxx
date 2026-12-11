@@ -853,6 +853,63 @@ TEST_CASE("DataRelayer")
     }
   }
 
+  SECTION("ConsumeExistingMultiPayload")
+  {
+    InputSpec spec1{"clusters", "TST", "COUNTER"};
+    InputSpec spec2{"tracks", "TST", "TRACKS"};
+    std::vector<InputRoute> inputs = {
+      InputRoute{spec1, 0, "Fake1", 0},
+      InputRoute{spec2, 1, "Fake2", 0},
+    };
+    std::vector<InputChannelInfo> infos{1};
+    TimesliceIndex index{1, infos};
+    ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
+
+    auto policy = CompletionPolicyHelpers::processWhenAny();
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
+    relayer.setPipelineLength(1);
+
+    auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
+    auto channelAlloc = o2::pmr::getTransportAllocator(transport.get());
+    // One header announcing three payloads which follow it without headers.
+    constexpr size_t nPayloads = 3;
+    DataHeader dh{"COUNTER", "TST", 0};
+    dh.splitPayloadIndex = nPayloads;
+    dh.splitPayloadParts = nPayloads;
+    std::vector<fair::mq::MessagePtr> messages;
+    messages.emplace_back(o2::pmr::getMessage(Stack{channelAlloc, dh, DataProcessingHeader{0, 1}}));
+    for (size_t i = 0; i < nPayloads; ++i) {
+      messages.emplace_back(transport->CreateMessage(sizeof(size_t) * (i + 1)));
+      *(reinterpret_cast<size_t*>(messages.back()->GetData())) = 100 + i;
+    }
+    DataRelayer::InputInfo fakeInfo{0, messages.size(), DataRelayer::InputType::Data, {ChannelIndex::INVALID}};
+    relayer.relay(messages[0]->GetData(), messages.data(), fakeInfo, messages.size(), nPayloads);
+
+    std::vector<RecordAction> ready;
+    relayer.getReadyToProcess(ready);
+    REQUIRE(ready.size() == 1);
+    REQUIRE(ready[0].op == CompletionPolicy::CompletionOp::Process);
+
+    auto messageSet = relayer.consumeExistingInputsForTimeslice(ready[0].slot);
+    REQUIRE((messageSet | count_inputs{}) == 2);
+    REQUIRE(messageSet[0].size() == nPayloads + 1);
+    REQUIRE((messageSet[0] | count_parts{}) == 1);
+    REQUIRE((messageSet[0] | count_payloads{}) == nPayloads);
+    for (size_t pi = 0; pi < nPayloads; ++pi) {
+      auto& payload = messageSet[0] | get_payload{0, pi};
+      REQUIRE(payload);
+      REQUIRE(payload->GetSize() == sizeof(size_t) * (pi + 1));
+      REQUIRE(*(reinterpret_cast<size_t const*>(payload->GetData())) == 100 + pi);
+    }
+    REQUIRE(messageSet[1].empty());
+
+    // The header stays in the slot, so a later call still finds the part.
+    auto again = relayer.consumeExistingInputsForTimeslice(ready[0].slot);
+    REQUIRE(again[0].size() == nPayloads + 1);
+    REQUIRE((again[0] | get_header{0}) != nullptr);
+    REQUIRE((again[0] | get_num_payloads{0}) == nPayloads);
+  }
+
   SECTION("ProcessDanglingInputs")
   {
     InputSpec spec{"condition", "TST", "COND"};

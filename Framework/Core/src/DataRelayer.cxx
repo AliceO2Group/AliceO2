@@ -993,7 +993,9 @@ std::vector<std::vector<fair::mq::MessagePtr>> DataRelayer::consumeExistingInput
       auto&& newHeader = header->GetTransport()->CreateMessage();
       newHeader->Copy(*header);
       messages[arg].emplace_back(std::move(newHeader));
-      messages[arg].emplace_back(std::move(cache[cacheId] | get_payload{pi, 0}));
+      for (size_t ppi = 0; ppi < (cache[cacheId] | get_num_payloads{pi}); ++ppi) {
+        messages[arg].emplace_back(std::move(cache[cacheId] | get_payload{pi, ppi}));
+      }
     }
   };
 
