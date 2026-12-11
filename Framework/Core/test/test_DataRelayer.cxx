@@ -1374,10 +1374,11 @@ TEST_CASE("DataRelayer")
           auto result = cycle(msgs);
           allocations = AllocationCounter::count();
         }
-        // With one vector per input this measures 18 for eight inputs. The exact
-        // figure matters less than the fact that it must not grow when the way a
-        // slot's messages are stored changes; tighten the bound if it drops.
-        REQUIRE(allocations <= 18);
+        // One vector per input cost 18 for eight inputs; one arena per slot
+        // costs 10, and the arena's share no longer scales with the number of
+        // inputs. Tighten whenever it drops -- a budget with slack catches
+        // nothing.
+        REQUIRE(allocations <= 10);
       }
     }
   }
