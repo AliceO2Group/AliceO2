@@ -234,12 +234,22 @@ class TPCScalerSpec : public Task
         const int currRun = pc.services().get<o2::framework::TimingInfo>().runNumber;
         const auto activeSectors = mTPCCorrMapsLoader.getSectorEdgeFlucInfo().getSectorsAtTime(currRun, static_cast<long>(timestamp));
         if (!activeSectors.empty()) {
-          LOGP(info, "Adding edge-sector correction for {} active sector(s)", activeSectors.size());
+          LOGP(info, "Adding edge-sector correction of the upper sector edges for {} active sector(s)", activeSectors.size());
           o2::tpc::TPCFastSpaceChargeCorrectionHelper::SectorScales sectorScales{};
           for (const auto& [sector, scale] : activeSectors) {
             sectorScales[sector] = static_cast<double>(scale);
           }
           additionalCorrections.emplace_back(&mTPCCorrMapsLoader.getCorrMapSecEdgeFluc()->getCorrection(), sectorScales);
+        }
+        // second map: deltas at the sectors' lower edges, with their own per-sector scales
+        const auto activeSectorsLower = mTPCCorrMapsLoader.getSectorEdgeFlucInfo().getSectorsAtTime(currRun, static_cast<long>(timestamp), true);
+        if (!activeSectorsLower.empty()) {
+          LOGP(info, "Adding edge-sector correction of the lower sector edges for {} active sector(s)", activeSectorsLower.size());
+          o2::tpc::TPCFastSpaceChargeCorrectionHelper::SectorScales sectorScalesLower{};
+          for (const auto& [sector, scale] : activeSectorsLower) {
+            sectorScalesLower[sector] = static_cast<double>(scale);
+          }
+          additionalCorrections.emplace_back(&mTPCCorrMapsLoader.getCorrMapSecEdgeFlucLower()->getCorrection(), sectorScalesLower);
         }
       }
 

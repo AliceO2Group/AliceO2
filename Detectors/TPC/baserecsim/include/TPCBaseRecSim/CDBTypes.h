@@ -83,8 +83,9 @@ enum class CDBType {
   CalScaler,            ///< Scaler from IDCs or combined estimator
   CalScalerWeights,     ///< Weights for scalers
   CalMShape,            ///< calibration object for M-shape distortions
-  CalSecEdgeCorrection, ///< calibration object for sector edge distortions
+  CalSecEdgeCorrection, ///< calibration object for sector edge distortions: deltas at each sector's upper edge
   CalSecEdgeInfo,       ///< time slots and scaling for sector edge distortions
+  CalSecEdgeCorrLower,  ///< calibration object for sector edge distortions: deltas at each sector's lower edge
                         ///
   CorrMapParam,         ///< parameters for CorrectionMapsLoader configuration
                         ///
@@ -159,6 +160,7 @@ const std::unordered_map<CDBType, const std::string> CDBTypeMap{
   {CDBType::CalMShape, "TPC/Calib/MShapePotential"},
   {CDBType::CalSecEdgeCorrection, "TPC/Calib/CorrectionMapSecEdgeFluc"},
   {CDBType::CalSecEdgeInfo, "TPC/Calib/SecEdgeFlucInfo"},
+  {CDBType::CalSecEdgeCorrLower, "TPC/Calib/CorrectionMapSecEdgeFlucLower"},
   // correction maps loader params
   {CDBType::CorrMapParam, "TPC/Calib/CorrMapParam"},
   // distortion maps
