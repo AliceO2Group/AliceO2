@@ -79,6 +79,12 @@ ExpirationHandler::Creator LifetimeHelpers::enumDrivenCreation(size_t start, siz
     if (decongestion.nextEnumerationTimeslice == 0) {
       decongestion.nextEnumerationTimeslice = firstTimeslice;
     }
+    // A repetition of the same timeslice waits for the previous one to be done: one slot per timeslice.
+    for (size_t si = 0; si < index.size(); si++) {
+      if (index.isValid({si}) && VariableContextHelpers::getTimeslice(index.getVariablesForSlot({si})).value == decongestion.nextEnumerationTimeslice) {
+        return TimesliceSlot{TimesliceSlot::INVALID};
+      }
+    }
 
     for (size_t si = 0; si < index.size(); si++) {
       if (decongestion.nextEnumerationTimeslice > end) {
