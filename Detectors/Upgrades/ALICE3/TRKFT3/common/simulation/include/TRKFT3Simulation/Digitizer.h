@@ -18,6 +18,7 @@
 #include <deque>
 #include <memory>
 #include <type_traits>
+#include <unordered_map>
 
 #include "Rtypes.h"  // for Digitizer::Class
 #include "TObject.h" // for TObject
@@ -50,6 +51,7 @@ class Digitizer
   void setDigits(std::vector<o2::trkft3::Digit>* dig) { mDigits = dig; }
   void setMCLabels(o2::dataformats::MCTruthContainer<o2::MCCompLabel>* mclb) { mMCLabels = mclb; }
   void setROFRecords(std::vector<o2::trkft3::ROFRecord>* rec) { mROFRecords = rec; }
+  void setMCTimestamps(std::vector<uint16_t>* ts) { mMCTimestamps = ts; } // nullptr: not filled
   void setResponseName(const std::string& name) { mRespName = name; }
 
   o2::trkft3::DigiParams<DetID>& getParams() { return mParams; }
@@ -75,6 +77,9 @@ class Digitizer
     for (auto& chip : mChips) {
       chip.getPixelStates().clear(); // signal times are relative to the TF start: states do not survive a new TF
     }
+    for (auto& firings : mFiringsNextROF) {
+      firings.clear(); // times relative to the TF start: they do not survive a new TF
+    }
   }
 
   const o2::trkft3::DigiParams<DetID>& getDigitParams() const { return mParams; }
@@ -99,8 +104,28 @@ class Digitizer
   void processHit(const o2::trkft3::Hit& hit, uint32_t& maxFr, int evID, int srcID, int rofLayer, std::vector<float>& respMatrix);
   void registerDigits(o2::trkft3::ChipDigitsContainer& chip, uint32_t roFrame, float toaInROF,
                       uint16_t row, uint16_t col, int nEle, o2::MCCompLabel& lbl, int layer);
-  void writeDigit(o2::trkft3::ChipDigitsContainer& chip, uint16_t row, uint16_t col, int charge, float toaInROF,
-                  o2::trkft3::PixelState& state, int layer);
+
+  /// leading edge of a pixel in the ROF being flushed, before the Pixel Macro logic turns it into a digit
+  struct PixelFiring {
+    uint16_t row = 0;
+    uint16_t col = 0;
+    int charge = 0;                      ///< charge of the signal at the threshold crossing
+    float toa = 0.f;                     ///< leading edge of the pixel w.r.t. the start of the ROF (ns), before the PM logic
+    std::vector<o2::MCCompLabel> labels; ///< labels of the contributions up to the threshold crossing
+  };
+
+  /// event of the Pixel Macro logic: one acknowledge (ACK) of the End-of-Column of a PM column
+  struct PMEvent {
+    float tag;  ///< time tag: time of the leading edge opening the event (ns, w.r.t. the ROF start)
+    float tAck; ///< time of the acknowledge (ns, w.r.t. the ROF start)
+  };
+  enum PMFiringType : char { NewEvent,
+                             AckPileUp,
+                             StorePileUp };
+
+  void addFiring(uint16_t row, uint16_t col, int charge, float toa, o2::trkft3::PixelState& state);
+  void processPixelMacros(o2::trkft3::ChipDigitsContainer& chip, int layer);
+  void writeDigit(o2::trkft3::ChipDigitsContainer& chip, const PixelFiring& firing, float toaInROF, int layer);
 
   ExtraDig* getExtraDigBuffer(uint32_t roFrame)
   {
@@ -165,6 +190,15 @@ class Digitizer
   // edge-detection statistics of the layer, printed at the final flush (LOG(debug))
   long mNDigits = 0;
   long mNPreCharged = 0, mNLEAfterEnd = 0, mNSameROF = 0, mNMovedROF = 0, mNDeadTime = 0;
+  long mNOutsidePM = 0; // particle contributions dropped in the (temporary) dead zone outside the Pixel Macros
+
+  // Pixel Macro statistics of the layer, printed at the final flush
+  long mNPMEvents = 0;      ///< digits opening an event
+  long mNAckPileUp = 0;     ///< digits joining an event of their PM column before its ACK, other than the first one (window: first hit -> ACK)
+  long mNStorePileUp = 0;   ///< digits of a silent PM after the ACK, merged into its event (window: ACK -> end of the frame)
+  long mNMovedNextROF = 0;  ///< leading edges moved to the next ROF, the ACK of their event being after the end of the frame
+  double mSumTagShift = 0.; ///< sum over the digits of (pixel ToA - time tag of its event), ns
+  float mMaxTagShift = 0.f; ///< max over the digits of (pixel ToA - time tag of its event), ns
 
   o2::trkft3::DigiParams<DetID> mParams;   ///< digitization parameters
   o2::InteractionTimeRecord mEventTime;    ///< global event time and interaction record
@@ -201,10 +235,22 @@ class Digitizer
 
   std::vector<o2::trkft3::ChipDigitsContainer> mChips; ///< Array of chips digits containers
   std::deque<std::unique_ptr<ExtraDig>> mExtraBuff;    ///< buffer (per roFrame) for extra digits
+  std::vector<PixelFiring> mFirings;                   //! leading edges of one chip in the ROF currently written to output (mROFrameMin); filled by addFiring, emptied by processPixelMacros, reused for all chips and ROFs
+
+  std::vector<std::vector<PixelFiring>> mFiringsNextROF; //! per chip: leading edges of the events acknowledged after the end of the frame, processed again in the next ROF (toa < 0)
+
+  // scratch buffers of processPixelMacros, cleared at each call and reused for all chips and ROFs
+  std::vector<PMEvent> mPMEvents;                //! events of the chip in the ROF
+  std::vector<int> mPMOrder;                     //! leading edges in time order
+  std::vector<int> mPMFiringEvent;               //! event of each leading edge
+  std::vector<char> mPMFiringType;               //! type of each leading edge (PMFiringType)
+  std::unordered_map<int, int> mPMEventOfPM;     //! PM -> event joined in this frame
+  std::unordered_map<int, int> mPMEventOfColumn; //! PM column -> its last event
 
   std::vector<o2::trkft3::Digit>* mDigits = nullptr;                       //! output digits
   std::vector<o2::trkft3::ROFRecord>* mROFRecords = nullptr;               //! output ROF records
   o2::dataformats::MCTruthContainer<o2::MCCompLabel>* mMCLabels = nullptr; //! output labels
+  std::vector<uint16_t>* mMCTimestamps = nullptr;                          //! output MC timestamps, one per digit: pixel ToA before the Pixel Macro logic, encoded as Digit::timestamp
 
   const o2::itsmft::NoiseMap* mDeadChanMap = nullptr;
   const o2::itsmft::NoiseMap* mNoiseMap = nullptr;

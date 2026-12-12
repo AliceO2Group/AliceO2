@@ -108,14 +108,16 @@ DataProcessorSpec getDigitWriterSpec(bool mctruth, bool dec, bool calib)
     return base + "_" + std::to_string(index);
   };
 
-  std::vector<InputSpec> vecInpSpecDig, vecInpSpecROF, vecInpSpecLbl;
+  std::vector<InputSpec> vecInpSpecDig, vecInpSpecROF, vecInpSpecLbl, vecInpSpecMCTS;
   vecInpSpecDig.reserve(mLayers);
   vecInpSpecROF.reserve(mLayers);
   vecInpSpecLbl.reserve(mLayers);
+  vecInpSpecMCTS.reserve(mLayers);
   for (int iLayer = 0; iLayer < mLayers; iLayer++) {
     vecInpSpecDig.emplace_back(getName(detStr + "digits", iLayer), Origin, "DIGITS", iLayer);
     vecInpSpecROF.emplace_back(getName(detStr + "digitsROF", iLayer), Origin, "DIGITSROF", iLayer);
     vecInpSpecLbl.emplace_back(getName(detStr + "_digitsMCTR", iLayer), Origin, "DIGITSMCTR", iLayer);
+    vecInpSpecMCTS.emplace_back(getName(detStr + "_digitsMCTS", iLayer), Origin, "DIGITSMCTS", iLayer);
   }
 
   return MakeRootTreeWriterSpec((detStr + "DigitWriter" + std::string(dec ? "_dec" : "")).c_str(),
@@ -140,6 +142,11 @@ DataProcessorSpec getDigitWriterSpec(bool mctruth, bool dec, bool calib)
                                                                     fillLabels,
                                                                     getIndex,
                                                                     getName},
+                                BranchDefinition<std::vector<uint16_t>>{vecInpSpecMCTS,
+                                                                        detStr + "DigitMCTimestamp", "digit-mctimestamp-branch",
+                                                                        (mctruth ? mLayers : 0),
+                                                                        getIndex,
+                                                                        getName},
                                 BranchDefinition<std::vector<itsmft::GBTCalibData>>{InputSpec{detStr + "calib", ConcreteDataTypeMatcher{Origin, "GBTCALIB"}},
                                                                                     detStr + "Calib", "digit-calib-branch",
                                                                                     (calib ? 1 : 0)})();
