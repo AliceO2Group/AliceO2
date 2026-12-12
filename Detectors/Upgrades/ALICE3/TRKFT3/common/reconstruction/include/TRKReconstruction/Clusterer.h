@@ -11,6 +11,13 @@
 
 /// \file Clusterer.h
 /// \brief Definition of the TRK cluster finder
+///
+/// A hit's low-charge pixels fire later than its high-charge ones by the ALMIRA front end's time walk
+/// (AlmiraSignal), up to its spread, and can land in the next readout frames. The clusterer squashes them: a
+/// frame's chip is clustered together with the following frames' pixels that can be such late pixels, and a
+/// cluster with pixels of the frame takes the later pixels connected to it that fire within the spread (plus
+/// one clock period, the timestamp's granularity) of its earliest pixel; they leave their own frames. A group
+/// of later pixels alone is clustered in its own frame.
 
 #ifndef ALICEO2_TRK_CLUSTERER_H
 #define ALICEO2_TRK_CLUSTERER_H
@@ -117,6 +124,7 @@ class Clusterer
 
     std::array<Label, MaxLabels> labelsBuff;               ///< MC label buffer for one cluster
     std::vector<std::pair<uint16_t, uint16_t>> pixArrBuff; ///< (row,col) pixel buffer for pattern
+    std::vector<uint32_t> groupBuff;                       ///< the digit indices of one cluster's pre-clusters
 
     // per-thread output (accumulated, then merged back by caller)
     std::vector<ClusterType> clusters;
@@ -191,6 +199,10 @@ class Clusterer
   };
   //----------------------------------------------
 
+  /// The layer's entry of TRKAlmiraParam (FT3's discs after TRK's barrel layers): its readout clock dates the
+  /// digits. Set before process.
+  void setParamLayer(int layer) { mParamLayer = layer; }
+
   virtual void process(gsl::span<const Digit> digits,
                        gsl::span<const DigROFRecord> digitROFs,
                        std::vector<ClusterType>& clusters,
@@ -206,6 +218,12 @@ class Clusterer
   int mNHugeClus = 0;
   std::unique_ptr<ClustererThread> mThread;
   std::vector<int> mSortIdx; ///< reusable per-ROF sort buffer
+
+  int mParamLayer = -1;           ///< the layer's TRKAlmiraParam entry
+  float mSpillWindow = 0.f;       ///< how much later than a cluster's earliest pixel a squashed pixel may fire [ns]
+  std::vector<double> mTime;      ///< per digit: its leading edge's time from the first frame's start [ns]
+  std::vector<uint8_t> mLater;    ///< per digit: 1 while it is a later frame's candidate for the frame being clustered
+  std::vector<uint8_t> mSquashed; ///< per digit: 1 once a cluster of an earlier frame took it
 };
 
 using TRKClusterer = Clusterer<o2::detectors::DetID::TRK>;

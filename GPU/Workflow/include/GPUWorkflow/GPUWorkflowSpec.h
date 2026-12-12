@@ -64,6 +64,11 @@ class TimeFrame;
 class ITSTrackingInterface;
 } // namespace its
 
+namespace gtrk::workflow
+{
+class GPURecoTracking;
+} // namespace gtrk::workflow
+
 namespace itsmft
 {
 class TopologyDictionary;
@@ -132,6 +137,8 @@ class GPURecoWorkflowSpec : public o2::framework::Task
     bool readTRDtracklets = false;
     bool outputErrorQA = false;
     bool runITSTracking = false;
+    bool runGenericTrackingITS = false; // GenericTracking's ITS tracking after the TPC's, on its GPU
+    bool runGenericTrackingMFT = false; // GenericTracking's MFT tracking after the TPC's, on its GPU
     bool itsStaggered = false;
     bool itsOverrBeamEst = false;
     bool tpcTriggerHandling = false;
@@ -198,6 +205,14 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   int32_t runMain(o2::framework::ProcessingContext* pc, GPUTrackingInOutPointers* ptrs, GPUInterfaceOutputs* outputRegions, int32_t threadIndex = 0, GPUInterfaceInputUpdate* inputUpdateCallback = nullptr);
   int32_t runITSTracking(o2::framework::ProcessingContext& pc);
   void endOfStreamITS();
+  void createGenericTracking();
+  void initFunctionGenericTracking(o2::framework::InitContext& ic);
+  void runGenericTracking(o2::framework::ProcessingContext& pc, bool reconstructed);
+  void stopGenericTracking();
+  void endOfStreamGenericTracking();
+  bool finaliseCCDBGenericTracking(o2::framework::ConcreteDataMatcher& matcher, void* obj);
+  void appendInputsGenericTracking(o2::framework::Inputs& inputs);
+  void appendOutputsGenericTracking(o2::framework::Outputs& outputs);
 
   int32_t handlePipeline(o2::framework::ProcessingContext& pc, GPUTrackingInOutPointers& ptrs, gpurecoworkflow_internals::GPURecoWorkflowSpec_TPCZSBuffers& tpcZSmeta, o2::gpu::GPUTrackingInOutZS& tpcZS, std::unique_ptr<gpurecoworkflow_internals::GPURecoWorkflow_QueueObject>& context);
   void RunReceiveThread();
@@ -233,7 +248,8 @@ class GPURecoWorkflowSpec : public o2::framework::Task
   std::unique_ptr<GPUO2InterfaceQA> mQA;
   std::vector<int32_t> mClusterOutputIds;
   std::vector<int32_t> mTPCSectors;
-  std::shared_ptr<o2::its::ITSTrackingInterface> mITSTrackingInterface; // shared_ptr, such that only GPUWorkflowITS.cxx needs the full type
+  std::shared_ptr<o2::its::ITSTrackingInterface> mITSTrackingInterface;               // shared_ptr, such that only GPUWorkflowITS.cxx needs the full type
+  std::vector<std::shared_ptr<o2::gtrk::workflow::GPURecoTracking>> mGenericTracking; // GenericTracking's detectors, the ITS first; shared_ptr, such that only GPUWorkflowGenericTracking.cxx needs the full type
   std::unique_ptr<gpurecoworkflow_internals::GPURecoWorkflowSpec_PipelineInternals> mPipeline;
   o2::its::TimeFrame<7>* mITSTimeFrame = nullptr;
   std::vector<fair::mq::RegionInfo> mRegionInfos;

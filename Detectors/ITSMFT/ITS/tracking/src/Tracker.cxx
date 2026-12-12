@@ -14,7 +14,7 @@
 ///
 
 #include "ITStracking/Tracker.h"
-#include "GenericTracking/BoundedAllocator.h"
+#include "GenericTracking/Base/BoundedAllocator.h"
 #include "ITSMFTTracking/Constants.h"
 #include "ITStracking/TrackerTraits.h"
 #include "ITStracking/TrackHelpers.h"

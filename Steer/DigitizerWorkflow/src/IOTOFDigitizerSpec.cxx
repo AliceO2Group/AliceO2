@@ -87,7 +87,7 @@ class IOTOFDPLDigitizerTask : o2::base::BaseDPLDigitizer
     auto context = pc.inputs().get<o2::steer::DigitizationContext*>("collisioncontext");
     context->initSimChains(mID, mSimChains);
     const bool withQED = context->isQEDProvided() && !mDisableQED;
-    auto& timesview = context->getEventRecords();
+    auto& timesview = context->getEventRecords(withQED);
     LOG(info) << "GOT " << timesview.size() << " COLLISION TIMES";
     LOG(info) << "SIMCHAINS " << mSimChains.size();
 

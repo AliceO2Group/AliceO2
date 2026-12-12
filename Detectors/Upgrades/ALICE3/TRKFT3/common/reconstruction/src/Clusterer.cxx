@@ -13,11 +13,15 @@
 /// \brief Implementation of the TRK cluster finder
 
 #include "TRKReconstruction/Clusterer.h"
+#include "CommonConstants/LHCConstants.h"
 #include "FT3Base/GeometryTGeo.h"
+#include "TRKBase/AlmiraParam.h"
+#include "TRKBase/AlmiraSignal.h"
 #include "TRKBase/GeometryTGeo.h"
 #include "TRKBase/SegmentationChip.h"
 
 #include <algorithm>
+#include <limits>
 #include <numeric>
 
 namespace o2::trk
@@ -84,23 +88,63 @@ void Clusterer<DetID>::process(gsl::span<const Digit> digits,
   }
 
   auto* geom = GeometryTGeo::Instance();
+  if (mParamLayer < 0) {
+    LOGP(fatal, "{} clusterer: the layer's TRKAlmiraParam entry is not set (setParamLayer)", DetID == o2::detectors::DetID::TRK ? "TRK" : "FT3");
+  }
 
+  // Every digit's leading edge in time: its frame's start and its clock cycle in the frame.
+  const auto& almira = o2::trk::AlmiraParam::Instance();
+  const float clock = almira.getClockPeriod(mParamLayer);
+  mSpillWindow = o2::trkft3::AlmiraSignal{}.getTimeWalkSpread() + clock;
+  mTime.assign(digits.size(), 0.);
+  mLater.assign(digits.size(), 0);
+  mSquashed.assign(digits.size(), 0);
+  std::vector<double> rofStart(digitROFs.size());
+  const auto firstBC = digitROFs.empty() ? 0 : digitROFs[0].getBCData().toLong();
+  for (size_t iROF = 0; iROF < digitROFs.size(); ++iROF) {
+    const auto& rof = digitROFs[iROF];
+    rofStart[iROF] = (rof.getBCData().toLong() - firstBC) * o2::constants::lhc::LHCBunchSpacingNS;
+    for (int i = rof.getFirstEntry(); i < rof.getFirstEntry() + rof.getNEntries(); ++i) {
+      mTime[i] = rofStart[iROF] + almira.getClockCycle(digits[i].getTimestampToA()) * clock;
+    }
+  }
+
+  std::vector<int> candidates;
   for (size_t iROF = 0; iROF < digitROFs.size(); ++iROF) {
     const auto& inROF = digitROFs[iROF];
     const auto outFirst = static_cast<int>(clusters.size());
     const int first = inROF.getFirstEntry();
-    const int nEntries = inROF.getNEntries();
 
-    if (nEntries == 0) {
+    // The frame's own digits that no earlier frame's cluster took.
+    mSortIdx.clear();
+    for (int i = first; i < first + inROF.getNEntries(); ++i) {
+      if (!mSquashed[i]) {
+        mSortIdx.push_back(i);
+      }
+    }
+    if (mSortIdx.empty()) {
       clusterROFs.emplace_back(inROF.getBCData(), inROF.getROFrame(), outFirst, 0);
       continue;
     }
+    // The following frames' digits that can be late pixels of this frame's hits: before the frame's end plus the
+    // spill window.
+    candidates.clear();
+    const double latest = iROF + 1 < digitROFs.size() ? rofStart[iROF + 1] + mSpillWindow : -std::numeric_limits<double>::infinity();
+    for (size_t next = iROF + 1; next < digitROFs.size() && rofStart[next] < latest; ++next) {
+      const auto& rof = digitROFs[next];
+      for (int i = rof.getFirstEntry(); i < rof.getFirstEntry() + rof.getNEntries(); ++i) {
+        if (!mSquashed[i] && mTime[i] < latest) {
+          mLater[i] = 1;
+          candidates.push_back(i);
+          mSortIdx.push_back(i);
+        }
+      }
+    }
 
-    // Sort digit indices within this ROF by (chipID, col, row) so we can process
-    // chip by chip, column by column -- the same ordering the ALPIDE scanner expects.
-    mSortIdx.resize(nEntries);
-    std::iota(mSortIdx.begin(), mSortIdx.end(), first);
-    std::sort(mSortIdx.begin(), mSortIdx.end(), [&digits](int a, int b) {
+    // Sort by (chipID, col, row) so we can process chip by chip, column by column -- the same ordering the ALPIDE
+    // scanner expects; a pixel of this frame before a later frame's at the same place, which is dropped (one pixel,
+    // one entry: the later one is another signal).
+    std::sort(mSortIdx.begin(), mSortIdx.end(), [&digits, this](int a, int b) {
       const auto& da = digits[a];
       const auto& db = digits[b];
       if (da.getChipIndex() != db.getChipIndex()) {
@@ -109,8 +153,16 @@ void Clusterer<DetID>::process(gsl::span<const Digit> digits,
       if (da.getColumn() != db.getColumn()) {
         return da.getColumn() < db.getColumn();
       }
-      return da.getRow() < db.getRow();
+      if (da.getRow() != db.getRow()) {
+        return da.getRow() < db.getRow();
+      }
+      return mLater[a] < mLater[b];
     });
+    mSortIdx.erase(std::unique(mSortIdx.begin(), mSortIdx.end(), [&digits](int a, int b) {
+                     return digits[a].getChipIndex() == digits[b].getChipIndex() && digits[a].getColumn() == digits[b].getColumn() && digits[a].getRow() == digits[b].getRow();
+                   }),
+                   mSortIdx.end());
+    const int nEntries = static_cast<int>(mSortIdx.size());
 
     // Process one chip at a time
     int sliceStart = 0;
@@ -123,6 +175,9 @@ void Clusterer<DetID>::process(gsl::span<const Digit> digits,
       const int chipN = sliceStart - chipFirst;
 
       mThread->processChip(digits, chipFirst, chipN, &clusters, &patterns, digitLabels, clusterLabels, geom);
+    }
+    for (const auto i : candidates) {
+      mLater[i] = 0;
     }
 
     clusterROFs.emplace_back(inROF.getBCData(), inROF.getROFrame(),
@@ -328,26 +383,45 @@ void Clusterer<DetID>::ClustererThread::finishChip(gsl::span<const Digit> digits
     int nlab = 0;
     uint32_t totalCharge = 0;
     pixArrBuff.clear();
+    groupBuff.clear();
 
     // Walk the linked list for this pre-cluster head
     auto collectPixels = [&](int head) {
-      int next = head;
-      while (next >= 0) {
-        const auto& pixEntry = pixels[next];
-        const auto& d = digits[pixEntry.second];
-        uint16_t r = d.getRow(), c = d.getColumn();
-        pixArrBuff.emplace_back(r, c);
-        bbox.adjust(r, c);
-        totalCharge += d.getCharge();
-        if (labelsClusPtr) {
-          fetchMCLabels(pixEntry.second, labelsDigPtr, nlab);
-        }
-        next = pixEntry.first;
+      for (int next = head; next >= 0; next = pixels[next].first) {
+        groupBuff.push_back(pixels[next].second);
       }
     };
 
     for (int ipc = i1; ipc >= 0; ipc = nextInGroup[ipc]) { // all pre-clusters of this cluster
       collectPixels(preClusterHeads[ipc]);
+    }
+
+    // The frame's pixels and the later frames' that fire within the spill window of its earliest; a group of
+    // later pixels alone is left to its own frame.
+    double earliest = std::numeric_limits<double>::infinity();
+    for (const auto idx : groupBuff) {
+      if (!parent->mLater[idx]) {
+        earliest = std::min(earliest, parent->mTime[idx]);
+      }
+    }
+    if (earliest == std::numeric_limits<double>::infinity()) {
+      continue;
+    }
+    for (const auto idx : groupBuff) {
+      if (parent->mLater[idx]) {
+        if (parent->mTime[idx] - earliest > parent->mSpillWindow) {
+          continue;
+        }
+        parent->mSquashed[idx] = 1;
+      }
+      const auto& d = digits[idx];
+      const uint16_t r = d.getRow(), c = d.getColumn();
+      pixArrBuff.emplace_back(r, c);
+      bbox.adjust(r, c);
+      totalCharge += d.getCharge();
+      if (labelsClusPtr) {
+        fetchMCLabels(idx, labelsDigPtr, nlab);
+      }
     }
 
     // Determine geometry info
@@ -403,6 +477,9 @@ void Clusterer<DetID>::ClustererThread::finishChipSingleHitFast(gsl::span<const 
                                                                 ClusterTruth* labelsClusPtr,
                                                                 GeometryTGeo* geom)
 {
+  if (parent->mLater[hit]) {
+    return; // a later frame's pixel alone on the chip: clustered in its own frame
+  }
   const auto& d = digits[hit];
   const uint16_t chipID = d.getChipIndex();
   const uint16_t row = d.getRow();
