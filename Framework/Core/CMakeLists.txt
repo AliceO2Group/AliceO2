@@ -251,6 +251,7 @@ add_executable(o2-test-framework-core
               test/test_DataModelViews.cxx
               test/test_InputSpan.cxx
               test/test_InputSpec.cxx
+              test/test_LifetimeHelpers.cxx
               test/test_LogParsingHelpers.cxx
               test/test_Mermaid.cxx
               test/test_MessageSet.cxx
