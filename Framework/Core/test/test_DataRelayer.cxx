@@ -1162,6 +1162,85 @@ TEST_CASE("DataRelayer")
     checkContents();
   }
 
+  // Many parts per input, relayed one by one with the inputs taking turns, and
+  // one input sending twice as often: every part comes back in order, and the
+  // slot's buffer stays linear in the number of messages.
+  SECTION("InterleavedManyParts")
+  {
+    constexpr size_t K = 3;
+    constexpr size_t P = 40;
+    std::vector<InputRoute> inputs;
+    std::array<DataHeader, K> prototypes;
+    for (size_t i = 0; i < K; ++i) {
+      prototypes[i].dataOrigin = "TST";
+      prototypes[i].dataDescription = "PARTS";
+      prototypes[i].subSpecification = i;
+      inputs.push_back(InputRoute{InputSpec{"in" + std::to_string(i), "TST", "PARTS", static_cast<DataHeader::SubSpecificationType>(i)}, i, "Fake", 0});
+    }
+
+    std::vector<InputChannelInfo> infos{1};
+    TimesliceIndex index{1, infos};
+    ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
+
+    auto policy = CompletionPolicyHelpers::consumeWhenAll();
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
+    relayer.setPipelineLength(1);
+
+    auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
+    auto channelAlloc = o2::pmr::getTransportAllocator(transport.get());
+
+    auto stampOf = [](size_t input, size_t part) -> uint32_t {
+      return 1000u * static_cast<uint32_t>(input + 1) + static_cast<uint32_t>(part);
+    };
+    std::array<size_t, K> sent{};
+    auto relayOne = [&](size_t input) {
+      DataHeader dh = prototypes[input];
+      dh.splitPayloadIndex = 0;
+      dh.splitPayloadParts = 1;
+      dh.payloadSize = sizeof(uint32_t);
+      std::array<fair::mq::MessagePtr, 2> msgs;
+      msgs[0] = o2::pmr::getMessage(Stack{channelAlloc, dh, DataProcessingHeader{0, 1}});
+      msgs[1] = transport->CreateMessage(sizeof(uint32_t));
+      uint32_t const stamp = stampOf(input, sent[input]++);
+      memcpy(msgs[1]->GetData(), &stamp, sizeof(stamp));
+      DataRelayer::InputInfo info{0, 2, DataRelayer::InputType::Data, {ChannelIndex::INVALID}};
+      relayer.relay(msgs[0]->GetData(), msgs.data(), info, 2);
+      REQUIRE(msgs[0].get() == nullptr);
+    };
+
+    for (size_t p = 0; p < P; ++p) {
+      for (size_t i = 0; i < K; ++i) {
+        relayOne(i);
+      }
+      relayOne(1);
+    }
+
+    std::vector<RecordAction> ready;
+    relayer.getReadyToProcess(ready);
+    REQUIRE(ready.size() == 1);
+    auto result = relayer.consumeAllInputsForTimeslice(ready[0].slot);
+    REQUIRE((result | count_inputs{}) == K);
+    size_t total = 0;
+    for (size_t i = 0; i < K; ++i) {
+      REQUIRE((result[i] | count_parts{}) == sent[i]);
+      for (size_t p = 0; p < sent[i]; ++p) {
+        auto& header = result[i] | get_header{p};
+        REQUIRE(header.get() != nullptr);
+        auto* dh = o2::header::get<DataHeader*>(header->GetData());
+        REQUIRE(dh != nullptr);
+        REQUIRE(dh->subSpecification == i);
+        auto& payload = result[i] | get_payload{p, 0};
+        REQUIRE(payload.get() != nullptr);
+        uint32_t seen = 0;
+        memcpy(&seen, payload->GetData(), sizeof(seen));
+        REQUIRE(seen == stampOf(i, p));
+      }
+      total += 2 * sent[i];
+    }
+    REQUIRE(result.totalMessages() == total);
+    REQUIRE(result.arenaSize() <= 4 * total);
+  }
+
   // The analysis CCDB fetcher sends a CCDB table followed by the objects it
   // refers to, all for the same route. The consumer must get them in the same
   // slot, with the table as the first part, which holds when they are relayed
@@ -1431,10 +1510,11 @@ TEST_CASE("DataRelayer")
           auto result = cycle(msgs);
           allocations = AllocationCounter::count();
         }
-        // With one vector per input this measures 18 for eight inputs. The exact
-        // figure matters less than the fact that it must not grow when the way a
-        // slot's messages are stored changes; tighten the bound if it drops.
-        REQUIRE(allocations <= 18);
+        // One vector per input cost 18 for eight inputs; one arena per slot
+        // costs 10, and the arena's share no longer scales with the number of
+        // inputs. Tighten whenever it drops -- a budget with slack catches
+        // nothing.
+        REQUIRE(allocations <= 10);
       }
     }
   }

@@ -10,7 +10,9 @@
 // or submit itself to any jurisdiction.
 
 #include "Framework/SlotArena.h"
+#include <algorithm>
 #include <cassert>
+#include <iterator>
 
 namespace o2::framework
 {
@@ -46,20 +48,31 @@ void SlotArena::appendToInput(size_t i, std::span<fair::mq::MessagePtr> src)
   if (src.empty()) [[unlikely]] {
     return;
   }
-  // Reserve only when the cell is empty, i.e. when this span becomes the whole
-  // of it: one allocation for the lot. On a cell that is being extended,
-  // reserving exactly size + src.size() each time would defeat the vector's
-  // geometric growth and make N small appends reallocate N times (O(N^2)
-  // copies), so there let push_back grow it.
-  bool const firstArrival = inputs[i].count == 0;
-  auto ref = prepareAppend(i);
-  if (firstArrival) [[unlikely]] {
-    ref.reserve(src.size());
+  auto& c = inputs[i];
+  if (c.count == 0) [[unlikely]] {
+    c.offset = messages.size();
+    c.capacity = 0;
   }
-  for (auto& msg : src) {
-    ref.push_back(std::move(msg));
+  size_t const count = c.count + src.size();
+  if (count > c.capacity) {
+    if (c.offset + c.capacity == messages.size()) {
+      // The cell ends the buffer: drop its slack and append there.
+      messages.resize(c.offset + c.count);
+      messages.insert(messages.end(), std::make_move_iterator(src.begin()), std::make_move_iterator(src.end()));
+      c.count = c.capacity = count;
+      return;
+    }
+    // Another cell follows: move this one to the tail with as much room again,
+    // leaving its old range as a hole until clear(). Relocations double the
+    // cell, so they cost O(1) per message in total.
+    size_t const offset = messages.size();
+    messages.resize(offset + 2 * count);
+    std::move(messages.begin() + c.offset, messages.begin() + c.offset + c.count, messages.begin() + offset);
+    c.offset = offset;
+    c.capacity = 2 * count;
   }
-  ref.finish();
+  std::move(src.begin(), src.end(), messages.begin() + c.offset + c.count);
+  c.count = count;
 }
 
 SlotArena::AppendRef SlotArena::prepareAppend(size_t i)
@@ -68,15 +81,24 @@ SlotArena::AppendRef SlotArena::prepareAppend(size_t i)
   auto& c = inputs[i];
   if (c.count == 0) [[unlikely]] {
     c.offset = messages.size();
+  } else if (c.offset + c.capacity == messages.size()) {
+    messages.resize(c.offset + c.count); // drop the slack, so push_back extends the cell
   } else if (c.offset + c.count != messages.size()) [[unlikely]] {
     size_t newOffset = messages.size();
-    messages.reserve(newOffset + c.count);
+    grow(messages, c.count);
     for (size_t j = 0; j < c.count; ++j) {
       messages.emplace_back(std::move(messages[c.offset + j]));
     }
     c.offset = newOffset;
   }
-  return {messages, c.count, messages.size()};
+  return {messages, c, messages.size()};
+}
+
+void SlotArena::grow(std::vector<fair::mq::MessagePtr>& messages, size_t n)
+{
+  if (messages.size() + n > messages.capacity()) {
+    messages.reserve(std::max(messages.size() + n, 2 * messages.capacity()));
+  }
 }
 
 void SlotArena::dropInput(size_t i)

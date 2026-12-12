@@ -266,7 +266,7 @@ TransitionHandlingState DataProcessingHelpers::updateStateTransition(ServiceRegi
   }
 }
 
-void DataProcessingHelpers::routeForwardedMessages(FairMQDeviceProxy& proxy, std::span<fair::mq::MessagePtr>& messages, std::vector<fair::mq::Parts>& forwardedParts,
+void DataProcessingHelpers::routeForwardedMessages(FairMQDeviceProxy& proxy, std::span<fair::mq::MessagePtr> messages, std::vector<fair::mq::Parts>& forwardedParts,
                                                    const bool copyByDefault, bool consume)
 {
   O2_SIGNPOST_ID_GENERATE(sid, forwarding);
@@ -376,7 +376,7 @@ void DataProcessingHelpers::routeForwardedMessages(FairMQDeviceProxy& proxy, std
   }
 }
 
-void DataProcessingHelpers::cleanForwardedMessages(std::span<fair::mq::MessagePtr>& messages, bool consume)
+void DataProcessingHelpers::cleanForwardedMessages(std::span<fair::mq::MessagePtr> messages, bool consume)
 {
   size_t pi = 0;
   while (pi < messages.size()) {
@@ -431,14 +431,14 @@ void DataProcessingHelpers::cleanForwardedMessages(std::span<fair::mq::MessagePt
 }
 
 auto DataProcessingHelpers::routeForwardedMessageSet(FairMQDeviceProxy& proxy,
-                                                     std::vector<std::span<fair::mq::MessagePtr>>& currentSetOfInputs,
+                                                     SlotArena& currentSetOfInputs,
                                                      const bool copyByDefault, bool consume) -> std::vector<fair::mq::Parts>
 {
   // we collect all messages per forward in a map and send them together
   std::vector<fair::mq::Parts> forwardedParts(proxy.getNumForwardChannels());
 
-  for (size_t ii = 0, ie = currentSetOfInputs.size(); ii < ie; ++ii) {
-    routeForwardedMessages(proxy, currentSetOfInputs[ii], forwardedParts, copyByDefault, consume);
+  for (size_t ii = 0, ie = currentSetOfInputs.numInputs(); ii < ie; ++ii) {
+    routeForwardedMessages(proxy, currentSetOfInputs.cell(ii), forwardedParts, copyByDefault, consume);
   }
   return forwardedParts;
 };

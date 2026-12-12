@@ -290,6 +290,66 @@ TEST_CASE("SlotArena pipe operator compatibility")
   CHECK(pl1_2 != nullptr);
 }
 
+TEST_CASE("SlotArena interleaved appends")
+{
+  // Many parts per input, the inputs taking turns. A cell which another one
+  // follows is moved with room to spare, so the buffer stays linear in the
+  // number of messages and every part is found where it was put.
+  auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
+  constexpr size_t K = 3;
+  constexpr size_t P = 50;
+  SlotArena arena(K);
+  auto sizeOf = [](size_t i, size_t p) { return 1 + i * 1000 + p; };
+  auto appendPart = [&](size_t i, size_t p) {
+    // Input 2 sends every tenth part as one header with three payloads.
+    bool const multi = i == 2 && p % 10 == 9;
+    std::vector<fair::mq::MessagePtr> msgs;
+    msgs.emplace_back(makeHeader(transport.get(), multi ? 3 : 0, multi ? 3 : 0));
+    for (size_t k = 0; k < (multi ? 3 : 1); ++k) {
+      msgs.emplace_back(makePayload(transport.get(), sizeOf(i, p)));
+    }
+    arena.appendToInput(i, msgs);
+  };
+  auto checkCell = [&](size_t i, size_t first, size_t parts) {
+    auto span = arena.cell(i);
+    REQUIRE((span | count_parts{}) == parts);
+    for (size_t p = 0; p < parts; ++p) {
+      CHECK((span | get_header{p}) != nullptr);
+      size_t const n = span | get_num_payloads{p};
+      CHECK(n == ((i == 2 && (first + p) % 10 == 9) ? 3 : 1));
+      for (size_t k = 0; k < n; ++k) {
+        auto& payload = span | get_payload{p, k};
+        REQUIRE(payload != nullptr);
+        CHECK(payload->GetSize() == sizeOf(i, first + p));
+      }
+    }
+  };
+
+  for (size_t p = 0; p < P; ++p) {
+    for (size_t i = 0; i < K; ++i) {
+      appendPart(i, p);
+    }
+  }
+  CHECK(arena.totalMessages() == 2 * K * P + 2 * (P / 10));
+  CHECK(arena.arenaSize() <= 4 * arena.totalMessages());
+  for (size_t i = 0; i < K; ++i) {
+    checkCell(i, 0, P);
+  }
+
+  // Emptying cells and appending again leaves the others as they were.
+  arena.clearInput(1);
+  arena.dropInput(0);
+  CHECK(arena.empty(0));
+  CHECK(arena.empty(1));
+  for (size_t p = P; p < P + 5; ++p) {
+    appendPart(0, p);
+    appendPart(2, p);
+  }
+  checkCell(0, P, 5);
+  checkCell(2, 0, P + 5);
+  CHECK(arena.arenaSize() <= 4 * (2 * K * P + 2 * (P / 10)));
+}
+
 TEST_CASE("SlotArena move semantics")
 {
   auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
@@ -344,4 +404,22 @@ TEST_CASE("SlotArena consume pattern")
   CHECK(output[0][0] != nullptr);
   CHECK(output[1][0] != nullptr);
   CHECK(arena.totalMessages() == 0);
+}
+
+TEST_CASE("SlotArena first arrivals grow the buffer geometrically")
+{
+  auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
+  constexpr size_t K = 256;
+  SlotArena arena(K);
+  size_t reallocations = 0;
+  for (size_t i = 0; i < K; ++i) {
+    std::vector<fair::mq::MessagePtr> msgs;
+    msgs.emplace_back(makeHeader(transport.get(), 0, 0));
+    msgs.emplace_back(makePayload(transport.get()));
+    auto capacity = arena.messages.capacity();
+    arena.appendToInput(i, msgs);
+    reallocations += arena.messages.capacity() != capacity;
+  }
+  CHECK(arena.totalMessages() == 2 * K);
+  CHECK(reallocations <= 10); // one per doubling, not one per input
 }

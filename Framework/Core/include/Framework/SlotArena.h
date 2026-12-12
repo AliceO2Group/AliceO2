@@ -28,6 +28,9 @@ struct SlotArena {
   struct InputCell {
     uint32_t offset = 0;
     uint32_t count = 0;
+    /// [offset, offset + capacity) belongs to the cell; past count it is null.
+    /// Meaningless while count is 0.
+    uint32_t capacity = 0;
   };
 
   std::vector<fair::mq::MessagePtr> messages;
@@ -43,9 +46,9 @@ struct SlotArena {
   std::span<fair::mq::MessagePtr const> cell(size_t i) const;
   std::span<fair::mq::MessagePtr> operator[](size_t i) { return cell(i); }
   std::span<fair::mq::MessagePtr const> operator[](size_t i) const { return cell(i); }
-  /// Move `src`'s messages into cell `i`. Defined out of line: the body is the
-  /// same relocate-to-tail logic as prepareAppend(), so it is expressed in terms
-  /// of it rather than duplicated.
+  /// Move `src`'s messages into cell `i`. A cell which another one follows is
+  /// moved to the tail with as much room again, so that appends cost amortised
+  /// O(1) per message whatever the order in which the inputs arrive.
   void appendToInput(size_t i, std::span<fair::mq::MessagePtr> src);
 
   /// Lightweight reference returned by prepareAppend(). Lets the caller
@@ -53,18 +56,22 @@ struct SlotArena {
   /// the setup-check cost on every push.
   struct AppendRef {
     std::vector<fair::mq::MessagePtr>& messages;
-    uint32_t& count;
+    InputCell& cell;
     size_t initialSize; ///< messages.size() when prepareAppend() returned
     void push_back(fair::mq::MessagePtr&& msg) { messages.push_back(std::move(msg)); }
-    void reserve(size_t n) { messages.reserve(messages.size() + n); }
+    void reserve(size_t n) { grow(messages, n); }
     /// Update the cell's message count. Must be called exactly once after all push_backs.
-    void finish() { count += messages.size() - initialSize; }
+    void finish() { cell.capacity = cell.count += messages.size() - initialSize; }
   };
 
   /// Ensure cell i is at the tail of the arena (relocating if necessary) and
   /// return a direct reference for zero-overhead appending. The caller must
   /// not call any other arena mutating method until done appending.
   AppendRef prepareAppend(size_t i);
+
+  /// Make room for n more messages, at least doubling the capacity when it grows:
+  /// an exact reserve would reallocate the whole slot once per input.
+  static void grow(std::vector<fair::mq::MessagePtr>& messages, size_t n);
 
   /// Release cell i's messages and mark it empty, leaving the buffer alone.
   /// Unlike clearInput() this does not compact, so offsets and every other
