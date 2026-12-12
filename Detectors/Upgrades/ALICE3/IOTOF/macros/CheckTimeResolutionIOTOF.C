@@ -36,9 +36,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "IOTOFBase/Segmentation.h"
 #include "IOTOFBase/IOTOFBaseParam.h"
@@ -314,7 +316,8 @@ void CheckTimeResolutionIOTOF(std::string digifile = "tf3digits.root", std::stri
   int nevH = hitTree->GetEntries(); // hits are stored as one event per entry
   std::vector<std::vector<o2::itsmft::Hit>*> hitArray(nevH, nullptr);
 
-  std::vector<std::unordered_map<uint64_t, int>> mc2hitVec(nevH);
+  // (track, chip) -> all hits of the track in the chip: a low-pT track can cross the same chip several times
+  std::vector<std::unordered_map<uint64_t, std::vector<int>>> mc2hitVec(nevH);
 
   // Kinematics (optional): used for the particle species, pT and eta selections
   TFile* kineFile = TFile::Open(kinefile.data());
@@ -343,10 +346,10 @@ void CheckTimeResolutionIOTOF(std::string digifile = "tf3digits.root", std::stri
     hitTree->SetBranchAddress("TF3Hit", &hitArray[im]);
     hitTree->GetEntry(im);
     auto& mc2hit = mc2hitVec[im];
-    for (int ih = hitArray[im]->size(); ih--;) {
+    for (int ih = 0; ih < (int)hitArray[im]->size(); ih++) {
       const auto& hit = (*hitArray[im])[ih];
       uint64_t key = (uint64_t(hit.GetTrackID()) << 32) + hit.GetDetectorID();
-      mc2hit.emplace(key, ih);
+      mc2hit[key].push_back(ih); // keep every hit, not only one per (track, chip)
     }
     if (kineTree && im < kineTree->GetEntries()) {
       kineTree->SetBranchAddress("MCTrack", &mcTrackArray[im]);
@@ -402,7 +405,7 @@ void CheckTimeResolutionIOTOF(std::string digifile = "tf3digits.root", std::stri
 
       // get MC info
       const int trID = lab.getTrackID();
-      std::unordered_map<uint64_t, int>* mc2hit = &mc2hitVec[lab.getEventID()];
+      const auto* mc2hit = &mc2hitVec[lab.getEventID()];
       uint64_t key = (uint64_t(trID) << 32) + chipID;
       auto hitEntry = mc2hit->find(key);
       if (hitEntry == mc2hit->end()) {
@@ -410,14 +413,31 @@ void CheckTimeResolutionIOTOF(std::string digifile = "tf3digits.root", std::stri
         nNoHit++;
         continue;
       }
-      Hit& hit = (*hitArray[lab.getEventID()])[hitEntry->second];
 
-      // Local position of the digit (pixel center) and of the hit (mid point between start and end)
+      // Local position of the digit (pixel center)
       Float_t xD = 0.f, zD = 0.f;
       seg->detectorToLocal(ix, iz, xD, zD, subDetID);
       o2::math_utils::Point3D<float> locD(xD, 0.f, zD);
       const auto gloD = gman->getMatrixL2G(chipID)(locD);
 
+      // Among the hits of the track in the chip, take the one closest to the digit pixel (local x-z distance of the
+      // hit mid point): that is the crossing which fired the pixel. Only the position is used, so dt is not biased.
+      int bestHit = -1;
+      float bestDist2 = std::numeric_limits<float>::max();
+      for (int ih : hitEntry->second) {
+        const auto& h = (*hitArray[lab.getEventID()])[ih];
+        auto locE = gman->getMatrixL2G(chipID) ^ (h.GetPos());
+        auto locS = gman->getMatrixL2G(chipID) ^ (h.GetPosStart());
+        const float dx = 0.5f * (locS.X() + locE.X()) - xD;
+        const float dz = 0.5f * (locS.Z() + locE.Z()) - zD;
+        if (dx * dx + dz * dz < bestDist2) {
+          bestDist2 = dx * dx + dz * dz;
+          bestHit = ih;
+        }
+      }
+      Hit& hit = (*hitArray[lab.getEventID()])[bestHit];
+
+      // Local position of the hit (mid point between start and end)
       auto xyzLocE = gman->getMatrixL2G(chipID) ^ (hit.GetPos());
       auto xyzLocS = gman->getMatrixL2G(chipID) ^ (hit.GetPosStart());
       const float xH = 0.5f * (xyzLocS.X() + xyzLocE.X());
