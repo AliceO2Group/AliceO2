@@ -155,6 +155,14 @@ class DataRelayer
   /// @returns the actions ready to be performed.
   void getReadyToProcess(std::vector<RecordAction>& completed);
 
+  /// The single way a completed slot leaves the relayer: hands the arena over by
+  /// value and leaves the slot in whatever state the op implies. Consume and
+  /// Discard take everything and free the slot; the rest take what has arrived
+  /// and leave the slot able to complete again. Routing every completion through
+  /// one call is what lets the scheduler queue them without caring which op it
+  /// is looking at.
+  SlotArena completeSlot(TimesliceSlot slot, CompletionPolicy::CompletionOp op);
+
   /// Hands the arena holding this timeslice's messages to the caller, by value.
   /// The slot is left with a fresh empty arena and is immediately reusable by
   /// relay(). Nothing in the relayer aliases the returned storage afterwards,

@@ -881,6 +881,21 @@ void DataRelayer::updateCacheStatus(TimesliceSlot slot, CacheEntryStatus oldStat
   }
 }
 
+SlotArena DataRelayer::completeSlot(TimesliceSlot slot, CompletionPolicy::CompletionOp op)
+{
+  switch (op) {
+    case CompletionPolicy::CompletionOp::Consume:
+    case CompletionPolicy::CompletionOp::Discard:
+      // Nothing more is expected for this timeslice, so the slot goes back to
+      // the pool empty.
+      return consumeAllInputsForTimeslice(slot);
+    default:
+      // Process and friends look again as more data arrives, so the slot keeps
+      // its headers and stays valid.
+      return consumeExistingInputsForTimeslice(slot);
+  }
+}
+
 SlotArena DataRelayer::consumeAllInputsForTimeslice(TimesliceSlot slot)
 {
   std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
