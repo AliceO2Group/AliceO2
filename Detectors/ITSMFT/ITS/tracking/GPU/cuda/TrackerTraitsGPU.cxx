@@ -34,6 +34,9 @@ using o2::itsmft::tracking::SlabSite;
 template <int NLayers>
 void TrackerTraitsGPU<NLayers>::initialiseTimeFrame(const int iteration)
 {
+  if (this->mTrkParams[iteration].PassFlags[IterationStep::FirstPass]) {
+    mTimeFrameGPU->unregisterHostMemory(); // every FirstPass pins again
+  }
   this->mTaskArena->execute([&] {
     mTimeFrameGPU->initialise(this->mTrkParams[iteration], this->mTrkParams[iteration].NLayers, iteration);
   });
