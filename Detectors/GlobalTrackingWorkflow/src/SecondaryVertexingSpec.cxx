@@ -266,8 +266,8 @@ DataProcessorSpec getSecondaryVertexingSpec(GTrackID::mask_t src, bool enableCas
   dataRequest->setITSPerLayer(itsStag);
   GTrackID::mask_t srcClus{};
   const auto& conf = o2::strangeness_tracking::StrangenessTrackingParamConfig::Instance();
-  const bool enableNewTracks = enableStrangenesTracking && (conf.enableDecayFollowing || conf.enableShortIB);
-  if (enableNewTracks && !conf.itsOnly) {
+  const bool enableNewTracks = enableStrangenesTracking && conf.clusterTrackingEnabled();
+  if (enableStrangenesTracking && conf.needsITSABClusterUsage()) {
     dataRequest->requestITSABClusterUsage();
   }
   if (enableStrangenesTracking) {

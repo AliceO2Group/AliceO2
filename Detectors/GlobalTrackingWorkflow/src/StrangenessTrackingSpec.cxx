@@ -97,7 +97,7 @@ void StrangenessTrackerSpec::run(framework::ProcessingContext& pc)
       pc.outputs().snapshot(Output{"GLO", "ITSSHORTMC", 0}, mTracker.getITSShortTrackLabels());
     }
   }
-  if (conf.enableDecayFollowing || conf.enableShortIB) {
+  if (conf.clusterTrackingEnabled()) {
     pc.outputs().snapshot(Output{"GLO", "STRTRACKSTATS", 0}, mTracker.getStrangenessTrackingStats());
   }
 
@@ -184,8 +184,8 @@ DataProcessorSpec getStrangenessTrackerSpec(o2::dataformats::GlobalTrackID::mask
   dataRequest->requestITSClusters(useMC);
   dataRequest->requestTracks(src, useMC);
   const auto& conf = StrangenessTrackingParamConfig::Instance();
-  const bool enableNewTracks = conf.enableDecayFollowing || conf.enableShortIB;
-  if (enableNewTracks && !conf.itsOnly) {
+  const bool enableNewTracks = conf.clusterTrackingEnabled();
+  if (conf.needsITSABClusterUsage()) {
     dataRequest->requestITSABClusterUsage();
   }
   dataRequest->requestPrimaryVertices(useMC);

@@ -729,17 +729,17 @@ void AODProducerWorkflowDPL::fillTrackTablesPerCollision(int collisionID,
     auto& collStrTrk = mCollisionStrTrk[iS];
     auto& sTrk = sTracks[collStrTrk.second];
     TrackExtraInfo extraInfo;
-    extraInfo.itsChi2NCl = sTrk.mTopoChi2; // TODO: this is the total chi2 of adding the ITS clusters, the topology chi2 meaning might change in the future
+    extraInfo.itsChi2NCl = sTrk.mMatchChi2; // Mother refit chi2 is already normalized per cluster.
     extraInfo.itsClusterSizes = sTrk.getClusterSizes();
     addToTracksTable(tracksCursor, tracksCovCursor, sTrk.mMother, collisionID, aod::track::StrangeTrack);
     addToTracksExtraTable(tracksExtraCursor, extraInfo);
     mStrTrkIndices[collStrTrk.second] = mTableTrID;
     mTableTrID++;
   }
-  auto trackingPIDFlags = [](const auto& track) {
-    const auto pid = uint32_t(track.getPID().getID());
-    // Leave the PID field at its default when the hypothesis cannot fit in four bits.
-    return pid < 16u ? pid << 28 : 0u;
+  // The fitted charge can differ from the nominal PID charge for a decay seed.
+  auto trackingFlags = [](const auto& track) {
+    return o2::aod::track::TrackTimeResIsRange | o2::aod::track::encodePIDForTracking(track.getPID().getID()) |
+           (track.getAbsCharge() == 2 ? o2::aod::track::TrackingAbsChargeTwo : 0u);
   };
   const auto extended = data.getExtendedStrangeTracks();
   const auto extendedTimes = data.getExtendedStrangeTrackTimes();
@@ -756,7 +756,7 @@ void AODProducerWorkflowDPL::fillTrackTablesPerCollision(int collisionID,
     const auto& time = extendedTimes[ref];
     extraInfo.trackTime = (time.getTimeStamp() - double(int64_t(collisionBC) - int64_t(mStartIR.toLong()))) * o2::constants::lhc::LHCBunchSpacingNS;
     extraInfo.trackTimeRes = time.getTimeStampError() * o2::constants::lhc::LHCBunchSpacingNS;
-    extraInfo.flags = o2::aod::track::TrackTimeResIsRange | trackingPIDFlags(trk.mMother);
+    extraInfo.flags = trackingFlags(trk.mMother);
     addToTracksTable(tracksCursor, tracksCovCursor, trk.mMother, mVtxToTableCollID.at(collisionID), aod::track::ExtendedStrangeTrack);
     addToTracksExtraTable(tracksExtraCursor, extraInfo);
     mExtendedStrTrkIndices[ref] = mTableTrID++;
@@ -770,7 +770,7 @@ void AODProducerWorkflowDPL::fillTrackTablesPerCollision(int collisionID,
     const auto& time = trk.getTimeStamp();
     extraInfo.trackTime = (double(time.getTimeStamp()) - double(int64_t(collisionBC) - int64_t(mStartIR.toLong()))) * o2::constants::lhc::LHCBunchSpacingNS;
     extraInfo.trackTimeRes = time.getTimeStampError() * o2::constants::lhc::LHCBunchSpacingNS;
-    extraInfo.flags = o2::aod::track::TrackTimeResIsRange | trackingPIDFlags(trk);
+    extraInfo.flags = trackingFlags(trk);
     addToTracksTable(tracksCursor, tracksCovCursor, trk.getParamIn(), mVtxToTableCollID.at(collisionID), aod::track::TripletITS);
     addToTracksExtraTable(tracksExtraCursor, extraInfo);
     ++mTableTrID;
@@ -1585,6 +1585,27 @@ void AODProducerWorkflowDPL::fillHMPID(const o2::globaltracking::RecoContainer& 
   }
 }
 
+namespace
+{
+template <typename VertexForTrack>
+void groupTracksByVertex(int nTracks, int nVertices, std::vector<std::pair<int, int>>& rows, std::vector<int>& offsets, VertexForTrack vertexForTrack)
+{
+  rows.clear();
+  rows.reserve(nTracks);
+  offsets.assign(nVertices + 1, 0);
+  for (int i = 0; i < nTracks; ++i) {
+    const int pv = vertexForTrack(i);
+    if (pv < 0 || pv >= nVertices) {
+      LOG(fatal) << "Invalid PV " << pv << " for track " << i;
+    }
+    rows.emplace_back(pv, i);
+    ++offsets[pv];
+  }
+  std::exclusive_scan(offsets.begin(), offsets.end(), offsets.begin(), 0);
+  std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+}
+} // namespace
+
 void AODProducerWorkflowDPL::prepareStrangenessTrackingExtensions(const o2::globaltracking::RecoContainer& data)
 {
   const auto tracks = data.getExtendedStrangeTracks();
@@ -1592,13 +1613,11 @@ void AODProducerWorkflowDPL::prepareStrangenessTrackingExtensions(const o2::glob
   if (times.size() != tracks.size() || (mUseMC && data.getExtendedStrangeTracksMCLabels().size() != tracks.size())) {
     LOG(fatal) << "Extended strange-track/time/MC cardinality mismatch";
   }
-  mCollisionExtendedStrTrk.clear();
-  mVertexExtendedStrLUT.assign(data.getPrimaryVertices().size() + 1, 0);
   mExtendedStrTrkIndices.assign(tracks.size(), -1);
   const auto v0s = data.getV0sIdx();
   const auto cascades = data.getCascadesIdx();
   const auto threeBody = data.getDecays3BodyIdx();
-  for (int i = 0; i < tracks.size(); ++i) {
+  groupTracksByVertex(tracks.size(), data.getPrimaryVertices().size(), mCollisionExtendedStrTrk, mVertexExtendedStrLUT, [&](int i) {
     const auto& track = tracks[i];
     int pv = -1;
     if (track.mPartType == dataformats::kStrkV0 && track.mDecayRef < v0s.size()) {
@@ -1608,17 +1627,14 @@ void AODProducerWorkflowDPL::prepareStrangenessTrackingExtensions(const o2::glob
     } else if (track.mPartType == dataformats::kStrkThreeBody && track.mDecayRef < threeBody.size()) {
       pv = threeBody[track.mDecayRef].getVertexID();
     }
-    if (pv < 0 || pv + 1 >= mVertexExtendedStrLUT.size() || track.mITSRef != static_cast<unsigned int>(-1)) {
+    if (track.mITSRef != static_cast<unsigned int>(-1)) {
       LOG(fatal) << "Extended strange track " << i << " has an invalid source decay/PV or an unexpected original ITS reference";
     }
     if (times[i].getTimeStampError() < 0.f) {
       LOG(fatal) << "Invalid time interval for extended strange track " << i;
     }
-    mCollisionExtendedStrTrk.emplace_back(pv, i);
-    ++mVertexExtendedStrLUT[pv];
-  }
-  std::exclusive_scan(mVertexExtendedStrLUT.begin(), mVertexExtendedStrLUT.end(), mVertexExtendedStrLUT.begin(), 0);
-  std::stable_sort(mCollisionExtendedStrTrk.begin(), mCollisionExtendedStrTrk.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    return pv;
+  });
 }
 
 void AODProducerWorkflowDPL::prepareITSShortTracks(const o2::globaltracking::RecoContainer& data)
@@ -1629,23 +1645,18 @@ void AODProducerWorkflowDPL::prepareITSShortTracks(const o2::globaltracking::Rec
   if (pvs.size() != tracks.size() || clusters.size() != 3 * tracks.size() || (mUseMC && data.getITSShortTracksMCLabels().size() != tracks.size())) {
     LOG(fatal) << "ITS short-track/PV/cluster/MC cardinality mismatch";
   }
-  mCollisionITSShortTrk.clear();
-  mVertexITSShortLUT.assign(data.getPrimaryVertices().size() + 1, 0);
-  for (int i = 0; i < tracks.size(); ++i) {
+  groupTracksByVertex(tracks.size(), data.getPrimaryVertices().size(), mCollisionITSShortTrk, mVertexITSShortLUT, [&](int i) {
     const auto& track = tracks[i];
     const int pv = pvs[i];
-    if (pv < 0 || pv + 1 >= mVertexITSShortLUT.size() || track.getNClusters() != 3 || track.getFirstClusterEntry() != 3 * i || (track.getPattern() & 0x7f) != 0x7) {
+    if (track.getNClusters() != 3 || track.getFirstClusterEntry() != 3 * i || (track.getPattern() & 0x7f) != 0x7) {
       LOG(fatal) << "Invalid PV or three-hit cluster references for ITS short track " << i;
     }
     const auto& time = track.getTimeStamp();
     if (time.getTimeStampError() < 0.f) {
       LOG(fatal) << "Invalid time interval for ITS short track " << i;
     }
-    mCollisionITSShortTrk.emplace_back(pv, i);
-    ++mVertexITSShortLUT[pv];
-  }
-  std::exclusive_scan(mVertexITSShortLUT.begin(), mVertexITSShortLUT.end(), mVertexITSShortLUT.begin(), 0);
-  std::stable_sort(mCollisionITSShortTrk.begin(), mCollisionITSShortTrk.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    return pv;
+  });
 }
 
 int AODProducerWorkflowDPL::getDecayTableID(int partType, int sourceRef) const
@@ -1695,13 +1706,15 @@ void AODProducerWorkflowDPL::fillStrangenessTrackingTables(const o2::globaltrack
 {
   const auto extended = data.getExtendedStrangeTracks();
   const auto matched = data.getStrangeTracks();
-  if (extended.empty()) {
-    const auto nV0 = std::ranges::count(matched, dataformats::kStrkV0, &dataformats::StrangeTrack::mPartType);
-    const auto nCascades = std::ranges::count(matched, dataformats::kStrkCascade, &dataformats::StrangeTrack::mPartType);
-    v0Cursor.reserve(nV0);
-    cascadeCursor.reserve(nCascades);
-    threeBodyCursor.reserve(matched.size() - nV0 - nCascades);
-  }
+  auto countType = [&](auto type) {
+    return std::ranges::count(matched, type, &dataformats::StrangeTrack::mPartType) +
+           std::ranges::count(extended, type, &dataformats::StrangeTrack::mPartType);
+  };
+  const auto nV0 = countType(dataformats::kStrkV0);
+  const auto nCascades = countType(dataformats::kStrkCascade);
+  v0Cursor.reserve(nV0);
+  cascadeCursor.reserve(nCascades);
+  threeBodyCursor.reserve(matched.size() + extended.size() - nV0 - nCascades);
 
   // Common tracks are written by collision, with legacy tracks before extensions.
   auto legacy = mCollisionStrTrk.begin();
@@ -2928,7 +2941,7 @@ AODProducerWorkflowDPL::TrackExtraInfo AODProducerWorkflowDPL::processBarrelTrac
   };
   auto contributorsGID = data.getSingleDetectorRefs(trackIndex);
   const auto& trackPar = data.getTrackParam(trackIndex);
-  extraInfoHolder.flags |= trackPar.getPID() << 28;
+  extraInfoHolder.flags |= o2::aod::track::encodePIDForTracking(trackPar.getPID().getID());
   auto src = trackIndex.getSource();
   if (contributorsGID[GIndex::Source::TOF].isIndexSet()) { // ITS-TPC-TRD-TOF, ITS-TPC-TOF, TPC-TRD-TOF, TPC-TOF
     const auto& tofMatch = data.getTOFMatch(trackIndex);

@@ -93,7 +93,7 @@ class StrangenessTracker
   void processV0(int iv0, const V0& v0, const V0Index& v0Idx, int iThread = 0, int extensionPV = -1);
   void processCascade(int icasc, const Cascade& casc, const CascadeIndex& cascIdx, const V0& cascV0, int iThread = 0, const V0Index* cascV0Idx = nullptr);
   void process3Body(int i3body, const Decay3Body& dec3body, const Decay3BodyIndex& dec3bodyIdx, int iThread = 0);
-  bool clusterTrackingEnabled() const { return mStrParams->enableDecayFollowing || mStrParams->enableShortIB; }
+  bool clusterTrackingEnabled() const { return mStrParams->clusterTrackingEnabled(); }
   void setPVTimeMargin(float margin) { mPVTimeMargin = margin; }
   void finishClusterTracking(); // called once, after all workers and final decay-index remapping
   void remapExtensionSeeds(int thread, const std::vector<int>& v0, const std::vector<int>& casc, const std::vector<int>& three);
@@ -106,7 +106,7 @@ class StrangenessTracker
   const auto& getITSShortTrackPVRefs() const { return mITSShortPVRefs; }
   const auto& getITSShortTrackClusterRefs() const { return mITSShortClusterRefs; }
   const auto& getStrangenessTrackingStats() const { return mStrangenessTrackingStats; }
-  bool updateTrack(const ITSCluster& clus, o2::track::TrackParCov& track);
+  bool updateTrack(const ITSCluster& clus, o2::track::TrackParCov& track, float* chi2Sum = nullptr);
 
   std::vector<ClusAttachments>& getClusAttachments(int iThread = 0) { return mClusAttachments[iThread]; };
   std::vector<StrangeTrack>& getStrangeTrackVec(int iThread = 0) { return mStrangeTrackVec[iThread]; };
@@ -117,7 +117,7 @@ class StrangenessTracker
   void setBz(float d) { mBz = d; }
   void setClusterDictionaryITS(const o2::itsmft::TopologyDictionary* d) { mITSDict = d; }
   void setCorrType(const o2::base::PropagatorImpl<float>::MatCorrType& type) { mCorrType = type; }
-  void setConfigParams(const StrangenessTrackingParamConfig* params) { mStrParams = params; }
+  void setConfigParams(const StrangenessTrackingParamConfig* params);
   void setMCTruthOn(bool v) { mMCTruthON = v; }
   bool getMCTruthOn() const { return mMCTruthON; }
 
@@ -349,6 +349,7 @@ class StrangenessTracker
   }
 
  protected:
+  void markMatchedSeeds(int thread);
   struct ExtensionSeed {
     StrangeTrack source{};
     int pv = -1;
@@ -370,7 +371,6 @@ class StrangenessTracker
   float mPVTimeMargin = 0.f;
   bool mMCTruthON = false;                             /// flag availability of MC truth
   int mNThreads = 1;                                   /// number of threads (externally driven)
-  float mGlobalChi2 = -1;                              /// global topology matching chi2
   gsl::span<const TrackITS> mInputITStracks;           // input ITS tracks
   std::vector<VBracket> mITSvtxBrackets;               // time brackets for ITS tracks
   std::vector<int> mTracksIdxTable;                    // index table for ITS tracks

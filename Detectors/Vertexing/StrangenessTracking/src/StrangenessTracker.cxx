@@ -38,11 +38,22 @@ dataformats::StrangeTrack makeExtensionSource(const track::TrackParCov& decay, d
 }
 } // namespace
 
-bool StrangenessTracker::loadData(const o2::globaltracking::RecoContainer& recoData)
+void StrangenessTracker::setConfigParams(const StrangenessTrackingParamConfig* params)
 {
-  if (mStrParams->decayFollowingOnly && !mStrParams->enableDecayFollowing) {
+  const auto& cfg = *params;
+  if (cfg.clusterTrackingEnabled() &&
+      (cfg.extensionMinHits < 2 || cfg.extensionMinHits > 7 || cfg.extensionMaxMissing < 0 || cfg.extensionMaxMissing > 1 ||
+       !(cfg.clusterSearchNSigma > 0) || !(cfg.extensionMaxHitChi2 > 0) || cfg.extensionMaxBranches < 1)) {
+    throw std::runtime_error("Invalid ITS extension/short tracking configuration");
+  }
+  if (cfg.decayFollowingOnly && !cfg.enableDecayFollowing) {
     throw std::runtime_error("strtracker.decayFollowingOnly requires strtracker.enableDecayFollowing");
   }
+  mStrParams = params;
+}
+
+bool StrangenessTracker::loadData(const o2::globaltracking::RecoContainer& recoData)
+{
   clear();
   mClusterTrackingData = &recoData;
 
@@ -475,13 +486,13 @@ bool StrangenessTracker::matchDecayToITStrack(float decayR, StrangeTrack& strang
 
   std::reverse(motherClusters.begin(), motherClusters.end());
 
-  mGlobalChi2 = 0;
+  float motherChi2 = 0.f;
   for (auto& clus : motherClusters) {
-    if (!updateTrack(clus, motherTrackClone)) {
+    if (!updateTrack(clus, motherTrackClone, &motherChi2)) {
       break;
     }
   }
-  strangeTrack.mMatchChi2 = mGlobalChi2 / motherClusters.size();
+  strangeTrack.mMatchChi2 = motherChi2 / motherClusters.size();
 
   LOG(debug) << "Inward-outward refit finished, starting final topology refit";
   // final Topology refit
@@ -547,7 +558,7 @@ bool StrangenessTracker::matchDecayToITStrack(float decayR, StrangeTrack& strang
   return true;
 }
 
-bool StrangenessTracker::updateTrack(const ITSCluster& clus, o2::track::TrackParCov& track)
+bool StrangenessTracker::updateTrack(const ITSCluster& clus, o2::track::TrackParCov& track, float* chi2Sum)
 {
   auto geom = o2::its::GeometryTGeo::Instance();
   auto propInstance = o2::base::Propagator::Instance();
@@ -579,7 +590,9 @@ bool StrangenessTracker::updateTrack(const ITSCluster& clus, o2::track::TrackPar
     return false;
   }
 
-  mGlobalChi2 += chi2;
+  if (chi2Sum) {
+    *chi2Sum += chi2;
+  }
   return true;
 }
 

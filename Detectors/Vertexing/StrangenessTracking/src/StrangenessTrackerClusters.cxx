@@ -34,6 +34,7 @@
 #include <limits>
 #include <set>
 #include <tuple>
+#include <unordered_set>
 
 namespace o2::strangeness_tracking
 {
@@ -88,17 +89,45 @@ bool valid(const Track& t)
 int holes(const ClusterCandidate& t) { return std::popcount(unsigned(t.mMissingLayerMask)); }
 } // namespace
 
+void StrangenessTracker::markMatchedSeeds(int thread)
+{
+  auto& seeds = mExtensionSeeds[thread];
+  if (seeds.empty()) {
+    return;
+  }
+  auto key = [](const auto& track) { return (uint64_t(track.mPartType) << 32) | track.mDecayRef; };
+  std::unordered_set<uint64_t> accepted;
+  accepted.reserve(mStrangeTrackVec[thread].size());
+  for (const auto& track : mStrangeTrackVec[thread]) {
+    accepted.insert(key(track));
+  }
+  for (auto& seed : seeds) {
+    seed.matched |= accepted.contains(key(seed.source));
+  }
+}
+
 void StrangenessTracker::remapExtensionSeeds(int thread, const std::vector<int>& v0, const std::vector<int>& casc, const std::vector<int>& three)
 {
   mExtensionSeedsRemapped = true;
-  for (auto& seed : mExtensionSeeds[thread]) {
-    for (const auto& accepted : mStrangeTrackVec[thread]) {
-      seed.matched |= accepted.mPartType == seed.source.mPartType && accepted.mDecayRef == seed.source.mDecayRef;
+  markMatchedSeeds(thread);
+  auto& seeds = mExtensionSeeds[thread];
+  auto out = seeds.begin();
+  for (auto& seed : seeds) {
+    const auto type = seed.source.mPartType;
+    const auto& map = type == o2::dataformats::kStrkV0 ? v0 : type == o2::dataformats::kStrkCascade ? casc
+                                                                                                    : three;
+    const auto ref = seed.source.mDecayRef;
+    if (ref >= map.size() || map[ref] < 0) {
+      LOGP(warning, "Skipping extension seed with missing decay mapping (type {}, ref {})", int(type), ref);
+      continue;
     }
-    const auto& map = seed.source.mPartType == o2::dataformats::kStrkV0 ? v0 : seed.source.mPartType == o2::dataformats::kStrkCascade ? casc
-                                                                                                                                      : three;
-    seed.source.mDecayRef = map.at(seed.source.mDecayRef);
+    seed.source.mDecayRef = map[ref];
+    if (&*out != &seed) {
+      *out = std::move(seed);
+    }
+    ++out;
   }
+  seeds.erase(out, seeds.end());
 }
 
 void StrangenessTracker::finishClusterTracking()
@@ -112,20 +141,22 @@ void StrangenessTracker::finishClusterTracking()
   }
   const auto* grp = o2::base::GRPGeomHelper::instance().getGRPECS();
   if (!grp || !grp->isDetContinuousReadOut(o2::detectors::DetID::ITS)) {
-    throw std::runtime_error("ITS extension/short tracking currently requires continuous ITS readout and GRPECS");
+    LOGP(warning, "ITS extension/short tracking currently requires continuous ITS readout and GRPECS, skipping cluster tracking for this TF");
+    return;
   }
 #ifdef ENABLE_UPGRADES
   if (o2::GlobalParams::Instance().withITS3) {
-    throw std::runtime_error("ITS extension/short tracking currently supports ITS2 geometry only");
+    LOGP(warning, "ITS extension/short tracking currently supports ITS2 geometry only, skipping cluster tracking for this TF");
+    return;
   }
 #endif
   const auto& data = *mClusterTrackingData;
   const auto& cfg = *mStrParams;
-  if (cfg.extensionMinHits < 2 || cfg.extensionMinHits > 7 || cfg.extensionMaxMissing < 0 || cfg.extensionMaxMissing > 1 ||
-      mPVTimeMargin < 0 || !(cfg.clusterSearchNSigma > 0) || !(cfg.extensionMaxHitChi2 > 0) || cfg.extensionMaxBranches < 1) {
-    throw std::runtime_error("Invalid ITS extension/short tracking configuration");
+  if (mPVTimeMargin < 0) {
+    LOGP(warning, "Negative PV time margin, skipping ITS cluster tracking for this TF");
+    return;
   }
-  if (!cfg.itsOnly && !data.hasITSABClusterUsage()) {
+  if (cfg.needsITSABClusterUsage() && !data.hasITSABClusterUsage()) {
     throw std::runtime_error("ITS extension/short tracking requires afterburner references (or explicit itsOnly profile)");
   }
   mStrangenessTrackingStats.bz = mBz;
@@ -287,17 +318,18 @@ void StrangenessTracker::finishClusterTracking()
                      v.getIRMax().differenceInBC(data.startIR) + 0.5 + margin};
   }
   auto pvTime = [&](int pv) { return pvWindows[pv]; };
+  std::vector<int> candidates;
   auto query = [&](int layer, float phi, float z, float dphi, float dz, double lo, double hi) {
-    std::vector<int> result;
+    candidates.clear();
     if (!(hi > lo) || dphi < 0 || dz < 0) {
-      return result;
+      return;
     }
     const auto rr = timing[layer].getROFRange(float(lo), float(hi));
     const auto rect = o2::its::getBinsRect(layer, phi, z, dz, dphi, utils);
     const auto bins = clustertracking::makeBinRange(rect.x, rect.y, rect.z, rect.w,
                                                     utils.getNzBins(), utils.getNphiBins(), dphi);
     if (bins.empty()) {
-      return result;
+      return;
     }
     for (int offset = 0; offset < bins.phiCount(); ++offset) {
       const int p = bins.phiBin(offset);
@@ -308,13 +340,12 @@ void StrangenessTracker::finishClusterTracking()
         for (; it != column.end() && it->z <= bins.lastZ; ++it) {
           const int flat = it->flat;
           if (!used[flat] && hits[flat].lower < hi && hits[flat].upper > lo) {
-            result.push_back(flat);
+            candidates.push_back(flat);
           }
         }
       }
     }
-    std::sort(result.begin(), result.end(), [&](int a, int b) { return hits[a].ref < hits[b].ref; });
-    return result;
+    std::sort(candidates.begin(), candidates.end(), [&](int a, int b) { return hits[a].ref < hits[b].ref; });
   };
   auto attach = [&](ClusterCandidate& out, int flat) {
     const auto& h = hits[flat];
@@ -333,14 +364,11 @@ void StrangenessTracker::finishClusterTracking()
   std::set<std::array<uint32_t, 4>> matched;
   std::vector<ExtensionSeed> seeds;
   for (int thread = 0; thread < mNThreads; ++thread) {
-    for (auto seed : mExtensionSeeds[thread]) {
-      // Standalone IDs are already final. Embedded IDs were remapped and the
-      // accepted-association result captured before the legacy output merge.
-      if (!seed.matched && !mExtensionSeedsRemapped) {
-        for (const auto& accepted : mStrangeTrackVec[thread]) {
-          seed.matched |= accepted.mPartType == seed.source.mPartType && accepted.mDecayRef == seed.source.mDecayRef;
-        }
-      }
+    // Embedded seeds were checked before remapping their worker-local references.
+    if (!mExtensionSeedsRemapped) {
+      markMatchedSeeds(thread);
+    }
+    for (const auto& seed : mExtensionSeeds[thread]) {
       if (seed.matched) {
         matched.insert(seed.key);
       }
@@ -368,14 +396,14 @@ void StrangenessTracker::finishClusterTracking()
     initial.mPVRef = seed.pv;
     initial.mTimeMinBC = lo;
     initial.mTimeMaxBC = hi;
-    std::vector<FollowBranch> branches{initial};
+    std::vector<FollowBranch> branches{initial}, next;
     const auto xyz = seed.source.mMother.getXYZGlo();
     const float decayR = std::hypot(xyz.X(), xyz.Y());
     for (int layer = 6; layer >= 0 && !branches.empty(); --layer) {
       if (radiusMin[layer] >= decayR) {
         continue;
       }
-      std::vector<FollowBranch> next;
+      next.clear();
       for (const auto& branch : branches) {
         auto projected = branch.mTrack;
         float x;
@@ -424,10 +452,9 @@ void StrangenessTracker::finishClusterTracking()
           dphi = std::min(float(M_PI), std::max(dphi, transverseSpan / r));
           dz = std::max(dz, cfg.clusterSearchNSigma * sigmaZ + std::abs(projected.getTgl()) * transverseSpan);
         }
-        const auto candidates = query(layer, std::atan2(p.Y(), p.X()), p.Z(), dphi, dz, branch.mTimeMinBC, branch.mTimeMaxBC);
+        query(layer, std::atan2(p.Y(), p.X()), p.Z(), dphi, dz, branch.mTimeMinBC, branch.mTimeMaxBC);
         for (int flat : candidates) {
-          auto candidate = branch;
-          auto& tr = candidate.mTrack;
+          auto tr = branch.mTrack;
           const auto& cl = mInputITSclusters[hits[flat].ref];
           if (!tr.rotate(geom->getSensorRefAlpha(cl.getSensorID()))) {
             ++mStrangenessTrackingStats.nPropagationFailures;
@@ -451,10 +478,11 @@ void StrangenessTracker::finishClusterTracking()
           if (chi2 < 0 || chi2 >= cfg.extensionMaxHitChi2 || !tr.update(pos, cov) || !valid(tr)) {
             continue;
           }
+          auto& candidate = next.emplace_back(branch);
+          candidate.mTrack = tr;
           attach(candidate, flat);
           candidate.mHitChi2 += chi2;
           candidate.lastMeasured = tr;
-          next.push_back(candidate);
         }
         // Retain a missing-hit alternative even when a hit alternative exists.
         if (holes(branch) < cfg.extensionMaxMissing) {

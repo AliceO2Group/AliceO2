@@ -150,16 +150,16 @@ void StrangenessTrackingReader::connectTree()
     LOG(fatal) << "Missing " << mSTrackingTreeName << " tree in " << mFileName;
   }
 
-  mTree->SetBranchAddress(mStrackBranchName.c_str(), &mStrangeTrackPtr);
-  if (mUseMC) {
-    mTree->SetBranchAddress(mStrackMCBranchName.c_str(), &mStrangeTrackMCPtr);
-  }
-
   auto bind = [&](const char* name, auto address) {
     if (!mTree->GetBranch(name) || mTree->SetBranchAddress(name, address) < 0) {
       LOG(fatal) << "Missing or incompatible enabled strangeness-tracking branch " << name << " in " << mFileName;
     }
   };
+  bind(mStrackBranchName.c_str(), &mStrangeTrackPtr);
+  if (mUseMC) {
+    bind(mStrackMCBranchName.c_str(), &mStrangeTrackMCPtr);
+  }
+
   if (mExtensions) {
     bind("ExtendedStrangeTracks", &mExtendedPtr);
     bind("ExtendedStrangeTrackTimes", &mTimesPtr);

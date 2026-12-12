@@ -45,6 +45,9 @@ struct StrangenessTrackingParamConfig : public o2::conf::ConfigurableParamHelper
   float extensionMaxHitChi2 = 25.f;
   int extensionMaxBranches = 4;    // per-seed cap on live decay-following hypotheses after each layer
   bool decayFollowingOnly = false; // Skip legacy matching and let decay following use all ITS clusters.
+  bool clusterTrackingEnabled() const { return enableDecayFollowing || enableShortIB; }
+  bool needsITSABClusterUsage() const { return clusterTrackingEnabled() && !itsOnly; }
+
   O2ParamDef(StrangenessTrackingParamConfig, "strtracker");
 };
 
