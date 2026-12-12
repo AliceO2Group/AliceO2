@@ -59,6 +59,12 @@ class FT3Module
     double Rout, double z_offset_local, const Constants::StaveConfig& staveConfig,
     TGeoVolume* motherVolume);
 
+  // Middle disks (StaveConfig::isFlatCorrugated): flat lanes on two z planes, built
+  // straight from the tabulated fills, with no triangular carbon staves
+  void create_layout_flatLanes(
+    int layerNumber, int direction, double z_offset_local,
+    const Constants::StaveConfig& staveConfig, TGeoVolume* motherVolume);
+
   // Walk every stave of a layer, create its volumes and work out where its
   // modules go, leaving the positions in y_positionsPosNeg
   void build_staves_exact(
@@ -123,6 +129,20 @@ class FT3Module
   void addNx2KaptonVolume(
     TGeoVolume* motherVolume, int layerNumber, int direction, unsigned stave_idx,
     unsigned volume_count, double x_mid, double y_mid, double z_mid, double moduleHeight);
+
+  // Box of one material for the flat lanes (glue, FPC copper and kapton, carbon plate, flat of the
+  // corrugated sheet). Half lengths are in x, y, z of the layer.
+  void addLaneBox(
+    TGeoVolume* motherVolume, const std::string& name, Materials::MaterialID material,
+    unsigned volume_count, double x_mid, double y_mid, double z_mid,
+    double x_half_length, double y_half_length, double z_half_length);
+
+  // Wall of the corrugated sheet: a slanted slab between two flats, extruded along y from y_lo to
+  // y_hi. xa, xb are the x of its two vertical end faces and zLo/zHi the z of its two surfaces there.
+  void addLaneSheetWall(
+    TGeoVolume* motherVolume, const std::string& name, unsigned volume_count,
+    double xa, double zaLo, double zaHi, double xb, double zbLo, double zbHi,
+    double y_lo, double y_hi);
 
   void addSingleSensorVolume(
     TGeoVolume* motherVolume, int layerNumber, int direction, unsigned stave_idx,
