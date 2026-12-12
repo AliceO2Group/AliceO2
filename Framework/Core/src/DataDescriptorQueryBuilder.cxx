@@ -86,7 +86,7 @@ std::vector<InputSpec> DataDescriptorQueryBuilder::parse(char const* config)
 
   auto checkModifier = [&states, &cur, &next, &error](QueryBuilderState state, const char* mod) {
     const char* modifier = nullptr;
-    if (mod[0] != '\0' && (modifier = strpbrk(cur, mod)) != nullptr) {
+    if (*cur != '\0' && (modifier = strchr(mod, *cur)) != nullptr) {
       switch (*modifier) {
         case '!':
           states.push_back(IN_NEGATION);
