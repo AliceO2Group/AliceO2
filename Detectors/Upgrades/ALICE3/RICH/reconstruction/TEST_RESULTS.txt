@@ -1,0 +1,8 @@
+C++20 core: GCC -O2 -Wall -Wextra -Werror
+PASS: normal and oblique parallel rays, 1000 tilted/parallel random forward/inverse rays, invalid ray, empty Hough, peak/RMS, 500 legacy Hough comparisons, thresholds.
+Existing RICH response regression (unmodified):
+PASS: 5400 centres, edges/gaps, merge, duplicate switch, truth, flags
+Uniform acceptance: 0.706168 (expected 0.705882)
+PDE 400 nm: 0.36044 (expected 0.361088)
+Timing: mean=0.000288287 ns, sigma=0.100275 ns, N=108000
+Native ROOT/O2 compilation and integration NOT tested in this environment.

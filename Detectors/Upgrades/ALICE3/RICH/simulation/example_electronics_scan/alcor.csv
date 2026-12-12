@@ -1,0 +1,5 @@
+dcrMHzPerSiPM,gateWidthNs,trials,signalEfficiency,signalEfficiencyError,discriminatorLoss,tdcLoss,vetoLoss,gateLoss,meanNoisePulses,noiseProbability,meanNoiseWithSignal,discriminatorHighAtSignal,allTdcBusyAtSignal
+0,1,1000,1,0,0,0,0,0,0,0,0,0,0
+0,4,1000,1,0,0,0,0,0,0,0,0,0,0
+4,1,1000,0.979,0.00453420334789,0,0.021,0,0,0.004,0.004,0.004,0,0.021
+4,4,1000,0.991,0.00298646948754,0,0.009,0,0,0.013,0.013,0.013,0,0.009

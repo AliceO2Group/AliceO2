@@ -12,7 +12,9 @@
 o2_add_library(RICHBase
                SOURCES src/GeometryTGeo.cxx
                        src/RICHBaseParam.cxx
-               PUBLIC_LINK_LIBRARIES O2::DetectorsBase)
+                       src/Segmentation.cxx
+                       src/DigitizationGeometry.cxx
+               PUBLIC_LINK_LIBRARIES O2::DetectorsBase ROOT::Geom)
 
 o2_target_root_dictionary(RICHBase
                HEADERS include/RICHBase/GeometryTGeo.h

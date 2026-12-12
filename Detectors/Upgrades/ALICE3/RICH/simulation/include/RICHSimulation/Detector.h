@@ -23,6 +23,7 @@
 
 #include <TLorentzVector.h>
 #include <TString.h>
+#include <unordered_set>
 
 namespace o2
 {
@@ -35,8 +36,10 @@ class Detector : public o2::base::DetImpl<Detector>
   Detector(bool active);
   Detector();
   ~Detector();
+  Detector(const Detector& rhs);
 
   void ConstructGeometry() override;
+  void ConstructOpGeometry() override;
 
   o2::itsmft::Hit* addHit(int trackID, int detID, const TVector3& startPos, const TVector3& endPos,
                           const TVector3& startMom, double startE, double endTime, double eLoss,
@@ -56,11 +59,19 @@ class Detector : public o2::base::DetImpl<Detector>
   // Custom memer functions
   std::vector<o2::itsmft::Hit>* getHits(int iColl) const
   {
-    if (!iColl) {
-      return mHits;
+    switch (iColl) {
+      case 0:
+        return mHits;
+      case 1:
+        return mAerogelTrackHits;
+      case 2:
+        return mPhotoPlaneTrackHits;
+      default:
+        return nullptr;
     }
-    return nullptr;
   }
+
+  std::string getHitBranchNames(int probe) const override;
 
   void createMaterials();
   void createGeometry();
@@ -77,15 +88,24 @@ class Detector : public o2::base::DetImpl<Detector>
     double mEnergyLoss;            // energy loss
   } mTrackData;                    //! transient data
 
-  GeometryTGeo* mGeometryTGeo;         //!
-  std::vector<o2::itsmft::Hit>* mHits; // ITSMFT ones for the moment
+  GeometryTGeo* mGeometryTGeo = nullptr;              //!
+  std::vector<o2::itsmft::Hit>* mHits;                // ITSMFT ones for the moment
+  std::vector<o2::itsmft::Hit>* mAerogelTrackHits;    //! auxiliary hit collection
+  std::vector<o2::itsmft::Hit>* mPhotoPlaneTrackHits; //! auxiliary hit collection
+  std::unordered_set<int> mSeenAerogelTracks;         //! first qualifying entry per track and event
+  std::unordered_set<int> mSeenPhotoPlaneTracks;      //!
+  bool mUsesBufferedHits = false;                     //! ownership transferred to DetImpl after createHitBuffers
+  bool setHits(int iColl, std::vector<o2::itsmft::Hit>* ptr);
+  void createHitBuffers();
+  bool processTrackReference(int collection, int sector);
+  void releaseOwnedHits();
   std::vector<o2::rich::Ring> mRings;
 
   void defineSensitiveVolumes();
 
  protected:
-  int mNumberOfRings; // 21 for |eta|<1.82,  23 for eta|<2.00
-  int mNTiles;
+  int mNumberOfRings = 0; // 21 for |eta|<1.82,  23 for eta|<2.00
+  int mNTiles = 0;
   // Vessel
   float mMaximumHalfLength = 350; // cm
 
@@ -110,7 +130,7 @@ class Detector : public o2::base::DetImpl<Detector>
   FWDRich mFWDRich;
   BWDRich mBWDRich;
 
-  ClassDefOverride(Detector, 1);
+  ClassDefOverride(Detector, 2);
 };
 } // namespace rich
 } // namespace o2

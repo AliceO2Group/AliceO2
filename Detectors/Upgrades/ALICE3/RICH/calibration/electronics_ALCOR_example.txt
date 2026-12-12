@@ -1,0 +1,31 @@
+# Reference defaults from supplied ALCOR studies; change these independently.
+# Model is deliberately not set here: enable with --response-model sipm_plus_alcor.
+# Time constants in ns, gain normalized to one Geiger discharge.
+slowNs = 15
+fastNs = 0.1
+fastFraction = 0
+responseSigmaNs = 0.050
+gain = 1
+gainSigma = 0.00076696498884737
+promptXT = 0.07
+delayedXT = 0.03
+delayedNs = 20
+afterpulse = 0.03
+afterpulseNs = 20
+recoveryNs = 15
+thresholdPE = 0.5
+stepNs = 0.01
+tailConstants = 20
+causal = true
+# 320 MHz, M=64 (48.828 ps LSB); use 2 effective slots for the ToT/slew-rate approximation.
+tdcCount = 4
+clockNs = 3.125
+clockPhaseNs = 0
+interpolation = 64
+conversionOverhead = 10
+quantize = false
+# continuous / veto / reset is selected via --trigger-mode.
+# Default digitizer waveform method: library_hybrid (cached single-SiPM dark histories).
+# To use the full reference waveform per channel, set waveformMethod = full
+# or pass --electronics-param waveformMethod=full after loading this file.
+# Optional override: libraryHistories = 10000 (nonempty histories per DCR/duration).

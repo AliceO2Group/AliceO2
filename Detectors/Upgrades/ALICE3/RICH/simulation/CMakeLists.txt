@@ -12,9 +12,24 @@
 o2_add_library(RICHSimulation
                SOURCES src/RICHRing.cxx
                        src/Detector.cxx
+                       src/Digitizer.cxx
+                       src/ElectronicsResponse.cxx
                PUBLIC_LINK_LIBRARIES O2::RICHBase
-                                     O2::ITSMFTSimulation)
+                                     O2::ITSMFTSimulation
+                                     O2::DataFormatsRICH
+                                     O2::SimulationDataFormat)
 
 o2_target_root_dictionary(RICHSimulation
                           HEADERS include/RICHSimulation/Detector.h
                                   include/RICHSimulation/RICHRing.h)
+
+o2_add_executable(rich-digitize
+                  SOURCES src/digitizeRICH.cxx
+                  PUBLIC_LINK_LIBRARIES O2::RICHSimulation O2::RICHBase
+                                        O2::DataFormatsRICH O2::SimulationDataFormat
+                                        O2::ITSMFTSimulation ROOT::Geom ROOT::Tree ROOT::Hist ROOT::RIO ROOT::Graf)
+# Independent auxiliary MC reference-track digitizer (does not read RCHHit).
+o2_add_executable(rich-track-digitize
+                  SOURCES src/digitizeRICHTracks.cxx
+                  PUBLIC_LINK_LIBRARIES O2::SimulationDataFormat O2::ITSMFTSimulation O2::CommonUtils
+                                        ROOT::Geom ROOT::Tree ROOT::Hist ROOT::RIO ROOT::Physics ROOT::EG)
