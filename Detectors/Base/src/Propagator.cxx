@@ -605,26 +605,24 @@ GPUd() bool PropagatorImpl<value_T>::propagateToR(track_T& track, value_type r, 
         dphi[i] += o2::constants::math::TwoPI;
       }
     }
-    // Choose the crossing reached first when moving along the track if the track moves towards the target radius,
-    // or against it otherwise. The wrapped dphi values cannot be compared directly: when both crossings lie on the
-    // same side (e.g. outward-moving track with radial angle above 45 degrees) the farther one would be taken.
+    // Take the nearer crossing, i.e. the one with the smaller |dphi| (dphi is wrapped to [-pi, pi]). Stepping inward
+    // (dr < 0) the start is outside the circle rTmp and both crossings lie on the same side of it along the track: the
+    // nearer one is right. Stepping outward (dr > 0) the start is inside, one crossing lies ahead and one behind; if both
+    // are about equally far (within TiePath of path), as for a track at its point of smallest radius (e.g. at the vertex
+    // or at its DCA), take the one ahead along the momentum (dphi < 0 ahead when moving clockwise). dr, not the sign of
+    // dphi, tells whether the crossings can lie on opposite sides: for a crossing close to the start that sign is within
+    // the float precision of CrossInfo.
     int sel = 0;
-    auto deltaPhi = dphi[0];
     if (cross.nDCA > 1) {
-      const double csp = math_utils::detail::sqrt<double>((1. - track.getSnp()) * (1. + track.getSnp()));
-      const bool movingOut = track.getX() * csp + track.getY() * track.getSnp() >= 0.; // radial component of the direction
-      const bool forward = (dr >= 0) == movingOut;
-      const double turnSign = (clockwise == forward) ? -1. : 1.; // sign of the azimuthal turn in the chosen direction
-      double turn[2] = {};
-      for (int i = 0; i < 2; i++) {
-        turn[i] = turnSign * dphi[i];
-        if (turn[i] < 0.) {
-          turn[i] += o2::constants::math::TwoPI;
-        }
+      constexpr double TiePath = 1.; // cm
+      const double adphi0 = math_utils::detail::abs<double>(dphi[0]), adphi1 = math_utils::detail::abs<double>(dphi[1]);
+      sel = adphi0 <= adphi1 ? 0 : 1;
+      const bool ahead0 = clockwise ? dphi[0] < 0. : dphi[0] >= 0., ahead1 = clockwise ? dphi[1] < 0. : dphi[1] >= 0.;
+      if (dr > 0 && ahead0 != ahead1 && math_utils::detail::abs<double>(adphi0 - adphi1) <= TiePath * math_utils::detail::abs<double>(curv)) {
+        sel = ahead0 ? 0 : 1;
       }
-      sel = turn[0] <= turn[1] ? 0 : 1;
-      deltaPhi = turnSign * turn[sel];
     }
+    auto deltaPhi = dphi[sel];
 
     while (1) {
       auto phiLocFin = phiLoc + deltaPhi;
