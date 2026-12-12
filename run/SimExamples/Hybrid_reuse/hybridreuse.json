@@ -1,0 +1,54 @@
+{
+  "mode": "sequential",
+  "generators": [
+    {
+      "name": "pythia8",
+      "label": "mb",
+      "config": {
+        "config": "$O2_ROOT/share/Generators/egconfig/pythia8_inel.cfg",
+        "hooksFileName": "",
+        "hooksFuncName": "",
+        "includePartonEvent": false,
+        "particleFilter": "",
+        "verbose": 0
+      }
+    },
+    {
+      "label": "mb_lc",
+      "cocktail": [
+        { "ref": "mb" },
+        {
+          "name": "boxgen",
+          "label": "lc",
+          "config": { "pdg": 4122, "number": 2, "eta": [-0.8, 0.8], "prange": [0.1, 5], "phirange": [0, 360], "sampleYAndPt": false }
+        }
+      ]
+    },
+    { "ref": "mb" },
+    { "ref": "mb_lc" },
+    { "ref": "lc" },
+    {
+      "cocktail": [
+        { "ref": "mb" },
+        {
+          "name": "boxgen",
+          "label": "d0",
+          "config": { "pdg": 421, "number": 3, "eta": [-0.8, 0.8], "prange": [0.1, 5], "phirange": [0, 360], "sampleYAndPt": false }
+        }
+      ]
+    },
+    {
+      "cocktail": [
+        { "ref": "d0" },
+        { "ref": "mb" }
+      ]
+    },
+    {
+      "cocktail": [
+        { "ref": "mb" },
+        { "ref": "mb" }
+      ]
+    }
+  ],
+  "fractions": [1, 1, 1, 1, 1, 1, 1, 1]
+}
