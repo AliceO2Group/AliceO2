@@ -2258,11 +2258,10 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
   SlotArena currentSetOfInputs;
 
   //
-  auto getInputSpan = [ref, &currentSetOfInputs](TimesliceSlot slot, bool consume = true) {
+  auto getInputSpan = [ref, &currentSetOfInputs](TimesliceSlot slot, CompletionPolicy::CompletionOp op) {
     auto& relayer = ref.get<DataRelayer>();
     // The relayer hands the arena over; we own it for the whole action.
-    currentSetOfInputs = consume ? relayer.consumeAllInputsForTimeslice(slot)
-                                 : relayer.consumeExistingInputsForTimeslice(slot);
+    currentSetOfInputs = relayer.completeSlot(slot, op);
     // Convert raw message indices directly to a DataRef in O(1).
     // Used both by the sequential PartIterator and as the fallback for positional access.
     auto indicesGetter = [&currentSetOfInputs](size_t i, DataRefIndices indices) -> DataRef {
@@ -2488,15 +2487,13 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
       continue;
     }
 
-    bool shouldConsume = action.op == CompletionPolicy::CompletionOp::Consume ||
-                         action.op == CompletionPolicy::CompletionOp::Discard;
     prepareAllocatorForCurrentTimeSlice(TimesliceSlot{action.slot});
     if (action.op != CompletionPolicy::CompletionOp::Discard &&
         action.op != CompletionPolicy::CompletionOp::Wait &&
         action.op != CompletionPolicy::CompletionOp::Retry) {
       updateRunInformation(TimesliceSlot{action.slot});
     }
-    InputSpan span = getInputSpan(action.slot, shouldConsume);
+    InputSpan span = getInputSpan(action.slot, action.op);
     auto& spec = ref.get<DeviceSpec const>();
     InputRecord record{spec.inputs,
                        span,
