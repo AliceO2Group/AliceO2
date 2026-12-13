@@ -321,19 +321,33 @@ MatcherInfo extractMatcherInfo(DataDescriptorMatcher const& top)
   using ops = DataDescriptorMatcher::Op;
 
   MatcherInfo state;
+  // Leaves of one kind are ANDed: a literal pins the value, a second, different
+  // literal matches nothing, an error no later leaf undoes. A ContextRef (a wildcard,
+  // or a variable bound by the message) never conflicts and leaves the value to the
+  // literals. The result does not depend on the order of the leaves.
+  bool conflicts[3] = {false, false, false};
+  auto pin = [&state](auto& value, bool& unique, bool& conflict, auto const& v) {
+    if (!unique && !conflict) {
+      value = v;
+      unique = true;
+    } else if (!(value == v)) {
+      unique = false;
+      conflict = state.hasError = true;
+    }
+  };
   auto nodeWalker = overloaded{
     [&state](EdgeActions::EnterNode action) {
-      if (state.hasError) {
-        return VisitNone;
-      }
       // For now we do not support extracting a type from things
       // which have an OR, so we reset all the uniqueness attributes.
       if (action.node->getOp() == ops::Or || action.node->getOp() == ops::Xor) {
         state.hasError = true;
         return VisitNone;
       }
-      if (action.node->getOp() == ops::Just ||
-          action.node->getOp() == ops::Not) {
+      // A negated leaf pins nothing.
+      if (action.node->getOp() == ops::Not) {
+        return VisitNone;
+      }
+      if (action.node->getOp() == ops::Just) {
         return VisitLeft;
       }
       return VisitBoth;
@@ -341,50 +355,34 @@ MatcherInfo extractMatcherInfo(DataDescriptorMatcher const& top)
     [](auto) { return VisitNone; }};
 
   auto leafWalker = overloaded{
-    [&state](OriginValueMatcher const& valueMatcher) {
-      // FIXME: If we found already more than one data origin, it means
-      // we are ANDing two incompatible origins.  Until we support OR,
-      // this is an error.
-      // In case we find a ContextRef, it means we have
-      // a wildcard, so there is not a unique origin.
-      if (state.hasOrigin) {
-        state.hasError = false;
-        return;
-      }
+    [&](OriginValueMatcher const& valueMatcher) {
       state.hasOrigin = true;
 
       valueMatcher.visit(overloaded{
-        [&state](std::string const& s) {
-          strncpy(state.origin.str, s.data(), 4);
-          state.hasUniqueOrigin = true;
+        [&](std::string const& s) {
+          header::DataOrigin origin;
+          strncpy(origin.str, s.data(), 4);
+          pin(state.origin, state.hasUniqueOrigin, conflicts[0], origin);
         },
-        [&state](auto) { state.hasUniqueOrigin = false; }});
+        [](auto) {}});
     },
-    [&state](DescriptionValueMatcher const& valueMatcher) {
-      if (state.hasDescription) {
-        state.hasError = true;
-        return;
-      }
+    [&](DescriptionValueMatcher const& valueMatcher) {
       state.hasDescription = true;
       valueMatcher.visit(overloaded{
-        [&state](std::string const& s) {
-          strncpy(state.description.str, s.data(), 16);
-          state.hasUniqueDescription = true;
+        [&](std::string const& s) {
+          header::DataDescription description;
+          strncpy(description.str, s.data(), 16);
+          pin(state.description, state.hasUniqueDescription, conflicts[1], description);
         },
-        [&state](auto) { state.hasUniqueDescription = false; }});
+        [](auto) {}});
     },
-    [&state](SubSpecificationTypeValueMatcher const& valueMatcher) {
-      if (state.hasSubSpec) {
-        state.hasError = true;
-        return;
-      }
+    [&](SubSpecificationTypeValueMatcher const& valueMatcher) {
       state.hasSubSpec = true;
       valueMatcher.visit(overloaded{
-        [&state](uint32_t const& data) {
-          state.subSpec = data;
-          state.hasUniqueSubSpec = true;
+        [&](uint32_t const& data) {
+          pin(state.subSpec, state.hasUniqueSubSpec, conflicts[2], data);
         },
-        [&state](auto) { state.hasUniqueSubSpec = false; }});
+        [](auto) {}});
     },
     [](auto t) {}};
   DataMatcherWalker::walk(top, nodeWalker, leafWalker);
