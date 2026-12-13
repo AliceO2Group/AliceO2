@@ -305,19 +305,23 @@ void DataProcessingHelpers::routeForwardedMessages(FairMQDeviceProxy& proxy, std
       continue;
     }
 
-    // At least one payload.
-    auto& payload = messages[pi + 1];
     // Calculate the number of messages which should be handled together
     // all in one go.
     size_t numberOfMessages = 0;
     if (dh->splitPayloadParts > 0 && dh->splitPayloadParts == dh->splitPayloadIndex) {
       // Sequence of (header, payload[0], ... , payload[splitPayloadParts - 1]) pairs belonging together.
-      numberOfMessages = dh->splitPayloadParts + 1; // one is for the header
+      numberOfMessages = size_t{dh->splitPayloadParts} + 1; // one is for the header
     } else {
       // Sequence of splitPayloadParts (header, payload) pairs belonging together.
       // In case splitPayloadParts = 0, we consider this as a single message pair
-      numberOfMessages = (dh->splitPayloadParts > 0 ? dh->splitPayloadParts : 1) * 2;
+      numberOfMessages = (dh->splitPayloadParts > 0 ? dh->splitPayloadParts : 1) * size_t{2};
     }
+    if (numberOfMessages > messages.size() - pi) {
+      LOGP(error, "DataHeader::splitPayloadParts {} does not fit in the {} messages left", dh->splitPayloadParts, messages.size() - pi);
+      break;
+    }
+    // At least one payload.
+    auto& payload = messages[pi + 1];
 
     if (payload.get() == nullptr && consume == true) {
       // If the payload is not there, it means we already
@@ -404,19 +408,23 @@ void DataProcessingHelpers::cleanForwardedMessages(std::span<fair::mq::MessagePt
       continue;
     }
 
-    // At least one payload.
-    auto& payload = messages[pi + 1];
     // Calculate the number of messages which should be handled together
     // all in one go.
     size_t numberOfMessages = 0;
     if (dh->splitPayloadParts > 0 && dh->splitPayloadParts == dh->splitPayloadIndex) {
       // Sequence of (header, payload[0], ... , payload[splitPayloadParts - 1]) pairs belonging together.
-      numberOfMessages = dh->splitPayloadParts + 1; // one is for the header
+      numberOfMessages = size_t{dh->splitPayloadParts} + 1; // one is for the header
     } else {
       // Sequence of splitPayloadParts (header, payload) pairs belonging together.
       // In case splitPayloadParts = 0, we consider this as a single message pair
-      numberOfMessages = (dh->splitPayloadParts > 0 ? dh->splitPayloadParts : 1) * 2;
+      numberOfMessages = (dh->splitPayloadParts > 0 ? dh->splitPayloadParts : 1) * size_t{2};
     }
+    if (numberOfMessages > messages.size() - pi) {
+      LOGP(error, "DataHeader::splitPayloadParts {} does not fit in the {} messages left", dh->splitPayloadParts, messages.size() - pi);
+      break;
+    }
+    // At least one payload.
+    auto& payload = messages[pi + 1];
 
     if (payload.get() == nullptr && consume == true) {
       // If the payload is not there, it means we already
