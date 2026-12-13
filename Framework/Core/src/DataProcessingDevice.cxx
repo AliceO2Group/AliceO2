@@ -1935,15 +1935,21 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
     // we can reserve the upper limit
     results.reserve(parts.Size() / 2);
     size_t nTotalPayloads = 0;
+    bool hasInvalid = false;
 
-    auto insertInputInfo = [&results, &nTotalPayloads](size_t position, size_t length, InputType type, ChannelIndex index) {
+    auto insertInputInfo = [&results, &nTotalPayloads, &hasInvalid](size_t position, size_t length, InputType type, ChannelIndex index) {
       results.emplace_back(position, length, type, index);
+      hasInvalid |= type == InputType::Invalid;
       if (type != InputType::Invalid && length > 1) {
         nTotalPayloads += length - 1;
       }
     };
 
     for (size_t pi = 0; pi < parts.Size(); pi += 2) {
+      if (pi + 1 == parts.Size()) {
+        O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "handle_data", "Header without payload at the end of the multipart");
+        return std::nullopt;
+      }
       auto* headerData = parts.At(pi)->GetData();
       auto sih = o2::header::get<SourceInfoHeader*>(headerData);
       auto dh = o2::header::get<DataHeader*>(headerData);
@@ -1992,6 +1998,11 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
       if (dh->splitPayloadParts > 0 && dh->splitPayloadParts == dh->splitPayloadIndex) {
         // this is indicating a sequence of payloads following the header
         // FIXME: we will probably also set the DataHeader version
+        if (pi + dh->splitPayloadParts >= parts.Size()) {
+          O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "handle_data", "DataHeader::splitPayloadParts invalid");
+          insertInputInfo(pi, 0, InputType::Invalid, info.id);
+          continue;
+        }
         insertInputInfo(pi, dh->splitPayloadParts + 1, InputType::Data, info.id);
         pi += dh->splitPayloadParts - 1;
       } else {
@@ -1999,7 +2010,7 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
         // because we are guaranteed they are all the same.
         // If splitPayloadParts = 0, we assume that means there is only one (header, payload)
         // pair.
-        size_t finalSplitPayloadIndex = pi + (dh->splitPayloadParts > 0 ? dh->splitPayloadParts : 1) * 2;
+        size_t finalSplitPayloadIndex = pi + (dh->splitPayloadParts > 0 ? dh->splitPayloadParts : 1) * size_t{2};
         if (finalSplitPayloadIndex > parts.Size()) {
           O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "handle_data", "DataHeader::splitPayloadParts invalid");
           insertInputInfo(pi, 0, InputType::Invalid, info.id);
@@ -2007,11 +2018,20 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
         }
         insertInputInfo(pi, 2, InputType::Data, info.id);
         for (; pi + 2 < finalSplitPayloadIndex; pi += 2) {
+          // Relay and the views read every header of the block: they must all be the same kind.
+          auto* partHeader = parts.At(pi + 2)->GetData();
+          auto* pdh = o2::header::get<DataHeader*>(partHeader);
+          if (!pdh || pdh->splitPayloadParts != dh->splitPayloadParts || pdh->splitPayloadIndex == pdh->splitPayloadParts || !o2::header::get<DataProcessingHeader*>(partHeader)) {
+            O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "handle_data", "DataHeader of split part %zu inconsistent with the first one", pi + 2);
+            insertInputInfo(pi + 2, 0, InputType::Invalid, info.id);
+            continue;
+          }
           insertInputInfo(pi + 2, 2, InputType::Data, info.id);
         }
       }
     }
-    if (results.size() + nTotalPayloads != parts.Size()) {
+    // An Invalid entry counts one for two messages, so it could offset a miscount elsewhere.
+    if (hasInvalid || results.size() + nTotalPayloads != parts.Size()) {
       O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "handle_data", "inconsistent number of inputs extracted. %zu vs parts (%zu)", results.size() + nTotalPayloads, parts.Size());
       return std::nullopt;
     }
@@ -2192,6 +2212,7 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
   auto inputTypes = getInputTypes();
   if (bool(inputTypes) == false) {
     reportError("Parts should come in couples. Dropping it.");
+    info.parts.fParts.clear();
     return;
   }
   handleValidMessages(*inputTypes);
