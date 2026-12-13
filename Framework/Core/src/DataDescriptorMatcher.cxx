@@ -301,6 +301,9 @@ bool DataDescriptorMatcher::match(char const* d, VariableContext& context) const
     if (dph == nullptr) {
       throw runtime_error("Cannot find DataProcessingHeader");
     }
+    if (dh == nullptr) {
+      throw runtime_error("Cannot find DataHeader");
+    }
     leftValue = pval5->match(*dh, *dph, context);
   } else {
     throw runtime_error("Bad parsing tree");
@@ -321,12 +324,21 @@ bool DataDescriptorMatcher::match(char const* d, VariableContext& context) const
 
   if (auto pval0 = std::get_if<OriginValueMatcher>(&mRight)) {
     auto dh = o2::header::get<header::DataHeader*>(d);
+    if (dh == nullptr) {
+      throw runtime_error("Cannot find DataHeader");
+    }
     rightValue = pval0->match(*dh, context);
   } else if (auto pval1 = std::get_if<DescriptionValueMatcher>(&mRight)) {
     auto dh = o2::header::get<header::DataHeader*>(d);
+    if (dh == nullptr) {
+      throw runtime_error("Cannot find DataHeader");
+    }
     rightValue = pval1->match(*dh, context);
   } else if (auto pval2 = std::get_if<SubSpecificationTypeValueMatcher>(&mRight)) {
     auto dh = o2::header::get<header::DataHeader*>(d);
+    if (dh == nullptr) {
+      throw runtime_error("Cannot find DataHeader");
+    }
     rightValue = pval2->match(*dh, context);
   } else if (auto pval3 = std::get_if<std::unique_ptr<DataDescriptorMatcher>>(&mRight)) {
     rightValue = (*pval3)->match(d, context);
@@ -335,6 +347,12 @@ bool DataDescriptorMatcher::match(char const* d, VariableContext& context) const
   } else if (auto pval5 = std::get_if<StartTimeValueMatcher>(&mRight)) {
     auto dh = o2::header::get<header::DataHeader*>(d);
     auto dph = o2::header::get<DataProcessingHeader*>(d);
+    if (dph == nullptr) {
+      throw runtime_error("Cannot find DataProcessingHeader");
+    }
+    if (dh == nullptr) {
+      throw runtime_error("Cannot find DataHeader");
+    }
     rightValue = pval5->match(*dh, *dph, context);
   }
   // There are cases in which not having a rightValue might be legitimate,
