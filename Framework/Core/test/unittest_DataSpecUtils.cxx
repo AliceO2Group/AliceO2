@@ -371,6 +371,70 @@ TEST_CASE("GettingConcreteMembers")
   CHECK_THROWS_AS(DataSpecUtils::asConcreteDataDescription(justOriginInputSpec.at(0)).as<std::string>(), RuntimeErrorRef);
 }
 
+namespace
+{
+// And(l0, And(l1, ..., Just(startTime))), as the query builder chains its leaves.
+template <typename... L>
+InputSpec andOf(L&&... leaves)
+{
+  using namespace o2::framework::data_matcher;
+  auto m = std::make_unique<DataDescriptorMatcher>(DataDescriptorMatcher::Op::Just, StartTimeValueMatcher{ContextRef{0}});
+  ((m = std::make_unique<DataDescriptorMatcher>(DataDescriptorMatcher::Op::And, std::forward<L>(leaves), std::move(m))), ...);
+  return InputSpec{"x", std::move(*m)};
+}
+} // namespace
+
+TEST_CASE("TwoOriginsAreAnError")
+{
+  using namespace o2::framework::data_matcher;
+  using O = OriginValueMatcher;
+  using D = DescriptionValueMatcher;
+  using S = SubSpecificationTypeValueMatcher;
+  auto origin = [](InputSpec const& spec) { return DataSpecUtils::getOptionalOrigin(spec).value().as<std::string>(); };
+  // Every case in both orders: the leaves are ANDed, the order does not matter.
+  // Two different origins match nothing: an error, and no origin or data type.
+  for (auto spec : {andOf(O{"TST"}, O{"ITS"}, D{"A"}), andOf(O{"ITS"}, O{"TST"}, D{"A"}),
+                    andOf(D{"A"}, O{"TST"}, O{"ITS"}), andOf(O{"TST"}, O{"ITS"}, O{"TST"}, D{"A"}),
+                    andOf(O{"ITS"}, O{"TST"}, O{"TST"}, D{"A"}), andOf(O{"TST"}, O{"TST"}, O{"ITS"}, D{"A"})}) {
+    CHECK_THROWS(DataSpecUtils::getOptionalOrigin(spec));
+    CHECK_THROWS(DataSpecUtils::asConcreteOrigin(spec));
+    CHECK_THROWS(DataSpecUtils::asConcreteDataTypeMatcher(spec));
+    CHECK(DataSpecUtils::getOptionalDescription(spec).value().as<std::string>() == "A");
+  }
+  // The same origin twice, or an origin and a wildcard (a ContextRef, which binds a
+  // variable to the message's origin): the origin.
+  for (auto spec : {andOf(O{"TST"}, O{"TST"}, D{"A"}), andOf(O{"TST"}, O{ContextRef{1}}, D{"A"}),
+                    andOf(O{ContextRef{1}}, O{"TST"}, D{"A"}), andOf(D{"A"}, O{ContextRef{1}}, O{"TST"})}) {
+    CHECK(origin(spec) == "TST");
+    CHECK(DataSpecUtils::asConcreteDataTypeMatcher(spec) == ConcreteDataTypeMatcher{"TST", "A"});
+  }
+  // Two wildcards, the same variable or not: no origin, and no error.
+  for (auto spec : {andOf(O{ContextRef{1}}, O{ContextRef{1}}, D{"A"}), andOf(O{ContextRef{1}}, O{ContextRef{2}}, D{"A"}),
+                    andOf(O{ContextRef{2}}, O{ContextRef{1}}, D{"A"})}) {
+    CHECK(DataSpecUtils::getOptionalOrigin(spec) == std::nullopt);
+    CHECK_THROWS(DataSpecUtils::asConcreteOrigin(spec));
+  }
+  // A negated origin pins none.
+  auto notTST = [] { return std::make_unique<DataDescriptorMatcher>(DataDescriptorMatcher::Op::Not, O{"TST"}); };
+  CHECK(DataSpecUtils::getOptionalOrigin(andOf(notTST(), D{"A"})) == std::nullopt);
+  CHECK(origin(andOf(notTST(), O{"ITS"}, D{"A"})) == "ITS");
+  CHECK(origin(andOf(O{"ITS"}, notTST(), D{"A"})) == "ITS");
+  // Descriptions and subspecs are ANDed the same way.
+  CHECK(DataSpecUtils::getOptionalDescription(andOf(D{"A"}, D{ContextRef{1}})).value().as<std::string>() == "A");
+  CHECK(DataSpecUtils::getOptionalDescription(andOf(D{ContextRef{1}}, D{"A"}, D{"A"})).value().as<std::string>() == "A");
+  CHECK_THROWS(DataSpecUtils::getOptionalDescription(andOf(D{"A"}, D{"B"})));
+  CHECK(DataSpecUtils::getOptionalSubSpec(andOf(S{1u}, S{ContextRef{2}})) == 1);
+  CHECK(DataSpecUtils::getOptionalSubSpec(andOf(S{ContextRef{2}}, S{1u}, S{1u})) == 1);
+  CHECK_THROWS(DataSpecUtils::getOptionalSubSpec(andOf(S{1u}, S{2u})));
+  // An Or or a Xor (a negated subspec) is an error, and the leaves outside it still
+  // count whichever comes first.
+  auto notSub1 = [] { return std::make_unique<DataDescriptorMatcher>(DataDescriptorMatcher::Op::Xor, S{1u}, ConstantValueMatcher{true}); };
+  for (auto spec : {andOf(O{"TST"}, D{"A"}, notSub1()), andOf(notSub1(), O{"TST"}, D{"A"})}) {
+    CHECK(DataSpecUtils::asConcreteDataTypeMatcher(spec) == ConcreteDataTypeMatcher{"TST", "A"});
+    CHECK_THROWS(DataSpecUtils::getOptionalSubSpec(spec));
+  }
+}
+
 TEST_CASE("Includes")
 {
   InputSpec concreteInput1{"binding", "TSET", "FOOO", 1, Lifetime::Timeframe};
