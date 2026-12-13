@@ -23,6 +23,8 @@
 #include "Framework/TimingHelpers.h"
 #include "../src/DataRelayerHelpers.h"
 #include "Framework/DataProcessingHeader.h"
+#include "Framework/DataDescriptorQueryBuilder.h"
+#include "Framework/DataSpecUtils.h"
 #include "Framework/ServiceRegistryHelpers.h"
 #include "Framework/WorkflowSpec.h"
 #include <Monitoring/Monitoring.h>
@@ -32,6 +34,8 @@
 #include "Framework/ExpirationHandler.h"
 #include "Framework/LifetimeHelpers.h"
 #include <array>
+#include <random>
+#include <fmt/format.h>
 #include <cstring>
 #include <new>
 #include <cstdlib>
@@ -1515,6 +1519,61 @@ TEST_CASE("DataRelayer")
         // inputs. Tighten whenever it drops -- a budget with slack catches
         // nothing.
         REQUIRE(allocations <= 10);
+      }
+    }
+  }
+}
+
+// matchToContext looks the concrete routes up in a map: on random, overlapping
+// routes it must pick the route a scan in order picks (dpl-lean RoutingCost:
+// fast_eq; hash first and scan on a miss would not, naive_ne).
+TEST_CASE("RouteLookupIsTheScan")
+{
+  std::mt19937 gen(4242);
+  auto pick = [&gen](int n) { return std::uniform_int_distribution<int>(0, n - 1)(gen); };
+  o2::header::DataOrigin origins[] = {"TST", "ITS", "T"};
+  o2::header::DataDescription descriptions[] = {"A", "B"};
+  for (int iteration = 0; iteration < 500; ++iteration) {
+    std::vector<InputRoute> routes;
+    for (size_t ri = 0, re = 1 + pick(10); ri < re; ++ri) {
+      auto origin = origins[pick(3)];
+      auto description = descriptions[pick(2)];
+      uint32_t subSpec = pick(3);
+      auto binding = "x" + std::to_string(ri);
+      std::vector<InputSpec> specs{InputSpec{binding, origin, description, subSpec},
+                                   InputSpec{binding, DataSpecUtils::dataDescriptorMatcherFrom(ConcreteDataMatcher{origin, description, subSpec})},
+                                   InputSpec{binding, ConcreteDataTypeMatcher{origin, description}},
+                                   InputSpec{binding, origin},
+                                   DataDescriptorQueryBuilder::parse(fmt::format("{}:{}/{}/!{}", binding, origin.as<std::string>(), description.as<std::string>(), subSpec).c_str())[0]};
+      routes.push_back(InputRoute{specs[pick(specs.size())], ri, "from_A_to_B", pick(5) == 0 ? 1u : 0u});
+    }
+    auto distinct = DataRelayerHelpers::createDistinctRouteIndex(routes);
+    auto matchers = DataRelayerHelpers::createInputMatchers(routes);
+    auto routeIndex = DataRelayerHelpers::createInputRouteIndex(routes, distinct);
+    auto scan = [&](void const* data, data_matcher::VariableContext& context) -> size_t {
+      for (size_t ri = 0; ri < distinct.size(); ++ri) {
+        if (matchers[distinct[ri]].match(reinterpret_cast<char const*>(data), context)) {
+          context.commit();
+          return ri;
+        }
+        context.discard();
+      }
+      return -1;
+    };
+    // The contexts keep the bindings of earlier matches, as a slot does.
+    data_matcher::VariableContext scanContext;
+    data_matcher::VariableContext lookupContext;
+    for (int message = 0; message < 20; ++message) {
+      DataHeader dh{descriptions[pick(2)], origins[pick(3)], (uint32_t)pick(3)};
+      if (pick(4) == 0) {
+        dh.dataOrigin.str[2] = 'X'; // Not canonical: "T\0X" is origin "T" for the matchers.
+      }
+      Stack stack{dh, DataProcessingHeader{(uint64_t)pick(2), 1}};
+      auto expected = scan(stack.data(), scanContext);
+      REQUIRE(matchToContext(stack.data(), matchers, distinct, routeIndex, lookupContext) == expected);
+      if (pick(5) == 0) {
+        scanContext.reset();
+        lookupContext.reset();
       }
     }
   }

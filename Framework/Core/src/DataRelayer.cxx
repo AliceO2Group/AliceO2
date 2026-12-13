@@ -80,6 +80,7 @@ DataRelayer::DataRelayer(const CompletionPolicy& policy,
     mCompletionPolicy{policy},
     mDistinctRoutesIndex{DataRelayerHelpers::createDistinctRouteIndex(routes)},
     mInputMatchers{DataRelayerHelpers::createInputMatchers(routes)},
+    mInputRouteIndex{DataRelayerHelpers::createInputRouteIndex(routes, mDistinctRoutesIndex)},
     mMaxLanes{InputRouteHelpers::maxLanes(routes)}
 {
   std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
@@ -269,19 +270,47 @@ DataRelayer::ActivityStats DataRelayer::processDanglingInputs(std::vector<Expira
 /// This does the mapping between a route and a InputSpec. The
 /// reason why these might diffent is that when you have timepipelining
 /// you have one route per timeslice, even if the type is the same.
+///
+/// Same result as trying every route in order, but the concrete routes are
+/// looked up in a map (dpl-lean RoutingCost.fast_eq): a concrete route only
+/// checks the header fields and the start time, so if the first one for the
+/// header fields does not match, no concrete route does.
 size_t matchToContext(void const* data,
                       std::vector<DataDescriptorMatcher> const& matchers,
                       std::vector<size_t> const& index,
+                      InputRouteIndex const& routes,
                       VariableContext& context)
 {
-  for (size_t ri = 0, re = index.size(); ri < re; ++ri) {
-    auto& matcher = matchers[index[ri]];
-
-    if (matcher.match(reinterpret_cast<char const*>(data), context)) {
+  auto tryRoute = [&](size_t ri) {
+    if (matchers[index[ri]].match(reinterpret_cast<char const*>(data), context)) {
       context.commit();
-      return ri;
+      return true;
     }
     context.discard();
+    return false;
+  };
+  // The matchers compare descriptors up to the first NUL.
+  auto canonical = [](auto descriptor) {
+    auto size = strnlen(descriptor.str, descriptor.size);
+    memset(descriptor.str + size, 0, descriptor.size - size);
+    return descriptor;
+  };
+  auto const* dh = o2::header::get<DataHeader*>(data);
+  auto concrete = dh ? routes.concrete.find({canonical(dh->dataOrigin), canonical(dh->dataDescription), dh->subSpecification}) : routes.concrete.end();
+  size_t first = concrete == routes.concrete.end() ? index.size() : concrete->second;
+  auto other = routes.others.begin();
+  for (; other != routes.others.end() && *other < first; ++other) {
+    if (tryRoute(*other)) {
+      return *other;
+    }
+  }
+  if (first != index.size() && tryRoute(first)) {
+    return first;
+  }
+  for (; other != routes.others.end(); ++other) {
+    if (tryRoute(*other)) {
+      return *other;
+    }
   }
   return INVALID_INPUT;
 }
@@ -474,12 +503,13 @@ DataRelayer::RelayChoice
   // become more complicated when we will start supporting ranges.
   auto getInputTimeslice = [&matchers = mInputMatchers,
                             &distinctRoutes = mDistinctRoutesIndex,
+                            &routeIndex = mInputRouteIndex,
                             &rawHeader,
                             &index = mTimesliceIndex](VariableContext& context)
     -> std::tuple<int, TimesliceId> {
     /// FIXME: for the moment we only use the first context and reset
     /// between one invokation and the other.
-    auto input = matchToContext(rawHeader, matchers, distinctRoutes, context);
+    auto input = matchToContext(rawHeader, matchers, distinctRoutes, routeIndex, context);
 
     if (input == INVALID_INPUT) {
       return {
