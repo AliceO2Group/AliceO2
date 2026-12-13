@@ -742,3 +742,21 @@ TEST_CASE("MatchSubspec")
 
   REQUIRE(matcher.match(header0, context) == false);
 }
+
+TEST_CASE("MissingHeaderThrows")
+{
+  // A leaf on a missing header throws, whichever child of its node it is
+  VariableContext context;
+  DataHeader dh;
+  DataProcessingHeader dph{0, 0};
+  Stack dhOnly{dh};
+  Stack dphOnly{dph};
+  using Op = DataDescriptorMatcher::Op;
+  REQUIRE_THROWS(DataDescriptorMatcher{Op::Or, OriginValueMatcher{"TST"}, ConstantValueMatcher{false}}.match(dphOnly, context));
+  REQUIRE_THROWS(DataDescriptorMatcher{Op::Or, ConstantValueMatcher{false}, OriginValueMatcher{"TST"}}.match(dphOnly, context));
+  REQUIRE_THROWS(DataDescriptorMatcher{Op::Or, ConstantValueMatcher{false}, DescriptionValueMatcher{"A"}}.match(dphOnly, context));
+  REQUIRE_THROWS(DataDescriptorMatcher{Op::Or, ConstantValueMatcher{false}, SubSpecificationTypeValueMatcher{1}}.match(dphOnly, context));
+  REQUIRE_THROWS(DataDescriptorMatcher{Op::Just, StartTimeValueMatcher{ContextRef{0}}}.match(dphOnly, context));
+  REQUIRE_THROWS(DataDescriptorMatcher{Op::Or, ConstantValueMatcher{false}, StartTimeValueMatcher{ContextRef{0}}}.match(dphOnly, context));
+  REQUIRE_THROWS(DataDescriptorMatcher{Op::Or, ConstantValueMatcher{false}, StartTimeValueMatcher{ContextRef{0}}}.match(dhOnly, context));
+}
