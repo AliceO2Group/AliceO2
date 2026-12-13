@@ -10,6 +10,7 @@
 // or submit itself to any jurisdiction.
 
 #include "MFTWorkflow/RecoWorkflow.h"
+#include "MFTWorkflow/CARecoWorkflow.h"
 #include "DataFormatsITSMFT/DPLAlpideParamInitializer.h"
 #include "CommonUtils/ConfigurableParam.h"
 #include "DetectorsRaw/HBFUtilsInitializer.h"
@@ -40,9 +41,13 @@ void customize(std::vector<o2::framework::ConfigParamSpec>& workflowOptions)
     {"disable-process-gen", o2::framework::VariantType::Bool, false, {"disable processing of all generated tracks (depends on --run-assessment)"}},
     {"configKeyValues", VariantType::String, "", {"Semicolon separated key=value strings"}},
     {"nThreads", VariantType::Int, 1, {"Number of threads"}},
+    {"use-geom", VariantType::Bool, false, {"alias for --use-full-geometry"}},
     {"use-full-geometry", o2::framework::VariantType::Bool, false, {"use full geometry instead of the light-weight MFT part"}},
+    {"use-irframes", o2::framework::VariantType::Bool, false, {"consume ITS IR frames"}},
+    {"tracking-mode", VariantType::String, "sync", {"sync,async,cosmics,unset,off; async uses 3 passes by default (MFTCATrackerParam.nIterations=-1); set nIterations=1 to retain one pass"}},
     {"run-tracks2records", o2::framework::VariantType::Bool, false, {"run MFT alignment tracks to records workflow"}},
-    {"cluster-rof-branch-only", o2::framework::VariantType::Bool, false, {"writer will store only ClustersROF brunch"}}};
+    {"cluster-rof-branch-only", o2::framework::VariantType::Bool, false, {"writer will store only ClustersROF branch"}},
+    {"enable-ca-tracking", o2::framework::VariantType::Bool, false, {"use the new CA algorithm for tracking"}}};
   o2::raw::HBFUtilsInitializer::addConfigOption(options);
   o2::itsmft::DPLAlpideParamInitializer::addMFTConfigOption(options);
   std::swap(workflowOptions, options);
@@ -57,35 +62,43 @@ WorkflowSpec defineDataProcessing(ConfigContext const& configcontext)
   // write the configuration
   o2::conf::ConfigurableParam::writeINI("o2mftrecoflow_configuration.ini");
 
-  auto useMC = !configcontext.options().get<bool>("disable-mc");
-  auto extDigits = configcontext.options().get<bool>("digits-from-upstream");
-  auto extClusters = configcontext.options().get<bool>("clusters-from-upstream");
-  auto disableRootOutput = configcontext.options().get<bool>("disable-root-output");
-  auto runAssessment = configcontext.options().get<bool>("run-assessment");
-  auto processGen = !configcontext.options().get<bool>("disable-process-gen");
-  auto runTracking = !configcontext.options().get<bool>("disable-tracking");
-  auto nThreads = configcontext.options().get<int>("nThreads");
-  auto runTracks2Records = configcontext.options().get<bool>("run-tracks2records");
-  auto useGeom = configcontext.options().get<bool>("use-full-geometry");
-  auto doStag = o2::itsmft::DPLAlpideParamInitializer::isMFTStaggeringEnabled(configcontext);
-  auto clrofOnly = configcontext.options().get<bool>("cluster-rof-branch-only");
+  // Check if the new CA tracking algorithm is requested
+  bool useCATracking = configcontext.options().get<bool>("enable-ca-tracking");
 
-  auto wf = o2::mft::reco_workflow::getWorkflow(
-    useMC,
-    doStag,
-    useGeom,
-    extDigits,
-    extClusters,
-    clrofOnly,
-    disableRootOutput,
-    runAssessment,
-    processGen,
-    runTracking,
-    nThreads,
-    runTracks2Records);
+  o2::framework::WorkflowSpec workflow;
+  if (useCATracking) {
+    const auto options = o2::mft::ca::readWorkflowOptions(configcontext, o2::mft::ca::WorkflowKind::Reconstruction);
+    workflow = o2::mft::ca_reco_workflow::getWorkflow(options);
+    o2::conf::ConfigurableParam::writeINI("o2mftcarecoflow_configuration.ini");
+  } else {
+    auto useMC = !configcontext.options().get<bool>("disable-mc");
+    auto extDigits = configcontext.options().get<bool>("digits-from-upstream");
+    auto extClusters = configcontext.options().get<bool>("clusters-from-upstream");
+    auto disableRootOutput = configcontext.options().get<bool>("disable-root-output");
+    auto runAssessment = configcontext.options().get<bool>("run-assessment");
+    auto processGen = !configcontext.options().get<bool>("disable-process-gen");
+    auto runTracking = !configcontext.options().get<bool>("disable-tracking");
+    auto nThreads = configcontext.options().get<int>("nThreads");
+    auto runTracks2Records = configcontext.options().get<bool>("run-tracks2records");
+    auto useGeom = configcontext.options().get<bool>("use-full-geometry");
+    auto doStag = o2::itsmft::DPLAlpideParamInitializer::isMFTStaggeringEnabled(configcontext);
+    auto clrofOnly = configcontext.options().get<bool>("cluster-rof-branch-only");
 
-  // configure dpl timer to inject correct firstTForbit: start from the 1st orbit of TF containing 1st sampled orbit
-  o2::raw::HBFUtilsInitializer hbfIni(configcontext, wf);
+    workflow = o2::mft::reco_workflow::getWorkflow(
+      useMC,
+      doStag,
+      useGeom,
+      extDigits,
+      extClusters,
+      clrofOnly,
+      disableRootOutput,
+      runAssessment,
+      processGen,
+      runTracking,
+      nThreads,
+      runTracks2Records);
+  }
 
-  return std::move(wf);
+  o2::raw::HBFUtilsInitializer hbfInitializer(configcontext, workflow);
+  return workflow;
 }
