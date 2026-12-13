@@ -45,18 +45,17 @@ void TimeDeadMap::decodeMap(unsigned long orbit, o2::itsmft::NoiseMap& noisemap,
 std::vector<uint16_t> TimeDeadMap::getDeadChipsAt(unsigned long orbit, bool includeStaticMap, long orbitGapAllowed) const
 { // for time-dependent and (optionally) static part. Use orbitGapAllowed = -1 to ignore check on orbit difference
 
-  std::vector<uint16_t> deadChips;
-
   if (mMAP_VERSION != "3" && mMAP_VERSION != "4") {
     LOG(error) << "Trying to decode time-dependent deadmap version " << mMAP_VERSION << ". Not implemented, doing nothing.";
-    return deadChips;
+    return {};
   }
 
   if (mEvolvingDeadMap.empty()) {
     LOG(warning) << "Time-dependent dead map is empty. Doing nothing.";
-    return deadChips;
+    return {};
   }
 
+  std::vector<uint16_t> deadChips;
   std::vector<uint16_t> closestVec;
   long dT = getMapAtOrbit(orbit, closestVec);
 
