@@ -795,3 +795,32 @@ TEST_CASE("TestSimpleWildcard")
   // be captured by the generic matcher in B
   REQUIRE(devices[2].inputs.size() == 1);
 }
+
+// B declares x: TST/C, a: TST/A/1, b: TST/A; A outputs TST/A/1 ... TST/A/32. The
+// edges A->B of a and b tie in the sort: B's routes must keep a before b, or b
+// takes TST/A/1 and a starves.
+TEST_CASE("TestTiedInputsDeclarationOrder")
+{
+  Outputs outputs;
+  for (o2::header::DataHeader::SubSpecificationType i = 1; i <= 32; ++i) {
+    outputs.emplace_back(OutputSpec{"TST", "A", i});
+  }
+  WorkflowSpec workflow{
+    {"A", {}, outputs},
+    {"B", {InputSpec{"x", "TST", "C"}, InputSpec{"a", "TST", "A", 1}, InputSpec{"b", ConcreteDataTypeMatcher{"TST", "A"}}}},
+    {"C", {}, {OutputSpec{"TST", "C"}}}};
+  std::vector<ComputingResource> resources{ComputingResourceHelpers::getLocalhostResource()};
+  SimpleResourceManager rm(resources);
+  auto configContext = makeEmptyConfigContext();
+  auto channelPolicies = ChannelConfigurationPolicy::createDefaultPolicies(*configContext);
+  auto completionPolicies = CompletionPolicy::createDefaultPolicies();
+  auto callbacksPolicies = CallbacksPolicy::createDefaultPolicies();
+  std::vector<DeviceSpec> devices;
+  DeviceSpecHelpers::dataProcessorSpecs2DeviceSpecs(workflow, channelPolicies, completionPolicies, callbacksPolicies, devices, rm, "workflow-id", *configContext);
+  auto b = std::ranges::find_if(devices, [](auto const& device) { return device.name == "B"; });
+  REQUIRE(b != devices.end());
+  REQUIRE(b->inputs.size() == 3);
+  REQUIRE(b->inputs[0].inputSpecIndex == 1);
+  REQUIRE(b->inputs[1].inputSpecIndex == 2);
+  REQUIRE(b->inputs[2].inputSpecIndex == 0);
+}
