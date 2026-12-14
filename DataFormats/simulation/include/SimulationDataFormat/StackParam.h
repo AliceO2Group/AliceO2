@@ -36,6 +36,16 @@ struct StackParam : public o2::conf::ConfigurableParamHelper<StackParam> {
   std::string transportPrimaryOnnxCCDBPath = "";
   // Local deployment graph, mutually exclusive with the CCDB path.
   std::string transportPrimaryOnnxModelFile = "";
+  // Optional flattened copy of a tree-ensemble ONNX model (pruning_chain/lib/onnx_trees.py). Scores are then computed
+  // natively, which avoids the fixed cost of one onnxruntime call per batch; the ONNX model is still loaded and the two
+  // are compared on test rows at start-up (mismatch aborts).
+  std::string transportPrimaryOnnxNativeTrees = "";
+  // Tracks whose straight-line flight reaches a plane z = z0 within R <= rmax are never rejected: "z0:rmax;z0:rmax" in cm,
+  // e.g. "335:40;-84.5:40;1700:40;-1950:40" for the FT0 and FDD acceptance. Empty disables.
+  std::string transportPrimaryOnnxProtectCones = "";
+  // Rejection threshold per particle type and momentum bin (file "simnet-thresholds-v1", see TrackTransportRules.h).
+  // Replaces transportPrimaryOnnxThreshold for the tracks it covers. Empty disables.
+  std::string transportPrimaryOnnxThresholdTable = "";
   // Record birth scores in MCTrack and transport every track for unbiased truth.
   // Requires pruneKine=false and storeSecondaries=true. No threshold is needed.
   bool transportPrimaryOnnxShadow = false;

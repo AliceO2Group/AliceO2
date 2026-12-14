@@ -25,6 +25,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace o2::data::detail
@@ -104,19 +105,22 @@ inline double trackTransportZAtRadius(const TParticle& p, double radius)
   return p.Vz() + (-b + std::sqrt(std::max(0., b * b - pt * pt * c))) / (pt * pt) * p.Pz();
 }
 
-// Birth-time quantities only, in TrackTransportFeatureNames order. Missing
-// context is NaN; a graph that does not select that context can still classify.
-// motherPdg is the FIRST mother's PDG, including transport mothers.
-inline std::vector<float> makeTrackTransportFeatures(
-  const TParticle& particle, double motherPdg, float mediumCode,
-  double eventX = std::numeric_limits<double>::quiet_NaN(),
-  double eventY = std::numeric_limits<double>::quiet_NaN(),
-  double eventZ = std::numeric_limits<double>::quiet_NaN())
+// Everything that depends on the PDG code alone, cached per thread: the ROOT PDG database lookups are locked and
+// expensive compared with the rest of the feature vector.
+struct TrackTransportPdgInfo {
+  double mass;
+  double charge;
+  int pdgClass;
+  double lifetimeNs;
+};
+
+inline const TrackTransportPdgInfo& trackTransportPdgInfo(int code)
 {
-  const double px = particle.Px(), py = particle.Py(), pz = particle.Pz();
-  const double momentum = std::sqrt(px * px + py * py + pz * pz);
-  const double pt = std::hypot(px, py);
-  const int code = particle.GetPdgCode();
+  thread_local std::unordered_map<int, TrackTransportPdgInfo> cache;
+  const auto found = cache.find(code);
+  if (found != cache.end()) {
+    return found->second;
+  }
   const auto absCode = std::abs(static_cast<int64_t>(code));
   bool massKnown = false;
   double mass = o2::O2DatabasePDG::Mass(code, massKnown);
@@ -144,6 +148,26 @@ inline std::vector<float> makeTrackTransportFeatures(
   } else if (absCode >= 100 && absCode < 1000) {
     pdgClass = charge != 0. ? 4 : 5;
   }
+  return cache.emplace(code, TrackTransportPdgInfo{mass, charge, pdgClass, pdg ? pdg->Lifetime() * 1.e9 : 0.}).first->second;
+}
+
+// Birth-time quantities only, in TrackTransportFeatureNames order. Missing
+// context is NaN; a graph that does not select that context can still classify.
+// motherPdg is the FIRST mother's PDG, including transport mothers.
+inline std::vector<float> makeTrackTransportFeatures(
+  const TParticle& particle, double motherPdg, float mediumCode,
+  double eventX = std::numeric_limits<double>::quiet_NaN(),
+  double eventY = std::numeric_limits<double>::quiet_NaN(),
+  double eventZ = std::numeric_limits<double>::quiet_NaN())
+{
+  const double px = particle.Px(), py = particle.Py(), pz = particle.Pz();
+  const double momentum = std::sqrt(px * px + py * py + pz * pz);
+  const double pt = std::hypot(px, py);
+  const int code = particle.GetPdgCode();
+  const auto absCode = std::abs(static_cast<int64_t>(code));
+  const auto& pdgInfo = trackTransportPdgInfo(code);
+  const double mass = pdgInfo.mass, charge = pdgInfo.charge;
+  const int pdgClass = pdgInfo.pdgClass;
   const double missing = std::numeric_limits<double>::quiet_NaN();
   const double energy = std::sqrt(std::max(0., mass * mass + momentum * momentum));
   const double eta = momentum > std::abs(pz) ? 0.5 * std::log((momentum + pz) / (momentum - pz)) : missing;
@@ -156,7 +180,7 @@ inline std::vector<float> makeTrackTransportFeatures(
           static_cast<float>(theta), static_cast<float>(particle.Vx()), static_cast<float>(particle.Vy()),
           static_cast<float>(particle.Vz()), static_cast<float>(std::hypot(particle.Vx(), particle.Vy())),
           static_cast<float>(particle.T() * 1.e9), static_cast<float>(pdgClass),
-          static_cast<float>(pdg ? pdg->Lifetime() * 1.e9 : 0.),
+          static_cast<float>(pdgInfo.lifetimeNs),
           static_cast<float>(charge != 0. ? pt / (0.3 * 0.5) * 100. : 0.),
           static_cast<float>(trackTransportZAtRadius(particle, 40.)),
           static_cast<float>(trackTransportZAtRadius(particle, 250.)), mediumCode, static_cast<float>(hasMother),
@@ -165,6 +189,68 @@ inline std::vector<float> makeTrackTransportFeatures(
           static_cast<float>(rapidity), static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(dz),
           static_cast<float>(std::hypot(dx, dy)), static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz)),
           static_cast<float>(motherPdg), static_cast<float>(std::abs(motherPdg))};
+}
+
+// The values of makeTrackTransportFeatures for the requested columns only (same formulas, same float casts); a tree
+// model reads a dozen of the 34 columns, the rest need not be computed. out[i] receives column columns[i].
+inline void fillSelectedTrackTransportFeatures(const TParticle& particle, double motherPdg, float mediumCode,
+                                               double eventX, double eventY, double eventZ,
+                                               const uint32_t* columns, size_t count, float* out)
+{
+  const double px = particle.Px(), py = particle.Py(), pz = particle.Pz();
+  const double momentum = std::sqrt(px * px + py * py + pz * pz);
+  const double pt = std::hypot(px, py);
+  const int code = particle.GetPdgCode();
+  const auto absCode = std::abs(static_cast<int64_t>(code));
+  const auto& pdgInfo = trackTransportPdgInfo(code);
+  const double mass = pdgInfo.mass, charge = pdgInfo.charge;
+  const double missing = std::numeric_limits<double>::quiet_NaN();
+  const double energy = std::sqrt(std::max(0., mass * mass + momentum * momentum));
+  for (size_t i = 0; i < count; ++i) {
+    double v = missing;
+    switch (columns[i]) {
+      case 0: v = charge; break;
+      case 1: v = mass; break;
+      case 2: v = energy - mass; break;
+      case 3: v = pt; break;
+      case 4: v = momentum > std::abs(pz) ? 0.5 * std::log((momentum + pz) / (momentum - pz)) : missing; break;
+      case 5: v = std::atan2(py, px); break;
+      case 6: v = momentum > 0. ? std::acos(pz / momentum) : missing; break;
+      case 7: v = particle.Vx(); break;
+      case 8: v = particle.Vy(); break;
+      case 9: v = particle.Vz(); break;
+      case 10: v = std::hypot(particle.Vx(), particle.Vy()); break;
+      case 11: v = particle.T() * 1.e9; break;
+      case 12: v = pdgInfo.pdgClass; break;
+      case 13: v = pdgInfo.lifetimeNs; break;
+      case 14: v = charge != 0. ? pt / (0.3 * 0.5) * 100. : 0.; break;
+      case 15: v = trackTransportZAtRadius(particle, 40.); break;
+      case 16: v = trackTransportZAtRadius(particle, 250.); break;
+      case 17: v = mediumCode; break;
+      case 18: v = std::isfinite(motherPdg) ? (motherPdg != 0. ? 1. : 0.) : missing; break;
+      case 19: v = code; break;
+      case 20: v = static_cast<double>(absCode); break;
+      case 21: v = energy; break;
+      case 22: v = px; break;
+      case 23: v = py; break;
+      case 24: v = pz; break;
+      case 25: v = momentum; break;
+      case 26: v = energy > std::abs(pz) ? 0.5 * std::log((energy + pz) / (energy - pz)) : missing; break;
+      case 27: v = particle.Vx() - eventX; break;
+      case 28: v = particle.Vy() - eventY; break;
+      case 29: v = particle.Vz() - eventZ; break;
+      case 30: v = std::hypot(particle.Vx() - eventX, particle.Vy() - eventY); break;
+      case 31: {
+        const double dx = particle.Vx() - eventX, dy = particle.Vy() - eventY, dz = particle.Vz() - eventZ;
+        v = std::sqrt(dx * dx + dy * dy + dz * dz);
+        break;
+      }
+      case 32: v = motherPdg; break;
+      case 33: v = std::abs(motherPdg); break;
+      default: break;
+    }
+    out[i] = static_cast<float>(v);
+  }
 }
 
 inline bool validTrackTransportOutput(const std::vector<std::vector<int64_t>>& shapes, int index)

@@ -29,7 +29,12 @@
 #include "TGeoMatrix.h"
 #include "TGeoVolume.h"
 #include "TRefArray.h"
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -415,6 +420,220 @@ BOOST_AUTO_TEST_CASE(Primary_mother_context_survives_chunk_serialization)
   BOOST_REQUIRE_EQUAL(restored->mPrimaryMotherPdgs.size(), 2);
   BOOST_CHECK_EQUAL(restored->mPrimaryMotherPdgs[0], 113.);
   BOOST_CHECK(std::isnan(restored->mPrimaryMotherPdgs[1]));
+}
+
+// Secondaries are scored together with their siblings at the first PreTrack that needs a score; protected tracks are never scored.
+BOOST_AUTO_TEST_CASE(Track_scoring_batches_siblings_and_skips_protected_tracks)
+{
+  std::vector<std::vector<double>> batches; // px of the tracks of every model evaluation
+  auto scorer = [&batches](const std::vector<TParticle>& particles, const std::vector<double>& mothers, double, double, double,
+                           std::vector<float>& scores) {
+    BOOST_CHECK_EQUAL(particles.size(), mothers.size());
+    batches.emplace_back();
+    scores.clear();
+    for (const auto& p : particles) {
+      batches.back().push_back(p.Px());
+      scores.push_back(static_cast<float>(p.Px())); // the "score" is px: tracks with px >= 0.5 are rejected
+    }
+  };
+  auto makeStack = [&](bool shadow) {
+    auto stack = std::make_unique<o2::data::Stack>();
+    stack->setTrackScorer(scorer, 0.5, true, shadow, true, false);
+    TParticle root(211, 1, -1, -1, -1, -1, 0.1, 0., 1., 2., 0., 0., 0., 0.);
+    root.SetBit(ParticleStatus::kPrimary);
+    root.SetBit(ParticleStatus::kToBeDone);
+    std::vector<TParticle> primaries{root};
+    stack->initFromPrimaries(primaries);
+    return stack;
+  };
+  auto push = [](o2::data::Stack& stack, int pdg, double px) {
+    int ntr = -1;
+    stack.PushTrack(1, 0, pdg, px, 0., 1., 2., 0., 0., 0., 0., 0., 0., 0., kPDeltaRay, ntr, 1., 0);
+    return ntr;
+  };
+  // the engine state at PreTrack: its PDG code decides the protection, the model features come from the queued birth states
+  const TParticle engine(11, 0, -1, -1, -1, -1, 0., 0., 0., 0., 0., 0., 0., 0.);
+  const TParticle photonEngine(50000050, 0, -1, -1, -1, -1, 0., 0., 0., 0., 0., 0., 0., 0.);
+
+  {
+    auto stack = makeStack(false);
+    const int a = push(*stack, 11, 0.1), b = push(*stack, 11, 0.9), c = push(*stack, 22, 0.2);
+    const int photon = push(*stack, 50000050, 0.9);
+    // the last created secondary is popped first and triggers one evaluation of all its unprotected siblings
+    stack->SetCurrentTrack(c);
+    BOOST_CHECK(stack->transportTrack(engine, 0., 0., 0.));
+    BOOST_REQUIRE_EQUAL(batches.size(), 1u);
+    BOOST_CHECK_EQUAL(batches[0].size(), 3u);
+    stack->SetCurrentTrack(b);
+    BOOST_CHECK(!stack->transportTrack(engine, 0., 0., 0.)); // rejected, from the stored score
+    stack->SetCurrentTrack(a);
+    BOOST_CHECK(stack->transportTrack(engine, 0., 0., 0.));
+    BOOST_CHECK_EQUAL(batches.size(), 1u); // siblings did not trigger another evaluation
+    // an optical photon is protected: kept without being scored
+    stack->SetCurrentTrack(photon);
+    BOOST_CHECK(stack->transportTrack(photonEngine, 0., 0., 0.));
+    BOOST_CHECK_EQUAL(batches.size(), 1u);
+    // a root is scored on its own
+    stack->SetCurrentTrack(0);
+    BOOST_CHECK(stack->transportTrack(TParticle(211, 0, -1, -1, -1, -1, 0.1, 0., 1., 2., 0., 0., 0., 0.), 0., 0., 0.));
+    BOOST_REQUIRE_EQUAL(batches.size(), 2u);
+    BOOST_CHECK_EQUAL(batches[1].size(), 1u);
+  }
+  batches.clear();
+  {
+    // shadow mode scores everything, protected tracks included, and never rejects
+    auto stack = makeStack(true);
+    const int photon = push(*stack, 50000050, 0.9);
+    stack->SetCurrentTrack(photon);
+    BOOST_CHECK(stack->transportTrack(photonEngine, 0., 0., 0.));
+    BOOST_REQUIRE_EQUAL(batches.size(), 1u);
+    BOOST_CHECK_EQUAL(batches[0].size(), 1u);
+  }
+}
+
+BOOST_AUTO_TEST_CASE(Track_transport_selected_features_equal_the_full_vector)
+{
+  using namespace o2::data::detail;
+  // every column, over a spread of particles including invalid ones: the selected-only path must give the same floats
+  std::vector<uint32_t> all(34);
+  for (uint32_t i = 0; i < all.size(); ++i) {
+    all[i] = i;
+  }
+  const int codes[] = {22, 11, -11, 13, 211, -2212, 2112, 50000050, 1000020040, 421, 12, 999999};
+  double seed = 0.37;
+  auto next = [&seed]() { seed = std::fmod(seed * 7.31 + 0.113, 1.); return seed; };
+  int checked = 0;
+  for (const int code : codes) {
+    for (int k = 0; k < 40; ++k) {
+      const double px = (next() - 0.5) * 40., py = (next() - 0.5) * 40., pz = (next() - 0.5) * 400.;
+      TParticle p(code, 0, -1, -1, -1, -1, px, py, pz, std::sqrt(px * px + py * py + pz * pz) + 0.1, (next() - 0.5) * 300.,
+                  (next() - 0.5) * 300., (next() - 0.5) * 900., next() * 1e-6);
+      const double mother = k % 3 == 0 ? 0. : (k % 3 == 1 ? 211. : std::numeric_limits<double>::quiet_NaN());
+      const float medium = k % 2 ? 2.f : 0.f;
+      const auto full = makeTrackTransportFeatures(p, mother, medium, 0.1, -0.2, 3.);
+      std::vector<float> part(34, -777.f);
+      fillSelectedTrackTransportFeatures(p, mother, medium, 0.1, -0.2, 3., all.data(), all.size(), part.data());
+      for (size_t c = 0; c < 34; ++c) {
+        BOOST_CHECK_MESSAGE((std::isnan(full[c]) && std::isnan(part[c])) || full[c] == part[c],
+                            "column " << c << " code " << code << ": " << full[c] << " vs " << part[c]);
+        ++checked;
+      }
+    }
+  }
+  BOOST_CHECK_EQUAL(checked, 12 * 40 * 34);
+  // a subset in a different order
+  const uint32_t subset[] = {19, 0, 12, 5};
+  const TParticle p(11, 0, -1, -1, -1, -1, 1., 2., 3., 4., 0., 0., 0., 0.);
+  const auto full = makeTrackTransportFeatures(p, 0., 0.f);
+  float out[4];
+  fillSelectedTrackTransportFeatures(p, 0., 0.f, 0., 0., 0., subset, 4, out);
+  for (int i = 0; i < 4; ++i) {
+    BOOST_CHECK_EQUAL(out[i], full[subset[i]]);
+  }
+}
+
+BOOST_AUTO_TEST_CASE(Track_transport_rules_cones_and_thresholds)
+{
+  using namespace o2::data::detail;
+  ConeProtection cones("335:40;-84.5:40");
+  BOOST_CHECK_EQUAL(cones.size(), 2u);
+  BOOST_CHECK(cones.protects(0., 0., 0., 0.1, 0., 10.));    // reaches z=335 at R = 3.35
+  BOOST_CHECK(!cones.protects(0., 0., 0., 2., 0., 10.));    // R = 67 at the plane
+  BOOST_CHECK(cones.protects(0., 0., 0., 0., 0.1, -5.));    // towards the C side
+  BOOST_CHECK(!cones.protects(0., 0., 400., 0., 0., 5.));   // already behind the A plane
+  BOOST_CHECK(!cones.protects(0., 0., 0., 1., 0., 0.));     // no longitudinal motion
+  BOOST_CHECK(!ConeProtection().protects(0., 0., 0., 0., 0., 1.));
+  BOOST_CHECK_THROW(ConeProtection("335"), std::runtime_error);
+  BOOST_CHECK_THROW(ConeProtection("0:40"), std::runtime_error);
+  BOOST_CHECK_THROW(ConeProtection("335:-1"), std::runtime_error);
+
+  const std::string path = "testStack_thresholds.txt";
+  {
+    std::ofstream out(path);
+    out << "simnet-thresholds-v1 5 2\n0 0.1 1e9\n"
+        << "0.9 0.8\n"      // gamma
+        << "0.7 0.6\n"      // e+-
+        << "0.5 0.4\n"      // mu
+        << "0.3 0.2\n"      // hadrons
+        << "0.15 1.0000000000000002\n"; // other, nothing rejected at high momentum
+  }
+  const ThresholdTable table(path);
+  BOOST_CHECK_EQUAL(table.bins(), 2u);
+  BOOST_CHECK_EQUAL(table.lookup(22, 0.01, 0., 0., -1.), 0.9);
+  BOOST_CHECK_EQUAL(table.lookup(-11, 0., 0., 5., -1.), 0.6);
+  BOOST_CHECK_EQUAL(table.lookup(211, 0.05, 0., 0., -1.), 0.3);
+  BOOST_CHECK_EQUAL(table.lookup(1000020040, 0.1, 0., 0., -1.), 1.0000000000000002); // edge value belongs to the upper bin
+  BOOST_CHECK_EQUAL(table.lookup(22, 0., 0., 0., -1.), 0.9);                          // p = 0 is the first bin
+  BOOST_CHECK_EQUAL(ThresholdTable().lookup(22, 1., 0., 0., 0.42), 0.42);
+  {
+    std::ofstream out(path);
+    out << "simnet-thresholds-v1 5 1\n0 1e9\n0.9 0.9 0.9 0.9 1.5\n";
+  }
+  BOOST_CHECK_THROW(ThresholdTable{path}, std::runtime_error);
+  std::remove(path.c_str());
+
+  // inside the stack: score 0.8 for every track
+  auto scorer = [](const std::vector<TParticle>& particles, const std::vector<double>&, double, double, double, std::vector<float>& scores) {
+    scores.assign(particles.size(), 0.8f);
+  };
+  auto makeStack = []() {
+    auto stack = std::make_unique<o2::data::Stack>();
+    TParticle root(211, 1, -1, -1, -1, -1, 0.1, 0., 1., 2., 0., 0., 0., 0.);
+    root.SetBit(ParticleStatus::kPrimary);
+    root.SetBit(ParticleStatus::kToBeDone);
+    std::vector<TParticle> primaries{root};
+    stack->initFromPrimaries(primaries);
+    return stack;
+  };
+  auto push = [](o2::data::Stack& stack, int pdg, double px, double py, double pz) {
+    int ntr = -1;
+    stack.PushTrack(1, 0, pdg, px, py, pz, std::sqrt(px * px + py * py + pz * pz), 0., 0., 0., 0., 0., 0., 0., kPDeltaRay, ntr, 1., 0);
+    return ntr;
+  };
+  auto engineOf = [](int pdg, double px, double py, double pz) {
+    return TParticle(pdg, 0, -1, -1, -1, -1, px, py, pz, std::sqrt(px * px + py * py + pz * pz), 0., 0., 0., 0.);
+  };
+  {
+    auto stack = makeStack();
+    stack->setTrackScorer(scorer, 0.5, true, false, true, false);
+    stack->setTrackRules("335:40");
+    const int toward = push(*stack, 22, 0.1, 0., 10.), away = push(*stack, 22, 5., 0., 1.);
+    stack->SetCurrentTrack(away);
+    BOOST_CHECK(!stack->transportTrack(engineOf(22, 5., 0., 1.), 0., 0., 0.));   // rejected: 0.8 >= 0.5
+    stack->SetCurrentTrack(toward);
+    BOOST_CHECK(stack->transportTrack(engineOf(22, 0.1, 0., 10.), 0., 0., 0.));  // flies at FT0: protected
+    BOOST_CHECK_EQUAL(stack->GetCurrentTrackNumber(), toward);
+  }
+  {
+    // several planes as given on the command line: -confKey splits on ';', so they are separated by ','
+    auto stack = makeStack();
+    stack->setTrackScorer(scorer, 0.5, true, false, true, false);
+    stack->setTrackRules("335:40,-84.5:40");
+    const int toC = push(*stack, 22, 0., 0.1, -5.), toA = push(*stack, 22, 0.1, 0., 10.), side = push(*stack, 22, 5., 0., 1.);
+    stack->SetCurrentTrack(side);
+    BOOST_CHECK(!stack->transportTrack(engineOf(22, 5., 0., 1.), 0., 0., 0.));
+    stack->SetCurrentTrack(toA);
+    BOOST_CHECK(stack->transportTrack(engineOf(22, 0.1, 0., 10.), 0., 0., 0.));
+    stack->SetCurrentTrack(toC);
+    BOOST_CHECK(stack->transportTrack(engineOf(22, 0., 0.1, -5.), 0., 0., 0.));
+  }
+  {
+    // the table replaces the single threshold: gamma threshold 0.9 keeps a 0.8 score, e+- threshold 0.7 rejects it
+    const std::string tablePath = "testStack_thresholds2.txt";
+    {
+      std::ofstream out(tablePath);
+      out << "simnet-thresholds-v1 5 1\n0 1e9\n0.9 0.7 0.5 0.5 0.5\n";
+    }
+    auto stack = makeStack();
+    stack->setTrackScorer(scorer, 0.5, true, false, true, false);
+    stack->setTrackRules("", ThresholdTable(tablePath));
+    std::remove(tablePath.c_str());
+    const int gamma = push(*stack, 22, 1., 0., 1.), electron = push(*stack, 11, 1., 0., 1.);
+    stack->SetCurrentTrack(electron);
+    BOOST_CHECK(!stack->transportTrack(engineOf(11, 1., 0., 1.), 0., 0., 0.));
+    stack->SetCurrentTrack(gamma);
+    BOOST_CHECK(stack->transportTrack(engineOf(22, 1., 0., 1.), 0., 0., 0.));
+  }
 }
 
 // modifiesHit flags the current track without touching hit mask or pruning
