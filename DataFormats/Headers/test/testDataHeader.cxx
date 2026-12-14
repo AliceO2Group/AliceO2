@@ -21,6 +21,7 @@
 #include "Headers/Stack.h"
 
 #include <chrono>
+#include <vector>
 
 using system_clock = std::chrono::system_clock;
 using TimeScale = std::chrono::nanoseconds;
@@ -331,6 +332,25 @@ BOOST_AUTO_TEST_CASE(headerStack_test)
   // let's assume we have some stack that is missing the required DataHeader at the beginning:
   Stack s6{new_delete_resource(), DataHeader{}, s1.data()};
   BOOST_CHECK(s6.size() == sizeof(DataHeader) + s1.size());
+}
+
+BOOST_AUTO_TEST_CASE(headerStack_bounds_test)
+{
+  Stack s{DataHeader{gDataDescriptionInvalid, gDataOriginInvalid, DataHeader::SubSpecificationType{0}, 0}, test::MetaHeader{42}};
+  std::vector<std::byte> buffer(s.data(), s.data() + s.size());
+  auto* dh = reinterpret_cast<DataHeader*>(buffer.data());
+  BOOST_REQUIRE(get<test::MetaHeader*>(buffer.data(), buffer.size()) != nullptr);
+  BOOST_CHECK(get<test::MetaHeader*>(buffer.data(), sizeof(BaseHeader) - 1) == nullptr);
+  // the next header lies beyond the given length: the stack is inconsistent
+  BOOST_CHECK_THROW(get<test::MetaHeader*>(buffer.data(), sizeof(DataHeader)), std::runtime_error);
+  BOOST_CHECK(get<DataHeader*>(buffer.data(), sizeof(DataHeader)) == dh);
+  // a header size pointing past the buffer
+  dh->headerSize = 1 << 30;
+  BOOST_CHECK_THROW(get<test::MetaHeader*>(buffer.data(), buffer.size()), std::runtime_error);
+  // a header size of 0 with the next header flag used to loop forever
+  dh->headerSize = 0;
+  BOOST_CHECK_THROW(get<test::MetaHeader*>(buffer.data(), buffer.size()), std::runtime_error);
+  BOOST_CHECK_THROW(get<test::MetaHeader*>(buffer.data()), std::runtime_error);
 }
 
 BOOST_AUTO_TEST_CASE(Descriptor_benchmark)

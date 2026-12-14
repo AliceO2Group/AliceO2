@@ -1951,8 +1951,9 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
         return std::nullopt;
       }
       auto* headerData = parts.At(pi)->GetData();
-      auto sih = o2::header::get<SourceInfoHeader*>(headerData);
-      auto dh = o2::header::get<DataHeader*>(headerData);
+      auto headerSize = parts.At(pi)->GetSize();
+      auto sih = o2::header::get<SourceInfoHeader*>(headerData, headerSize);
+      auto dh = o2::header::get<DataHeader*>(headerData, headerSize);
       if (sih) {
         O2_SIGNPOST_EVENT_EMIT(device, cid, "handle_data", "Got SourceInfoHeader with state %d", (int)sih->state);
         info.state = sih->state;
@@ -1963,7 +1964,7 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
         }
         continue;
       }
-      auto dih = o2::header::get<DomainInfoHeader*>(headerData);
+      auto dih = o2::header::get<DomainInfoHeader*>(headerData, headerSize);
       if (dih) {
         O2_SIGNPOST_EVENT_EMIT(device, cid, "handle_data", "Got DomainInfoHeader with oldestPossibleTimeslice %d", (int)dih->oldestPossibleTimeslice);
         insertInputInfo(pi, 2, InputType::DomainInfo, info.id);
@@ -1983,7 +1984,7 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
         O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "handle_data", "DataHeader payloadSize mismatch");
         continue;
       }
-      auto dph = o2::header::get<DataProcessingHeader*>(headerData);
+      auto dph = o2::header::get<DataProcessingHeader*>(headerData, headerSize);
       // We only deal with the tracking of parts if the log is enabled.
       // This is because in principle we should track the size of each of
       // the parts and sum it up. Not for now.
