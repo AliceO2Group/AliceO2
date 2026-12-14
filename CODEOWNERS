@@ -113,7 +113,7 @@
 /GPU                          @davidrohr
 #/GPU/Common
 #/GPU/GPUTracking
-/GPU/GPUTracking/TRDTracking  @davidrohr
+/GPU/TRDTracking              @davidrohr
 /GPU/TPCFastTransformation    @davidrohr @sgorbuno
 /GPU/TPCSpaceChargeBase       @davidrohr @ehellbar
 

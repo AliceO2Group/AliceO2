@@ -98,6 +98,8 @@ include(O2AddHipifiedLibrary)
 add_subdirectory(Common)
 add_subdirectory(Framework)
 add_subdirectory(GPU)
+add_subdirectory(GPU/GPUbenchmark) # TODO: Temporary, to not inherit the CMAKE_CXX_FLAGS of GPU/CMakeLists.txt, revert and add from GPU/CMakeLists.txt again
+add_subdirectory(GPU/Workflow)
 add_subdirectory(DataFormats)
 add_subdirectory(Utilities)
 add_subdirectory(CCDB)

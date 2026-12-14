@@ -13,7 +13,7 @@ set(MODULE GPUCommon)
 
 if(ALIGPU_BUILD_TYPE STREQUAL "O2")
   o2_add_library(${MODULE}
-                 SOURCES ../GPUTracking/utils/EmptyFile.cxx
+                 SOURCES ../GPUUtilities/utils/EmptyFile.cxx
                  TARGETVARNAME targetName
                  PUBLIC_LINK_LIBRARIES O2::FrameworkLogger)
   target_include_directories(${targetName}

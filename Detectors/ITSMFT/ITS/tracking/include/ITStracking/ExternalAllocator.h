@@ -18,7 +18,7 @@
 
 #include <memory_resource>
 #include "GPUO2ExternalUser.h"
-#include "Base/GPUMemoryResource.h"
+#include "GPUMemoryResource.h"
 
 namespace o2::its
 {

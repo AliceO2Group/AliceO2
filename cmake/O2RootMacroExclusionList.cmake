@@ -34,16 +34,16 @@ list(APPEND O2_ROOT_MACRO_EXCLUSION_LIST
             Detectors/gconfig/g4Config.C
             Detectors/TRD/macros/ParseTrapRawOutput.C
             Detectors/EMCAL/calib/macros/ReadTestBadChannelMap_CCDBApi.C
-            GPU/GPUTracking/display/filterMacros/TRDCandidate.C
-            GPU/GPUTracking/display/filterMacros/hasTRD.C
-            GPU/GPUTracking/display/filterMacros/filterGPUTrack.C
-            GPU/GPUTracking/display/filterMacros/filterTPCTrack.C
-            GPU/GPUTracking/Merger/macros/checkPropagation.C # Needs AliRoot AliExternalTrackParam
-            GPU/GPUTracking/Standalone/tools/dumpTRDClusterMatrices.C # Needs AliRoot AliCDBManager, AliGeomManager and AliTRDgeometry
-            GPU/GPUTracking/Standalone/tools/dumpGPUDefParam.C # Exampple, which needs special headers to work
-            GPU/GPUTracking/TRDTracking/macros/checkDbgOutput.C # Needs AliRoot TStatToolkit
+            GPU/GPUUtilities/display/filterMacros/TRDCandidate.C
+            GPU/GPUUtilities/display/filterMacros/hasTRD.C
+            GPU/GPUUtilities/display/filterMacros/filterGPUTrack.C
+            GPU/GPUUtilities/display/filterMacros/filterTPCTrack.C
+            GPU/TPCMerger/macros/checkPropagation.C # Needs AliRoot AliExternalTrackParam
+            GPU/GPUStandalone/tools/dumpTRDClusterMatrices.C # Needs AliRoot AliCDBManager, AliGeomManager and AliTRDgeometry
+            GPU/GPUStandalone/tools/dumpGPUDefParam.C # Exampple, which needs special headers to work
+            GPU/TRDTracking/macros/checkDbgOutput.C # Needs AliRoot TStatToolkit
             GPU/TPCFastTransformation/devtools/loadlibs.C # Special macro
-            GPU/GPUTracking/TRDTracking/macros/run_trd_tracker.C # Not yet ready
+            GPU/TRDTracking/macros/run_trd_tracker.C # Not yet ready
             Detectors/TOF/prototyping/ConvertRun2CalibrationToO2.C
             Generators/share/external/hijing.C
             Generators/share/external/QEDepem.C
