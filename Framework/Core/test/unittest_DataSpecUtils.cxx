@@ -471,6 +471,11 @@ TEST_CASE("Includes")
   auto inputsFromQuery = DataDescriptorQueryBuilder::parse("b0:TST/FOO/0;b1:TST/FOO/1");
   CHECK(!DataSpecUtils::includes(inputsFromQuery[0], inputsFromQuery[1]));
   CHECK(!DataSpecUtils::includes(inputsFromQuery[1], inputsFromQuery[0]));
+
+  // A negated subspec does not include the subspec it negates
+  auto negated = DataDescriptorQueryBuilder::parse("x:TST/A/!1;y:TST/A/1");
+  CHECK(!DataSpecUtils::includes(negated[0], negated[1]));
+  CHECK(!DataSpecUtils::includes(negated[1], negated[0]));
 }
 
 TEST_CASE("optionalConcreteDataMatcherFrom")
