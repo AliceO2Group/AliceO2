@@ -76,6 +76,13 @@ void ITSTPCMatchingQCDevice::init(InitContext& /*ic*/)
 void ITSTPCMatchingQCDevice::run(o2::framework::ProcessingContext& pc)
 {
   o2::base::GRPGeomHelper::instance().checkUpdates(pc);
+  if (mDoK0QC) { // drift velocity for the time correction of the TPC-only V0 prongs in the refit
+    mTPCVDriftHelper.extractCCDBInputs(pc);
+    if (mTPCVDriftHelper.isUpdated()) {
+      mMatchITSTPCQC->setTPCVDrift(mTPCVDriftHelper.getVDriftObject().getVDrift());
+      mTPCVDriftHelper.acknowledgeUpdate();
+    }
+  }
   static bool wasSVParamInitialized = false;
   if (!wasSVParamInitialized) {
     pc.inputs().get<o2::vertexing::SVertexerParams*>("SVParam");
@@ -119,6 +126,9 @@ void ITSTPCMatchingQCDevice::finaliseCCDB(ConcreteDataMatcher& matcher, void* ob
   if (matcher == ConcreteDataMatcher("GLO", "SVPARAM", 0)) {
     return;
   }
+  if (mTPCVDriftHelper.accountCCDBInputs(matcher, obj)) {
+    return;
+  }
 }
 } // namespace globaltracking
 
@@ -138,6 +148,7 @@ DataProcessorSpec getITSTPCMatchingQCDevice(bool useMC, bool doK0QC, std::string
     dataRequest->requestPrimaryVertices(useMC);
     dataRequest->requestSecondaryVertices(useMC);
     dataRequest->requestTPCClusters(false);
+    o2::tpc::VDriftHelper::requestCCDBInputs(dataRequest->inputs);
   }
   auto ccdbRequest = std::make_shared<o2::base::GRPGeomRequest>(false,                          // orbitResetTime
                                                                 true,                           // GRPECS=true

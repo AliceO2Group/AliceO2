@@ -110,6 +110,7 @@ class TrackMCStudy final : public Task
   bool acceptMCCharged(const MCTrack& tr, const o2::MCCompLabel& lb, int followDec = -1);
   bool propagateToRefX(o2::track::TrackParCov& trcTPC, o2::track::TrackParCov& trcITS);
   bool refitV0(int i, o2::dataformats::V0& v0, const o2::globaltracking::RecoContainer& recoData);
+  o2::track::TrackParCov getProngSeed(GTrackID gid, int vtxID, const o2::globaltracking::RecoContainer& recoData) const;
   bool refitCascade(int i, o2::dataformats::Cascade& casc, o2::dataformats::V0& v0, const o2::globaltracking::RecoContainer& recoData);
   void updateTimeDependentParams(ProcessingContext& pc);
   float getDCAYCut(float pt) const;
@@ -1415,8 +1416,8 @@ bool TrackMCStudy::addMCParticle(const MCTrack& mcPart, const o2::MCCompLabel& l
 bool TrackMCStudy::refitV0(int i, o2::dataformats::V0& v0, const o2::globaltracking::RecoContainer& recoData)
 {
   const auto& id = recoData.getV0sIdx()[i];
-  auto seedP = recoData.getTrackParam(id.getProngID(0));
-  auto seedN = recoData.getTrackParam(id.getProngID(1));
+  auto seedP = getProngSeed(id.getProngID(0), id.getVertexID(), recoData);
+  auto seedN = getProngSeed(id.getProngID(1), id.getVertexID(), recoData);
   bool isTPConly = (id.getProngID(0).getSource() == GTrackID::TPC) || (id.getProngID(1).getSource() == GTrackID::TPC);
   const auto& svparam = o2::vertexing::SVertexerParams::Instance();
   if (svparam.mTPCTrackPhotonTune && isTPConly) {
@@ -1460,6 +1461,32 @@ bool TrackMCStudy::refitV0(int i, o2::dataformats::V0& v0, const o2::globaltrack
   return true;
 }
 
+o2::track::TrackParCov TrackMCStudy::getProngSeed(GTrackID gid, int vtxID, const o2::globaltracking::RecoContainer& recoData) const
+{
+  // prong track as the V0 finder fits it (SVertexer::processTPCTrack, correctTPCTrack): a TPC-only track with clusters on one side
+  // only is shifted in z from its time0 to the time of the vertex of the V0, its z error enlarged by the vertex time error; one with
+  // clusters on both sides keeps its z, the error enlarged by half its time window. Same as SVStudySpec::getProngSeed
+  auto seed = recoData.getTrackParam(gid);
+  if (gid.getSource() != GTrackID::TPC) {
+    return seed;
+  }
+  const auto& trTPC = recoData.getTPCTrack(gid);
+  const float mus2TB = 1.f / (8 * o2::constants::lhc::LHCBunchSpacingMUS);
+  const float tpcBin2Z = mTPCVDriftHelper.getVDriftObject().getVDrift() / mus2TB; // as in SVertexer::setTPCVDrift / setTPCTBin
+  float tTB = trTPC.getTime0();
+  float tTBErr = 0.5f * (trTPC.getDeltaTBwd() + trTPC.getDeltaTFwd());
+  if (!trTPC.hasBothSidesClusters()) {
+    const auto& ts = recoData.getPrimaryVertex(vtxID).getTimeStamp();
+    tTB = ts.getTimeStamp() * mus2TB;
+    tTBErr = ts.getTimeStampError() * mus2TB;
+  }
+  const float dDrift = (tTB - trTPC.getTime0()) * tpcBin2Z;
+  const float driftErr = tTBErr * tpcBin2Z;
+  seed.setZ(trTPC.getZ() + (trTPC.hasASideClustersOnly() ? dDrift : -dDrift));
+  seed.setCov(seed.getSigmaZ2() + driftErr * driftErr, o2::track::kSigZ2);
+  return seed;
+}
+
 bool TrackMCStudy::refitCascade(int i, o2::dataformats::Cascade& casc, o2::dataformats::V0& v0, const o2::globaltracking::RecoContainer& recoData)
 {
   const auto& cascIdx = recoData.getCascadesIdx()[i];
@@ -1467,7 +1494,7 @@ bool TrackMCStudy::refitCascade(int i, o2::dataformats::Cascade& casc, o2::dataf
     v0.invalidate();
     return false;
   }
-  auto bach = recoData.getTrackParam(cascIdx.getBachelorID());
+  auto bach = getProngSeed(cascIdx.getBachelorID(), cascIdx.getVertexID(), recoData);
   if (mFitterCasc.process(v0, bach) == 0) {
     return false;
   }
