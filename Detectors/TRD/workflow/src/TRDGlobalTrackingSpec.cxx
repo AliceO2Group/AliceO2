@@ -1045,7 +1045,7 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
     float yPosCorrUp = mTrackletsCalib[trkltId].getY() - tiltCorrUp + yCorrPileUp;
 
     int nTrackletsChamber = mTracker->GetNtrackletsChamber(trk.getCollisionId(), trkltDet);
-    float angularPull = (mTrackletsCalib[trkltId].getDy() + dyTiltCorr - mRecoParam.convertAngleToDy(trkParam->getSnp())) / std::sqrt(mRecoParam.getDyRes(trkParam->getSnp(), nTrackletsChamber));
+    float angularPull = (mTrackletsCalib[trkltId].getDy() + dyTiltCorr - mRecoParam.convertAngleToDy(trkParam->getSnp())) / std::sqrt(mRecoParam.getDyRes(trkParam->getSnp()));
 
     // Correction of y position based on angular pull
     if (mRec->GetParam().rec.trd.useAngularPull == 3 || mRec->GetParam().rec.trd.useAngularPull == 4) {
@@ -1053,14 +1053,12 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
       yPosCorrUp += corrPull;
     }
     
-    float overlapScore = 1.f;
-    if (mRec->GetParam().rec.trd.tagBadTrackletCharges == 2) {
-      overlapScore = mRecoParam.getOverlapScore(mTrackletsRaw[trkltId].getQ0(), mTrackletsRaw[trkltId].getQ1(), mTrackletsRaw[trkltId].getQ2(), dEdxTotTPC, nTrackletsChamber);
-    }
+    float overlapScore = mRecoParam.getOverlapScore(mTrackletsRaw[trkltId].getQ0(), mTrackletsRaw[trkltId].getQ1(), mTrackletsRaw[trkltId].getQ2(), 1.f/CAMath::Sqrt(1.f + trkParam->getSnp() * trkParam->getSnp() / (1.f - trkParam->getSnp() * trkParam->getSnp()) + trkParam->getTgl() * trkParam->getTgl()), dEdxTotTPC, nTrackletsChamber);
 
     std::array<float, 2> trkltPosUp{yPosCorrUp, zPosCorrUp};
     std::array<float, 3> trkltCovUp;
-    mRecoParam.recalcTrkltCov(tilt, trkParam->getSnp(), pad->getRowSize(mTrackletsRaw[trkltId].getPadRow()), trkltCovUp, (mRec->GetParam().rec.trd.useAngularPull != 0 ? angularPull : 0.), mRec->GetParam().rec.trd.tagBadTrackletCharges != 2 ? nTrackletsChamber : 0, overlapScore);
+    // no direct dependence on TRD occupancy since this is already included in the overlapScore
+    mRecoParam.recalcTrkltCov(tilt, trkParam->getSnp(), pad->getRowSize(mTrackletsRaw[trkltId].getPadRow()), trkltCovUp, (mRec->GetParam().rec.trd.useAngularPull != 0 ? angularPull : 0.), 0, overlapScore);
     trkltCovUp[0] += yAddErrPileUp2;
 
     chi2 += trkParam->getPredictedChi2(trkltPosUp, trkltCovUp);

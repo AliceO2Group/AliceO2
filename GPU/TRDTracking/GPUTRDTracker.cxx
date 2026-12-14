@@ -680,13 +680,6 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
             continue;
           }
           
-          if (Param().rec.trd.tagBadTrackletCharges == 1) {
-            // In this case we reject tracklet if charge correlations say it is probably a fake/overlap
-            if (mRecoParam->getOverlapScore(tracklets[trkltIdx].GetQ0(), tracklets[trkltIdx].GetQ1(), tracklets[trkltIdx].GetQ2(), mTrackAttribs[iTrk].mDEdxTotTPC, nTrackletsChamber) < 0.2) {
-              continue;
-            }
-          }
-          
           float projY, projZ;
           prop->getPropagatedYZ(spacePoints[trkltIdx].getX(), projY, projZ);
           // correction for tilted pads (only applied if deltaZ < lPad && track z err << lPad)
@@ -722,7 +715,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
           float trkltCovTmp[3] = {0.f};
           if ((CAMath::Abs(deltaY) < roadY) && (CAMath::Abs(deltaZ) < roadZ)) { // TODO: check if this is still necessary after the cut before propagation of track
             // tracklet is in window: get predicted chi2 for update and store tracklet index if best guess
-            mRecoParam->recalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[trkltIdx].GetZbin()), trkltCovTmp, (Param().rec.trd.useAngularPull == 2 || Param().rec.trd.useAngularPull == 4 ? angularPull : 0.f), nTrackletsChamber);
+            mRecoParam->recalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[trkltIdx].GetZbin()), trkltCovTmp, (Param().rec.trd.useAngularPull == 2 || Param().rec.trd.useAngularPull == 4 ? angularPull : 0.f), nTrackletsChamber, 1.f);
             trkltCovTmp[0] += pileUp.yAddErr2;
             float chi2 = prop->getPredictedChi2(trkltPosTmpYZ, trkltCovTmp);
 
@@ -773,7 +766,11 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
             if ((chi2 > Param().rec.trd.maxChi2) || (Param().rec.trd.applyDeflectionCut && CAMath::Abs(angularPull) > 4)) {
               continue;
             }
-            Hypothesis hypo{trkWork->getNlayersFindable(), iCandidate, trkltIdx, trkWork->getChi2() + chi2};
+            // We reject tracklets if charge correlations say it is probably a fake/overlap
+            if (mRecoParam->getOverlapScore(tracklets[trkltIdx].GetQ0(), tracklets[trkltIdx].GetQ1(), tracklets[trkltIdx].GetQ2(), 1.f/CAMath::Sqrt(1.f + trkWork->getSnp() * trkWork->getSnp() / (1.f - trkWork->getSnp() * trkWork->getSnp()) + trkWork->getTgl() * trkWork->getTgl()), mTrackAttribs[iTrk].mDEdxTotTPC, nTrackletsChamber) < 0.2) {
+              continue;
+            }
+            Hypothesis hypo(trkWork->getNlayersFindable(), iCandidate, trkltIdx, trkWork->getChi2() + chi2);
             InsertHypothesis(hypo, nCurrHypothesis, hypothesisIdxOffset);
           } // end tracklet in window
         } // tracklet loop
@@ -894,22 +891,20 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
 
       const auto currDet = tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetDetector();
       int nTrackletsChamber = GetNtrackletsChamber(collisionId, currDet);
-      float angularPull = GetAngularPull(spacePoints[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].getDy() + dyTiltCorr, trkWork->getSnp(), nTrackletsChamber);
+      float angularPull = GetAngularPull(spacePoints[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].getDy() + dyTiltCorr, trkWork->getSnp(), 0);
 
       // Correction of y position based on angular pull
       if (Param().rec.trd.useAngularPull == 3 || Param().rec.trd.useAngularPull == 4) {
         float corrPull = -CAMath::Min(CAMath::Max(angularPull, -5.f), 5.f) * mRecoParam->getCorrYDy(trkWork->getSnp());
         yPosCorrUp += corrPull;
       }
-      
-      float overlapScore = 1.f;
-      if (Param().rec.trd.tagBadTrackletCharges == 2) {
+
         // In this case we reject tracklet if charge correlations say it is probably a fake/overlap
-        overlapScore = mRecoParam->getOverlapScore(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ0(), tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ1(), tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ2(), mTrackAttribs[iTrk].mDEdxTotTPC, nTrackletsChamber);
-      }
+      float overlapScore = mRecoParam->getOverlapScore(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ0(), tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ1(), tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ2(), 1.f/CAMath::Sqrt(1.f + trkWork->getSnp() * trkWork->getSnp() / (1.f - trkWork->getSnp() * trkWork->getSnp()) + trkWork->getTgl() * trkWork->getTgl()), mTrackAttribs[iTrk].mDEdxTotTPC, nTrackletsChamber);
 
       float trkltPosUp[2] = {yPosCorrUp, zPosCorrUp};
       float trkltCovUp[3] = {0.f};
+
       mRecoParam->recalcTrkltCov(tilt, trkWork->getSnp(), pad->GetRowSize(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetZbin()), trkltCovUp, ((Param().rec.trd.useAngularPull != 0) ? angularPull : 0.f), nTrackletsChamber, overlapScore);
       trkltCovUp[0] += pileUp.yAddErr2;
 

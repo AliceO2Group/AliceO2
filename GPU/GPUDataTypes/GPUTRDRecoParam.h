@@ -56,7 +56,7 @@ class GPUTRDRecoParam
   GPUd() float getCorrYDy(float snp) const { return ((snp < mLorentzAngle) ? CAMath::Sqrt(mCorrYDyA + mCorrYDyCM * (snp - mLorentzAngle) * (snp - mLorentzAngle)) : CAMath::Sqrt(mCorrYDyA + mCorrYDyCP * (snp - mLorentzAngle) * (snp - mLorentzAngle))); }
   GPUd() float getPileUpProbTracklet(int nBC, bool withChargeInfo, bool Q0 = true, bool Q1 = true) const;
   GPUd() float getPileUpProbTrack(int nBC, std::array<int, 6> Q0, std::array<int, 6> Q1) const;
-  GPUd() float getOverlapScore(int Q0, int Q1, int Q2, float TPCdEdxTot, int occupancy) const;
+  GPUd() float getOverlapScore(int Q0, int Q1, int Q2, float corr, float TPCdEdxTot, int occupancy) const;
   GPUd() float getOverlapScore2D(int type, float x, float y, int occupancy) const;
   GPUd() float getOverlapMainParam(int type, float x, float y, int occupancy) const;
   GPUd() float getOverlapLowQParam(int type, float x, int occupancy) const;
@@ -90,7 +90,7 @@ class GPUTRDRecoParam
   // error parametrization for dy vs occupancy defined as ntracklets within chamber (prop to sqrt(occupancy))
   float mOccDyA{2.5e-4f};
   // error parametrization vs overlap score
-  float mOverlapA{1.07f};
+  float mOverlapA{1.21f};
   float mOverlapB{3.47f};
   // slope likelihood parametrization with Gaussian core and left and right exponential tails
   float mDyExpA{1.78f};
@@ -100,7 +100,7 @@ class GPUTRDRecoParam
   
   // array with values of overlap score depending on charge correlations
   // function with 9 parameters, for 3 charge correlations, and 2 parameters for occupancy dependence
-  float mOverlapScoreParam[3][2][9];
+  float mOverlapScoreParam[3][2][9]{};
 
   float mZCorrCoefNRC{1.4f}; ///< tracklet z-position depends linearly on track dip angle
 
@@ -343,17 +343,18 @@ GPUdi() float GPUTRDRecoParam::getOverlapScore2D(int type, float x, float y, int
 
 
 
-GPUdi() float GPUTRDRecoParam::getOverlapScore(int Q0, int Q1, int Q2, float TPCdEdxTot, int occupancy) const
+GPUdi() float GPUTRDRecoParam::getOverlapScore(int Q0, int Q1, int Q2, float corr, float TPCdEdxTot, int occupancy) const
 {
   // tag bad tracklet candidate (overlap, fakes, ...) depending on correlations between Q0,Q1,Q2 and TPC dEdxTot
+  // corr is common correction factor for tracklet length
   
   if (TPCdEdxTot < 1.e-5f) {
     return 1.;
   }
 
-  float Q0ratio = Q0 / TPCdEdxTot;
-  float Q1ratio = Q1 / TPCdEdxTot;
-  float Q2ratio = Q2 / TPCdEdxTot;
+  float Q0ratio = corr * Q0 / TPCdEdxTot;
+  float Q1ratio = corr * Q1 / TPCdEdxTot;
+  float Q2ratio = corr * Q2 / TPCdEdxTot;
   
   float avgScore = 0.;
   int nGood = 0;
