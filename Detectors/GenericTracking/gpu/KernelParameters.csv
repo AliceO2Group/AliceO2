@@ -1,0 +1,6 @@
+Architecture,default,default_cpu,MI100,VEGA,TAHITI,TESLA,FERMI,PASCAL,KEPLER,AMPERE,TURING,HOPPER,ADA,OPENCL,RDNA,MI210,BLACKWELL,MI300,METAL
+,,,,,,,,,,,,,,,,,,,
+LB:,,,,,,,,,,,,,,,,,,,
+default,64,,,,,,,,,,,,,,,,,,
+tracker,,,,,,,,"[64, 10]",,"[64, 10]","[64, 10]","[64, 10]","[64, 10]",,,,"[64, 10]",,
+tracker_MFT,,,,,,,,"[64, 8]",,"[64, 8]","[64, 8]","[64, 8]","[64, 8]",,,,"[64, 8]",,
