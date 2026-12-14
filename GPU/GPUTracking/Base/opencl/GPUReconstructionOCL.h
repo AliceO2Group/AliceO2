@@ -50,6 +50,8 @@ class GPUReconstructionOCL : public GPUReconstructionProcessing::KernelInterface
   bool IsEventDone(deviceEvent* evList, int32_t nEvents = 1) override;
 
   size_t WriteToConstantMemory(size_t offset, const void* src, size_t size, int32_t stream = -1, deviceEvent* ev = nullptr) override;
+  int32_t registerMemoryForGPU_internal(const void* ptr, size_t size) override { return 0; }
+  int32_t unregisterMemoryForGPU_internal(const void* ptr) override { return 0; }
   size_t GPUMemCpy(void* dst, const void* src, size_t size, int32_t stream, int32_t toGPU, deviceEvent* ev = nullptr, deviceEvent* evList = nullptr, int32_t nEvents = 1) override;
   void ReleaseEvent(deviceEvent ev) override;
   void RecordMarker(deviceEvent* ev, int32_t stream) override;
@@ -59,11 +61,13 @@ class GPUReconstructionOCL : public GPUReconstructionProcessing::KernelInterface
 
   GPUReconstructionOCLInternals* mInternals;
   float mOclVersion;
+  bool mOclPoCL = false;
 
   template <class S, class T, int32_t I>
   S& getKernelObject();
 
   int32_t GetOCLPrograms();
+  void PrintPoCLHint();
 
  private:
   static const char* convertErrorToString(int32_t errorCode);

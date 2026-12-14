@@ -26,11 +26,6 @@
 #include <cstring>
 #include <unistd.h>
 
-#ifndef GPUCA_STANDALONE
-#include <DebugGUI/imgui.h>
-#include <DebugGUI/DebugGUI.h>
-#endif
-
 using namespace o2::gpu;
 
 GPUDisplayFrontendGlfw::GPUDisplayFrontendGlfw()
@@ -96,6 +91,15 @@ int32_t GPUDisplayFrontendGlfw::GetKey(int32_t key)
   }
   if (key == GLFW_KEY_INSERT) {
     return (KEY_INSERT);
+  }
+  if (key == GLFW_KEY_BACKSPACE) {
+    return (KEY_BACKSPACE);
+  }
+  if (key == GLFW_KEY_DELETE) {
+    return (KEY_DELETE);
+  }
+  if (key == GLFW_KEY_GRAVE_ACCENT) { // Key left of 1 (named after the US layout): console key (^), independent of the layout
+    return ('^');
   }
   if (key == GLFW_KEY_ENTER) {
     return (KEY_ENTER);
@@ -166,21 +170,22 @@ void GPUDisplayFrontendGlfw::key_callback(GLFWwindow* window, int32_t key, int32
   int32_t handleKey = 0, keyPress = 0;
   GetKey(key, scancode, mods, handleKey, keyPress);
   if (handleKey < 32) {
-    if (action == GLFW_PRESS) {
-      me->mKeys[keyPress] = true;
-      me->mKeysShift[keyPress] = mods & GLFW_MOD_SHIFT;
+    if (action == GLFW_PRESS || action == GLFW_REPEAT) {                  // Repeat as the other frontends (e.g. backspace in the console), characters are repeated by char_callback
+      me->mKeys[keyPress] = keyPress == KEY_SHIFT || !me->consoleShown(); // Held keys only without console, SHIFT also with it (scrolling)
       me->HandleKey(handleKey);
     } else if (action == GLFW_RELEASE) {
       me->mKeys[keyPress] = false;
-      me->mKeysShift[keyPress] = false;
     }
   } else if (handleKey < 256) {
     if (action == GLFW_PRESS) {
       me->mLastKeyDown = handleKey;
+      if (key == GLFW_KEY_GRAVE_ACCENT) { // Console key, its character (if not a dead key) follows in the same glfwPollEvents
+        me->mConsoleKeyPressed = true;
+        me->HandleKey('^');
+      }
     } else if (action == GLFW_RELEASE) {
-      keyPress = (uint8_t)me->mKeyDownMap[handleKey];
+      keyPress = (uint8_t)me->mGLFWKeyDownMap[handleKey];
       me->mKeys[keyPress] = false;
-      me->mKeysShift[keyPress] = false;
     }
   }
 }
@@ -188,14 +193,17 @@ void GPUDisplayFrontendGlfw::key_callback(GLFWwindow* window, int32_t key, int32
 void GPUDisplayFrontendGlfw::char_callback(GLFWwindow* window, uint32_t codepoint)
 {
   // GPUInfo("Key (char callback): %d %c - key: %d", codepoint, (char)codepoint, (int32_t)me->mLastKeyDown);
+  if (me->mConsoleKeyPressed) { // Character of the console key, handled in key_callback
+    me->mConsoleKeyPressed = false;
+    return;
+  }
   if (codepoint < 256) {
     uint8_t keyPress = codepoint;
     if (keyPress >= 'a' && keyPress <= 'z') {
       keyPress += 'A' - 'a';
     }
-    me->mKeyDownMap[me->mLastKeyDown] = keyPress;
-    me->mKeys[keyPress] = true;
-    me->mKeysShift[keyPress] = me->mKeys[KEY_SHIFT];
+    me->mGLFWKeyDownMap[me->mLastKeyDown] = keyPress;
+    me->mKeys[keyPress] = keyPress == KEY_SHIFT || !me->consoleShown(); // Held keys only without console, SHIFT also with it (scrolling)
     me->HandleKey(codepoint);
   }
 }
@@ -207,6 +215,8 @@ void GPUDisplayFrontendGlfw::mouseButton_callback(GLFWwindow* window, int32_t bu
       me->mMouseDn = true;
     } else if (button == 1) {
       me->mMouseDnR = true;
+    } else if (button == GLFW_MOUSE_BUTTON_MIDDLE) {
+      me->mMouseDnM = true;
     }
     me->mMouseDnX = me->mMouseMvX;
     me->mMouseDnY = me->mMouseMvY;
@@ -215,6 +225,8 @@ void GPUDisplayFrontendGlfw::mouseButton_callback(GLFWwindow* window, int32_t bu
       me->mMouseDn = false;
     } else if (button == 1) {
       me->mMouseDnR = false;
+    } else if (button == GLFW_MOUSE_BUTTON_MIDDLE) {
+      me->mMouseDnM = false;
     }
   }
 }
@@ -223,23 +235,41 @@ void GPUDisplayFrontendGlfw::scroll_callback(GLFWwindow* window, double x, doubl
 
 void GPUDisplayFrontendGlfw::cursorPos_callback(GLFWwindow* window, double x, double y)
 {
-  me->mMouseMvX = x;
-  me->mMouseMvY = y;
+  me->mMouseMvX = x * me->mPixelRatio; // Window coordinates to framebuffer pixels
+  me->mMouseMvY = y * me->mPixelRatio;
 }
 
-void GPUDisplayFrontendGlfw::resize_callback(GLFWwindow* window, int32_t width, int32_t height) { me->ResizeScene(width, height); }
-
-#ifndef GPUCA_STANDALONE
-void GPUDisplayFrontendGlfw::DisplayLoop()
+void GPUDisplayFrontendGlfw::resize_callback(GLFWwindow* window, int32_t width, int32_t height) // Framebuffer size in pixels
 {
-  ImGui::SetNextWindowPos(ImVec2(0, 0));
-  ImGui::SetNextWindowSize(ImVec2(me->mDisplayWidth, me->mDisplayHeight));
-  ImGui::SetNextWindowBgAlpha(0.f);
-  ImGui::Begin("Console", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
-  me->DrawGLScene();
-  ImGui::End();
+  int32_t windowWidth, windowHeight;
+  glfwGetWindowSize(window, &windowWidth, &windowHeight);
+  me->mPixelRatio = windowWidth ? (double)width / windowWidth : 1.;
+  me->ResizeScene(width, height);
 }
-#endif
+
+void GPUDisplayFrontendGlfw::focus_callback(GLFWwindow* window, int32_t focused)
+{
+  if (!focused) {
+    me->focusLost();
+  }
+}
+
+void GPUDisplayFrontendGlfw::contentScale_callback(GLFWwindow* window, float xscale, float yscale)
+{
+  me->mScale = xscale;
+}
+
+void GPUDisplayFrontendGlfw::maximize_callback(GLFWwindow* window, int32_t maximized)
+{
+  me->setWindowState(glfwGetWindowMonitor(window) != nullptr, maximized);
+  if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) { // Called before the resize. GLFW keeps the maximized size if the compositor leaves the size to the client when unmaximizing, so restore the last windowed size
+    if (maximized) {
+      glfwGetWindowSize(window, &me->mWindowedWidth, &me->mWindowedHeight);
+    } else {
+      me->mRestoreWindowedSize = true; // Must be applied after GLFW has processed the configure event, otherwise GLFW resizes to the pending maximized size again
+    }
+  }
+}
 
 int32_t GPUDisplayFrontendGlfw::FrontendMain()
 {
@@ -251,7 +281,6 @@ int32_t GPUDisplayFrontendGlfw::FrontendMain()
   }
   glfwSetErrorCallback(error_callback);
 
-  glfwWindowHint(GLFW_MAXIMIZED, 1);
   if (backend()->backendType() == GPUDisplayBackend::TYPE_VULKAN) {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   }
@@ -259,8 +288,9 @@ int32_t GPUDisplayFrontendGlfw::FrontendMain()
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, GL_MIN_VERSION_MAJOR);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, GL_MIN_VERSION_MINOR);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, 0);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, mBackend->CoreProfile() ? GLFW_OPENGL_CORE_PROFILE : GLFW_OPENGL_COMPAT_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
   }
+  glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE); // Initial size scaled by the content scale on X11 / Win32
   mWindow = glfwCreateWindow(INIT_WIDTH, INIT_HEIGHT, DISPLAY_WINDOW_NAME, nullptr, nullptr);
   if (!mWindow) {
     fprintf(stderr, "Error creating glfw window\n");
@@ -276,14 +306,21 @@ int32_t GPUDisplayFrontendGlfw::FrontendMain()
   glfwSetMouseButtonCallback(mWindow, mouseButton_callback);
   glfwSetScrollCallback(mWindow, scroll_callback);
   glfwSetCursorPosCallback(mWindow, cursorPos_callback);
-  glfwSetWindowSizeCallback(mWindow, resize_callback);
-  if (backend()->backendType() == GPUDisplayBackend::TYPE_OPENGL) {
-    glfwSwapInterval(1);
-  }
-
-  pthread_mutex_lock(&mSemLockExit);
-  mGlfwRunning = true;
-  pthread_mutex_unlock(&mSemLockExit);
+  glfwSetFramebufferSizeCallback(mWindow, resize_callback);
+  glfwSetWindowMaximizeCallback(mWindow, maximize_callback);
+  glfwSetWindowFocusCallback(mWindow, focus_callback);
+  float xscale, yscale;
+  glfwGetWindowContentScale(mWindow, &xscale, &yscale);
+  contentScale_callback(mWindow, xscale, yscale);
+  glfwSetWindowContentScaleCallback(mWindow, contentScale_callback);
+  const float limitScale = (glfwGetPlatform() == GLFW_PLATFORM_X11 || glfwGetPlatform() == GLFW_PLATFORM_WIN32) ? mScale : 1.f; // Window coordinates are pixels on X11 / Win32, logical on Wayland / macOS
+  glfwSetWindowSizeLimits(mWindow, MIN_WIDTH * limitScale, MIN_HEIGHT * limitScale, GLFW_DONT_CARE, GLFW_DONT_CARE);
+  int32_t fbWidth, fbHeight, windowWidth, windowHeight;
+  glfwGetFramebufferSize(mWindow, &fbWidth, &fbHeight);
+  glfwGetWindowSize(mWindow, &windowWidth, &windowHeight);
+  mPixelRatio = windowWidth ? (double)fbWidth / windowWidth : 1.; // Updated in resize_callback, which must not be called before InitDisplay
+  applyInitialWindowState();
+  SetVSync(vsyncEnabled());
 
   if (mBackend->ExtInit()) {
     fprintf(stderr, "Error initializing GL extension wrapper\n");
@@ -295,43 +332,43 @@ int32_t GPUDisplayFrontendGlfw::FrontendMain()
     return (1);
   }
 
+  int32_t retVal = 0;
   while (!glfwWindowShouldClose(mWindow)) {
-    HandleSendKey();
-    if (DrawGLScene()) {
+    if (HandleUpdatesAndDrawGLScene()) {
       fprintf(stderr, "Error drawing GL scene\n");
-      return (1);
+      retVal = 1;
+      break; // Cleanup below
     }
     if (backend()->backendType() == GPUDisplayBackend::TYPE_OPENGL) {
       glfwSwapBuffers(mWindow);
     }
+    waitForFPSLimit();
     glfwPollEvents();
+    mConsoleKeyPressed = false; // No character followed (dead key)
+    if (mRestoreWindowedSize) {
+      mRestoreWindowedSize = false;
+      if (mWindowedWidth > 0 && mWindowedHeight > 0 && !glfwGetWindowAttrib(mWindow, GLFW_MAXIMIZED)) {
+        glfwSetWindowSize(mWindow, mWindowedWidth, mWindowedHeight);
+      }
+    }
   }
 
   ExitDisplay();
-  mDisplayControl = 2;
-  pthread_mutex_lock(&mSemLockExit);
-  glfwDestroyWindow(mWindow);
-  glfwTerminate();
-  mGlfwRunning = false;
-  pthread_mutex_unlock(&mSemLockExit);
+  {
+    std::lock_guard lock(mExitStateMutex);
+    setDisplayControl(2);
+    glfwDestroyWindow(mWindow);
+    glfwTerminate();
+    mDisplayRunning = false;
+    mDisplayStoppedCV.notify_all();
+  }
 
-  return 0;
+  return retVal;
 }
 
-void GPUDisplayFrontendGlfw::DisplayExit()
+void GPUDisplayFrontendGlfw::StopDisplayA()
 {
-  pthread_mutex_lock(&mSemLockExit);
-  if (mGlfwRunning) {
-    glfwSetWindowShouldClose(mWindow, true);
-  }
-  pthread_mutex_unlock(&mSemLockExit);
-  while (mGlfwRunning) {
-    usleep(10000);
-  }
-}
-
-void GPUDisplayFrontendGlfw::OpenGLPrint(const char* s, float x, float y, float r, float g, float b, float a, bool fromBotton)
-{
+  glfwSetWindowShouldClose(mWindow, true);
 }
 
 void GPUDisplayFrontendGlfw::SwitchFullscreen(bool set)
@@ -357,15 +394,20 @@ void GPUDisplayFrontendGlfw::ToggleMaximized(bool set)
   }
 }
 
-void GPUDisplayFrontendGlfw::SetVSync(bool enable) { glfwSwapInterval(enable); }
-
-bool GPUDisplayFrontendGlfw::EnableSendKey()
+void GPUDisplayFrontendGlfw::SetVSync(bool enable)
 {
-#ifdef GPUCA_STANDALONE
-  return true;
-#else
-  return false;
-#endif
+  if (canSetVSync()) { // No GL context with Vulkan
+    glfwSwapInterval(enable);
+  }
+}
+
+bool GPUDisplayFrontendGlfw::canSetVSync() { return backend()->backendType() == GPUDisplayBackend::TYPE_OPENGL; }
+
+float GPUDisplayFrontendGlfw::getRefreshRate()
+{
+  GLFWmonitor* monitor = glfwGetWindowMonitor(mWindow) ? glfwGetWindowMonitor(mWindow) : glfwGetPrimaryMonitor(); // Monitor of a windowed window is not known, use the primary one
+  const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+  return mode ? mode->refreshRate : 0.f;
 }
 
 void GPUDisplayFrontendGlfw::getSize(int32_t& width, int32_t& height)

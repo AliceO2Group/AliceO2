@@ -37,6 +37,7 @@ class TRDTrackletTransformerSpec : public o2::framework::Task
   std::shared_ptr<o2::base::GRPGeomRequest> mGGCCDBRequest;
   bool mTrigRecFilterActive = false; ///< if true, transform only TRD tracklets for which ITS data is available
   TrackletTransformer mTransformer;
+  bool mInitOnceDone = false;
 };
 
 o2::framework::DataProcessorSpec getTRDTrackletTransformerSpec(bool trigRecFilterActive);

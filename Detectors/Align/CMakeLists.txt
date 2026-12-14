@@ -1,4 +1,4 @@
-# Copyright 2019-2020 CERN and copyright holders of ALICE O2.
+# Copyright 2019-2026 CERN and copyright holders of ALICE O2.
 # See https://alice-o2.web.cern.ch/copyright for details of the copyright holders.
 # All rights not expressly granted are reserved.
 #
@@ -9,84 +9,127 @@
 # granted to it by virtue of its status as an Intergovernmental Organization
 # or submit itself to any jurisdiction.
 
-#add_compile_options(-O0 -g -fPIC)
+find_package(Mille CONFIG REQUIRED)
+if(NOT TARGET Mille::Mille2)
+  # Mille provides only the non-namespaced target Mille2; O2 requires namespaced ones
+  add_library(Mille::Mille2 INTERFACE IMPORTED)
+  target_link_libraries(Mille::Mille2 INTERFACE Mille2)
+endif()
 
 o2_add_library(Align
-               SOURCES  src/GeometricalConstraint.cxx
-                        src/DOFSet.cxx
-                        src/AlignableDetector.cxx
-                        src/AlignableDetectorITS.cxx
-                        #src/AlignableDetectorHMPID.cxx
-                        src/AlignableDetectorTOF.cxx
-                        src/AlignableDetectorTPC.cxx
-                        src/AlignableDetectorTRD.cxx
-                        src/Millepede2Record.cxx
-                        src/AlignmentPoint.cxx
-                        src/ResidualsController.cxx
-                        src/ResidualsControllerFast.cxx
-                        src/AlignableSensor.cxx
-                        #src/AlignableSensorHMPID.cxx
-                        src/AlignableSensorITS.cxx
-                        src/AlignableSensorTOF.cxx
-                        src/AlignableSensorTPC.cxx
-                        src/AlignableSensorTRD.cxx
-                        src/Controller.cxx
-                        src/AlignmentTrack.cxx
-                        src/AlignableVolume.cxx
-                        src/EventVertex.cxx
-                        src/AlignConfig.cxx
-                        src/Mille.cxx
-                        src/AlgPntDbg.cxx
-                        src/AlgTrcDbg.cxx
-               PUBLIC_LINK_LIBRARIES O2::FrameworkLogger
+               SOURCES src/DOFSet.cxx
+                       src/Volume.cxx
+                       src/Constraint.cxx
+                       src/Params.cxx
+                       src/AlignGeomUtils.cxx
+                       src/Detector.cxx
+                       src/DetectorPVT.cxx
+                       src/DetectorITS.cxx
+                       src/DetectorTPC.cxx
+                       src/DetectorTRD.cxx
+                       src/DetectorTOF.cxx
+                       src/SensorITS.cxx
+                       src/SensorTPC.cxx
+                       src/SensorTRD.cxx
+                       src/SensorTOF.cxx
+                       src/MisalignmentUtils.cxx
+                       src/AlignmentTypes.cxx
+                       src/TimeSlotsSet.cxx
+                       src/WeakModes.cxx
+                       src/ProcessingStats.cxx
+                       src/AlignmentSpec.cxx
+               PUBLIC_LINK_LIBRARIES O2::MathUtils
                                      O2::Steer
-                                     O2::ReconstructionDataFormats
-                                     O2::DetectorsCommonDataFormats
-                                     O2::DetectorsBase
                                      O2::ITSBase
-                                     O2::ITStracking
+                                     O2::ITSMFTSimulation
+                                     $<$<BOOL:${ENABLE_UPGRADES}>:O2::ITS3Reconstruction>
                                      O2::TRDBase
                                      O2::TOFBase
-                                     O2::DataFormatsGlobalTracking
-                                     O2::TPCCalibration
                                      O2::GPUTracking
-                                     ROOT::Core
-                                     ROOT::Geom
-                                     ROOT::MathCore
-                                     ROOT::Matrix
-                                     ROOT::Hist
-                                     ROOT::RIO
-                                     ROOT::Tree)
+                                     O2::TPCCalibration
+                                     O2::Framework
+                                     O2::GlobalTrackingWorkflowReaders
+                                     O2::GlobalTrackingWorkflowHelpers
+                                     O2::DataFormatsGlobalTracking
+                                     O2::DetectorsVertexing
+                                     nlohmann_json::nlohmann_json
+                                     GBL::GBL
+                                     Eigen3::Eigen
+                                     Mille::Mille2
+               TARGETVARNAME targetName)
 
-o2_target_root_dictionary(
-  Align
-  HEADERS include/Align/DOFSet.h
-          include/Align/AlignableDetector.h
-          include/Align/AlignableDetectorITS.h
-          include/Align/AlignableDetectorTOF.h
-          include/Align/AlignableDetectorTPC.h
-          include/Align/AlignableDetectorTRD.h
-          #include/Align/AlignableDetectorHMPID.h
-          include/Align/Millepede2Record.h
-          include/Align/AlignmentPoint.h
-          include/Align/AlignableSensor.h
-          include/Align/AlignableSensorITS.h
-          include/Align/AlignableSensorTOF.h
-          include/Align/AlignableSensorTPC.h
-          include/Align/AlignableSensorTRD.h
-          #include/Align/AlignableSensorHMPID.h
-          include/Align/Controller.h
-          include/Align/AlignmentTrack.h
-          include/Align/AlignableVolume.h
-          include/Align/EventVertex.h
-          include/Align/ResidualsController.h
-          include/Align/ResidualsControllerFast.h
-          include/Align/GeometricalConstraint.h
-          include/Align/utils.h
-          include/Align/AlignConfig.h
-          include/Align/AlgPntDbg.h
-          include/Align/AlgTrcDbg.h
-          )
+if(OpenMP_CXX_FOUND)
+  target_compile_definitions(${targetName} PRIVATE WITH_OPENMP)
+  target_link_libraries(${targetName} PRIVATE OpenMP::OpenMP_CXX)
+endif()
 
-add_subdirectory(Workflow)
-add_subdirectory(macro)
+o2_target_root_dictionary(Align
+                          HEADERS include/O2Align/Params.h
+                                  include/O2Align/DOFSet.h
+                                  include/O2Align/Volume.h
+                                  include/O2Align/Constraint.h
+                                  include/O2Align/AlignmentTypes.h
+                                  include/O2Align/AlignmentDbg.h
+                                  include/O2Align/TimeSlotsSet.h
+                                  include/O2Align/ProcessingStats.h
+                          LINKDEF src/O2AlignLinkDef.h)
+
+o2_add_executable(alignment-workflow
+                  COMPONENT_NAME barrel
+                  SOURCES src/alignment-workflow.cxx
+                  PUBLIC_LINK_LIBRARIES O2::Align
+                                        O2::TPCWorkflow
+                                        ROOT::XMLIO)
+
+# stand-alone replay of Mille binaries with a pede solution (no O2/ROOT dependency), see doc/MilleReplay.md
+find_package(Threads REQUIRED)
+o2_add_executable(mille-replay
+                  COMPONENT_NAME barrel
+                  SOURCES src/milleReplay.cxx
+                  PUBLIC_LINK_LIBRARIES Threads::Threads
+                  TARGETVARNAME milleReplayTarget)
+target_compile_options(${milleReplayTarget} PRIVATE -O2)
+
+# the ROOT macros are only checked to load; scripts/ is installed below
+o2_add_test_root_macro(scripts/algDump.C
+                       PUBLIC_LINK_LIBRARIES O2::CommonUtils O2::DataFormatsTRD O2::DetectorsBase O2::DetectorsCommonDataFormats O2::ITSMFTBase O2::ITSMFTReconstruction O2::TOFBase O2::TRDBase
+                       LABELS align)
+
+o2_add_test_root_macro(scripts/CreateTimeSlots.C
+                       PUBLIC_LINK_LIBRARIES O2::CCDB O2::CommonConstants O2::CommonDataFormat O2::DataFormatsParameters O2::Framework
+                       LABELS align)
+
+o2_add_test_root_macro(scripts/drawHBShift.C
+                       LABELS align)
+
+o2_add_test_root_macro(scripts/drawLocalFrames.C
+                       PUBLIC_LINK_LIBRARIES O2::Align O2::DetectorsBase O2::Framework O2::ITSBase
+                       LABELS align)
+
+o2_add_test_root_macro(scripts/drawWeakModes.C
+                       LABELS align)
+
+o2_add_test_root_macro(scripts/getSagitta.C
+                       LABELS align)
+
+o2_add_test_root_macro(scripts/printAlignableVolumes.C
+                       LABELS align)
+
+o2_add_test_root_macro(scripts/skimCosmExt.C
+                       PUBLIC_LINK_LIBRARIES O2::CommonDataFormat O2::DataFormatsGlobalTracking
+                       LABELS align)
+
+o2_add_test_root_macro(scripts/TRDTOFResid.C
+                       PUBLIC_LINK_LIBRARIES O2::Align O2::CommonUtils O2::DetectorsBase O2::GlobalTrackingStudy O2::TOFBase O2::TRDBase
+                       LABELS align)
+
+o2_add_test_root_macro(varia/drawChipResidualMaps.C
+                       PUBLIC_LINK_LIBRARIES O2::CCDB O2::DetectorsBase O2::GlobalTrackingStudy O2::ITSBase O2::ITSMFTReconstruction
+                       LABELS align)
+
+o2_add_test_root_macro(varia/drawITSAlignableVolumes.C
+                       PUBLIC_LINK_LIBRARIES O2::DetectorsBase O2::ITSBase
+                       LABELS align)
+
+# helper scripts and macros, installed to share/Detectors/Align/scripts
+o2_data_file(COPY scripts DESTINATION Detectors/Align)

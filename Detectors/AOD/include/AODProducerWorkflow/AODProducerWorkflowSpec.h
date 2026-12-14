@@ -276,6 +276,7 @@ class AODProducerWorkflowDPL : public Task
   std::shared_ptr<o2::utils::TreeStreamRedirector> mStreamer;
 
   int mNThreads = 1;
+  bool mInitOnceDone = false;
   bool mUseMC = true;
   bool mUseSigFiltMC = false; // enable signal filtering for MC with embedding
   bool mEnableSV = true; // enable secondary vertices

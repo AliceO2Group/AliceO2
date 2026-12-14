@@ -31,12 +31,12 @@
 #include "GPUCommonDefSettings.h"
 
 #if !defined(__CLING__) && !defined(G__ROOT) // No GPU code for ROOT
-  #if defined(__CUDACC__) || defined(__OPENCL__) || defined(__HIPCC__) || defined(__OPENCL_HOST__) || defined(__METAL__) || defined(__METAL_HOST__)
+  #if defined(__CUDACC__) || defined(__OPENCL__) || defined(__HIPCC__) || defined(__OPENCL_HOST__) || defined(__METAL__) || defined(__METAL_HOST__) || defined(__CPUDEVICE__)
     #define GPUCA_GPUCODE // Compiled by GPU compiler
   #endif
 
   #if defined(GPUCA_GPUCODE)
-    #if defined(__CUDA_ARCH__) || defined(__OPENCL__) || defined(__HIP_DEVICE_COMPILE__) || defined(__METAL_VERSION__)
+    #if defined(__CUDA_ARCH__) || defined(__OPENCL__) || defined(__HIP_DEVICE_COMPILE__) || defined(__METAL_VERSION__) || defined(__CPUDEVICE__)
       #define GPUCA_GPUCODE_DEVICE // Executed on device
     #endif
     #if defined(__CUDACC__)
@@ -47,6 +47,8 @@
       #define GPUCA_GPUTYPE OCL
     #elif defined(__METAL__) || defined(__METAL_HOST__)
       #define GPUCA_GPUTYPE METAL
+    #elif defined(__CPUDEVICE__)
+      #define GPUCA_GPUTYPE CPUDEVICE
     #endif
   #endif
 #endif
@@ -58,10 +60,7 @@
   #define GPUCA_ALIGPUCODE // Part of GPUTracking library but not of interface
 #endif
 
-// __METAL__ unconditionally: the MSL generic address space does not span
-// `constant`, so a generic member function cannot be called on an object living
-// there, and the shared code is generic throughout.
-#if (defined(__CUDACC__) && defined(GPUCA_CUDA_NO_CONSTANT_MEMORY)) || (defined(__HIPCC__) && defined(GPUCA_HIP_NO_CONSTANT_MEMORY)) || (defined(__OPENCL__) && defined(GPUCA_OPENCL_NO_CONSTANT_MEMORY)) || defined(__METAL__)
+#if (defined(__CUDACC__) && defined(GPUCA_CUDA_NO_CONSTANT_MEMORY)) || (defined(__HIPCC__) && defined(GPUCA_HIP_NO_CONSTANT_MEMORY)) || (defined(__OPENCL__) && defined(GPUCA_OPENCL_NO_CONSTANT_MEMORY)) || defined(__METAL__) // __METAL__ unconditionally: the MSL generic address space does not span `constant`
   #define GPUCA_NO_CONSTANT_MEMORY
 #elif (defined(__CUDACC__) || defined(__HIPCC__)) && !defined(GPUCA_GPUCODE_HOSTONLY)
   #define GPUCA_HAS_GLOBAL_SYMBOL_CONSTANT_MEM
@@ -82,10 +81,7 @@
 #endif
 
 #if defined(GPUCA_DETERMINISTIC_MODE) && defined(__METAL__)
-  // The deterministic paths compute the transcendentals in double (see
-  // GPUCommonMath::SinCos). The emulated double is bit-exact for + - * / but
-  // its sin and cos are within 2 ulp of libm, not identical to it, so the
-  // results could not match the other backends.
+  // The emulated double on metal is bit-exact for + - * / but its sin and cos are within 2 ulp of libm
   #error "GPUCA_DETERMINISTIC_MODE is not supported on Metal"
 #endif
 
@@ -95,6 +91,12 @@
   #else
     #define GPUCA_DETERMINISTIC_CODE(det, indet) indet // otherwise the fast default code path
   #endif
+#endif
+
+#ifdef GPUCA_GPUCODE
+#define GPUCA_IGNORE_ON_GPU(...)
+#else
+#define GPUCA_IGNORE_ON_GPU(...) __VA_ARGS__
 #endif
 
 // API Definitions for GPU Compilation

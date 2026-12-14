@@ -66,6 +66,8 @@ enum Pdg {
   kJPsi = 443,
   kLambdaB0 = 5122,
   kLambdaCPlus = 4122,
+  kLambdaCPlus2595 = 14122,
+  kLambdaCPlus2625 = 4124,
   kLambdaCPlus2860 = 24124,
   kLambdaCPlus2880 = 24126,
   kLambdaCPlus2940 = 4125,
@@ -140,6 +142,8 @@ GPUglobalconstexpr() double MassChiC1 = 3.51067;
 GPUglobalconstexpr() double MassJPsi = 3.0969;
 GPUglobalconstexpr() double MassLambdaB0 = 5.6196;
 GPUglobalconstexpr() double MassLambdaCPlus = 2.28646;
+GPUglobalconstexpr() double MassLambdaCPlus2595 = 2.59225;
+GPUglobalconstexpr() double MassLambdaCPlus2625 = 2.62800;
 GPUglobalconstexpr() double MassLambdaCPlus2860 = 2.8561;
 GPUglobalconstexpr() double MassLambdaCPlus2880 = 2.8816;
 GPUglobalconstexpr() double MassLambdaCPlus2940 = 2.9396;

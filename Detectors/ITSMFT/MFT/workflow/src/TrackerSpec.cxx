@@ -354,7 +354,7 @@ void TrackerDPL::endOfStream(EndOfStreamContext& ec)
 void TrackerDPL::updateTimeDependentParams(ProcessingContext& pc)
 {
   o2::base::GRPGeomHelper::instance().checkUpdates(pc);
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (!initOnceDone) { // this params need to be queried only once
     initOnceDone = true;
     if (pc.inputs().getPos("mftTGeo") >= 0) {

@@ -9,7 +9,7 @@
 # granted to it by virtue of its status as an Intergovernmental Organization
 # or submit itself to any jurisdiction.
 
-#add_compile_options(-O0 -g -fPIC)
+# add_compile_options(-O0 -g -fPIC)
 
 o2_add_library(GlobalTrackingStudy
                TARGETVARNAME targetName
@@ -33,6 +33,10 @@ o2_add_library(GlobalTrackingStudy
                                      O2::GlobalTrackingWorkflowHelpers
                                      O2::DataFormatsGlobalTracking
                                      O2::DetectorsVertexing
+                                     O2::TRDBase
+                                     O2::TOFBase
+                                     O2::DataFormatsTRD
+                                     O2::DataFormatsTOF
                                      O2::TPCWorkflow
                                      O2::SimulationDataFormat)
 

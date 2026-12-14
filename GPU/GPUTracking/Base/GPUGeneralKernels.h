@@ -76,6 +76,11 @@ class GPUKernelTemplate
       int32_t tmpBroadcast;
       int32_t warpPredicateSum[I / GPUCA_WARP_SIZE];
     };
+#elif defined(__METAL__) && defined(GPUCA_GPUCODE) // For Metal work-group collectives in GPUCommonAlgorithm.h
+    union {
+      int32_t tmpBroadcast;
+      int32_t warpPredicateSum[I / GPUCA_WARP_SIZE];
+    };
 #endif
   };
 

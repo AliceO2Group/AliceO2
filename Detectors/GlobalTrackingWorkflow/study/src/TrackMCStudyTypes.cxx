@@ -130,13 +130,8 @@ int TrackFamily::getLongestTPCTrackEntry() const
 
 int TrackFamily::getNTPCClones() const
 {
-  int n = 0;
-  for (auto& t : recTracks) {
-    if (t.nClTPC > 0) {
-      n++;
-    }
-  }
-  return n;
+  // every stored track with TPC contribution has its standalone TPC track stored too, so the number of distinct TPC tracks is the number of standalone ones
+  return nEntTPC;
 }
 
 } // namespace o2::trackstudy

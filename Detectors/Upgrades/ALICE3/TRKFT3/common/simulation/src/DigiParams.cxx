@@ -46,15 +46,15 @@ void DigiParams<DetIDV>::setNSimSteps(int v)
 template <int DetIDV>
 void DigiParams<DetIDV>::setChargeThreshold(int v, float frac2Account)
 {
-  // set charge threshold for digits creation and its fraction to account
-  // contribution from single hit
+  // set charge threshold for digits creation and the minimum charge of a single
+  // contribution to be accounted (smaller ones are neglected even when summed)
   mChargeThreshold = v;
   mMinChargeToAccount = v * frac2Account;
   if (mMinChargeToAccount < 0 || mMinChargeToAccount > mChargeThreshold) {
     mMinChargeToAccount = mChargeThreshold;
   }
   LOG(info) << "Set charge threshold to " << mChargeThreshold
-            << ", single hit will be accounted from " << mMinChargeToAccount
+            << ", single contribution will be accounted from " << mMinChargeToAccount
             << " electrons";
 }
 
@@ -68,9 +68,17 @@ void DigiParams<DetIDV>::print() const
   printf("Min N electrons to account     : %d\n", mMinChargeToAccount);
   printf("Number of charge sharing steps : %d\n", mNSimSteps);
   printf("ELoss to N electrons factor    : %e\n", mEnergyToNElectrons);
-  printf("Noise level per pixel          : %e\n", mNoisePerPixel);
-  printf("Charge time-response:\n");
-  mSignalShape.print();
+  printf("Noise rate per pixel           : %e/s\n", mNoisePerPixel);
+  printf("Timestamp [frame (ROF counter) | clock cycle in ROF] per layer:\n");
+  for (size_t i = 0; i < MaxLayers; ++i) {
+    if (mClockPeriod[i] > 0) { // layers in use
+      printf("  layer %2zu: ROF %d BC, clock period %.2f ns, %d clock cycles per ROF\n",
+             i, mROFrameLayerLengthInBC[i], mClockPeriod[i], mNClockCyclesPerROF[i]);
+    }
+  }
+
+  printf("ALMIRA front-end signal:\n");
+  mAlmiraSignal.print();
 }
 
 template <int DetIDV>

@@ -84,6 +84,7 @@ GPUReconstructionCUDA::~GPUReconstructionCUDA()
 }
 
 static_assert(sizeof(cudaError_t) <= sizeof(int64_t) && cudaSuccess == 0);
+static_assert(std::is_convertible_v<cudaEvent_t, void*>, "CUDA event type incompatible to deviceEvent");
 int32_t GPUReconstructionCUDA::GPUChkErrInternal(const int64_t retval, const char* file, int32_t line) const
 {
   return internal::GPUReconstructionCUDAChkErr(retval, file, line);
@@ -125,7 +126,7 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
       GPUError("Error getting CUDA Device Count");
       return (1);
     }
-    if (GetProcessingSettings().debugLevel >= 2) {
+    if (GetProcessingSettings().debugLevel >= 2 && !GetProcessingSettings().debugSilent) {
       GPUInfo("Available CUDA devices:");
     }
     std::vector<bool> devicesOK(count, false);
@@ -174,7 +175,7 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
       }
 
       deviceSpeed = (double)deviceProp.multiProcessorCount * (double)deviceClockRate * (double)deviceProp.warpSize * (double)free * (double)deviceProp.major * (double)deviceProp.major;
-      if (GetProcessingSettings().debugLevel >= 2) {
+      if (GetProcessingSettings().debugLevel >= 2 && !GetProcessingSettings().debugSilent) {
         GPUImportant("Device %s%2d: %s (Rev: %d.%d - Mem Avail %lu / %lu)%s %s", deviceOK ? " " : "[", i, deviceProp.name, deviceProp.major, deviceProp.minor, free, (size_t)deviceProp.totalGlobalMem, deviceOK ? " " : " ]", deviceOK ? "" : deviceFailure);
       }
       if (!deviceOK) {
@@ -186,7 +187,7 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
         bestDevice = i;
         bestDeviceSpeed = deviceSpeed;
       } else {
-        if (GetProcessingSettings().debugLevel >= 2 && GetProcessingSettings().deviceNum < 0) {
+        if (GetProcessingSettings().debugLevel >= 2 && !GetProcessingSettings().debugSilent && GetProcessingSettings().deviceNum < 0) {
           GPUInfo("Skipping: Speed %f <= %f\n", deviceSpeed, bestDeviceSpeed);
         }
       }
@@ -227,7 +228,7 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
 
     GPUChkErrI(cudaGetDeviceProperties(&deviceProp, mDeviceId));
 
-    if (GetProcessingSettings().debugLevel >= 2) {
+    if (GetProcessingSettings().debugLevel >= 2 && !GetProcessingSettings().debugSilent) {
       GPUInfo("Using CUDA Device %d: %s with Properties:", bestDevice, deviceProp.name);
       GPUInfo("\ttotalGlobalMem = %ld", (uint64_t)deviceProp.totalGlobalMem);
       GPUInfo("\tsharedMemPerBlock = %ld", (uint64_t)deviceProp.sharedMemPerBlock);
@@ -284,6 +285,7 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
       return (1);
     }
 #endif
+    GPUChkErr(cudaDeviceGetLimit(&mInternals->stackSizeInit, cudaLimitStackSize));
 
     if (mDeviceMemorySize == 1 || mDeviceMemorySize == 2) {
       mDeviceMemorySize = std::max<int64_t>(0, devMemory[mDeviceId] - REQUIRE_FREE_MEMORY_RESERVED_PER_SM * deviceProp.multiProcessorCount); // Take all GPU memory but some reserve
@@ -331,11 +333,7 @@ int32_t GPUReconstructionCUDA::InitDevice_Runtime()
       }
     }
 
-#ifndef __HIPCC__ // CUDA
-    dummyInitKernel<<<mMultiprocessorCount, 256>>>(mDeviceMemoryBase); // TODO: Can't we just use the CUDA version and hipify will take care of the rest?
-#else // HIP
-    hipLaunchKernelGGL(HIP_KERNEL_NAME(dummyInitKernel), dim3(mMultiprocessorCount), dim3(256), 0, 0, mDeviceMemoryBase);
-#endif
+    dummyInitKernel<<<mMultiprocessorCount, 256>>>(mDeviceMemoryBase);
 
     if (GetProcessingSettings().rtc.enable) {
       genAndLoadRTC();
@@ -459,6 +457,10 @@ int32_t GPUReconstructionCUDA::ExitDevice_Runtime()
       GPUChkErr(cuModuleUnload(*mInternals->kernelModules[i]));
     }
 
+    size_t stackSize = 0;
+    if (GPUChkErrI(cudaDeviceGetLimit(&stackSize, cudaLimitStackSize)) == 0 && stackSize > mInternals->stackSizeInit) {
+      GPUError("CUDA stack size was increased at runtime from %zu to %zu, please increase GPU_STACK_SIZE", mInternals->stackSizeInit, stackSize);
+    }
     GPUChkErrI(cudaDeviceReset());
     GPUInfo("CUDA Uninitialized");
   }
@@ -570,7 +572,7 @@ int32_t GPUReconstructionCUDA::GPUDebug(const char* state, int32_t stream, bool 
     GPUError("CUDA Error while synchronizing (%s) (Stream %d)", state, stream);
     return (1);
   }
-  if (GetProcessingSettings().debugLevel >= 3) {
+  if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent) {
     GPUInfo("GPU Sync Done");
   }
   return (0);
@@ -614,7 +616,7 @@ void GPUReconstructionCUDA::loadKernelModules(bool perKernel)
     GPUFatal("kernel numbers out of sync");                                                                                                                                             \
   }                                                                                                                                                                                     \
   mInternals->kernelFunctions.emplace_back(new CUfunction);                                                                                                                             \
-  if (GetProcessingSettings().debugLevel >= 3) {                                                                                                                                        \
+  if (GetProcessingSettings().debugLevel >= 3 && !GetProcessingSettings().debugSilent) {                                                                                                \
     GPUInfo("Loading kernel %s (j = %u)", GPUCA_M_STR(GPUCA_M_CAT(krnl_, GPUCA_M_KRNL_NAME(x_class))), j);                                                                              \
   }                                                                                                                                                                                     \
   GPUChkErr(cuModuleGetFunction(mInternals->kernelFunctions.back().get(), *mInternals->kernelModules[perKernel ? j : 0], GPUCA_M_STR(GPUCA_M_CAT(krnl_, GPUCA_M_KRNL_NAME(x_class))))); \

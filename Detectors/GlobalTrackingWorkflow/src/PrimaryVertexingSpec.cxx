@@ -72,6 +72,7 @@ class PrimaryVertexingSpec : public Task
   bool mValidateWithIR{false}; ///< require vertex validation with IR (e.g. from FT0)
   float mITSROFrameLengthMUS = 0.;
   float mITSROFBiasMUS = 0.;
+  bool mInitOnceDone = false;
   TStopwatch mTimer;
 };
 
@@ -253,7 +254,7 @@ void PrimaryVertexingSpec::finaliseCCDB(ConcreteDataMatcher& matcher, void* obj)
 void PrimaryVertexingSpec::updateTimeDependentParams(ProcessingContext& pc)
 {
   o2::base::GRPGeomHelper::instance().checkUpdates(pc);
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (!initOnceDone) { // this params need to be queried only once
     initOnceDone = true;
     // Note: reading of the ITS AlpideParam needed for ITS timing is done by the RecoContainer

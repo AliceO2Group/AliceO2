@@ -22,10 +22,6 @@
 #include <type_traits>
 #endif
 #else // OpenCL C++ and Metal, neither of which provides <type_traits>
-// Spelled for MSL, which OpenCL C++ also accepts, so both backends share one implementation:
-// enum values because program scope variables must be constant (MSL 4.1 spec, sec. 4.2), and
-// is_pointer / is_member_pointer forward rather than inherit because MSL has no derived classes
-// (sec. 1.5.4). Bare T* / T& need no address space: a partial specialization matches them all.
 #ifdef __METAL__
 #define GPUCA_TT_PROGRAMSCOPE constant
 #else
@@ -33,6 +29,10 @@
 #endif
 namespace std
 {
+template <class T>
+GPUCA_TT_PROGRAMSCOPE static constexpr bool is_standard_layout_v = __is_standard_layout(T);
+template <class T>
+GPUCA_TT_PROGRAMSCOPE static constexpr bool is_trivially_copyable_v = __is_trivially_copyable(T);
 template <bool B, class T, class F>
 struct conditional {
   typedef T type;
@@ -114,7 +114,11 @@ struct is_pointer_t<T*> {
 };
 template <class T>
 struct is_pointer {
+#ifdef __METAL__ // A bare T* partial specialization does not match a pointer type deduced from an argument, which carries its address space; metal::is_pointer does.
+  enum { value = metal::is_pointer<T>::value };
+#else
   enum { value = is_pointer_t<typename std::remove_cv<T>::type>::value };
+#endif
 };
 
 template <class T>

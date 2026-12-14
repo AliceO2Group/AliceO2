@@ -665,6 +665,7 @@ class MatchTPCITS
 
   ///< do we use track Z difference to reject fake matches? makes sense for triggered mode only
   bool mCompareTracksDZ = false;
+  bool mInitOnceDone = false;
 
   float YMaxAtXMatchingRef = 999.; ///< max Y in the sector at reference X
 

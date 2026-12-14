@@ -22,7 +22,7 @@
 
 // This is a temporary workaround required for clang (with c++20), until we can go to C++23 with P2280R4, which allows getting constexpr static values from references
 
-#if defined(__clang__) && __cplusplus >= 202002L && __cplusplus < 202302L
+#if defined(GPUCA_GPUCODE_GENRTC) && (!defined(GPUCA_HAS_GLOBAL_SYMBOL_CONSTANT_MEM) || __cplusplus < 202302L || defined(__NVCC__))
 
 namespace o2::gpu::internal
 {
@@ -60,7 +60,7 @@ GPUdi() constexpr auto getConstexpr(const auto v, const auto w)
 
 } // namespace o2::gpu::internal
 
-#else // __clang__
+#else
 
 #define GPUCA_GET_CONSTEXPR(obj, val) (obj).val
 

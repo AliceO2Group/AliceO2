@@ -52,6 +52,7 @@ class VertexTrackMatcherSpec : public Task
   std::shared_ptr<o2::base::GRPGeomRequest> mGGCCDBRequest;
   o2::tpc::VDriftHelper mTPCVDriftHelper{};
   o2::vertexing::VertexTrackMatcher mMatcher;
+  bool mInitOnceDone = false;
   TStopwatch mTimer;
 };
 
@@ -90,7 +91,7 @@ void VertexTrackMatcherSpec::updateTimeDependentParams(ProcessingContext& pc)
 {
   o2::base::GRPGeomHelper::instance().checkUpdates(pc);
   mTPCVDriftHelper.extractCCDBInputs(pc);
-  static bool initOnceDone = false;
+  auto& initOnceDone = mInitOnceDone;
   if (!initOnceDone) { // this params need to be queried only once
     initOnceDone = true;
     // put here init-once stuff

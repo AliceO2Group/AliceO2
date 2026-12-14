@@ -15,7 +15,7 @@
 #ifndef GPUCOMMONARRAY_H
 #define GPUCOMMONARRAY_H
 
-#if !defined(GPUCA_GPUCODE_DEVICE) || defined(__CUDACC__) || defined(__HIPCC__) // TODO: Get rid of GPUCommonArray once OpenCL supports <array>
+#if !defined(GPUCA_GPUCODE_DEVICE) || defined(__CUDACC__) || defined(__HIPCC__) || defined(__CPUDEVICE__) // TODO: Get rid of GPUCommonArray once OpenCL supports <array>
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS
 #include <array>
 #endif
@@ -41,8 +41,10 @@ struct array {
   }
   T m_internal_V__[N];
 };
+// clang-format off
 template <class T, class... E>
 GPUd() array(T, E...)->array<T, 1 + sizeof...(E)>;
+// clang-format on
 #else
 template <typename T, size_t N>
 using array = std::array<T, N>;

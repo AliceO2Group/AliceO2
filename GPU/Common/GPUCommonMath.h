@@ -19,6 +19,11 @@
 
 #if defined(__CUDACC__) && !defined(__clang__) && !defined(GPUCA_GPUCODE_COMPILEKERNELS) && !defined(GPUCA_GPUCODE_HOSTONLY)
 #include <sm_20_atomic_functions.h>
+#include <cuda_fp16.h>
+#endif
+
+#if defined(__HIPCC__) && !defined(GPUCA_GPUCODE_COMPILEKERNELS) && !defined(GPUCA_GPUCODE_HOSTONLY)
+#include <hip/hip_fp16.h>
 #endif
 
 #if !defined(GPUCA_GPUCODE_DEVICE)
@@ -27,6 +32,9 @@
 #include <atomic>
 #include <limits>
 #include <cstring>
+#if __cplusplus >= 202302L && __has_include(<stdfloat>)
+#include <stdfloat>
+#endif
 #endif
 
 #if !defined(GPUCA_GPUCODE_COMPILEKERNELS) && (!defined(GPUCA_GPUCODE_DEVICE) || defined(__CUDACC__) || defined(__HIPCC__))
@@ -40,7 +48,12 @@
     #define GPUCA_CHOICE(c1, c2, c3) (c3) // Select third option for OpenCL and Metal
 #else
     #define GPUCA_CHOICE(c1, c2, c3) (c1) // Select first option for Host
-#endif // clang-format on
+#endif                                             // clang-format on
+#if defined(__METAL__)                             // TODO: Support double also in Metal, for deterministic results
+#define GPUCA_DETERMINISTIC_DOUBLE(dbl, flt) (flt) // Deterministic math functions computed in double where possible, MSL has no double
+#else
+#define GPUCA_DETERMINISTIC_DOUBLE(dbl, flt) (dbl)
+#endif
 
 namespace o2::gpu
 {
@@ -48,7 +61,13 @@ namespace o2::gpu
 class GPUCommonMath
 {
  public:
-  GPUd() static float2 MakeFloat2(float x, float y); // TODO: Find better appraoch that is constexpr
+#if (defined(GPUCA_GPUCODE_DEVICE) && !defined(__CPUDEVICE__)) || defined(__CUDACC__)
+  using half_t = half;
+#elif __cplusplus >= 202302L && defined(__STDCPP_FLOAT16_T__)
+  using half_t = std::float16_t;
+#else
+  using half_t = _Float16;
+#endif
 
   template <class T>
   GPUhd() constexpr static T Min(const T x, const T y)
@@ -72,6 +91,7 @@ class GPUCommonMath
     return Max(lo, Min(v, hi));
   }
   GPUhdni() constexpr static float Sqrt(float x);
+  GPUd() constexpr static double Sqrtd(double x);
   GPUd() static float InvSqrt(float x);
   template <class T>
   GPUdi() constexpr static T Square(T x)
@@ -81,20 +101,31 @@ class GPUCommonMath
   template <class T>
   GPUhd() constexpr static T Abs(T x);
   GPUd() constexpr static float ASin(float x);
+  GPUd() constexpr static double ASind(double x);
   GPUd() constexpr static float ACos(float x);
+  GPUd() constexpr static double ACosd(double x);
   GPUd() constexpr static float ATan(float x);
+  GPUd() constexpr static double ATand(double x);
   GPUhd() constexpr static float ATan2(float y, float x);
+  GPUd() constexpr static double ATan2d(double y, double x);
   GPUd() constexpr static float Sin(float x);
+  GPUd() constexpr static double Sind(double x);
   GPUd() constexpr static float Cos(float x);
+  GPUd() constexpr static double Cosd(double x);
   GPUhdni() static void SinCos(float x, float& s, float& c);
   GPUhdni() static void SinCosd(double x, double& s, double& c);
   GPUd() constexpr static float Tan(float x);
+  GPUd() constexpr static double Tand(double x);
   GPUd() constexpr static float Pow(float x, float y);
   GPUd() constexpr static float Log(float x);
+  GPUd() constexpr static double Logd(double x);
   GPUd() constexpr static float Exp(float x);
+  GPUd() constexpr static double Expd(double x);
   GPUhdni() constexpr static float Copysign(float x, float y) { return GPUCA_CHOICE(std::copysignf(x, y), copysignf(x, y), copysign(x, y)); }
+  GPUd() constexpr static double Copysignd(double x, double y);
   GPUd() constexpr static float TwoPi() { return 6.2831853f; }
   GPUd() constexpr static float Pi() { return 3.1415927f; }
+  GPUd() constexpr static float Deg2Rad() { return Pi() / 180.f; }
   GPUd() constexpr static float Round(float x);
   GPUd() constexpr static float Floor(float x) { return GPUCA_CHOICE(floorf(x), floorf(x), floor(x)); }
   GPUd() static uint32_t Float2UIntReint(const float& x);
@@ -104,12 +135,15 @@ class GPUCommonMath
   GPUhdi() static float Remainderf(float x, float y);
   GPUd() constexpr static bool Finite(float x);
   GPUd() constexpr static bool IsNaN(float x);
-#ifndef __FAST_MATH__
-  GPUd() constexpr static float QuietNaN() { return GPUCA_CHOICE(std::numeric_limits<float>::quiet_NaN(), __builtin_nanf(""), nan(0u)); }
+#if !defined(__FAST_MATH__) && !defined(GPUCA_GPUCODE_GENRTC)
+  GPUd() constexpr static float QuietNaN() { return GPUCA_CHOICE(std::numeric_limits<float>::quiet_NaN(), __builtin_nanf(""), NAN); }
 #endif
   GPUd() constexpr static uint32_t Clz(uint32_t val);
   GPUd() constexpr static uint32_t Ctz(uint32_t val);
   GPUd() constexpr static uint32_t Popcount(uint32_t val);
+  GPUd() constexpr static uint32_t Clz64(uint64_t val);
+  GPUd() constexpr static uint32_t Ctz64(uint64_t val);
+  GPUd() constexpr static uint32_t Popcount64(uint64_t val);
 
   GPUd() static void memcpy(void* dst, const void* src, size_t size);
 
@@ -146,6 +180,16 @@ class GPUCommonMath
   GPUdi() static void AtomicMin(GPUglobalref() GPUgeneric() GPUAtomic(T) * addr, T val)
   {
     GPUCommonMath::AtomicMinInternal(addr, val);
+  }
+  template <class T>
+  GPUdi() static T AtomicLoad(GPUglobalref() GPUgeneric() GPUAtomic(T) * addr)
+  {
+    return GPUCommonMath::AtomicLoadInternal<T>(addr);
+  }
+  template <class T>
+  GPUdi() static void AtomicStore(GPUglobalref() GPUgeneric() GPUAtomic(T) * addr, T val)
+  {
+    GPUCommonMath::AtomicStoreInternal(addr, val);
   }
   template <class T>
   GPUdi() static T AtomicExchShared(GPUsharedref() GPUgeneric() GPUAtomic(T) * addr, T val)
@@ -187,9 +231,26 @@ class GPUCommonMath
   GPUd() static void AtomicMaxInternal(S* addr, T val);
   template <class S, class T>
   GPUd() static void AtomicMinInternal(S* addr, T val);
+  template <class T, class S>
+  GPUd() static T AtomicLoadInternal(S* addr);
+  template <class S, class T>
+  GPUd() static void AtomicStoreInternal(S* addr, T val);
 };
 
 typedef GPUCommonMath CAMath;
+
+#ifdef __CUDACC__
+template <>
+GPUhd() half GPUCommonMath::Min(const half x, const half y) // BUG: CUDA __hmin / __hmax is not constexpr, fix once fixed in CUDA
+{
+  return __hmin(x, y);
+}
+template <>
+GPUhd() half GPUCommonMath::Max(const half x, const half y)
+{
+  return __hmax(x, y);
+}
+#endif
 
 template <typename... Args>
 GPUhdi() constexpr float GPUCommonMath::Sum2(float w, Args... args)
@@ -231,21 +292,24 @@ GPUdi() constexpr T GPUCommonMath::nextMultipleOf(T val)
   } else {
     return (val + I - 1) & ~(T)(I - 1);
   }
-  return 0; // BUG: Cuda complains about missing return value with constexpr if
-}
-
-GPUdi() float2 GPUCommonMath::MakeFloat2(float x, float y)
-{
-#if !defined(GPUCA_GPUCODE) || defined(__OPENCL__) || defined(__OPENCL_HOST__) || defined(__METAL__) || defined(__METAL_HOST__)
-  float2 ret = {x, y};
-  return ret;
-#else
-  return make_float2(x, y);
-#endif // GPUCA_GPUCODE
 }
 
 GPUdi() constexpr float GPUCommonMath::Modf(float x, float y) { return GPUCA_CHOICE(fmodf(x, y), fmodf(x, y), fmod(x, y)); }
-GPUhdi() float GPUCommonMath::Remainderf(float x, float y) { return GPUCA_CHOICE(std::remainderf(x, y), remainderf(x, y), remainder(x, y)); }
+GPUhdi() float GPUCommonMath::Remainderf(float x, float y)
+{
+#ifdef __METAL__ // MSL has no remainder(), so reduce with fmod, which is exact
+  const float r = fmod(x, y), h = 0.5f * fabs(y), a = fabs(r);
+  if (a > h) {
+    return r - copysign(y, r);
+  }
+  if (a == h && fmod((x - r) / y, 2.f) != 0.f) { // the quotient of a tie is rounded to even
+    return r - copysign(y, r);
+  }
+  return r;
+#else
+  return GPUCA_CHOICE(std::remainderf(x, y), remainderf(x, y), remainder(x, y));
+#endif
+}
 
 GPUdi() uint32_t GPUCommonMath::Float2UIntReint(const float& x)
 {
@@ -253,6 +317,8 @@ GPUdi() uint32_t GPUCommonMath::Float2UIntReint(const float& x)
   return __float_as_uint(x);
 #elif defined(GPUCA_GPUCODE_DEVICE) && defined(__OPENCL__)
   return as_uint(x);
+#elif !defined(GPUCA_GPUCODE_DEVICE)
+  return __builtin_bit_cast(uint32_t, x);
 #else
   return reinterpret_cast<const uint32_t&>(x);
 #endif
@@ -262,16 +328,16 @@ GPUCA_DETERMINISTIC_CODE( // clang-format off
 GPUdi() constexpr float GPUCommonMath::Round(float x) { return GPUCA_CHOICE(roundf(x), roundf(x), round(x)); }
 GPUdi() constexpr int32_t GPUCommonMath::Float2IntRn(float x) { return (int32_t)Round(x); }
 GPUhdi() constexpr float GPUCommonMath::Sqrt(float x) { return GPUCA_CHOICE(sqrtf(x), (float)sqrt((double)x), sqrt(x)); }
-GPUdi() constexpr float GPUCommonMath::ATan(float x) { return GPUCA_CHOICE((float)atan((double)x), (float)atan((double)x), atan(x)); }
-GPUhdi() constexpr float GPUCommonMath::ATan2(float y, float x) { return GPUCA_CHOICE((float)atan2((double)y, (double)x), (float)atan2((double)y, (double)x), atan2(y, x)); }
-GPUdi() constexpr float GPUCommonMath::Sin(float x) { return GPUCA_CHOICE((float)sin((double)x), (float)sin((double)x), sin(x)); }
-GPUdi() constexpr float GPUCommonMath::Cos(float x) { return GPUCA_CHOICE((float)cos((double)x), (float)cos((double)x), cos(x)); }
+GPUdi() constexpr float GPUCommonMath::ATan(float x) { return GPUCA_CHOICE((float)atan((double)x), (float)atan((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)atan((double)x), atan(x))); }
+GPUhdi() constexpr float GPUCommonMath::ATan2(float y, float x) { return GPUCA_CHOICE((float)atan2((double)y, (double)x), (float)atan2((double)y, (double)x), GPUCA_DETERMINISTIC_DOUBLE((float)atan2((double)y, (double)x), atan2(y, x))); }
+GPUdi() constexpr float GPUCommonMath::Sin(float x) { return GPUCA_CHOICE((float)sin((double)x), (float)sin((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)sin((double)x), sin(x))); }
+GPUdi() constexpr float GPUCommonMath::Cos(float x) { return GPUCA_CHOICE((float)cos((double)x), (float)cos((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)cos((double)x), cos(x))); }
 GPUdi() constexpr float GPUCommonMath::Tan(float x) { return GPUCA_CHOICE((float)tanf((double)x), (float)tanf((double)x), tan(x)); }
-GPUdi() constexpr float GPUCommonMath::Pow(float x, float y) { return GPUCA_CHOICE((float)pow((double)x, (double)y), pow((double)x, (double)y), pow(x, y)); }
-GPUdi() constexpr float GPUCommonMath::ASin(float x) { return GPUCA_CHOICE((float)asin((double)x), (float)asin((double)x), asin(x)); }
-GPUdi() constexpr float GPUCommonMath::ACos(float x) { return GPUCA_CHOICE((float)acos((double)x), (float)acos((double)x), acos(x)); }
-GPUdi() constexpr float GPUCommonMath::Log(float x) { return GPUCA_CHOICE((float)log((double)x), (float)log((double)x), log(x)); }
-GPUdi() constexpr float GPUCommonMath::Exp(float x) { return GPUCA_CHOICE((float)exp((double)x), (float)exp((double)x), exp(x)); }
+GPUdi() constexpr float GPUCommonMath::Pow(float x, float y) { return GPUCA_CHOICE((float)pow((double)x, (double)y), pow((double)x, (double)y), GPUCA_DETERMINISTIC_DOUBLE((float)pow((double)x, (double)y), pow(x, y))); }
+GPUdi() constexpr float GPUCommonMath::ASin(float x) { return GPUCA_CHOICE((float)asin((double)x), (float)asin((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)asin((double)x), asin(x))); }
+GPUdi() constexpr float GPUCommonMath::ACos(float x) { return GPUCA_CHOICE((float)acos((double)x), (float)acos((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)acos((double)x), acos(x))); }
+GPUdi() constexpr float GPUCommonMath::Log(float x) { return GPUCA_CHOICE((float)log((double)x), (float)log((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)log((double)x), log(x))); }
+GPUdi() constexpr float GPUCommonMath::Exp(float x) { return GPUCA_CHOICE((float)exp((double)x), (float)exp((double)x), GPUCA_DETERMINISTIC_DOUBLE((float)exp((double)x), exp(x))); }
 GPUdi() constexpr bool GPUCommonMath::Finite(float x) { return GPUCA_CHOICE(std::isfinite(x), isfinite(x), isfinite(x)); }
 GPUdi() constexpr bool GPUCommonMath::IsNaN(float x) { return GPUCA_CHOICE(std::isnan(x), isnan(x), isnan(x)); }
 , // !GPUCA_DETERMINISTIC_CODE
@@ -291,6 +357,7 @@ GPUdi() constexpr float GPUCommonMath::Exp(float x) { return GPUCA_CHOICE(expf(x
 GPUdi() constexpr bool GPUCommonMath::Finite(float x) { return true; }
 GPUdi() constexpr bool GPUCommonMath::IsNaN(float x) { return false; }
 ) // clang-format on
+#undef GPUCA_DETERMINISTIC_DOUBLE
 
 GPUhdi() void GPUCommonMath::SinCos(float x, float& s, float& c)
 {
@@ -302,6 +369,10 @@ GPUhdi() void GPUCommonMath::SinCos(float x, float& s, float& c)
     __sincosf(x, &s, &c);
 #elif !defined(GPUCA_GPUCODE_DEVICE) && (defined(__GNU_SOURCE__) || defined(_GNU_SOURCE) || defined(GPUCA_GPUCODE))
     sincosf(x, &s, &c);
+#elif defined(__METAL__) // MSL's sincos returns sin and takes cos by thread reference, so it cannot write through a generic one
+    float metalCos;
+    s = sincos(x, metalCos);
+    c = metalCos;
 #else
     GPUCA_CHOICE((void)((s = sinf(x)) + (c = cosf(x))), sincosf(x, &s, &c), s = sincos(x, &c));
 #endif
@@ -319,6 +390,18 @@ GPUhdi() void GPUCommonMath::SinCosd(double x, double& s, double& c)
   GPUCA_CHOICE((void)((s = sin(x)) + (c = cos(x))), sincos(x, &s, &c), s = sincos(x, &c));
 #endif
 }
+
+GPUdi() constexpr double GPUCommonMath::Sqrtd(double x) { return GPUCA_CHOICE(std::sqrt(x), sqrt(x), sqrt(x)); }
+GPUdi() constexpr double GPUCommonMath::ASind(double x) { return GPUCA_CHOICE(std::asin(x), asin(x), asin(x)); }
+GPUdi() constexpr double GPUCommonMath::ACosd(double x) { return GPUCA_CHOICE(std::acos(x), acos(x), acos(x)); }
+GPUdi() constexpr double GPUCommonMath::ATand(double x) { return GPUCA_CHOICE(std::atan(x), atan(x), atan(x)); }
+GPUdi() constexpr double GPUCommonMath::ATan2d(double y, double x) { return GPUCA_CHOICE(std::atan2(y, x), atan2(y, x), atan2(y, x)); }
+GPUdi() constexpr double GPUCommonMath::Sind(double x) { return GPUCA_CHOICE(std::sin(x), sin(x), sin(x)); }
+GPUdi() constexpr double GPUCommonMath::Cosd(double x) { return GPUCA_CHOICE(std::cos(x), cos(x), cos(x)); }
+GPUdi() constexpr double GPUCommonMath::Tand(double x) { return GPUCA_CHOICE(std::tan(x), tan(x), tan(x)); }
+GPUdi() constexpr double GPUCommonMath::Logd(double x) { return GPUCA_CHOICE(std::log(x), log(x), log(x)); }
+GPUdi() constexpr double GPUCommonMath::Expd(double x) { return GPUCA_CHOICE(std::exp(x), exp(x), exp(x)); }
+GPUdi() constexpr double GPUCommonMath::Copysignd(double x, double y) { return GPUCA_CHOICE(std::copysign(x, y), copysign(x, y), copysign(x, y)); }
 #endif
 
 GPUdi() constexpr uint32_t GPUCommonMath::Clz(uint32_t x)
@@ -351,13 +434,51 @@ GPUdi() constexpr uint32_t GPUCommonMath::Ctz(uint32_t x)
 
 GPUdi() constexpr uint32_t GPUCommonMath::Popcount(uint32_t x)
 {
-#if (defined(__GNUC__) || defined(__clang__) || defined(__CUDACC__) || defined(__HIPCC__)) && !defined(__OPENCL__) // TODO: remove OPENCL when reported SPIR-V bug is fixed
+#if (defined(__GNUC__) || defined(__clang__) || defined(__CUDACC__) || defined(__HIPCC__))
   // use builtin if available
   return GPUCA_CHOICE(__builtin_popcount(x), __popc(x), __builtin_popcount(x));
 #else
   x = x - ((x >> 1) & 0x55555555);
   x = (x & 0x33333333) + ((x >> 2) & 0x33333333);
   return (((x + (x >> 4)) & 0x0F0F0F0F) * 0x01010101) >> 24;
+#endif
+}
+
+GPUdi() constexpr uint32_t GPUCommonMath::Clz64(uint64_t x)
+{
+#if (defined(__GNUC__) || defined(__clang__) || defined(__CUDACC__) || defined(__HIPCC__))
+  return x == 0 ? 64 : GPUCA_CHOICE(__builtin_clzll(x), __clzll(x), __builtin_clzll(x)); // use builtin if available
+#else
+  for (int32_t i = 63; i >= 0; i--) {
+    if (x & (1ull << i)) {
+      return (63 - i);
+    }
+  }
+  return 64;
+#endif
+}
+
+GPUdi() constexpr uint32_t GPUCommonMath::Ctz64(uint64_t x)
+{
+#if (defined(__GNUC__) || defined(__clang__) || defined(__CUDACC__) || defined(__HIPCC__))
+  return x == 0 ? 64 : GPUCA_CHOICE(__builtin_ctzll(x), __ffsll((long long)x) - 1, __builtin_ctzll(x));
+#else
+  for (uint32_t i = 0; i < 64; ++i) {
+    if (x & (1ull << i)) {
+      return i;
+    }
+  }
+  return 64;
+#endif
+}
+
+GPUdi() constexpr uint32_t GPUCommonMath::Popcount64(uint64_t x)
+{
+#if (defined(__GNUC__) || defined(__clang__) || defined(__CUDACC__) || defined(__HIPCC__))
+  // use builtin if available
+  return GPUCA_CHOICE(__builtin_popcountll(x), __popcll(x), __builtin_popcountll(x));
+#else
+  return Popcount((uint32_t)x) + Popcount((uint32_t)(x >> 32));
 #endif
 }
 
@@ -452,10 +573,8 @@ GPUhdi() constexpr double GPUCommonMath::Abs<double>(double x)
 {
   return GPUdoubleBinary64::fromBits(x.bits() & ~GPUCA_B64_SIGN);
 }
-// metal::fabs is not constant-evaluable, so this also fails to compile if the
-// specialisation above is ever dropped and the call falls back to it in float
-static_assert(GPUCommonMath::Abs<double>(GPUdoubleBinary64::fromBits(0xBFF0000000000001ULL)).bits() == 0x3FF0000000000001ULL,
-              "Abs on the emulated double must clear the sign bit and keep every other one");
+// metal::fabs is not constant-evaluable, so this also fails to compile if the specialisation above is ever dropped and the call falls back to it in float
+static_assert(GPUCommonMath::Abs<double>(GPUdoubleBinary64::fromBits(0xBFF0000000000001ULL)).bits() == 0x3FF0000000000001ULL, "Abs on the emulated double must clear the sign bit and keep every other one");
 #else
 template <>
 GPUhdi() constexpr double GPUCommonMath::Abs<double>(double x)
@@ -470,17 +589,28 @@ GPUhdi() constexpr int32_t GPUCommonMath::Abs<int32_t>(int32_t x)
   return GPUCA_CHOICE(abs(x), abs(x), abs(x));
 }
 
+#ifdef __METAL__ // All atomics must have the same size as plain int / float types. Use metal::atomic
+template <class T>
+GPUdi() threadgroup metal::atomic<T>* GPUCommonMathMetalAtomic(threadgroup T* p)
+{
+  return reinterpret_cast<threadgroup metal::atomic<T>*>(p);
+}
+template <class T>
+GPUdi() device metal::atomic<T>* GPUCommonMathMetalAtomic(T* p)
+{
+  return (device metal::atomic<T>*)p;
+}
+#endif
+
 template <class S, class T>
 GPUdi() uint32_t GPUCommonMath::AtomicExchInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  return ::atomic_exchange(addr, val);
-#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_xchg(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   return ::atomicExch(addr, val);
 #elif defined(GPUCA_GPUCODE) && defined(__METAL__)
-  return atomic_exchange_explicit(addr, val, memory_order_relaxed);
+  return atomic_exchange_explicit(GPUCommonMathMetalAtomic(addr), val, memory_order_relaxed);
 #elif defined(WITH_OPENMP)
   uint32_t old;
   __atomic_exchange(addr, &val, &old, __ATOMIC_SEQ_CST);
@@ -493,14 +623,12 @@ GPUdi() uint32_t GPUCommonMath::AtomicExchInternal(S* addr, T val)
 template <class S, class T>
 GPUdi() bool GPUCommonMath::AtomicCASInternal(S* addr, T cmp, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  return ::atomic_compare_exchange(addr, cmp, val) == cmp;
-#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_cmpxchg(addr, cmp, val) == cmp;
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   return ::atomicCAS(addr, cmp, val) == cmp;
 #elif defined(GPUCA_GPUCODE) && defined(__METAL__)
-  return atomic_compare_exchange_weak_explicit(addr, &cmp, val, memory_order_relaxed, memory_order_relaxed);
+  return atomic_compare_exchange_weak_explicit(GPUCommonMathMetalAtomic(addr), &cmp, val, memory_order_relaxed, memory_order_relaxed);
 #elif defined(WITH_OPENMP)
   return __atomic_compare_exchange(addr, &cmp, &val, true, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 #else
@@ -511,14 +639,12 @@ GPUdi() bool GPUCommonMath::AtomicCASInternal(S* addr, T cmp, T val)
 template <class S, class T>
 GPUdi() uint32_t GPUCommonMath::AtomicAddInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  return ::atomic_fetch_add(addr, val);
-#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   return ::atomic_add(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   return ::atomicAdd(addr, val);
 #elif defined(GPUCA_GPUCODE) && defined(__METAL__)
-  return atomic_fetch_add_explicit(addr, val, memory_order_relaxed);
+  return atomic_fetch_add_explicit(GPUCommonMathMetalAtomic(addr), val, memory_order_relaxed);
 #elif defined(WITH_OPENMP)
   return __atomic_add_fetch(addr, val, __ATOMIC_SEQ_CST) - val;
 #else
@@ -529,14 +655,12 @@ GPUdi() uint32_t GPUCommonMath::AtomicAddInternal(S* addr, T val)
 template <class S, class T>
 GPUdi() void GPUCommonMath::AtomicMaxInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  ::atomic_fetch_max(addr, val);
-#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   ::atomic_max(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   ::atomicMax(addr, val);
 #elif defined(GPUCA_GPUCODE) && defined(__METAL__)
-  atomic_fetch_max_explicit(addr, val, memory_order_relaxed);
+  atomic_fetch_max_explicit(GPUCommonMathMetalAtomic(addr), val, memory_order_relaxed);
 #else
   S current;
   while ((current = *(volatile S*)addr) < val && !AtomicCASInternal(addr, current, val)) {
@@ -547,19 +671,47 @@ GPUdi() void GPUCommonMath::AtomicMaxInternal(S* addr, T val)
 template <class S, class T>
 GPUdi() void GPUCommonMath::AtomicMinInternal(S* addr, T val)
 {
-#if defined(GPUCA_GPUCODE) && defined(__OPENCL__) && (!defined(__clang__) || defined(GPUCA_OPENCL_CLANG_C11_ATOMICS))
-  ::atomic_fetch_min(addr, val);
-#elif defined(GPUCA_GPUCODE) && defined(__OPENCL__)
+#if defined(GPUCA_GPUCODE) && defined(__OPENCL__)
   ::atomic_min(addr, val);
 #elif defined(GPUCA_GPUCODE) && (defined(__CUDACC__) || defined(__HIPCC__))
   ::atomicMin(addr, val);
 #elif defined(GPUCA_GPUCODE) && defined(__METAL__)
-  atomic_fetch_min_explicit(addr, val, memory_order_relaxed);
+  atomic_fetch_min_explicit(GPUCommonMathMetalAtomic(addr), val, memory_order_relaxed);
 #else
   S current;
   while ((current = *(volatile S*)addr) > val && !AtomicCASInternal(addr, current, val)) {
   }
 #endif // GPUCA_GPUCODE
+}
+
+template <class T, class S>
+GPUdi() T GPUCommonMath::AtomicLoadInternal(S* addr)
+{
+#if defined(GPUCA_GPUCODE) && (defined(__OPENCL__) || defined(__CUDACC__) || defined(__HIPCC__))
+  return *(volatile S*)addr;
+#elif defined(GPUCA_GPUCODE) && defined(__METAL__)
+  return atomic_load_explicit(GPUCommonMathMetalAtomic(addr), memory_order_relaxed);
+#elif defined(WITH_OPENMP)
+  T ret;
+  __atomic_load(addr, &ret, __ATOMIC_RELAXED);
+  return ret;
+#else
+  return reinterpret_cast<std::atomic<T>*>(addr)->load(std::memory_order_relaxed);
+#endif
+}
+
+template <class S, class T>
+GPUdi() void GPUCommonMath::AtomicStoreInternal(S* addr, T val)
+{
+#if defined(GPUCA_GPUCODE) && (defined(__OPENCL__) || defined(__CUDACC__) || defined(__HIPCC__))
+  *(volatile S*)addr = val;
+#elif defined(GPUCA_GPUCODE) && defined(__METAL__)
+  atomic_store_explicit(GPUCommonMathMetalAtomic(addr), val, memory_order_relaxed);
+#elif defined(WITH_OPENMP)
+  __atomic_store(addr, &val, __ATOMIC_RELAXED);
+#else
+  reinterpret_cast<std::atomic<T>*>(addr)->store(val, std::memory_order_relaxed);
+#endif
 }
 
 #if (defined(__CUDACC__) || defined(__HIPCC__)) && !defined(G__ROOT) && !defined(__CLING__)
