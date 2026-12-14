@@ -799,7 +799,8 @@ bool DataSpecUtils::includes(const InputSpec& left, const InputSpec& right)
             },
             [&rightInfo](DataDescriptorMatcher const& leftMatcher) {
               auto leftInfo = extractMatcherInfo(leftMatcher);
-              return (!leftInfo.hasOrigin || (rightInfo.hasOrigin && leftInfo.origin == rightInfo.origin)) &&
+              // An error means an Or or a Xor (a negation), whose leaves are not in the info
+              return !leftInfo.hasError && (!leftInfo.hasOrigin || (rightInfo.hasOrigin && leftInfo.origin == rightInfo.origin)) &&
                      (!leftInfo.hasDescription || (rightInfo.hasDescription && leftInfo.description == rightInfo.description)) &&
                      (!leftInfo.hasSubSpec || (rightInfo.hasSubSpec && leftInfo.subSpec == rightInfo.subSpec));
             }},
