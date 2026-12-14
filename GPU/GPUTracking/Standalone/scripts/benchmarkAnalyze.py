@@ -19,6 +19,8 @@
 #   noqa: no QA columns (incl. the QA tracks) and QA plots
 #   nokernels: no kernel columns and kernel plot
 #   listmissing: print author date, hash and the first 150 characters of the message of all commits of the range without result folder (or still running)
+#   externaltimes: add external wall times per event to the PDF plot pipeline_date, from times.csv in the current directory: 2 columns per dataset, '<name> date' (ISO date + time, without time zone = UTC)
+#                  and '<name> wall time (us)'; rows are sorted by date, and each row is placed at least 1 h after the previous one, as for the commits
 # Processes the folders RESULT_DIR/benchmarkResults/<hash>/ (created by benchmarkCommits.py) of the commits in the range FIRST_COMMIT..LAST_COMMIT (both included, any git revisions of GIT_REPO, one must be an ancestor of the other),
 # ordered as benchmarkCommits.py processes them: ancestors before descendants, commits without such a relation (only with merges) by commit date.
 # Needs matplotlib (available in the environment of prepare.sh). Writes RESULT_DIR/benchmarkPlots.html (interactive), RESULT_DIR/benchmarkPlot_<plot>.pdf,
@@ -59,7 +61,7 @@ SMALL_FRACTION_KERNELS = 0.001
 TOP_PIPELINE, TOP_OTHER = 0.95, 0.9  # Fraction of the plot height reached by the maximum of the pipeline time / of the steps or kernels with the pipeline time on the second axis
 MESSAGE_WIDTH = "30em"  # Display width of the commit message column in the table, longer messages are cut with "..." by the browser
 PLOT_KERNELS = 10  # Number of slowest kernels (in table order) in the kernel plot
-OPTIONS = ("allsteps", "allkernels", "allcommits", "minKernelTime=", "kernelFilter=", "noqa", "nokernels", "listmissing")
+OPTIONS = ("allsteps", "allkernels", "allcommits", "minKernelTime=", "kernelFilter=", "noqa", "nokernels", "listmissing", "externaltimes")
 
 # QA values taken from qa.txt: (column name, regex with the value as group 1, +1 if higher is better, -1 if lower is better, 0 neutral, threshold category)
 # Eff / clone / fake: the first number of the QA Stats line, the average over the pt bins (the number in brackets is the ratio of the sums over all tracks)
@@ -102,6 +104,28 @@ def lastRun(lines):
         if l.startswith("Run "):
             start = i
     return lines[start:]
+
+
+def readExternalTimes(path):
+    """Datasets of times.csv as [(name, dates, wall times in us)], see externaltimes option."""
+    with open(path, newline="") as f:
+        rows = [r for r in csv.reader(f) if r]
+    if not rows or len(rows[0]) % 2:
+        sys.exit("%s: need 2 columns per dataset (date, wall time)" % path)
+    datasets = []
+    for c in range(0, len(rows[0]), 2):
+        name = rows[0][c].removesuffix(" date").strip()
+        points = []
+        for r in rows[1:]:
+            if len(r) > c + 1 and r[c].strip() and r[c + 1].strip():
+                d = datetime.datetime.fromisoformat(r[c].strip().replace("Z", "+00:00"))
+                points.append((d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc), float(r[c + 1])))
+        points.sort(key=lambda x: x[0])  # Stable: rows with the same date keep their order
+        dates = []
+        for d, _ in points:
+            dates.append(d if not dates else max(d, dates[-1] + datetime.timedelta(hours=1)))
+        datasets.append((name, dates, [v for _, v in points]))
+    return datasets
 
 
 def readLines(path):
@@ -417,13 +441,20 @@ def pdfPlot(file, results, p):
         xs = [i for i, v in enumerate(vs) if v is not None]
         ax.plot([idx[i] for i in xs], [vs[i] / sc for i in xs], marker=".", markersize=3, linewidth=1, color=PLOT_COLORS[s % len(PLOT_COLORS)], label=name)
         s += 1
+    for name, dates, vs in p.get("external", []):  # externaltimes option, only for the date plot
+        ax.plot(dates, [v / sc for v in vs], marker="x", markersize=4, linewidth=1, color=PLOT_COLORS[s % len(PLOT_COLORS)], label=name)
+        s += 1
     ax.set_title(p["title"])
     ax.set_xlabel(p.get("xlabel", "commit number (git history)"))
-    ax.set_xlim(idx[0], idx[-1] if p.get("dates") else max(idx[-1], idx[0] + 1))  # All commits, as in the HTML plots
+    if p.get("external"):
+        allDates = idx + [d for _, dates, _ in p["external"] for d in dates]
+        ax.set_xlim(min(allDates), max(allDates))
+    else:
+        ax.set_xlim(idx[0], idx[-1] if p.get("dates") else max(idx[-1], idx[0] + 1))  # All commits, as in the HTML plots
     if p.get("dates"):
         fig.autofmt_xdate()
     ax.set_ylabel(p["ylabel"])
-    ymax = max((v for _, vs in p["series"] for v in vs if v is not None), default=0) / sc
+    ymax = max([v for _, vs in p["series"] for v in vs if v is not None] + [v for _, _, vs in p.get("external", []) for v in vs], default=0) / sc
     ax.set_ylim(0, niceTop(ymax / (TOP_OTHER if p["series2"] else TOP_PIPELINE)) if ymax > 0 else 1)
     ax.grid(alpha=0.3)
     handles, labels = ax.get_legend_handles_labels()
@@ -651,12 +682,18 @@ document.querySelectorAll("td").forEach(td => {
     timePlot = {"scale": 1000, "unit": "us", "ylabel": "time (ms)", "y2label": "Total wall time per event (ms)"}
     qaPlot = {"scale": 1, "unit": "%", "ylabel": "%", "y2label": "%"}
     # Plot specs: name (PDF file), title, series (left axis), series2 (right axis), scale (value / scale on the axis), unit (tooltip), axis labels
+    external = []
+    if "externaltimes" in options:
+        if not os.path.isfile("times.csv"):
+            sys.exit("Option externaltimes: times.csv not found in the current directory")
+        external = readExternalTimes("times.csv")
+        print("External times: " + ", ".join("%s (%d values)" % (n, len(v)) for n, _, v in external))
     plotDates = []  # Author date of the first commit, then max(author date, previous date + 1 h)
     for r in results:
         d = datetime.datetime.fromisoformat(r["dates"][0].replace("Z", "+00:00"))  # Python < 3.11 does not accept Z
         plotDates.append(d if not plotDates else max(d, plotDates[-1] + datetime.timedelta(hours=1)))
     plots = [dict(timePlot, name="pipeline", title="Total wall time per event", series=[pipeline], series2=[]),
-             dict(timePlot, name="pipeline_date", title="Total wall time per event vs. date", series=[pipeline], series2=[], dates=plotDates, xlabel="author date (at least 1 h after the previous commit)"),
+             dict(timePlot, name="pipeline_date", title="Total wall time per event vs. date", series=[pipeline], series2=[], dates=plotDates, xlabel="author date (at least 1 h after the previous commit)", external=external),
              dict(timePlot, name="steps", title="Step times (total time)", series=[(n, [r["steps"].get(n) for r in results]) for n in tableSteps], series2=[pipeline]),
              dict(timePlot, name="kernels", title="Kernel times (slowest %d of the table)" % PLOT_KERNELS, series=[(n, [r["kernels"].get(n) for r in results]) for n in kernelNames[:PLOT_KERNELS]], series2=[pipeline]),
              dict(qaPlot, name="qa_tracks", title="Tracking efficiency, clone and fake rate (average over pt bins), change to the first commit in percent points, curves offset by one line", series=qaSeries(QA_EFF_PLOT[0]), series2=qaSeries(QA_EFF_PLOT[1]), delta=QA_DELTA_STEPS),
