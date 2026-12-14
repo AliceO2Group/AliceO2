@@ -601,7 +601,7 @@ void postProcessHistos(o2::HistoManager& hm, int minSliceStat, int minEntriesFit
 ///                 on the ITS vertex, so their dPre residuals carry the vertex-to-MFT mismatch), 2 only those without (dPre is
 ///                 then MFT-internal). The histogram names and IDs do not depend on it, so the managers can be superimposed
 void MFTResid(const char* inpName, const char* outName = "MFTResid_hman.root", const char* geomName = "", int resType = 0,
-              int resFrame = 2, int nTBins = 5, int nPhiBins = 36, int nBinRes = 100, float resRange = 0.1,
+              int resFrame = 2, int nTBins = 5, int nPhiBins = 36, int nBinRes = 100, float resRange = 0.015,
               float nSigT = 2., int minStatT = 100, float meanRange = 0.006, int minSliceStat = 3, int minEntriesFit = 100,
               bool onlyAccepted = true, long maxTracks = -1, int minPtsChip = 10, float dcaRange = 1.f, float zPVRange = 15.f,
               int dcaSel = 0, int trkSel = 0)
@@ -618,6 +618,9 @@ void MFTResid(const char* inpName, const char* outName = "MFTResid_hman.root", c
   if (resFrame < 0 || resFrame > 2) {
     printf("resFrame must be 0 (radial, azimuthal), 1 (global X, Y) or 2 (both)\n");
     return;
+  }
+  if (resType == 0) {
+    resRange *= 5.;
   }
   o2::base::GeometryManager::loadGeometry(geomName);
   const auto mg = makeMFTGeo();
