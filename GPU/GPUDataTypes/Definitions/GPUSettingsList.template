@@ -222,7 +222,6 @@ AddOptionRTC(matCorrType, uint8_t, 2, "", 0, "Material correction to use: 0 - no
 AddOptionRTC(pileupFwdNBC, uint8_t, 70, "", 0, "Post-trigger Pile-up integration time in BCs")
 AddOptionRTC(pileupBwdNBC, uint8_t, 130, "", 0, "Pre-trigger Pile-up integration time in BCs")
 AddOptionRTC(useAngularPull, uint8_t, 3, "", 0, "0 = don't use angular pull; 1 = additional error based on angular pull for refit only; 2 = add error also for chi2; 3 and 4 = correction of the average position based on angular pull")
-AddOptionRTC(minTrefitTPCOnlyTracks, float, -1.f, "", 0, "Min time difference with TRD trigger for refitting TPC only tracks (negative if no refit, only shift them)")
 AddOptionRTC(skipAfterCrossingSector, uint8_t, 0, "", 0, "whether we skip tracklet after crossing sector, 0: never skip, 1: always skip, 2: skip only in inward refit")
 AddOptionRTC(nTrackletsMinIfAllFindable, uint8_t, 2, "", 0, "if ntracklets found == findable, we allow for a looser ntracklets cut")
 AddHelp("help", 'h')

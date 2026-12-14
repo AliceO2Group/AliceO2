@@ -85,7 +85,6 @@ class GPUTRDTracker_t : public GPUProcessor
     int32_t mCandidateId = -1; // to which track candidate the hypothesis belongs
     int32_t mTrackletId = -1;  // tracklet index to be used for update (global index within tracklet array)
     float mChi2 = 9999.f;      // predicted chi2 for given space point
-
     GPUd() float GetReducedChi2() { return mLayers > 0 ? mChi2 / mLayers : mChi2; }
   };
 

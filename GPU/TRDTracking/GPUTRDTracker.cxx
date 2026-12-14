@@ -565,8 +565,6 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
     float tilt = CAMath::Tan(CAMath::Pi() / 180.f * pad->GetTiltingAngle()); // tilt is signed!
     const float zMaxTRD = pad->GetRow0();
 
-    bool hasCrossedSectorTrklt = false;
-
     // --------------------------------------------------------------------------------
     //
     // for each candidate, propagate to layer radius and look for close tracklets
@@ -605,10 +603,6 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
       }
       
       if (Param().rec.trd.skipAfterCrossingSector >= 2 && GetSector(trkWork->getAlpha()) != sectorTPC) {
-        if (Param().rec.trd.skipAfterCrossingSector <= 3 || CAMath::Sqrt(trkWork->getSigmaY2()) < 1.f) {
-          // we keep in mind that there was sector crossing, will be used in case there is ambiguity (several compatible tracklets)
-          hasCrossedSectorTrklt = true;
-        }
         if (Param().rec.trd.skipAfterCrossingSector == 2) {
           // in this case, we skip the candidate and it remains non-findable
           // we insert the no update hypothesis
@@ -791,30 +785,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
     //
     // --------------------------------------------------------------------------------
     // GPUInfo("nCurrHypothesis=%i, nCandidates=%i", nCurrHypothesis, nCandidates);
-    // for (int32_t idx=0; idx<10; ++idx) { GPUInfo("mHypothesis[%i]: candidateId=%i, nLayers=%i, trackletId=%i, chi2=%f", idx, mHypothesis[idx].mCandidateId,  mHypothesis[idx].mLayers, mHypothesis[idx].mTrackletId, mHypothesis[idx].mChi2); }
-    
-    // In these case, we reject the candidates if it has crossed sectors and there are several compatible tracklets  (with chi2 lower than the default chi2 for no update)
-    bool hasAmbiguity = false;
-    if ((Param().rec.trd.skipAfterCrossingSector == 3 || Param().rec.trd.skipAfterCrossingSector == 4) && hasCrossedSectorTrklt) {
-      int32_t firstTrkltIdx = -1;
-      for (int32_t iUpdate = 0; iUpdate < nCurrHypothesis && iUpdate < mNCandidates; iUpdate++) {
-        if (mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId == -1) {
-          // This is the default hypothesis without updates, we don't check tracklets with larger chi2
-          break;
-        }
-        else {
-          if (firstTrkltIdx == -1 || firstTrkltIdx == mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId) {
-            firstTrkltIdx = mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId;
-          }
-          else {
-            // we find a second possible tracklet
-            hasAmbiguity = true;
-            break;
-          }
-        }
-      }
-    }
-    
+    // for (int32_t idx=0; idx<10; ++idx) { GPUInfo("mHypothesis[%i]: candidateId=%i, nLayers=%i, trackletId=%i, chi2=%f", idx, mHypothesis[idx].mCandidateId,  mHypothesis[idx].mLayers, mHypothesis[idx].mTrackletId, mHypothesis[idx].mChi2); }    
     
     for (int32_t iUpdate = 0; iUpdate < nCurrHypothesis && iUpdate < mNCandidates; iUpdate++) {
       if (mHypothesis[iUpdate + hypothesisIdxOffset].mCandidateId == -1) {
@@ -829,11 +800,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         mCandidates[2 * iUpdate + nextIdx] = mCandidates[2 * mHypothesis[iUpdate + hypothesisIdxOffset].mCandidateId + currIdx];
         trkWork = &mCandidates[2 * iUpdate + nextIdx];
       }
-      if (mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId == -1 || hasAmbiguity) {
+      if (mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId == -1) {
         // no matching tracklet found
-        if (hasAmbiguity) {
-          trkWork->setIsNotFindable(iLayer);
-        }
         if (trkWork->getIsFindable(iLayer)) {
           if (trkWork->getNmissingConsecLayers(iLayer) >= Param().rec.trd.stopTrkAfterNMissLy) {
             trkWork->setIsStopped();

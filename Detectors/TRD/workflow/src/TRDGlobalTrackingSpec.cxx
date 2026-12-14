@@ -450,40 +450,11 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
       }
     }
     auto trackGID = GTrackID(iTrk, GTrackID::TPC);
-    if (mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks > 0. && trkAttribs.mSide != 0) {
-      // For tracks which are already close to the basic hypothesis, we don't need to do refit  
-      trkAttribs.mTimeAddMax = mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks;
-      trkAttribs.mTimeSubMax = mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks;
-    }
     if (mTracker->LoadTrack(trkLoad, trackGID.getRaw(), true, &trkAttribs)) {
       continue;
     }
     ++nTracksLoadedTPC;
     LOGF(debug, "Loaded TPC track %i with time %f. Window from %f to %f", nTracksLoadedTPC, trkAttribs.mTime, trkAttribs.mTime - trkAttribs.mTimeSubMax, trkAttribs.mTime + trkAttribs.mTimeAddMax);
-    if (mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks > 0. && trkAttribs.mSide != 0) {
-      // In this case, we load several tracks after refitting corresponding to several time hypothesis
-      // We don't do full refit (keep only z shift) if TPC track is already close to TRD time hypothesis, this parameter should be optimized to avoid large running time
-      // TODO: should be necessary to disambiguate after matching
-      float timeLastLoaded = - mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks - 1.;
-      for (unsigned int iColl = 0; iColl < mChainTracking->mIOPtrs.nTRDTriggerRecords; ++iColl) {
-        // remove triggers which are too close to the default track time or to the trigger from previously loaded track
-        if ((std::abs(trkAttribs.mTime - mChainTracking->mIOPtrs.trdTriggerTimes[iColl]) > mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks) && (iColl == 0 || mChainTracking->mIOPtrs.trdTriggerTimes[iColl] - timeLastLoaded > mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks) && (mChainTracking->mIOPtrs.trdTriggerTimes[iColl] > (trkAttribs.mTime - trkTpc.getDeltaTBwd() * mTPCTBinMUS)) && (mChainTracking->mIOPtrs.trdTriggerTimes[iColl] < (trkAttribs.mTime + trkTpc.getDeltaTBwd() * mTPCTBinMUS))) {
-          GPUTRDTrack trkLoadRefit(trkTpc);
-          GPUTRDTracker::HelperTrackAttributes trkAttribsRefit(trkAttribs);
-          trkAttribsRefit.mTime = mChainTracking->mIOPtrs.trdTriggerTimes[iColl];
-          // very precise time from the FT0 trigger, we only keep a safety margin
-          trkAttribsRefit.mTimeAddMax = mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks;
-          trkAttribsRefit.mTimeSubMax = 0.1;
-          if (!mTPCRefitter->RefitTrackAsTrackParCov(trkLoadRefit, trkTpc.getClusterRef(), mChainTracking->mIOPtrs.trdTriggerTimes[iColl] * mTPCTBinMUSInv, nullptr, true, true)) {
-            continue;
-          }
-          if (mTracker->LoadTrack(trkLoadRefit, trackGID.getRaw(), true, &trkAttribsRefit)) {
-            break;
-          }
-          timeLastLoaded = mChainTracking->mIOPtrs.trdTriggerTimes[iColl];
-        }
-      }
-    }
   }
   LOGF(info, "%i tracks are loaded into the TRD tracker. Out of those %i ITS-TPC tracks and %i TPC tracks", nTracksLoadedITSTPC + nTracksLoadedTPC, nTracksLoadedITSTPC, nTracksLoadedTPC);
 
@@ -562,42 +533,6 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
   auto start_refit_time = std::chrono::high_resolution_clock::now();
   int ITSTPC_refit_time = 0;
   int TPC_refit_time = 0;
-  
-  // In case we refit several TPC only tracks, we need to disambiguate from the chi2
-  if (mRec->GetParam().rec.trd.minTrefitTPCOnlyTracks > 0.) {
-    std::map<int, float> trkChi2;
-    std::map<int, int> idxMap;
-    for (int iTrk = 0; iTrk < mTracker->NTracks(); ++iTrk) {
-      auto& trdTrack = mTracker->Tracks()[trackIdxArray[iTrk]];
-      if (!isTrackSelected(trdTrack)) {
-        continue;
-      }
-      auto trackGID = trdTrack.getRefGlobalTrackId();
-      int trackTPCIdx = (int) trackGID;
-      if (trackGID.includesDet(GTrackID::Source::ITS)) {
-        continue;
-      }
-      if (trkChi2.contains(trackTPCIdx)) {
-        if (trdTrack.getReducedChi2() < trkChi2[trackTPCIdx]) {
-          // remove the previous track
-          auto& previousTrdTrack = mTracker->Tracks()[trackIdxArray[idxMap[trackTPCIdx]]];
-          previousTrdTrack.setCollisionId(-1);
-          trkChi2[trackTPCIdx] = trdTrack.getReducedChi2();
-          idxMap[trackTPCIdx] = iTrk;
-        }
-        else {
-          // remove current track
-          trdTrack.setCollisionId(-1);
-        }
-      }
-      else {
-        trkChi2[trackTPCIdx] = trdTrack.getReducedChi2();
-        idxMap[trackTPCIdx] = iTrk;
-      }
-    }
-    trkChi2.clear();
-    idxMap.clear();
-  }
 
   int nTrackletsAttached = 0; // only used for debug information
   int nTracksFailedTPCTRDRefit = 0;
