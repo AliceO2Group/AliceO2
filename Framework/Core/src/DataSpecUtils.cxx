@@ -213,9 +213,19 @@ bool DataSpecUtils::match(InputSpec const& spec, ConcreteDataTypeMatcher const& 
                         return false;
                       },
                       [&target](DataDescriptorMatcher const& matcher) {
-                        // FIXME: to do it properly we should actually make sure that the
-                        // matcher is invariant for changes of SubSpecification. Maybe it's
-                        // enough to check that none of the nodes actually match on SubSpec.
+                        // A matcher which tests the subspec against a value, negated or
+                        // not, is more qualified than the target, like a ConcreteDataMatcher.
+                        // Without such a test, it is invariant for changes of SubSpecification.
+                        bool hasSubSpec = false;
+                        DataMatcherWalker::walk(
+                          matcher, overloaded{[](EdgeActions::EnterNode) { return VisitBoth; }, [](auto) { return VisitNone; }},
+                          overloaded{[&hasSubSpec](SubSpecificationTypeValueMatcher const& leaf) {
+                                       leaf.visit(overloaded{[&hasSubSpec](uint32_t const&) { hasSubSpec = true; }, [](auto) {}});
+                                     },
+                                     [](auto const&) {}});
+                        if (hasSubSpec) {
+                          return false;
+                        }
                         ConcreteDataMatcher concreteExample{
                           target.origin,
                           target.description,

@@ -237,6 +237,16 @@ TEST_CASE("MatchingOutputs")
   CHECK(DataSpecUtils::match(output3, OutputSpec{"TST", "A1"}) == true);
 }
 
+TEST_CASE("MatchingDataTypeWithSubSpec")
+{
+  // A matcher on the subspec, negated or not, does not match the whole data type
+  ConcreteDataTypeMatcher dataType{"TST", "A"};
+  for (auto& input : DataDescriptorQueryBuilder::parse("a:TST/A/4294967295;b:TST/A/!1;c:TST/A/1")) {
+    CHECK(!DataSpecUtils::match(input, dataType));
+  }
+  CHECK(DataSpecUtils::match(InputSpec{"d", dataType}, dataType));
+}
+
 TEST_CASE("PartialMatching")
 {
   OutputSpec fullySpecifiedOutput{
