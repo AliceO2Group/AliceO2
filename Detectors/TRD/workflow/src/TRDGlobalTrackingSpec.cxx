@@ -629,7 +629,7 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
       TPC_refit_time += std::chrono::duration_cast<std::chrono::microseconds>(end_track_refit_time - start_track_refit_time).count();
     }
   }
-  
+
   auto end_refit_time = std::chrono::high_resolution_clock::now();
 
   fillTrackTriggerRecord(tracksOutITSTPC, trackTrigRecITSTPC, tmpInputContainer->mTriggerRecords);
@@ -656,7 +656,7 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
       pc.outputs().snapshot(Output{o2::header::gDataOriginTRD, "MCLB_TPC_TRD", ss}, trdLabelsTPC);
     }
   }
-  
+
   LOGF(info, "Report on TRD global tracking running time: preparation took %.1f ms, matching took %.1f ms, refitting took %.1f ms (among which %.1f ms for ITS-TPC tracks and %.1f ms for TPC tracks)", std::chrono::duration_cast<std::chrono::microseconds>(start_matching_time - start_time).count() * 1e-3, std::chrono::duration_cast<std::chrono::microseconds>(end_matching_time - start_matching_time).count() * 1e-3, std::chrono::duration_cast<std::chrono::microseconds>(end_refit_time - start_refit_time).count() * 1e-3, ITSTPC_refit_time * 1e-3, TPC_refit_time * 1e-3);
   mTimer.Stop();
 }
@@ -843,7 +843,7 @@ bool TRDGlobalTracking::refitTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globa
   bool pileUpOn = trk.hasPileUpInfo();                                                                                                                                      // distance to farthest collision within the pileup integration time is set
   int retVal = mTPCRefitter->RefitTrackAsTrackParCov(outerParam, mTPCTracksArray[detRefs[GTrackID::TPC]].getClusterRef(), timeTRD * mTPCTBinMUSInv, &chi2Out, true, false); // outward refit
   int sectorTPC = o2::math_utils::angle2Sector(outerParam.getAlpha());
-  
+
   float dEdxTotTPC = mTPCTracksArray[detRefs[GTrackID::TPC]].getdEdx().dEdxTotTPC;
 
   if (retVal < 0) {
@@ -936,7 +936,6 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
     }
   }
 
-
   if (inwards) {
     // reset covariance to something big for inwards refit
     trkParam->resetCovariance(100);
@@ -987,8 +986,8 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
       float corrPull = -std::min(std::max(angularPull, -5.f), 5.f) * mRecoParam.getCorrYDy(trkParam->getSnp());
       yPosCorrUp += corrPull;
     }
-    
-    float overlapScore = mRecoParam.getOverlapScore(mTrackletsRaw[trkltId].getQ0(), mTrackletsRaw[trkltId].getQ1(), mTrackletsRaw[trkltId].getQ2(), 1.f/CAMath::Sqrt(1.f + trkParam->getSnp() * trkParam->getSnp() / (1.f - trkParam->getSnp() * trkParam->getSnp()) + trkParam->getTgl() * trkParam->getTgl()), dEdxTotTPC, nTrackletsChamber);
+
+    float overlapScore = mRecoParam.getOverlapScore(mTrackletsRaw[trkltId].getQ0(), mTrackletsRaw[trkltId].getQ1(), mTrackletsRaw[trkltId].getQ2(), 1.f / CAMath::Sqrt(1.f + trkParam->getSnp() * trkParam->getSnp() / (1.f - trkParam->getSnp() * trkParam->getSnp()) + trkParam->getTgl() * trkParam->getTgl()), dEdxTotTPC, nTrackletsChamber);
 
     std::array<float, 2> trkltPosUp{yPosCorrUp, zPosCorrUp};
     std::array<float, 3> trkltCovUp;

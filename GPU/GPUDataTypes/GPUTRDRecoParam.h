@@ -76,12 +76,12 @@ class GPUTRDRecoParam
   float mRPhiATgp{1.f}; ///< parameterization for tracklet position resolution
   float mRPhiC2{0.f};   ///< parameterization for tracklet position resolution
   // angle
-  float mDyA2{6e-3f};   ///< parameterization for tracklet angular resolution
-  float mDyC2{0.3f};    ///< parameterization for tracklet angular resolution
+  float mDyA2{6e-3f}; ///< parameterization for tracklet angular resolution
+  float mDyC2{0.3f};  ///< parameterization for tracklet angular resolution
   // variation in y when dy variates by one sigma (= cov / sigma_dy = corr * sigma_y) for tracklet (valid within ~[-0.6,0.6] of dy_trklt-dy_trk)
   float mCorrYDyA{9e-4f};
-  float mCorrYDyCM{1.1e-2f};     ///< parametrization for negative snp
-  float mCorrYDyCP{2.8e-2f};     ///< parametrization for positive snp
+  float mCorrYDyCM{1.1e-2f}; ///< parametrization for negative snp
+  float mCorrYDyCP{2.8e-2f}; ///< parametrization for positive snp
   // error parametrization vs angular pull (pol2)
   float mPullA{2.3e-3f};
   float mPullB{0.033f};
@@ -97,7 +97,7 @@ class GPUTRDRecoParam
   float mDyExpC{-1.65f};
   float mDyExpNormA{1.96e-3f};
   float mDyExpNormC{0.21f};
-  
+
   // array with values of overlap score depending on charge correlations
   // function with 9 parameters, for 3 charge correlations, and 2 parameters for occupancy dependence
   float mOverlapScoreParam[3][2][9]{};
@@ -147,7 +147,7 @@ GPUdi() float GPUTRDRecoParam::getRPhiRes(float snp, float pull, int occupancy, 
   }
   float resPull = mPullA * pull * pull + mPullB * pull; // parametrization as pol2 summed in quadrature
   float resOccupancy = mOccA * occupancy;               // parametrization as sqrt() summed in quadrature
-  float resOverlap = overlapScore >= 1.f ? 0.f : mOverlapA * (CAMath::Exp(- mOverlapB * overlapScore) - CAMath::Exp(- mOverlapB * 1.f)); // ensures 0 error for overlapScore = 1
+  float resOverlap = overlapScore >= 1.f ? 0.f : mOverlapA * (CAMath::Exp(-mOverlapB * overlapScore) - CAMath::Exp(-mOverlapB * 1.f)); // ensures 0 error for overlapScore = 1
   return (resIdeal * resIdeal + mRPhiC2 * (snp - mLorentzAngle) * (snp - mLorentzAngle) + resPull * resPull + resOccupancy + resOverlap * resOverlap);
 }
 
@@ -291,8 +291,8 @@ GPUdi() float GPUTRDRecoParam::getOverlapMainParam(int type, float x, float y, i
   float par2 = mOverlapScoreParam[type][0][6] + occupancy * mOverlapScoreParam[type][1][6];
   float par3 = mOverlapScoreParam[type][0][7] + occupancy * mOverlapScoreParam[type][1][7];
   float par4 = mOverlapScoreParam[type][0][8] + occupancy * mOverlapScoreParam[type][1][8];
-  
-  return c + (1 - c) / (1 + CAMath::Exp((CAMath::Sqrt(x*x+y*y) - (par2 + par3 * y)) / par4));
+
+  return c + (1 - c) / (1 + CAMath::Exp((CAMath::Sqrt(x * x + y * y) - (par2 + par3 * y)) / par4));
 }
 
 GPUdi() float GPUTRDRecoParam::getOverlapLowQParam(int type, float x, int occupancy) const
@@ -300,19 +300,18 @@ GPUdi() float GPUTRDRecoParam::getOverlapLowQParam(int type, float x, int occupa
   // sigmoid param
   // all parameters vary linearly with occupancy
   int parNo = (type >= 3) ? 3 : 0;
-  float par0 = mOverlapScoreParam[type%3][0][parNo] + occupancy * mOverlapScoreParam[type%3][1][parNo];
-  float par1 = mOverlapScoreParam[type%3][0][parNo+1] + occupancy * mOverlapScoreParam[type%3][1][parNo+1];
-  float par2 = mOverlapScoreParam[type%3][0][parNo+2] + occupancy * mOverlapScoreParam[type%3][1][parNo+2];
+  float par0 = mOverlapScoreParam[type % 3][0][parNo] + occupancy * mOverlapScoreParam[type % 3][1][parNo];
+  float par1 = mOverlapScoreParam[type % 3][0][parNo + 1] + occupancy * mOverlapScoreParam[type % 3][1][parNo + 1];
+  float par2 = mOverlapScoreParam[type % 3][0][parNo + 2] + occupancy * mOverlapScoreParam[type % 3][1][parNo + 2];
 
   return par0 + (1 - par0) / (1 + CAMath::Exp((x - par1) / par2));
 }
 
-
 GPUdi() float GPUTRDRecoParam::getOverlapScore2D(int type, float x, float y, int occupancy) const
 {
   // overlap probability obtained from 2D correlation
-  // main parametrization does not work for low x and low y, so we have independent parametrization in these cases 
-  
+  // main parametrization does not work for low x and low y, so we have independent parametrization in these cases
+
   float xMin = 0.4; // min value for which we shift to low Q parametrization
   float yMin = 0.4;
   if (type == 0) {
@@ -321,7 +320,7 @@ GPUdi() float GPUTRDRecoParam::getOverlapScore2D(int type, float x, float y, int
   if (type == 2) {
     xMin = 0.2;
   }
-  
+
   float xc = CAMath::Max(x, xMin);
   float yc = CAMath::Max(y, yMin);
   float value = GPUTRDRecoParam::getOverlapMainParam(type, xc, yc, occupancy);
@@ -331,9 +330,9 @@ GPUdi() float GPUTRDRecoParam::getOverlapScore2D(int type, float x, float y, int
     // linear interpolation between lowQ parametrization (valid in the center point of the lowQ interval) and main parametrization
     value = value + 2.0 * (value - valueLowX) * (x - xMin) / xMin;
   }
-  
+
   if (y < yMin) {
-    float valueLowY = GPUTRDRecoParam::getOverlapLowQParam(type+3, x, occupancy);
+    float valueLowY = GPUTRDRecoParam::getOverlapLowQParam(type + 3, x, occupancy);
     // linear interpolation between lowQ parametrization (valid in the center point of the lowQ interval)  and main parametrization
     value = value + 2.0 * (value - valueLowY) * (y - yMin) / yMin;
   }
@@ -341,13 +340,11 @@ GPUdi() float GPUTRDRecoParam::getOverlapScore2D(int type, float x, float y, int
   return value;
 }
 
-
-
 GPUdi() float GPUTRDRecoParam::getOverlapScore(int Q0, int Q1, int Q2, float corr, float TPCdEdxTot, int occupancy) const
 {
   // tag bad tracklet candidate (overlap, fakes, ...) depending on correlations between Q0,Q1,Q2 and TPC dEdxTot
   // corr is common correction factor for tracklet length
-  
+
   if (TPCdEdxTot < 1.e-5f) {
     return 1.;
   }
@@ -355,7 +352,7 @@ GPUdi() float GPUTRDRecoParam::getOverlapScore(int Q0, int Q1, int Q2, float cor
   float Q0ratio = corr * Q0 / TPCdEdxTot;
   float Q1ratio = corr * Q1 / TPCdEdxTot;
   float Q2ratio = corr * Q2 / TPCdEdxTot;
-  
+
   float avgScore = 0.;
   int nGood = 0;
   if (Q0 > 0 && Q1 > 0) {

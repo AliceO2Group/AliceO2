@@ -67,7 +67,7 @@ class GPUTRDTracker_t : public GPUProcessor
                         kNSectors = 18,
                         kNChambers = 540,
                         kNMCMRowsPerChamber = 16,
-                        kNMCMRows = 8640};
+                        kNMCMRows = 8640 };
 
   struct HelperTrackAttributes {
     // additional TRD track attributes which are transient

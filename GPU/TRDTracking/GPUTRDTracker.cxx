@@ -550,7 +550,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
   float roadY = 0.f;
   float roadZ = 0.f;
   const int32_t nMaxChambersToSearch = 4;
-  
+
   // track is already propagated at the TPC outer radius
   int sectorTPC = GetSector(trkWork->getAlpha());
 
@@ -601,7 +601,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         }
         continue;
       }
-      
+
       if (Param().rec.trd.skipAfterCrossingSector >= 2 && GetSector(trkWork->getAlpha()) != sectorTPC) {
         if (Param().rec.trd.skipAfterCrossingSector == 2) {
           // in this case, we skip the candidate and it remains non-findable
@@ -673,7 +673,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
             // although the radii of space points and tracks may differ by ~ few mm the roads are large enough to allow no efficiency loss by this cut
             continue;
           }
-          
+
           float projY, projZ;
           prop->getPropagatedYZ(spacePoints[trkltIdx].getX(), projY, projZ);
           // correction for tilted pads (only applied if deltaZ < lPad && track z err << lPad)
@@ -761,7 +761,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
               continue;
             }
             // We reject tracklets if charge correlations say it is probably a fake/overlap
-            if (mRecoParam->getOverlapScore(tracklets[trkltIdx].GetQ0(), tracklets[trkltIdx].GetQ1(), tracklets[trkltIdx].GetQ2(), 1.f/CAMath::Sqrt(1.f + trkWork->getSnp() * trkWork->getSnp() / (1.f - trkWork->getSnp() * trkWork->getSnp()) + trkWork->getTgl() * trkWork->getTgl()), mTrackAttribs[iTrk].mDEdxTotTPC, nTrackletsChamber) < 0.2) {
+            if (mRecoParam->getOverlapScore(tracklets[trkltIdx].GetQ0(), tracklets[trkltIdx].GetQ1(), tracklets[trkltIdx].GetQ2(), 1.f / CAMath::Sqrt(1.f + trkWork->getSnp() * trkWork->getSnp() / (1.f - trkWork->getSnp() * trkWork->getSnp()) + trkWork->getTgl() * trkWork->getTgl()), mTrackAttribs[iTrk].mDEdxTotTPC, nTrackletsChamber) < 0.2) {
               continue;
             }
             Hypothesis hypo(trkWork->getNlayersFindable(), iCandidate, trkltIdx, trkWork->getChi2() + chi2);
@@ -785,8 +785,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
     //
     // --------------------------------------------------------------------------------
     // GPUInfo("nCurrHypothesis=%i, nCandidates=%i", nCurrHypothesis, nCandidates);
-    // for (int32_t idx=0; idx<10; ++idx) { GPUInfo("mHypothesis[%i]: candidateId=%i, nLayers=%i, trackletId=%i, chi2=%f", idx, mHypothesis[idx].mCandidateId,  mHypothesis[idx].mLayers, mHypothesis[idx].mTrackletId, mHypothesis[idx].mChi2); }    
-    
+    // for (int32_t idx=0; idx<10; ++idx) { GPUInfo("mHypothesis[%i]: candidateId=%i, nLayers=%i, trackletId=%i, chi2=%f", idx, mHypothesis[idx].mCandidateId,  mHypothesis[idx].mLayers, mHypothesis[idx].mTrackletId, mHypothesis[idx].mChi2); }
+
     for (int32_t iUpdate = 0; iUpdate < nCurrHypothesis && iUpdate < mNCandidates; iUpdate++) {
       if (mHypothesis[iUpdate + hypothesisIdxOffset].mCandidateId == -1) {
         // no more candidates
@@ -867,8 +867,8 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         yPosCorrUp += corrPull;
       }
 
-        // In this case we reject tracklet if charge correlations say it is probably a fake/overlap
-      float overlapScore = mRecoParam->getOverlapScore(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ0(), tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ1(), tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ2(), 1.f/CAMath::Sqrt(1.f + trkWork->getSnp() * trkWork->getSnp() / (1.f - trkWork->getSnp() * trkWork->getSnp()) + trkWork->getTgl() * trkWork->getTgl()), mTrackAttribs[iTrk].mDEdxTotTPC, nTrackletsChamber);
+      // In this case we reject tracklet if charge correlations say it is probably a fake/overlap
+      float overlapScore = mRecoParam->getOverlapScore(tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ0(), tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ1(), tracklets[mHypothesis[iUpdate + hypothesisIdxOffset].mTrackletId].GetQ2(), 1.f / CAMath::Sqrt(1.f + trkWork->getSnp() * trkWork->getSnp() / (1.f - trkWork->getSnp() * trkWork->getSnp()) + trkWork->getTgl() * trkWork->getTgl()), mTrackAttribs[iTrk].mDEdxTotTPC, nTrackletsChamber);
 
       float trkltPosUp[2] = {yPosCorrUp, zPosCorrUp};
       float trkltCovUp[3] = {0.f};
@@ -1196,17 +1196,17 @@ GPUd() int GPUTRDTracker_t<TRDTRK, PROP>::GetNtrackletsChamber(int collisionId, 
   // get the number of tracklets for a given chamber and trigger
   int32_t trkltIdxOffset = collisionId * (kNChambers + 1);
   int nTrackletsChamber = mTrackletIndexArray[trkltIdxOffset + detector + 1] - mTrackletIndexArray[trkltIdxOffset + detector];
-  
+
   // take into account pads masked in hardware
   int nTotalMCM = 8 * (mGeo->GetStack(detector) == 2 ? 12 : 16);
   int nMaskedMCM = 0;
   for (int iMCM = 0; iMCM < nTotalMCM; iMCM++) {
-    if (GetIsMCMMasked(detector, iMCM/8, iMCM%8)) {
+    if (GetIsMCMMasked(detector, iMCM / 8, iMCM % 8)) {
       nMaskedMCM++;
     }
   }
   float fracMCM = 1.f - 1.f * nMaskedMCM / nTotalMCM;
-  return ((nMaskedMCM == nTotalMCM) ? 0 : (int) (nTrackletsChamber / fracMCM));
+  return ((nMaskedMCM == nTotalMCM) ? 0 : (int)(nTrackletsChamber / fracMCM));
 }
 
 template <class TRDTRK, class PROP>
