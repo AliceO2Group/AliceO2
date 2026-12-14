@@ -85,6 +85,7 @@ benchmarkAnalyze.py RESULT_DIR GIT_REPO FIRST_COMMIT LAST_COMMIT [OPTIONS]
   - `noqa`: no QA columns (including the QA track count) and no QA plots.
   - `nokernels`: no kernel columns and no kernel plot.
   - `listmissing`: before the analysis, prints author date, hash and the first 150 characters of the commit message of every commit in the range without a result folder (folders still containing `running.tmp` are listed too, marked as such).
+  - `externaltimes`: reads `times.csv` from the current directory and adds its wall times per event to the PDF plot `benchmarkPlot_pipeline_date.pdf` (all other plots, the HTML plots and the tables are unchanged). `times.csv` has 2 columns per dataset, `<name> date` (ISO date and time, without time zone = UTC) and `<name> wall time (us)`, e.g. measurements of other GPUs or software versions. The rows of a dataset are sorted by date, and each one is placed at least 1 h after the previous one, as for the commits.
 
 Values taken from the outputs:
 - `pipelined.txt`: average number of output tracks (rounded to an integer), pipeline wall time per event.
