@@ -404,38 +404,38 @@ struct BaseHeader {
 
   /// @brief access header in buffer
   ///
-  /// this is to guess if the buffer starting at b looks like a header
-  inline static const BaseHeader* get(const std::byte* b, size_t /*len*/ = 0)
+  /// this is to guess if the buffer starting at b, of len bytes (0: unknown), looks like a header
+  inline static const BaseHeader* get(const std::byte* b, size_t len = 0)
   {
-    return (b != nullptr && *(reinterpret_cast<const uint32_t*>(b)) == sMagicString)
+    return (b != nullptr && (len == 0 || len >= sizeof(BaseHeader)) && *(reinterpret_cast<const uint32_t*>(b)) == sMagicString)
              ? reinterpret_cast<const BaseHeader*>(b)
              : nullptr;
   }
 
   /// @brief access header in buffer
   ///
-  /// this is to guess if the buffer starting at b looks like a header
-  inline static BaseHeader* get(std::byte* b, size_t /*len*/ = 0)
+  /// this is to guess if the buffer starting at b, of len bytes (0: unknown), looks like a header
+  inline static BaseHeader* get(std::byte* b, size_t len = 0)
   {
-    return (b != nullptr && *(reinterpret_cast<uint32_t*>(b)) == sMagicString) ? reinterpret_cast<BaseHeader*>(b)
-                                                                               : nullptr;
+    return (b != nullptr && (len == 0 || len >= sizeof(BaseHeader)) && *(reinterpret_cast<uint32_t*>(b)) == sMagicString) ? reinterpret_cast<BaseHeader*>(b)
+                                                                                                                          : nullptr;
   }
 
   constexpr uint32_t size() const noexcept { return headerSize; }
   inline const std::byte* data() const noexcept { return reinterpret_cast<const std::byte*>(this); }
 
-  /// get the next header if any (const version)
-  inline const BaseHeader* next() const noexcept
+  /// get the next header if any (const version), not reading past end if given
+  inline const BaseHeader* next(const std::byte* end = nullptr) const noexcept
   {
     // BaseHeader::get checks that next header starts with the BaseHeader information at the
     // offset given by the size of the current header.
-    return (flagsNextHeader) ? BaseHeader::get(reinterpret_cast<const std::byte*>(this) + headerSize) : nullptr;
+    return (flagsNextHeader && headerSize >= sizeof(BaseHeader) && (!end || size_t(end - data()) >= headerSize + sizeof(BaseHeader))) ? BaseHeader::get(data() + headerSize) : nullptr;
   }
 
   /// get the next header if any (non-const version)
   inline BaseHeader* next() noexcept
   {
-    return (flagsNextHeader) ? BaseHeader::get(reinterpret_cast<std::byte*>(this) + headerSize) : nullptr;
+    return (flagsNextHeader && headerSize >= sizeof(BaseHeader)) ? BaseHeader::get(reinterpret_cast<std::byte*>(this) + headerSize) : nullptr;
   }
 
   /// check if the header matches expected version
@@ -453,13 +453,14 @@ struct BaseHeader {
 /// find a header of type HeaderType in a buffer
 /// use like this:
 /// HeaderType* h = get<HeaderType*>(buffer)
+/// pass the buffer length len, if known, to keep the walk inside the buffer
 template <typename HeaderType, typename std::enable_if_t<std::is_pointer<HeaderType>::value, int> = 0>
-auto get(const std::byte* buffer, size_t /*len*/ = 0)
+auto get(const std::byte* buffer, size_t len = 0)
 {
   using HeaderConstPtrType = const typename std::remove_pointer<HeaderType>::type*;
   using HeaderValueType = typename std::remove_pointer<HeaderType>::type;
 
-  const BaseHeader* current = BaseHeader::get(buffer);
+  const BaseHeader* current = BaseHeader::get(buffer, len);
   if (!current) {
     return HeaderConstPtrType{nullptr};
   }
@@ -475,7 +476,7 @@ auto get(const std::byte* buffer, size_t /*len*/ = 0)
     }
   }
   auto* prev = current;
-  while ((current = current->next())) {
+  while ((current = current->next(len ? buffer + len : nullptr))) {
     prev = current;
     if (current->description == HeaderValueType::sHeaderType) {
       if (current->sanityCheck(HeaderValueType::sVersion)) {
