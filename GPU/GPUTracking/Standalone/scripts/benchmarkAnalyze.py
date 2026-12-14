@@ -15,7 +15,7 @@
 #   allkernels: keep kernels whose maximum is below SMALL_FRACTION_KERNELS of the pipeline time
 #   minKernelTime=n: keep kernels whose maximum is at least n us instead (overrides the fraction)
 #   kernelFilter=xxx: keep only kernels whose name contains xxx
-#   allcommits: keep commits whose compilation failed, whose runs all failed (neither QA nor timing results), or that compiled nothing (nochange.txt)
+#   allcommits: keep commits whose compilation failed, whose runs all failed (neither QA nor timing results), or that compiled nothing (nochange.txt); explicitly skipped commits (folder with skipped.txt) are always dropped
 #   noqa: no QA columns (incl. the QA tracks) and QA plots
 #   nokernels: no kernel columns and kernel plot
 #   listmissing: print author date, hash and the first 150 characters of the message of all commits of the range without result folder (or still running)
@@ -113,6 +113,9 @@ def readLines(path):
 
 def parseCommit(d):
     r = {"pipeline": {}, "qa": {}, "qaTracks": None, "steps": {}, "kernels": {}, "status": ""}
+    if os.path.exists(os.path.join(d, "skipped.txt")):
+        r["status"] = "skipped"
+        return r
     if os.path.exists(os.path.join(d, "compilation.failed")):
         r["status"] = "compilation failed"
         return r
@@ -487,15 +490,19 @@ def main():
         r["dates"] = dates[h]
         results.append(r)
 
+    n = len(results)
+    results = [r for r in results if r["status"] != "skipped"]  # Explicitly skipped commits (skipped.txt) have no results, dropped always
+    nSkipped = n - len(results)
+    if "allcommits" in options and nSkipped:
+        print("Dropping %d commits (%d * explicitly skipped)" % (nSkipped, nSkipped))
     if "allcommits" not in options:
-        n = len(results)
         for r in results:
             if r["status"].startswith("failed") and r["qaTracks"] is None and not any(v is not None for k in ("pipeline", "qa", "steps", "kernels") for v in r[k].values()):
                 r["status"] = "no results"  # all runs failed
         nDrop = {s: sum(r["status"] == s for r in results) for s in ("compilation failed", "no results", "no change")}
         results = [r for r in results if r["status"] not in nDrop]
         if n != len(results):
-            print("Dropping %d commits (%d * compilation failed, %d * all runs failed, %d * no code changes)" % (n - len(results), *nDrop.values()))
+            print("Dropping %d commits (%d * compilation failed, %d * all runs failed, %d * no code changes, %d * explicitly skipped)" % (n - len(results), *nDrop.values(), nSkipped))
 
     pipelineNames = mergeNames(results, "pipeline")
     stepNames = mergeNames(results, "steps")

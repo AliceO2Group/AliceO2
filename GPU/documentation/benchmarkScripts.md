@@ -60,6 +60,7 @@ Files in the commit folder:
 - A failed build in the QA folder writes the build log to `qa.failed`.
 - `compilation.failed`: build log, if the build failed (no runs then).
 - `nochange.txt`: hash of the last benchmarked commit, if the build compiled nothing (no runs then).
+- `skipped.txt`: the commit was explicitly not benchmarked (e.g. because it does not touch `GPU/`); not written by `benchmarkCommits.py`, `benchmarkAnalyze.py` always drops such commits.
 - `running.tmp`: only while the commit is processed.
 - `plots`: the QA plots, written by the QA directly to this folder (`--QAplotsDir`).
 
@@ -76,7 +77,7 @@ benchmarkAnalyze.py RESULT_DIR GIT_REPO FIRST_COMMIT LAST_COMMIT [OPTIONS]
 - Order of the commits: as `benchmarkCommits.py` processes them (`git rev-list --date-order --reverse`): ancestors before descendants; commits without such a relation, which exist only with merges, by commit date.
 - matplotlib is required (available in the `prepare.sh` environment), the script exits with an error at the start without it.
 - `OPTIONS`: comma separated, no spaces:
-  - `allcommits`: keep commits whose compilation failed, whose runs all failed (neither QA nor timing results), or that compiled nothing (`nochange.txt`); these are dropped by default.
+  - `allcommits`: keep commits whose compilation failed, whose runs all failed (neither QA nor timing results), or that compiled nothing (`nochange.txt`); these are dropped by default. Commits whose folder contains `skipped.txt` (explicitly skipped, e.g. commits not touching `GPU/` that were not benchmarked) are always dropped and counted separately.
   - `allsteps`: keep the `Total Wall` and `Prepare` steps (`Prepare` is noisy) and the steps whose maximum is below 1 % of the pipeline time per event (dropped by default).
   - `allkernels`: keep the kernels whose maximum is below 0.1 % of the pipeline time per event (dropped by default).
   - `minKernelTime=n`: drop the kernels whose maximum is below n us instead.
