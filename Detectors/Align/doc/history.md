@@ -3375,3 +3375,36 @@ disk 3 0.15, ladder 25 of disk 2 0.25-0.28). Tracks there cross fewer disks, so 
 are the ladders whose TZ forms the weakest eigenvectors and that moved most in the NV fit of the previous entry: in that
 fit they are constrained by B+ alone while their neighbours follow B0, so the NV result mixes the effect of dropping
 the vertex with that of the cut.
+
+## 2026-12-14: solA13bV2BPB0NV (B0 without vertex, default cluster cut) against solA13bV1BP -- the edge-ladder pull is gone, the vertex check is still missing
+
+13b on BPlusBis with vertex + B0Bis without vertex, now with `minMFTClsTrack=5`. pede: 68.8M records, 7.3 % rejected
+(the B0 part 12.6 %, against 10.7 % with the 7-cluster cut), chi2/ndf 0.71, 625 constraints full rank;
+`weakModes.json` constraint projections <= 1.9 um.
+
+**Parameters against 13bV1BP.** rms difference 2.3/1.1/5.4 um (half-disk TX/TY/TZ), 6.4/5.2/19 um (ladder),
+6.9/1.7 um and 139 urad (chip TX/TZ/RY), correlations 0.97-0.99 (ladder TX 0.91), i.e. the size of the BP / BPB0
+difference and 2-4 times less than the 7-cluster NV fit (9.4/19/36 um, chip RY 622 urad). On the eigenvectors of the
+B+-only matrix the two disk-0 edge-ladder directions now move by 79 and 162 um (255 and 325 um before); the largest
+projection is 176 um on the TZ of `MFT_L_1_3_15_15`. What stays from the 7-cluster fit, so it comes from the B0 data
+and not from the cut: level-0 TZ +119 um (-687 -> -567), TX -14.5 um, the relative half TY flipped (-+7.4 -> +-12.1 um)
+and `tangentialHarmonic2_sin` -15.9 um.
+
+**Residuals.** The debug trees of this solution were produced with `AlignParams.MFTMaxDCAPV=0` (left over from the
+mille conversion: no vertex point and no `mftdca` pairs, B0 and B+), so the vertex offsets cannot be measured and the
+residuals are not directly comparable with those of 13bV1BP, which have the vertex. Taken as they are (per-ladder
+rms without `MFT_L_0_0_11_11`, `MFT_L_1_3_15_15`): B+ 0.56/0.39 um against 0.57/0.37, B0 0.87/0.43 against 1.84/2.04;
+`MFT_L_0_0_11_11` on B+ back to (9.0, -4.1) um from (12.5, -10.8); the B0 bottom-half arc -6.7 ... +2.5 urad against
+-22 ... +10.
+
+## 2026-12-14: solA13bV2BPB0NV with vertex in the debug residuals -- it replaces solA13bV1BP for B+
+
+milleDebug of solA13bV2BPB0NV regenerated with the usual vertex constraint (`ALGExtraConf` unset). B+, weighted with
+chi2/dca^2: <dcaR> -1.0 um (BP: 0.1), per half (dcaX, dcaY) bottom (+11.8, -0.1) | top (-2.7, -5.2) um, against BP
+(+18.4, -1.4) | (+4.1, -3.8): rms of the four 6.6 um against 9.6. Per-ladder rms on B+ 0.86/0.48 um (0.54/0.39 without
+`MFT_L_0_0_11_11` and `MFT_L_1_3_15_15`) against 0.91/0.44 (0.57/0.37); q+ - q- 1.03 against 1.02 um; `MFT_L_0_0_11_11`
+(8.9, -4.5) against (9.1, -4.0). B+ dr per layer within +-0.25 um (BP +-0.13; a small front/back alternation on layers
+5-6). B0 internal: per-ladder 1.03/0.46 um (BP 1.98/2.04), the bottom-half arc within -3.8 ... +2.3 urad (BP -22 ...
++10). The B0 offsets at the vertex are those of every B+-anchored fit (<dcaR> -35.7 um; bottom dcaY +50, top -31 um):
+this geometry is for B+, not for the B0 vertex. solA13bV2BPB0NV is taken for B+: it keeps the B+ vertex and internal
+quality of solA13bV1BP, reduces the tangential offset of the bottom half, and fixes the internal shape seen by B0.

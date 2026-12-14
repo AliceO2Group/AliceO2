@@ -1,0 +1,65 @@
+mp2param.txt        !! parameters template
+mp2con.txt   !! constraints template
+
+
+!! MUST uncomment 1 solving methods and tune it
+! method inversion             3 0.10 !!
+! method diagonalization       3 0.10 !!
+! method fullGMRES             3 0.10 !!
+! method inversion               5 0.10
+method fullMINRES-QLP          4 0.10
+!method sparseMINRES          4 0.10 !!
+! method cholesky              3 0.10 !!
+! method HIP                   3 0.10 !!
+
+  skipemptycons
+
+  threads 20 4
+
+
+!! Optional settings
+
+!! chisqcut             4.00 2.00 !! chi2 cut factors for 1st and next iterations
+  chisqcut             20.00 10.00 !! chi2 cut factors for 1st and next iterations
+  outlierdownweighting  4 !! iteration for outliers downweighting with Cauchi factor
+  dwfractioncut        0.150 !! cut outliers with downweighting above this factor
+  entries              25 !! min entries per DOF to allow its variation
+
+
+
+  CFiles               !! put below *.mille files list
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_0.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_1.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_10.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_11.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_12.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_13.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_14.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_2.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_3.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_4.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_5.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_6.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_7.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_8.bin
+/data1/mftAlg/mille_BPlusBis/_data1_mftAlg_data_BPlusBis/mp2data_9.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_12.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_3.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_9.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_11.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_13.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_6.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_1.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_15.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_0.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_19.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_2.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_5.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_17.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_18.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_7.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_8.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_16.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_4.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_10.bin
+/data1/mftAlg/mille_B0Bis_noPV/_data1_mftAlg_data_B0Bis/mp2data_14.bin

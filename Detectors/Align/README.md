@@ -105,7 +105,9 @@ Detector specifics:
   ITS clusters are always loaded; `--track-sources` must contain `MFT` and the sources with ITS of the vertex contributors (e.g.
   `ITS-TPC,ITS-TPC-TRD,ITS-TPC-TOF,ITS-TPC-TRD-TOF,ITS,MFT`), `ITS` itself being required only with the PV constraint
   (`AlignParams.usePVConstraintMinTracks > 0`, the default). If ITS is in no `--detectors` combination its DOFs are all fixed,
-  if there is no barrel combination the mean vertex is not aligned.
+  if there is no barrel combination the mean vertex is not aligned. The MFT alignment with the 2026 data (LHC26ab, B0 and
+  B+ runs: samples, data preparation, constraints, B0 / B+ tension, final configuration) is described in
+  [doc/MFT2026.md](doc/MFT2026.md).
 
 ## What defines an alignment
 
