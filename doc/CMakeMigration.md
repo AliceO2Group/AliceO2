@@ -172,7 +172,7 @@ Then after the cmake configure stage (if using CMake >= 3.14) you'll get a list 
 
 ## Step 2
 
-This step is trying to get the GPU targets back in business. There are three versionsto consider: [HIP](../GPU/GPUTracking/Base/hip), [OpenCL](../GPU/GPUTracking/Base/opencl) and CUDA (for [TPC](..GPU/GPUTracking/Base/cuda) and [ITS](../Detectors/ITSMFT/ITS/tracking/cuda)).
+This step is trying to get the GPU targets back in business. There are three versionsto consider: [HIP](../GPU/GPUReconstruction/hip), [OpenCL](../GPU/GPUReconstruction/opencl) and CUDA (for [TPC](..GPU/GPUReconstruction/cuda) and [ITS](../Detectors/ITSMFT/ITS/tracking/cuda)).
 
 In the `GPUTracking` all the AliRoot-specific references has been removed. They will need to be put back there if needed.
 

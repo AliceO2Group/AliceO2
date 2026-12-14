@@ -65,8 +65,8 @@ Postprocessing the mergeble output:
 * Depending on the outputMode setting, the class will fill the out object witl either the postprocessed histograms or the canvas layouts.
 
 The following classes in O2 / QC belong to the TPC tracking QA:
-* o2::gpu::GPUQA (O2/GPU/GPUTracking/qa/GPUQA.cxx): The main QA class, which can produce the standalone output, or can run with external input driven from the o2::gpu::GPUO2InterfaceQA.
-* o2::gpu::GPUO2InterfaceQA (O2/GPU/GPUTracking/Interface/GPUO2InterfaceQA.cxx): Internal interface class, uses o2::gpu::GPUQA.
+* o2::gpu::GPUQA (O2/GPU/GPUUtilities/qa/GPUQA.cxx): The main QA class, which can produce the standalone output, or can run with external input driven from the o2::gpu::GPUO2InterfaceQA.
+* o2::gpu::GPUO2InterfaceQA (O2/GPU/GPUInterface/GPUO2InterfaceQA.cxx): Internal interface class, uses o2::gpu::GPUQA.
 * o2::tpc::qc::Tracking (O2/Detectors/TPC/qc/src/Tracking.cxx): The main QC class for running the TPC QA independent from the o2-tpc-reco-workflow, uses o2::gpu::GPUO2InterfaceQA.
 ** Can produce all output types from tracks / clusters as input.
 ** Can produce postprocessed / layout output from mergeble input.

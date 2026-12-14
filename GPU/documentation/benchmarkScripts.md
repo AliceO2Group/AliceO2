@@ -1,6 +1,6 @@
 # Benchmarking a range of commits
 
-Four Python scripts in [GPU/GPUTracking/Standalone/scripts](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/GPUTracking/Standalone/scripts) measure the performance and the physics results of the GPU reconstruction for every commit in a range, using the standalone benchmark (see [build-standalone.md](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/documentation/build-standalone.md)), and summarize the results:
+Four Python scripts in [GPU/GPUStandalone/scripts](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/GPUStandalone/scripts) measure the performance and the physics results of the GPU reconstruction for every commit in a range, using the standalone benchmark (see [build-standalone.md](https://github.com/AliceO2Group/AliceO2/blob/dev/GPU/documentation/build-standalone.md)), and summarize the results:
 
 | Script | Purpose |
 |--------|---------|
@@ -133,7 +133,7 @@ For results of old commits, whose `qa.txt` lacks the `QA Stats` lines (efficienc
 
 ```
 mkdir -p /data/bench/benchmarkResults
-cd /path/to/alice && source O2/GPU/GPUTracking/Standalone/cmake/prepare.sh   # folder with O2 and the aliBuild sw folder
+cd /path/to/alice && source O2/GPU/GPUStandalone/cmake/prepare.sh   # folder with O2 and the aliBuild sw folder
 BENCHMARK_QA_RUNDIR=/path/to/standalone-qa BENCHMARK_QA_ARGUMENTS="" benchmarkCommits.py /data/bench /path/to/standalone dev~50 dev -g --gpuType CUDA
 benchmarkAnalyze.py /data/bench /path/to/O2 dev~50 dev
 benchmarkCleanup.py /data/bench /path/to/O2 dev~20 dev       # list folders outside the range
