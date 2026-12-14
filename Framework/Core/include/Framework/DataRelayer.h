@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <mutex>
 #include <span>
+#include <unordered_map>
 #include <vector>
 #include <functional>
 
@@ -44,6 +45,17 @@ enum struct CacheEntryStatus : int {
   PENDING,
   RUNNING,
   DONE
+};
+
+/// The distinct routes of a device as relay() looks them up (dpl-lean
+/// RoutingCost.fast_eq): for each (origin, description, subspec) the first
+/// concrete route, and the other routes in order.
+struct InputRouteIndex {
+  struct Hash {
+    size_t operator()(ConcreteDataMatcher const& matcher) const;
+  };
+  std::unordered_map<ConcreteDataMatcher, size_t, Hash> concrete;
+  std::vector<size_t> others;
 };
 
 class DataRelayer
@@ -229,6 +241,7 @@ class DataRelayer
   std::vector<size_t> mDistinctRoutesIndex;
   std::vector<InputSpec> mInputs;
   std::vector<data_matcher::DataDescriptorMatcher> mInputMatchers;
+  InputRouteIndex mInputRouteIndex;
   std::vector<data_matcher::VariableContext> mVariableContextes;
   std::vector<CacheEntryStatus> mCachedStateMetrics;
   std::vector<PruneOp> mPruneOps;

@@ -11,6 +11,8 @@
 
 #include "DataRelayerHelpers.h"
 #include "Framework/DataDescriptorMatcher.h"
+#include "Framework/DataSpecUtils.h"
+#include "Framework/VariantHelpers.h"
 #include "Framework/InputRoute.h"
 #include <stdexcept>
 
@@ -68,6 +70,32 @@ std::vector<DataDescriptorMatcher>
   }
 
   return result;
+}
+
+InputRouteIndex DataRelayerHelpers::createInputRouteIndex(std::vector<InputRoute> const& routes, std::vector<size_t> const& distinct)
+{
+  InputRouteIndex result;
+  for (size_t ri = 0; ri < distinct.size(); ++ri) {
+    auto const& matcher = routes[distinct[ri]].matcher.matcher;
+    auto concrete = std::visit(overloaded{[](ConcreteDataMatcher const& concrete) { return std::optional{concrete}; },
+                                          [](DataDescriptorMatcher const& tree) {
+                                            // Only the trees which check the same as a ConcreteDataMatcher.
+                                            auto concrete = DataSpecUtils::optionalConcreteDataMatcherFrom(tree);
+                                            return concrete && tree == DataSpecUtils::dataDescriptorMatcherFrom(*concrete) ? concrete : std::nullopt;
+                                          }},
+                               matcher);
+    if (concrete) {
+      result.concrete.try_emplace(*concrete, ri);
+    } else {
+      result.others.push_back(ri);
+    }
+  }
+  return result;
+}
+
+size_t InputRouteIndex::Hash::operator()(ConcreteDataMatcher const& matcher) const
+{
+  return std::hash<uint64_t>{}((matcher.description.itg[0] * 31 + matcher.description.itg[1]) * 31 + (uint64_t(matcher.origin.itg[0]) << 32 | matcher.subSpec));
 }
 
 } // namespace o2::framework
