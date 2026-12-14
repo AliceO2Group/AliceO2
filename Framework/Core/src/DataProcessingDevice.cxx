@@ -2279,10 +2279,33 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
   SlotArena currentSetOfInputs;
 
   //
-  auto getInputSpan = [ref, &currentSetOfInputs](TimesliceSlot slot, CompletionPolicy::CompletionOp op) {
+  auto getInputSpan = [ref, &currentSetOfInputs](TimesliceSlot slot, CompletionPolicy::CompletionOp op, uint64_t timeslice) {
     auto& relayer = ref.get<DataRelayer>();
-    // The relayer hands the arena over; we own it for the whole action.
-    currentSetOfInputs = relayer.completeSlot(slot, op);
+    auto& queue = ref.get<DataProcessorContext>().completedSlots;
+    // The relayer hands the arena over and it goes through the queue, which is
+    // how a task will eventually reach another thread. For now it is pushed and
+    // popped in the same breath, so the queue is never more than one deep and
+    // cannot refuse: getReadyToProcess() clears the slot's dirty flag, so an
+    // action declared ready and then not completed would simply be lost.
+    // Batching has to answer that before this can run deeper.
+    auto arena = relayer.completeSlot(slot, op);
+    CompletedSlot what{.slot = slot,
+                       .op = op,
+                       .timeslice = timeslice,
+                       .oldestPossibleOutput = relayer.getOldestPossibleOutput().timeslice.value};
+    // Held until we return, which is all the round trip below needs: what
+    // follows only builds the accessors.
+    std::scoped_lock roundTrip(ref.get<DataProcessorContext>().completedSlotsMutex);
+    bool queued = queue.push(arena, what);
+    assert(queued);
+    CompletedSlot taken{};
+    bool got = queue.pop(taken);
+    assert(got);
+    // While the task runs here, we take the arena straight back out and return
+    // the index at once; when tasks run elsewhere, the index is what the worker
+    // carries and it goes back when the task finishes.
+    currentSetOfInputs = std::move(queue.arena(taken.arena));
+    queue.release(taken.arena);
     // Convert raw message indices directly to a DataRef in O(1).
     // Used both by the sequential PartIterator and as the fallback for positional access.
     auto indicesGetter = [&currentSetOfInputs](size_t i, DataRefIndices indices) -> DataRef {
@@ -2514,7 +2537,7 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
         action.op != CompletionPolicy::CompletionOp::Retry) {
       updateRunInformation(TimesliceSlot{action.slot});
     }
-    InputSpan span = getInputSpan(action.slot, action.op);
+    InputSpan span = getInputSpan(action.slot, action.op, action.timeslice.value);
     auto& spec = ref.get<DeviceSpec const>();
     InputRecord record{spec.inputs,
                        span,
