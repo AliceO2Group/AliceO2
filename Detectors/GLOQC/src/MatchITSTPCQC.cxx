@@ -1160,14 +1160,48 @@ bool MatchITSTPCQC::processV0(int iv, o2::globaltracking::RecoContainer& recoDat
 }
 
 //__________________________________________________________
+o2::track::TrackParCov MatchITSTPCQC::getProngSeed(o2::dataformats::GlobalTrackID gid, int vtxID, const o2::globaltracking::RecoContainer& recoData) const
+{
+  // prong track as the V0 finder fits it (SVertexer::processTPCTrack, correctTPCTrack): a TPC-only track with clusters on one side
+  // only is shifted in z from its time0 to the time of the vertex of the V0, its z error enlarged by the vertex time error; one with
+  // clusters on both sides keeps its z, the error enlarged by half its time window. Same as SVStudySpec::getProngSeed
+  auto seed = recoData.getTrackParam(gid);
+  if (gid.getSource() != o2::dataformats::GlobalTrackID::TPC) {
+    return seed;
+  }
+  if (mTPCBin2Z < 0.f) {
+    static bool warned = false;
+    if (!warned) {
+      LOGP(warn, "TPC drift velocity is not set (setTPCVDrift), TPC-only V0 prongs are not corrected for the vertex time");
+      warned = true;
+    }
+    return seed;
+  }
+  const auto& trTPC = recoData.getTPCTrack(gid);
+  const float mus2TB = 1.f / (8 * o2::constants::lhc::LHCBunchSpacingMUS);
+  float tTB = trTPC.getTime0();
+  float tTBErr = 0.5f * (trTPC.getDeltaTBwd() + trTPC.getDeltaTFwd());
+  if (!trTPC.hasBothSidesClusters()) {
+    const auto& ts = recoData.getPrimaryVertex(vtxID).getTimeStamp();
+    tTB = ts.getTimeStamp() * mus2TB;
+    tTBErr = ts.getTimeStampError() * mus2TB;
+  }
+  const float dDrift = (tTB - trTPC.getTime0()) * mTPCBin2Z;
+  const float driftErr = tTBErr * mTPCBin2Z;
+  seed.setZ(trTPC.getZ() + (trTPC.hasASideClustersOnly() ? dDrift : -dDrift));
+  seed.setCov(seed.getSigmaZ2() + driftErr * driftErr, o2::track::kSigZ2);
+  return seed;
+}
+
+//__________________________________________________________
 bool MatchITSTPCQC::refitV0(const o2::dataformats::V0Index& id, o2::dataformats::V0& v0, o2::globaltracking::RecoContainer& recoData)
 {
   LOG(debug) << "Refitting V0";
   if (!recoData.isTrackSourceLoaded(id.getProngID(0).getSource()) || !recoData.isTrackSourceLoaded(id.getProngID(1).getSource())) {
     return false;
   }
-  auto seedP = recoData.getTrackParam(id.getProngID(0));
-  auto seedN = recoData.getTrackParam(id.getProngID(1));
+  auto seedP = getProngSeed(id.getProngID(0), id.getVertexID(), recoData);
+  auto seedN = getProngSeed(id.getProngID(1), id.getVertexID(), recoData);
   bool isTPConly = (id.getProngID(0).getSource() == o2::dataformats::GlobalTrackID::TPC) || (id.getProngID(1).getSource() == o2::dataformats::GlobalTrackID::TPC);
   const auto& svparam = o2::vertexing::SVertexerParams::Instance();
   if (svparam.mTPCTrackPhotonTune && isTPConly) {

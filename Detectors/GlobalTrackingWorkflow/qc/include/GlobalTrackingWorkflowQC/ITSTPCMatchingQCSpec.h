@@ -19,6 +19,7 @@
 #include "Framework/Task.h"
 #include "GLOQC/MatchITSTPCQC.h"
 #include "DetectorsBase/GRPGeomHelper.h"
+#include "TPCCalibration/VDriftHelper.h"
 
 using namespace o2::framework;
 
@@ -40,6 +41,7 @@ class ITSTPCMatchingQCDevice : public Task
   std::unique_ptr<o2::gloqc::MatchITSTPCQC> mMatchITSTPCQC;
   std::shared_ptr<DataRequest> mDataRequest;
   std::shared_ptr<o2::base::GRPGeomRequest> mCCDBRequest;
+  o2::tpc::VDriftHelper mTPCVDriftHelper{};
   bool mUseMC = true;
   bool mDoK0QC = true;
   std::string mTrkSources = "ITS,TPC,ITS-TPC";

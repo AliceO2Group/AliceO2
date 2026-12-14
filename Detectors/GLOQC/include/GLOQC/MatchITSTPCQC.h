@@ -28,6 +28,7 @@
 #include "Steer/MCKinematicsReader.h"
 #include "ReconstructionDataFormats/PID.h"
 #include "DCAFitter/DCAFitterN.h"
+#include "CommonConstants/LHCConstants.h"
 #include "GPUO2InterfaceConfiguration.h"
 #include "GPUParam.h"
 #include "GPUParam.inc"
@@ -73,6 +74,7 @@ class MatchITSTPCQC
   void reset();
   bool processV0(int iv, o2::globaltracking::RecoContainer& recoData, std::vector<float>& mTBinClOcc, float pvTime);
   bool refitV0(const o2::dataformats::V0Index& id, o2::dataformats::V0& v0, o2::globaltracking::RecoContainer& recoData);
+  o2::track::TrackParCov getProngSeed(o2::dataformats::GlobalTrackID gid, int vtxID, const o2::globaltracking::RecoContainer& recoData) const;
 
   TH1D* getHistoPtNum(matchType m) const { return mPtNum[m]; }
   TH1D* getHistoPtDen(matchType m) const { return mPtDen[m]; }
@@ -299,6 +301,8 @@ class MatchITSTPCQC
   void setK0MaxDCA(float v) { mK0MaxDCA = v; }
   float getK0MaxDCA() const { return mK0MaxDCA; }
   void setK0MinCosPA(float v) { mK0MinCosPA = v; }
+  ///< TPC drift velocity (cm/us), needed to shift the TPC-only V0 prongs to the vertex time in the refit, as the V0 finder does
+  void setTPCVDrift(float v) { mTPCBin2Z = v * 8 * o2::constants::lhc::LHCBunchSpacingMUS; }
   float getK0MinCosPA() const { return mK0MinCosPA; }
 
   void printParams() const;
@@ -318,6 +322,7 @@ class MatchITSTPCQC
   bool mUseMC = false;                                                                     // Usage of the MC information
   bool mUseTrkPID = false;                                                                 // Usage of the PID hypothesis in tracking
   float mBz = 0;                                                                           ///< nominal Bz
+  float mTPCBin2Z = -1.f;                                                                  ///< TPC drift in cm per time bin, <0: not set
   std::array<std::unordered_map<o2::MCCompLabel, LblInfo>, matchType::SIZE> mMapLabels;    // map with labels that have been found for the matched ITSTPC tracks; key is the label,
                                                                                            // value is the LbLinfo with the id of the track with the highest pT found with that label so far,
                                                                                            // and the flag to say if it is a physical primary or not
