@@ -42,8 +42,6 @@ float TrackletTransformer::calculateDy(int detector, int slope, const PadPlane* 
 
   float vDrift = mCalVdriftExB->getVdrift(detector);
   float exb = mCalVdriftExB->getExB(detector);
-  // float vDrift = mCalVdriftExB->getAverageVdrift();
-  // float exb = mCalVdriftExB->getAverageExB();
 
   // dy = slope * nTimeBins * padWidth * GRANULARITYTRKLSLOPE;
   // nTimeBins should be number of timebins in drift region. 1 timebin is 100 nanosecond
