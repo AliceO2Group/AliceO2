@@ -76,14 +76,6 @@ double FitFunctor::calculateDeltaAlphaSim(double vdFit, double laFit, double imp
 double FitFunctor::operator()(const double* par) const
 {
   double sum = 0; // this value is minimized
-  int sumEntries = 0;
-  for (int iBin = 1; iBin <= profiles[currDet]->GetNbinsX(); ++iBin) {
-    auto impactAngle = (profiles[currDet]->GetBinCenter(iBin) + 90) * TMath::DegToRad();
-    if (impactAngle < lowerBoundAngleFit || impactAngle > upperBoundAngleFit) {
-      continue;
-    }
-    sumEntries += nEntriesPerBin[currDet * constants::NBINSANGLEDIFF + iBin -1];
-  }
   for (int iBin = 1; iBin <= profiles[currDet]->GetNbinsX(); ++iBin) {
     auto impactAngle = (profiles[currDet]->GetBinCenter(iBin) + 90) * TMath::DegToRad();
     auto deltaAlpha = profiles[currDet]->GetBinContent(iBin) * TMath::DegToRad();
@@ -94,8 +86,7 @@ double FitFunctor::operator()(const double* par) const
       continue;
     }
     auto deltaAlphaSim = calculateDeltaAlphaSim(par[CalibratorVdExB::ParamIndex::VD], par[CalibratorVdExB::ParamIndex::LA], impactAngle);
-    // sum weighted by inverse of squared statistical uncertainties (normalized to reduce dependence of minimum on number of total counts)
-    sum += TMath::Power((deltaAlphaSim - deltaAlpha), 2) * nEntriesPerBin[currDet * constants::NBINSANGLEDIFF + iBin -1] / sumEntries;
+    sum += TMath::Power(deltaAlphaSim - deltaAlpha, 2);
   }
   return sum;
 }
@@ -208,7 +199,6 @@ void CalibratorVdExB::finalizeSlot(Slot& slot)
       auto angleDiffSum = residHists->getHistogramEntry(iDet * NBINSANGLEDIFF + iBin);
       auto nEntries = residHists->getBinCount(iDet * NBINSANGLEDIFF + iBin);
       sumEntries += nEntries;
-      mFitFunctor.nEntriesPerBin[iDet * NBINSANGLEDIFF + iBin] = nEntries;
       if (nEntries > 0) {
         mFitFunctor.profiles[iDet]->Fill(2 * iBin - MAXIMPACTANGLE, angleDiffSum / nEntries, nEntries);
       }
