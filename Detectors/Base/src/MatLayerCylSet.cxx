@@ -562,10 +562,9 @@ GPUd() MatBudget MatLayerCylSet::getMatBudget(float x0, float y0, float z0, floa
     lrID--;
   } // loop over layers
 
-  if (rval.length != 0.f) {
-    rval.meanRho /= rval.length;                                       // average
-    rval.meanX2X0 *= ray.getDist();                                    // normalize
-  }
+  // The sums run over the covered fractions of the ray: as averages over the whole of it (an uncovered part as
+  // vacuum), meanRho times length and meanX2X0 are the material on the ray.
+  rval.meanX2X0 *= ray.getDist();
   rval.length = ray.getDist();
 
 #ifdef _DBG_LOC_
