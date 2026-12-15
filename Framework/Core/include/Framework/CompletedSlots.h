@@ -13,8 +13,10 @@
 
 #include "Framework/CompletionPolicy.h"
 #include "Framework/SlotArena.h"
+#include "Framework/SlotPool.h"
 #include "Framework/TimesliceSlot.h"
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -62,10 +64,10 @@ size_t completedSlotsCapacity();
 /// arena with the caller, who can leave the slot ready and offer it again later.
 /// Nothing here blocks the producer.
 ///
-/// Threading: the x9 inbox is the only part that crosses threads. push(),
-/// release() and the free list are for the producer alone; a consumer may hold
-/// the CompletedSlot it popped and read arena(index), and hands the index back
-/// to the producer to release.
+/// Threading: safe for several threads to push and pop at once. Both the inbox
+/// and the slot pool behind it are, and an index is held by one thread at a
+/// time, so the arena it names is too. What is not protected is the arena's
+/// contents after release() -- the index is free from that moment.
 class CompletedSlots
 {
  public:
@@ -91,15 +93,16 @@ class CompletedSlots
 
   [[nodiscard]] size_t capacity() const { return mArenas.size(); }
   /// How many more completions can be offered before push() starts failing.
-  [[nodiscard]] size_t available() const { return mFree.size(); }
+  [[nodiscard]] size_t available() const { return mSlots.available(); }
 
  private:
   /// Home of every in-flight arena; indices into this are what travel.
   std::vector<SlotArena> mArenas;
-  /// Indices not currently in flight, used as a stack so a just-released arena
-  /// is the next one reused and keeps its capacity warm.
-  std::vector<uint32_t> mFree;
+  /// Which of them are not currently in flight.
+  SlotPool mSlots;
   x9_inbox* mInbox = nullptr;
+  /// Completions written to the inbox and not yet claimed by a pop().
+  std::atomic<size_t> mQueued = 0;
 };
 
 } // namespace o2::framework

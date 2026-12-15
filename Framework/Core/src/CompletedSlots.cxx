@@ -35,23 +35,11 @@ size_t completedSlotsCapacity()
   return static_cast<size_t>(requested);
 }
 
-namespace
-{
-/// x9_create_inbox only accepts an even, non-zero size.
-size_t evenCapacity(size_t capacity)
-{
-  return capacity < 2 ? 2 : capacity + (capacity % 2);
-}
-} // namespace
-
 CompletedSlots::CompletedSlots(size_t capacity)
-  : mArenas(evenCapacity(capacity))
+  : mSlots(capacity)
 {
-  mFree.reserve(mArenas.size());
-  // Handed out from the back, so indices are reused most-recent-first.
-  for (size_t i = mArenas.size(); i > 0; --i) {
-    mFree.push_back(static_cast<uint32_t>(i - 1));
-  }
+  // The pool did the rounding x9 requires; everything else follows its size.
+  mArenas.resize(mSlots.capacity());
   // The inbox holds the descriptions; the arenas they point at are ours. Both
   // are sized the same, so a push can only fail for one reason at a time.
   mInbox = x9_create_inbox(mArenas.size(), "completed_slots", sizeof(CompletedSlot));
@@ -69,27 +57,38 @@ CompletedSlots::~CompletedSlots()
 
 bool CompletedSlots::push(SlotArena& arena, CompletedSlot what)
 {
-  if (mFree.empty()) {
+  uint32_t index = 0;
+  if (!mSlots.take(index)) {
     return false;
   }
-  uint32_t const index = mFree.back();
   what.arena = index;
   // Move first, publish second: the moment the description is in the inbox a
   // consumer may act on it, and it must find the arena already there.
   mArenas[index] = std::move(arena);
-  if (!x9_write_to_inbox(mInbox, sizeof(CompletedSlot), &what)) {
-    // Nothing was published, so give the arena back and leave the index free.
-    arena = std::move(mArenas[index]);
-    return false;
-  }
-  mFree.pop_back();
+  // Holding a slot means the inbox, which is the same size, has room, so this
+  // cannot spin. The non-spinning write is not an option: it publishes at a write
+  // index read before claiming the cell, and with several threads pushing or
+  // popping it can land behind the reader, after which nothing is ever popped.
+  x9_write_to_inbox_spin(mInbox, sizeof(CompletedSlot), &what);
+  mQueued.fetch_add(1, std::memory_order_relaxed);
   return true;
 }
 
 bool CompletedSlots::pop(CompletedSlot& what)
 {
-  // The shared variant, so more than one consumer is safe from the outset.
-  return x9_read_from_shared_inbox(mInbox, sizeof(CompletedSlot), &what);
+  // As in SlotPool::take, claim a completion before looking for it. The
+  // non-spinning shared read can be overtaken by a consumer holding a stale read
+  // index, and what it skips is not popped until the ring comes round again --
+  // never, if nothing more is pushed. Spinning finds whatever is there, in any
+  // order, which is fine: completions are independent.
+  size_t queued = mQueued.load(std::memory_order_relaxed);
+  do {
+    if (queued == 0) {
+      return false;
+    }
+  } while (!mQueued.compare_exchange_weak(queued, queued - 1, std::memory_order_relaxed));
+  x9_read_from_shared_inbox_spin(mInbox, sizeof(CompletedSlot), &what);
+  return true;
 }
 
 void CompletedSlots::release(uint32_t index)
@@ -98,7 +97,7 @@ void CompletedSlots::release(uint32_t index)
   // clear() rather than assigning a fresh arena: the messages go now, and the
   // buffer stays for whoever takes this index next.
   mArenas[index].clear();
-  mFree.push_back(index);
+  mSlots.give(index);
 }
 
 } // namespace o2::framework

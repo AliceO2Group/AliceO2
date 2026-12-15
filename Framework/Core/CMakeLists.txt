@@ -71,6 +71,7 @@ o2_add_library(Framework
                        src/SlotArena.cxx
                        src/CompletedSlots.cxx
                        src/OutboundQueue.cxx
+                       src/SlotPool.cxx
                        src/DataRelayerHelpers.cxx
                        src/DataSpecUtils.cxx
                        src/DeviceConfigInfo.cxx
@@ -266,6 +267,7 @@ add_executable(o2-test-framework-core
               test/test_Services.cxx
               test/test_CompletedSlots.cxx
               test/test_OutboundQueue.cxx
+              test/test_SlotPool.cxx
               test/test_SlotArena.cxx
               test/test_StringHelpers.cxx
               test/test_StaticFor.cxx

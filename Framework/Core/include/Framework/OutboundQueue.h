@@ -12,6 +12,7 @@
 #define O2_FRAMEWORK_OUTBOUNDQUEUE_H_
 
 #include "Framework/RoutingIndices.h"
+#include "Framework/SlotPool.h"
 #include "Framework/TimesliceSlot.h"
 
 #include <fairmq/Parts.h>
@@ -72,8 +73,10 @@ size_t outboundQueueCapacity();
 ///
 /// Threading: writes may come from several producers; x9 makes each producer's
 /// own items keep their order relative to each other, which is what the
-/// OldestPossible rule needs. release() and the free list belong to the thread
-/// which drains.
+/// OldestPossible rule needs. push() and release() may run concurrently -- the
+/// slot pool behind them is built for it. That order only reaches the channels
+/// if one thread at a time pops and sends: two popping at once get consecutive
+/// items, and nothing decides which of them sends first.
 class OutboundQueue
 {
  public:
@@ -95,13 +98,11 @@ class OutboundQueue
   void release(uint32_t index);
 
   [[nodiscard]] size_t capacity() const { return mParts.size(); }
-  [[nodiscard]] size_t available() const { return mFree.size(); }
+  [[nodiscard]] size_t available() const { return mSlots.available(); }
 
  private:
-  bool publish(OutboundItem& what, uint32_t index);
-
   std::vector<fair::mq::Parts> mParts;
-  std::vector<uint32_t> mFree;
+  SlotPool mSlots;
   x9_inbox* mInbox = nullptr;
 };
 
