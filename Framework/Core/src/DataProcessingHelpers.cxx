@@ -181,6 +181,9 @@ bool DataProcessingHelpers::sendOldestPossibleTimeframe(ServiceRegistryRef const
   if (ref.get<DecongestionService>().suppressDomainInfo) {
     return false;
   }
+  // Checked and set under the lock which orders the queue: the loop and a pool
+  // thread can both get here, and must neither both send nor send out of order.
+  std::scoped_lock lock(outboundMutex);
   if (state.oldestForChannel.value >= timeslice) {
     return false;
   }
@@ -194,6 +197,7 @@ bool DataProcessingHelpers::sendOldestPossibleTimeframe(ServiceRegistryRef const
   if (ref.get<DecongestionService>().suppressDomainInfo) {
     return false;
   }
+  std::scoped_lock lock(outboundMutex);
   if (state.oldestForChannel.value >= timeslice) {
     return false;
   }
