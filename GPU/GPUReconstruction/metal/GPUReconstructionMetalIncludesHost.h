@@ -38,16 +38,16 @@
 #include <vector>
 #include "GPULogging.h"
 
-#include "GPUReconstructionMetal.h"
-#include "GPUReconstructionIncludes.h"
 #include "GPUCommonHelpers.h"
+#include "GPUReconstructionIncludes.h"
+#include "GPUReconstructionMetal.h"
 
 using namespace o2::gpu;
 
-#include <cstring>
 #include <unistd.h>
-#include <typeinfo>
 #include <cstdlib>
+#include <cstring>
+#include <typeinfo>
 
 namespace o2::gpu
 {
@@ -176,6 +176,6 @@ inline void metalEndEncoder(GPUReconstructionMetalInternals* internals, E encode
   [encoder endEncoding];
   internals->streamHasWork[stream] = true;
 }
-} // namespace o2::gpu
+}  // namespace o2::gpu
 
-#endif // GPURECONSTRUCTIONOMETALINCLUDESHOST_H
+#endif  // GPURECONSTRUCTIONOMETALINCLUDESHOST_H

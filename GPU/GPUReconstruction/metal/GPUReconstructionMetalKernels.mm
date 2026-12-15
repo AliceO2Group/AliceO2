@@ -14,10 +14,10 @@
 #include <Foundation/Foundation.h>
 #include "GPUReconstructionKernelIncludes.h"
 
-#include "GPUReconstructionMetalKernelsSpecialize.inc"
-#include "GPUReconstructionProcessingKernels.inc"
 #include <format>
 #include <iterator>
+#include "GPUReconstructionMetalKernelsSpecialize.inc"
+#include "GPUReconstructionProcessingKernels.inc"
 
 template void GPUReconstructionProcessing::KernelInterface<GPUReconstructionMetal, GPUReconstructionDeviceBase>::runKernelVirtual(const int num, const void* args);
 

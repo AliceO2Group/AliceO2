@@ -170,7 +170,7 @@ BOOL CreateGLWindow(char* title, int32_t width, int32_t height, int32_t bits, bo
       0,
       0,
       0 // Layer Masks Ignored
-    };
+  };
 
   if (!(hDC = GetDC(hWnd))) // Did We Get A Device Context?
   {

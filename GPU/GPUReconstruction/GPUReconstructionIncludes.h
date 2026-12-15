@@ -25,5 +25,4 @@
 #include "GPULogging.h"
 #include "GPUDataTypesIO.h"
 
-
 #endif // GPURECONSTRUCTIONINCLUDES_H

@@ -15,12 +15,12 @@
 #include "GPUDefParametersLoad.inc"
 #include "GPUReconstructionMetal.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
-#include <span>
-#include <algorithm>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <utility>
 
