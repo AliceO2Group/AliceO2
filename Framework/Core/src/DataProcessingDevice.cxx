@@ -2270,9 +2270,10 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
   // move these to some thread local store and the rest of the lambdas
   // should work just fine.
   SlotArena currentSetOfInputs;
+  TimesliceId dispatching{TimesliceId::INVALID};
 
   //
-  auto getInputSpan = [ref, &currentSetOfInputs](TimesliceSlot slot, CompletionPolicy::CompletionOp op, uint64_t timeslice) {
+  auto getInputSpan = [ref, &currentSetOfInputs, &dispatching](TimesliceSlot slot, CompletionPolicy::CompletionOp op, uint64_t timeslice) {
     auto& relayer = ref.get<DataRelayer>();
     auto& queue = ref.get<DataProcessorContext>().completedSlots;
     // The relayer hands the arena over and it goes through the queue, which is
@@ -2281,6 +2282,8 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
     // cannot refuse: getReadyToProcess() clears the slot's dirty flag, so an
     // action declared ready and then not completed would simply be lost.
     // Batching has to answer that before this can run deeper.
+    // Before the slot is freed: the loop must never see it free and this unset.
+    ref.get<TimesliceIndex>().markAsDispatching({timeslice}, std::exchange(dispatching, {timeslice}));
     auto arena = relayer.completeSlot(slot, op);
     CompletedSlot what{.slot = slot,
                        .op = op,
@@ -2704,6 +2707,7 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
     }
     O2_SIGNPOST_END(device, aid, "device", "Done processing action on slot %lu for action %{public}s", action.slot.index, fmt::format("{}", action.op).c_str());
   }
+  ref.get<TimesliceIndex>().markAsDispatching({TimesliceId::INVALID}, dispatching);
   O2_SIGNPOST_END(device, sid, "device", "Start processing ready actions");
 
   // We now broadcast the end of stream if it was requested

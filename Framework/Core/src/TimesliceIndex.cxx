@@ -202,6 +202,17 @@ bool TimesliceIndex::validateSlot(TimesliceSlot slot, TimesliceId currentOldest)
   return true;
 }
 
+void TimesliceIndex::markAsDispatching(TimesliceId timeslice, TimesliceId previous)
+{
+  std::scoped_lock lock(mDispatchingMutex);
+  if (TimesliceId::isValid(previous)) {
+    mDispatching.erase(mDispatching.find(previous.value));
+  }
+  if (TimesliceId::isValid(timeslice)) {
+    mDispatching.insert(timeslice.value);
+  }
+}
+
 TimesliceIndex::OldestOutputInfo TimesliceIndex::updateOldestPossibleOutput(bool rewinded)
 {
   auto oldestInput = getOldestPossibleInput();
@@ -220,6 +231,13 @@ TimesliceIndex::OldestOutputInfo TimesliceIndex::updateOldestPossibleOutput(bool
       result.slot = {i};
       result.channel = {(int)-1};
     }
+  }
+  // Its slot is already free, but its outputs are still to come: announcing a
+  // newer timeslice now would let the announcement overtake them.
+  std::unique_lock dispatchingLock(mDispatchingMutex);
+  if (auto dispatching = mDispatching.empty() ? TimesliceId::INVALID : *mDispatching.begin(); dispatching < result.timeslice.value) {
+    changed = true;
+    result.timeslice = TimesliceId{dispatching};
   }
   O2_SIGNPOST_ID_GENERATE(tid, timeslice_index);
   if (mOldestPossibleOutput.timeslice.value != result.timeslice.value) {
