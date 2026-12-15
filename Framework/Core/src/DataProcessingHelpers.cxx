@@ -134,14 +134,20 @@ void DataProcessingHelpers::drainOutbound(ServiceRegistryRef ref)
       case OutboundItem::Kind::Send:
         ref.get<DataSender>().send(outbound.parts(item.parts), item.channel);
         break;
-      default:
-        break;
+      case OutboundItem::Kind::OldestPossibleOutput: {
+        auto& info = proxy.getOutputChannelInfo(item.channel);
+        info.policy->send(outbound.parts(item.parts), item.channel, ref);
+      } break;
+      case OutboundItem::Kind::OldestPossibleForward: {
+        auto& info = proxy.getForwardChannelInfo(item.channel);
+        info.policy->forward(outbound.parts(item.parts), item.channel, ref);
+      } break;
     }
     outbound.release(item.parts);
   }
 }
 
-void doSendOldestPossibleTimeframe(ServiceRegistryRef ref, fair::mq::TransportFactory* transport, ChannelIndex index, SendingPolicy::SendingCallback const& callback, size_t timeslice)
+void doSendOldestPossibleTimeframe(ServiceRegistryRef ref, fair::mq::TransportFactory* transport, ChannelIndex index, OutboundItem::Kind kind, size_t timeslice)
 {
   fair::mq::Parts parts;
   fair::mq::MessagePtr payload(transport->CreateMessage());
@@ -154,7 +160,13 @@ void doSendOldestPossibleTimeframe(ServiceRegistryRef ref, fair::mq::TransportFa
   parts.AddPart(std::move(header));
   parts.AddPart(std::move(payload));
 
-  callback(parts, index, ref);
+  // Queued rather than sent, so it cannot overtake the data it describes: what
+  // went out before it stays before it.
+  DataProcessingHelpers::queueOutbound(ref, parts, {.kind = kind, .channel = index, .oldestPossibleTimeslice = timeslice});
+  // Drained here rather than left for the loop: this is called from a dozen
+  // places, several of them on paths which end the run, and one which forgot to
+  // drain would hold back a timeslice announcement with nothing to force it out.
+  DataProcessingHelpers::drainOutbound(ref);
 }
 
 bool DataProcessingHelpers::sendOldestPossibleTimeframe(ServiceRegistryRef const& ref, ForwardChannelInfo const& info, ForwardChannelState& state, size_t timeslice)
@@ -165,7 +177,7 @@ bool DataProcessingHelpers::sendOldestPossibleTimeframe(ServiceRegistryRef const
   if (state.oldestForChannel.value >= timeslice) {
     return false;
   }
-  doSendOldestPossibleTimeframe(ref, info.channel.Transport(), info.index, info.policy->forward, timeslice);
+  doSendOldestPossibleTimeframe(ref, info.channel.Transport(), info.index, OutboundItem::Kind::OldestPossibleForward, timeslice);
   state.oldestForChannel = {timeslice};
   return true;
 }
@@ -178,7 +190,7 @@ bool DataProcessingHelpers::sendOldestPossibleTimeframe(ServiceRegistryRef const
   if (state.oldestForChannel.value >= timeslice) {
     return false;
   }
-  doSendOldestPossibleTimeframe(ref, info.channel.Transport(), info.index, info.policy->send, timeslice);
+  doSendOldestPossibleTimeframe(ref, info.channel.Transport(), info.index, OutboundItem::Kind::OldestPossibleOutput, timeslice);
   state.oldestForChannel = {timeslice};
   return true;
 }
