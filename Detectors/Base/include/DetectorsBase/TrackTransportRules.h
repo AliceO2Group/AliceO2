@@ -34,7 +34,10 @@ constexpr int TrackTransportClasses = 5;
 inline int trackTransportClass(int pdg)
 {
   const auto a = std::abs(static_cast<int64_t>(pdg));
-  return a == 22 ? 0 : a == 11 ? 1 : a == 13 ? 2 : (a > 100 && a < 10000) ? 3 : 4;
+  return a == 22 ? 0 : a == 11                ? 1
+                     : a == 13                ? 2
+                     : (a > 100 && a < 10000) ? 3
+                                              : 4;
 }
 
 // Tracks whose straight-line extrapolation reaches a plane z = z0 within R <= rmax are never rejected. The light of the

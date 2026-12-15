@@ -231,7 +231,11 @@ class MCTrackT
   // Version zero identifies legacy/uninstrumented records; never infer zero contribution from them.
   uint8_t getDetectorContributionVersion() const { return mDetectorContributionVersion; }
   uint32_t getDetectorContributionMask() const { return mDetectorContributionMask; }
-  void initializeDetectorContributions() { mDetectorContributionMask = 0; mDetectorContributionVersion = 1; }
+  void initializeDetectorContributions()
+  {
+    mDetectorContributionMask = 0;
+    mDetectorContributionVersion = 1;
+  }
   void setDetectorContribution(int bit)
   {
     assert(bit >= 0 && bit < NHITBITS);

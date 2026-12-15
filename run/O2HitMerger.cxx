@@ -217,9 +217,7 @@ void O2HitMerger::initTransportScoreCsv(const std::string& prefix)
     throw std::runtime_error("Transport-score CSV needs ONNX shadow mode with all kinematics retained");
   }
   mTransportScorePrefix = prefix;
-  mTransportModelLabel = param.transportPrimaryOnnxModelLabel.empty() ?
-    (param.transportPrimaryOnnxModelFile.empty() ? param.transportPrimaryOnnxCCDBPath : param.transportPrimaryOnnxModelFile) :
-    param.transportPrimaryOnnxModelLabel;
+  mTransportModelLabel = param.transportPrimaryOnnxModelLabel.empty() ? (param.transportPrimaryOnnxModelFile.empty() ? param.transportPrimaryOnnxCCDBPath : param.transportPrimaryOnnxModelFile) : param.transportPrimaryOnnxModelLabel;
   const auto filename = param.transportPrimaryOnnxCsv == "auto" ? prefix + "_transport_scores.csv" : param.transportPrimaryOnnxCsv;
   const auto parent = std::filesystem::path(filename).parent_path();
   if (!parent.empty()) {
@@ -596,9 +594,9 @@ void O2HitMerger::reorderAndMergeMCTracks(int eventID, TTree* target, const std:
   if (mTransportScoreCsv.is_open()) {
     const int nInputs = std::accumulate(nprimaries.begin(), nprimaries.end(), 0);
     o2::data::detail::writeTransportCsvEvent(mTransportScoreCsv, *filladdr, nInputs,
-      mTransportModelLabel, mTransportScorePrefix, eventID, mTransportScoreEventEntry++,
-      o2::sim::StackParam::Instance().transportPrimaryOnnxThreshold,
-      o2::sim::StackParam::Instance().transportPrimaryOnnxCsvRootsOnly);
+                                             mTransportModelLabel, mTransportScorePrefix, eventID, mTransportScoreEventEntry++,
+                                             o2::sim::StackParam::Instance().transportPrimaryOnnxThreshold,
+                                             o2::sim::StackParam::Instance().transportPrimaryOnnxCsvRootsOnly);
     // Commit each complete event so a running job's completed rows can be read.
     mTransportScoreCsv.flush();
     if (!mTransportScoreCsv) {

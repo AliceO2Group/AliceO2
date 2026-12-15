@@ -10,5 +10,5 @@ inline uint8_t trackTransportProtection(int pdg, bool isInputRoot, bool protectO
   return (protectOptical && optical ? 1 : 0) | (protectSecondaries && !isInputRoot ? 2 : 0);
 }
 
-}
+} // namespace o2::data::detail
 #endif
