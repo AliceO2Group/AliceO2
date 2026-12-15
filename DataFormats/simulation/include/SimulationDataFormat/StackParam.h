@@ -33,13 +33,11 @@ struct StackParam : public o2::conf::ConfigurableParamHelper<StackParam> {
   // simnet.birth.v1: 34 raw birth features. The ONNX graph selects its inputs,
   // embeds preprocessing/domain guards and returns [batch,1] class-1 probability.
   // Class 1 means no recorded hits in the entire subtree. Invalid scores keep tracks.
-  std::string transportPrimaryOnnxCCDBPath = "";
-  // Local deployment graph, mutually exclusive with the CCDB path.
+  // Raw ONNX object of the CCDB; used when no local model file is given. A tree-ensemble model embeds its flattened trees
+  // (metadata "simnet.native_trees"), which then score the tracks natively after a comparison with onnxruntime at start-up.
+  std::string transportPrimaryOnnxCCDBPath = "GLO/Config/TrackTransportModel";
+  // Local model file instead of the CCDB object (development).
   std::string transportPrimaryOnnxModelFile = "";
-  // Optional flattened copy of a tree-ensemble ONNX model (pruning_chain/lib/onnx_trees.py). Scores are then computed
-  // natively, which avoids the fixed cost of one onnxruntime call per batch; the ONNX model is still loaded and the two
-  // are compared on test rows at start-up (mismatch aborts).
-  std::string transportPrimaryOnnxNativeTrees = "";
   // Tracks whose straight-line flight reaches a plane z = z0 within R <= rmax are never rejected: "z0:rmax;z0:rmax" in cm,
   // e.g. "335:40;-84.5:40;1700:40;-1950:40" for the FT0 and FDD acceptance. Empty disables.
   std::string transportPrimaryOnnxProtectCones = "";

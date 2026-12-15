@@ -32,7 +32,6 @@ Configuration:
 
 ```
 Stack.transportPrimary=onnx
-Stack.transportPrimaryOnnxCCDBPath=<raw ONNX object path>
 Stack.transportPrimaryOnnxThreshold=<saved validation-selected threshold>
 Stack.transportPrimaryOnnxOutputIndex=0
 Stack.transportPrimaryOnnxApplySigmoid=false
@@ -44,6 +43,17 @@ The threshold has double precision to preserve cuts immediately above tied
 float32 scores. The default -1 requires explicit configuration. The threshold
 `nextafter(1,+inf)` is also accepted to represent a keep-all operating point.
 CCDB validity and creation-time constraints must cover the simulation timestamp.
+
+The model is a raw ONNX object of the CCDB, fetched from `Stack.transportPrimaryOnnxCCDBPath`
+(default `GLO/Config/TrackTransportModel`) for the simulation timestamp, so nothing but the threshold has
+to be configured. `Stack.transportPrimaryOnnxModelFile=<file>` uses a local file instead (development).
+Upload with `o2-ccdb-upload --host <ccdb> -f model.onnx --path GLO/Config --key TrackTransportModel
+--starttimestamp <t0> --endtimestamp <t1>`.
+
+A tree-ensemble (BDT) model carries its flattened trees in the ONNX metadata key `simnet.native_trees`
+(written by `onnx_trees.py --embed`). The tracks are then scored natively, which avoids the fixed cost of
+one onnxruntime call per batch; the trees are compared with onnxruntime on test rows at start-up and a
+mismatch aborts. Without that key onnxruntime scores the tracks.
 
 Pruning defaults to simulation roots, including injected tracks, matching the
 current simnet training configs. Enable secondary pruning only after training

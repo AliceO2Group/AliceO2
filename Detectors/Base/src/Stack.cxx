@@ -82,20 +82,20 @@ o2::data::detail::ConeProtection makeCones(std::string text)
 class NativeTrees
 {
  public:
-  explicit NativeTrees(const std::string& path)
+  explicit NativeTrees(const std::string& text)
   {
-    std::ifstream in(path);
+    std::istringstream in(text);
     std::string magic;
     size_t nSelected = 0, nTrees = 0, nNodes = 0;
     in >> magic >> nSelected >> nTrees >> nNodes >> mBase;
     if (!in || magic != "simnet-trees-v1" || nSelected == 0 || nSelected > MaxSelected || nTrees == 0 || nNodes == 0) {
-      throw std::runtime_error("Cannot read native tree file " + path);
+      throw std::runtime_error("Cannot read the native trees embedded in the ONNX model");
     }
     mSelected.resize(nSelected);
     for (auto& column : mSelected) {
       in >> column;
       if (column >= OnnxFeatureCount) {
-        throw std::runtime_error("Native tree file " + path + " selects a column outside the birth features");
+        throw std::runtime_error("Native trees select a column outside the birth features");
       }
     }
     mRoots.resize(nTrees);
@@ -107,17 +107,17 @@ class NativeTrees
       in >> node.feature >> node.value >> node.trueChild >> node.falseChild;
     }
     if (!in) {
-      throw std::runtime_error("Truncated native tree file " + path);
+      throw std::runtime_error("Truncated native trees in the ONNX model");
     }
     for (const auto root : mRoots) {
       if (root >= nNodes) {
-        throw std::runtime_error("Native tree file " + path + " has an invalid root");
+        throw std::runtime_error("Native trees in the ONNX model have an invalid root");
       }
     }
     for (const auto& node : mNodes) {
       const bool leaf = node.feature < 0;
       if (!leaf && (static_cast<size_t>(node.feature) >= nSelected || node.trueChild >= nNodes || node.falseChild >= nNodes)) {
-        throw std::runtime_error("Native tree file " + path + " has an invalid node");
+        throw std::runtime_error("Native trees in the ONNX model have an invalid node");
       }
     }
   }
@@ -186,32 +186,22 @@ class OnnxTrackTransport
     if (param.transportPrimaryOnnxShadow && (param.pruneKine || !param.storeSecondaries)) {
       throw std::runtime_error("ONNX shadow mode requires Stack.pruneKine=false and Stack.storeSecondaries=true to retain scored tracks and ancestry");
     }
-    if (param.transportPrimaryOnnxCCDBPath.empty() == param.transportPrimaryOnnxModelFile.empty()) {
-      throw std::runtime_error("Set exactly one of Stack.transportPrimaryOnnxCCDBPath and Stack.transportPrimaryOnnxModelFile");
-    }
+    // A local file wins; otherwise the model is a raw object of the CCDB (default path in StackParam).
     const auto modelLocation = param.transportPrimaryOnnxModelFile.empty() ? param.transportPrimaryOnnxCCDBPath : param.transportPrimaryOnnxModelFile;
     if (!param.transportPrimaryOnnxModelFile.empty()) {
-      std::ifstream file(param.transportPrimaryOnnxModelFile, std::ios::binary);
-      if (!file) {
-        throw std::runtime_error("Cannot open ONNX model " + modelLocation);
-      }
+      std::ifstream file(modelLocation, std::ios::binary);
       mModelBytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-      if (file.bad()) {
-        throw std::runtime_error("Failed reading ONNX model " + modelLocation);
-      }
     } else {
       auto& ccdbManager = o2::ccdb::BasicCCDBManager::instance();
-      auto& ccdb = ccdbManager.getCCDBAccessor();
       std::map<std::string, std::string> headers;
       const auto createdNotAfter = ccdbManager.getCreatedNotAfter();
       const auto createdNotBefore = ccdbManager.getCreatedNotBefore();
-      ccdb.loadFileToMemory(mModelBytes, param.transportPrimaryOnnxCCDBPath, {},
-                            ccdbManager.getTimestamp(), &headers, {},
-                            createdNotAfter ? std::to_string(createdNotAfter) : "",
-                            createdNotBefore ? std::to_string(createdNotBefore) : "");
+      ccdbManager.getCCDBAccessor().loadFileToMemory(mModelBytes, modelLocation, {}, ccdbManager.getTimestamp(), &headers, {},
+                                                     createdNotAfter ? std::to_string(createdNotAfter) : "",
+                                                     createdNotBefore ? std::to_string(createdNotBefore) : "");
     }
     if (mModelBytes.empty()) {
-      throw std::runtime_error("Empty ONNX model at " + modelLocation);
+      throw std::runtime_error("Cannot read the ONNX model " + modelLocation);
     }
 
     std::unordered_map<std::string, std::string> options{{"model-path", modelLocation},
@@ -241,11 +231,12 @@ class OnnxTrackTransport
         mModel.getOutputNames() != std::vector<std::string>{"probability_hit_free_subtree"}) {
       throw std::runtime_error("track transport ONNX model must output probability_hit_free_subtree as [batch,1]");
     }
-    if (!param.transportPrimaryOnnxNativeTrees.empty()) {
-      mNative = std::make_unique<NativeTrees>(param.transportPrimaryOnnxNativeTrees);
+    // A tree-ensemble model carries its flattened trees (pruning_chain/lib/onnx_trees.py) in the metadata: they replace the
+    // onnxruntime call after they were compared with it.
+    if (const auto trees = mModel.getModelMetadata("simnet.native_trees"); !trees.empty()) {
+      mNative = std::make_unique<NativeTrees>(trees);
       crossCheckNativeTrees();
-      LOG(info) << "Track scoring uses the native trees of " << param.transportPrimaryOnnxNativeTrees
-                << " (verified against the ONNX model)";
+      LOG(info) << "Track scoring uses the native trees of the model (verified against onnxruntime)";
     }
   }
 
