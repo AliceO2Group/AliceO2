@@ -65,7 +65,11 @@ void DataProcessingHelpers::sendEndOfStream(ServiceRegistryRef const& ref, Outpu
   // exposing it to the user in the first place.
   parts.AddPart(std::move(header));
   parts.AddPart(std::move(payload));
-  device->Send(parts, channel.name, 0);
+  // Through the queue like everything else: sent directly, from a pool thread,
+  // it went out alongside the loop's sends on the same channel.
+  auto& channels = ref.get<DeviceSpec const>().outputChannels;
+  queueOutbound(ref, parts, {.kind = OutboundItem::Kind::EndOfStream, .channel = {(int)(&channel - channels.data())}});
+  drainOutbound(ref);
   LOGP(info, "Sending end-of-stream message to channel {}", channel.name);
 }
 
@@ -142,6 +146,9 @@ void DataProcessingHelpers::drainOutbound(ServiceRegistryRef ref)
         auto& info = proxy.getForwardChannelInfo(item.channel);
         info.policy->forward(outbound.parts(item.parts), item.channel, ref);
       } break;
+      case OutboundItem::Kind::EndOfStream:
+        ref.get<RawDeviceService>().device()->Send(outbound.parts(item.parts), ref.get<DeviceSpec const>().outputChannels[item.channel.value].name, 0);
+        break;
     }
     outbound.release(item.parts);
   }
