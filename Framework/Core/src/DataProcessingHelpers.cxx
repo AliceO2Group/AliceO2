@@ -9,6 +9,9 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 #include "Framework/DataProcessingHelpers.h"
+#include <cassert>
+#include <mutex>
+#include "Framework/DataSender.h"
 #include "Framework/SourceInfoHeader.h"
 #include "Framework/DomainInfoHeader.h"
 #include "Framework/ChannelSpec.h"
@@ -64,6 +67,78 @@ void DataProcessingHelpers::sendEndOfStream(ServiceRegistryRef const& ref, Outpu
   parts.AddPart(std::move(payload));
   device->Send(parts, channel.name, 0);
   LOGP(info, "Sending end-of-stream message to channel {}", channel.name);
+}
+
+namespace
+{
+/// The device's outbound queue, looked up with the device salt rather than
+/// whichever salt the caller happens to hold.
+///
+/// A plain ref.get<DeviceContext>() from a stream works, but on the way it
+/// caches the service into that stream's slice of the registry, and the
+/// registry only probes MAX_DISTANCE entries from a bucket before giving up.
+/// One more per-stream entry is enough to push a neighbour over: with a thread
+/// pool enabled it was data-allocator which then failed to register at all.
+OutboundQueue& outboundFor(ServiceRegistryRef ref)
+{
+  auto* deviceRef = ServiceRegistryRef::globalDeviceRef();
+  if (deviceRef != nullptr) {
+    return *deviceRef->get<DeviceContext>().outbound;
+  }
+  // Not set outside a real device, e.g. in tests which drive the helpers
+  // directly. Then the caller's own salt is all there is.
+  return *ref.get<DeviceContext>().outbound;
+}
+
+// Held to push to the outbound queue and to drain it. With a thread pool several
+// streams forward and send at once: only one of them may drain at a time, or two
+// would pop consecutive items and the later could go out first. Recursive because
+// a push which finds the queue full drains it.
+std::recursive_mutex outboundMutex;
+} // namespace
+
+void DataProcessingHelpers::queueOutbound(ServiceRegistryRef ref, fair::mq::Parts& parts, OutboundItem what)
+{
+  auto& outbound = outboundFor(ref);
+  std::scoped_lock lock(outboundMutex);
+  if (!outbound.push(parts, what)) {
+    // Draining is what makes room, and we are the thread which drains, so there
+    // is nothing to wait for.
+    drainOutbound(ref);
+    bool queued = outbound.push(parts, what);
+    assert(queued);
+  }
+}
+
+// Hand whatever is queued to the channels, in the order it was queued. Sends
+// block only once FairMQ's own outgoing buffer is full, which is genuine
+// backpressure and is what happens today with the sends written inline.
+void DataProcessingHelpers::drainOutbound(ServiceRegistryRef ref)
+{
+  std::scoped_lock lock(outboundMutex);
+  auto& proxy = ref.get<FairMQDeviceProxy>();
+  auto& outbound = outboundFor(ref);
+  O2_SIGNPOST_ID_GENERATE(sid, forwarding);
+  OutboundItem item{};
+  while (outbound.pop(item)) {
+    switch (item.kind) {
+      case OutboundItem::Kind::Forward: {
+        ForwardChannelInfo info = proxy.getForwardChannelInfo(item.channel);
+        if (info.policy == nullptr) {
+          O2_SIGNPOST_EVENT_EMIT_ERROR(forwarding, sid, "drainOutbound", "Forwarding to %{public}s %d has no policy.", info.name.c_str(), item.channel.value);
+          break;
+        }
+        O2_SIGNPOST_EVENT_EMIT(forwarding, sid, "drainOutbound", "Forwarding to %{public}s %d", info.name.c_str(), item.channel.value);
+        info.policy->forward(outbound.parts(item.parts), item.channel, ref);
+      } break;
+      case OutboundItem::Kind::Send:
+        ref.get<DataSender>().send(outbound.parts(item.parts), item.channel);
+        break;
+      default:
+        break;
+    }
+    outbound.release(item.parts);
+  }
 }
 
 void doSendOldestPossibleTimeframe(ServiceRegistryRef ref, fair::mq::TransportFactory* transport, ChannelIndex index, SendingPolicy::SendingCallback const& callback, size_t timeslice)

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include "Framework/TimesliceSlot.h"
 #include "Framework/TimesliceIndex.h"
+#include "Framework/OutboundQueue.h"
 #include "Framework/SlotArena.h"
 #include <fairmq/FwdDecls.h>
 #include <fairmq/Message.h>
@@ -64,6 +65,12 @@ struct DataProcessingHelpers {
   /// Helper to route messages for forwarding
   static void routeForwardedMessages(FairMQDeviceProxy& proxy, std::span<fair::mq::MessagePtr> currentSetOfInputs, std::vector<fair::mq::Parts>& forwardedParts,
                                      bool copy, bool consume);
+
+  /// Queue parts to go out through a channel. Drains first if the queue is
+  /// full, which is safe as long as the caller is the thread which drains.
+  static void queueOutbound(ServiceRegistryRef ref, fair::mq::Parts& parts, OutboundItem what);
+  /// Hand everything queued to its channel, in the order it was queued.
+  static void drainOutbound(ServiceRegistryRef ref);
 
   static void cleanForwardedMessages(std::span<fair::mq::MessagePtr> currentSetOfInputs, bool consume);
 };

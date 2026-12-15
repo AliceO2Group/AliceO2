@@ -9,6 +9,7 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 #include "Framework/DataProcessor.h"
+#include "Framework/DataProcessingHelpers.h"
 #include "Framework/DataSender.h"
 #include "Framework/DataProcessingStats.h"
 #include "Framework/MessageContext.h"
@@ -55,8 +56,9 @@ void DataProcessor::doSend(DataSender& sender, MessageContext& context, ServiceR
     if (parts.Size() == 0) {
       continue;
     }
-    sender.send(parts, {ci});
+    DataProcessingHelpers::queueOutbound(services, parts, {.kind = OutboundItem::Kind::Send, .channel = {ci}});
   }
+  DataProcessingHelpers::drainOutbound(services);
 }
 
 void DataProcessor::doSend(DataSender& sender, StringContext& context, ServiceRegistryRef services)
@@ -75,8 +77,9 @@ void DataProcessor::doSend(DataSender& sender, StringContext& context, ServiceRe
     dh->payloadSize = payload->GetSize();
     parts.AddPart(std::move(messageRef.header));
     parts.AddPart(std::move(payload));
-    sender.send(parts, proxy.getOutputChannelIndex(messageRef.routeIndex));
+    DataProcessingHelpers::queueOutbound(services, parts, {.kind = OutboundItem::Kind::Send, .channel = proxy.getOutputChannelIndex(messageRef.routeIndex)});
   }
+  DataProcessingHelpers::drainOutbound(services);
 }
 
 void DataProcessor::doSend(DataSender& sender, ArrowContext& context, ServiceRegistryRef registry)
@@ -119,8 +122,9 @@ void DataProcessor::doSend(DataSender& sender, ArrowContext& context, ServiceReg
     context.updateMessagesSent(1);
     parts.AddPart(std::move(messageRef.header));
     parts.AddPart(std::move(payload));
-    sender.send(parts, proxy.getOutputChannelIndex(messageRef.routeIndex));
+    DataProcessingHelpers::queueOutbound(registry, parts, {.kind = OutboundItem::Kind::Send, .channel = proxy.getOutputChannelIndex(messageRef.routeIndex)});
   }
+  DataProcessingHelpers::drainOutbound(registry);
   static int64_t previousBytesSent = 0;
   auto disposeResources = [bs = context.bytesSent() - previousBytesSent](int taskId,
                                                                          std::array<ComputingQuotaOffer, 32>& offers,
