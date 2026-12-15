@@ -22,6 +22,9 @@
 #include <cstdint>
 #include <vector>
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <set>
 
 namespace o2::framework
 {
@@ -86,6 +89,10 @@ class TimesliceIndex
   [[nodiscard]] inline bool isValid(TimesliceSlot const& slot) const;
   [[nodiscard]] inline bool isDirty(TimesliceSlot const& slot) const;
   inline void markAsDirty(TimesliceSlot slot, bool value);
+  /// The timeslice a dispatch has taken out of its slot and not yet sent the
+  /// outputs of, in place of the previous one it had, INVALID for none: the oldest
+  /// possible output must not pass the oldest of all dispatches in flight.
+  void markAsDispatching(TimesliceId timeslice, TimesliceId previous);
   inline void markAsInvalid(TimesliceSlot slot);
   /// Mark all the cachelines as invalid, e.g. due to an out of band event
   inline void rescan();
@@ -149,6 +156,9 @@ class TimesliceIndex
   /// This keeps track whether or not something was relayed
   /// since last time we called getReadyToProcess()
   std::vector<bool> mDirty;
+  /// Set by the threads which dispatch, read by the loop.
+  std::multiset<uint64_t> mDispatching;
+  std::mutex mDispatchingMutex;
 
   /// This is the oldest possible timeslice for any given channel
   /// The cardinality of this vector is the number of input channels
