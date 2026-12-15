@@ -47,6 +47,14 @@ struct OutboundItem {
   uint32_t parts = 0;
 };
 
+/// How much outbound work may be waiting before a push starts refusing. FairMQ
+/// already buffers on its side (channels are configured with sndBufSize), so
+/// this only has to cover what one pass of the loop produces.
+constexpr size_t DEFAULT_OUTBOUND_QUEUE_CAPACITY = 64;
+
+/// The above, unless DPL_OUTBOUND_QUEUE_CAPACITY says otherwise.
+size_t outboundQueueCapacity();
+
 /// Ordered hand-off of work to the thread which owns the channels.
 ///
 /// Everything which reaches a channel goes through here, in one stream, so that

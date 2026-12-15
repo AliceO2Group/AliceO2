@@ -10,13 +10,30 @@
 // or submit itself to any jurisdiction.
 
 #include "Framework/OutboundQueue.h"
+#include "Framework/Logger.h"
 #include "Framework/RuntimeError.h"
 #include "x9.h"
 
 #include <cassert>
+#include <cstdlib>
 
 namespace o2::framework
 {
+
+size_t outboundQueueCapacity()
+{
+  char const* env = getenv("DPL_OUTBOUND_QUEUE_CAPACITY");
+  if (env == nullptr) {
+    return DEFAULT_OUTBOUND_QUEUE_CAPACITY;
+  }
+  int const requested = atoi(env);
+  if (requested <= 0) {
+    LOGP(error, "DPL_OUTBOUND_QUEUE_CAPACITY={} is not a positive number, using {}",
+         env, DEFAULT_OUTBOUND_QUEUE_CAPACITY);
+    return DEFAULT_OUTBOUND_QUEUE_CAPACITY;
+  }
+  return static_cast<size_t>(requested);
+}
 
 namespace
 {

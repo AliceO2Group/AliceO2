@@ -15,6 +15,10 @@
 #ifndef O2_FRAMEWORK_DEVICECONTEXT_H_
 #define O2_FRAMEWORK_DEVICECONTEXT_H_
 
+#include "Framework/OutboundQueue.h"
+
+#include <memory>
+
 typedef struct uv_timer_s uv_timer_t;
 typedef struct uv_signal_s uv_signal_t;
 
@@ -35,6 +39,10 @@ struct DeviceContext {
   int exitTransitionTimeout = 0;
   int dataProcessingTimeout = 0;
   ProcessingPolicies& processingPolicies;
+  /// Everything on its way to a channel. Per device, because the channels are:
+  /// data processors sharing a device share their outbound ordering. Held by
+  /// pointer so DeviceContext stays movable, which its construction relies on.
+  std::unique_ptr<OutboundQueue> outbound;
 };
 
 } // namespace o2::framework
