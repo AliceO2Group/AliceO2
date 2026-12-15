@@ -888,28 +888,39 @@ template <int N, typename... Args>
 GPUd() bool DCAFitterN<N, Args...>::recalculatePCAWithErrors(int cand)
 {
   // recalculate PCA as a cov-matrix weighted mean, even if absDCA method was used
-  if (mCollDone[mOrder[cand]]) { // the collinear-constrained fit is already weighted, nothing to recalculate
+  const int ord = mOrder[cand];
+  if (mCollDone[ord]) { // the collinear-constrained fit is already weighted, nothing to recalculate
     return true;
   }
-  if (!isPropagateTracksToVertexDone(cand) && !propagateTracksToVertex(cand)) {
-    return false;
-  }
   int saveCurHyp = mCurHyp;
-  mCurHyp = mOrder[cand];
+  mCurHyp = ord;
+  const bool propDone = mTrPropDone[ord];
   if (mUseAbsDCA) {
     for (int i = N; i--;) {
-      if (!mTrcEInv[mCurHyp][i].set(mCandTr[mCurHyp][i], TrackCovI::XRegErrFactor, mOldMode)) { // prepare inverse cov.matrices at starting point
+      // covariances at the PCA: from the prongs if already propagated to it, otherwise from temporary copies propagated with
+      // errors (w/o the refit), leaving the prongs and their propagation status untouched
+      Track tmp;
+      if (!propDone) {
+        tmp = *mOrigTrPtr[i];
+        if (!propagateToX(tmp, mTrAux[i].c * mPCA[ord][0] + mTrAux[i].s * mPCA[ord][1])) {
+          mCurHyp = saveCurHyp;
+          return false;
+        }
+      }
+      const auto& trc = propDone ? mCandTr[ord][i] : tmp;
+      if (!mTrcEInv[mCurHyp][i].set(trc, TrackCovI::XRegErrFactor, mOldMode)) { // prepare inverse cov.matrices at starting point
         if (mLoggerBadCov.needToLog()) {
 #ifndef GPUCA_GPUCODE
           printf("fitter %d: error (%ld muted): overrode invalid track covariance from %s\n",
-                 mFitterID, mLoggerBadCov.evCount, mCandTr[mCurHyp][i].asString().c_str());
+                 mFitterID, mLoggerBadCov.evCount, trc.asString().c_str());
 #else
           printf("fitter %d: error (%ld muted): overrode invalid track covariance cyy:%e czz:%e cyz:%e\n",
-                 mFitterID, mLoggerBadCov.evCount, mCandTr[mCurHyp][i].getSigmaY2(), mCandTr[mCurHyp][i].getSigmaZ2(), mCandTr[mCurHyp][i].getSigmaZY());
+                 mFitterID, mLoggerBadCov.evCount, trc.getSigmaY2(), trc.getSigmaZ2(), trc.getSigmaZY());
 #endif
         }
         mFitStatus[mCurHyp] = FitStatus::FailInvCov;
         if (mBadCovPolicy == Discard) {
+          mCurHyp = saveCurHyp;
           return false;
         } else if (mBadCovPolicy == OverrideAndFlag) {
           mPropFailed[mCurHyp] = true;
@@ -921,9 +932,28 @@ GPUd() bool DCAFitterN<N, Args...>::recalculatePCAWithErrors(int cand)
       return false;
     }
   }
-  auto oldPCA = mPCA[mOrder[cand]];
+  const auto oldPCA = mPCA[ord];
   calcPCA();
-  addCollinearPenaltyToPCA(mCurHyp); // no-op w/o CollinearPenalty
+  addCollinearPenaltyToPCA(ord); // no-op w/o CollinearPenalty
+  if (propDone) {                // the prongs are at the previous PCA: move them to the new one (w/o the refit, which would redo the abs.DCA fit)
+    Track trc[N];
+    const auto fitStatusSav = mFitStatus[ord];
+    const bool propFailedSav = mPropFailed[ord];
+    for (int i = N; i--;) {
+      trc[i] = *mOrigTrPtr[i];
+      if (!propagateToX(trc[i], mTrAux[i].c * mPCA[ord][0] + mTrAux[i].s * mPCA[ord][1])) {
+        // keep the candidate at the previous PCA, where its prongs are still valid
+        mPCA[ord] = oldPCA;
+        mFitStatus[ord] = fitStatusSav;
+        mPropFailed[ord] = propFailedSav;
+        mCurHyp = saveCurHyp;
+        return false;
+      }
+    }
+    for (int i = N; i--;) {
+      mCandTr[ord][i] = trc[i];
+    }
+  }
   mCurHyp = saveCurHyp;
   return true;
 }
