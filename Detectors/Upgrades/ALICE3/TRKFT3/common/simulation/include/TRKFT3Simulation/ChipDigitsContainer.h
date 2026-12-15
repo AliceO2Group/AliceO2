@@ -157,6 +157,9 @@ void o2::trkft3::ChipDigitsContainer::addNoise(UInt_t rof, const o2::trkft3::Dig
     if (mDeadChanMap && mDeadChanMap->isNoisy(mChipIndex, row, col)) {
       continue;
     }
+    if (!o2::trk::SegmentationChip::isInPixelMacro(row, col, subDetID, layer)) {
+      continue; // TEMPORARY dead zone outside the Pixel Macros (see SegmentationChip::isInPixelMacro)
+    }
     auto key = getOrderingKey(rof, row, col);
     // provisional noise model (to be revised with the ALMIRA noise model): noise hits are ordinary
     // contributions with charge 1.1 x threshold, going through the same TW/ToT/pixel-state logic as particles
