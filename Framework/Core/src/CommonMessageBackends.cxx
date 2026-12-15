@@ -13,6 +13,7 @@
 #include "Framework/ArrowContext.h"
 #include "Framework/StringContext.h"
 #include "Framework/DataProcessor.h"
+#include "Framework/DataProcessingHelpers.h"
 #include "Framework/ServiceRegistry.h"
 #include "Framework/RawDeviceService.h"
 #include "Framework/DeviceSpec.h"
@@ -81,10 +82,13 @@ o2::framework::ServiceSpec CommonMessageBackends::fairMQBackendSpec()
       auto& proxy = services.get<FairMQDeviceProxy>();
       auto context = new MessageContext(proxy);
       auto& spec = services.get<DeviceSpec const>();
-      auto& dataSender = services.get<DataSender>();
 
-      auto dispatcher = [&dataSender](fair::mq::Parts&& parts, ChannelIndex channelIndex, unsigned int) {
-        dataSender.send(parts, channelIndex);
+      // Through the outbound queue, like what is sent at the end of the callback:
+      // this runs on the thread which dispatches, and only one thread at a time
+      // may send on a channel.
+      auto dispatcher = [services](fair::mq::Parts&& parts, ChannelIndex channelIndex, unsigned int) {
+        DataProcessingHelpers::queueOutbound(services, parts, {.kind = OutboundItem::Kind::Send, .channel = channelIndex});
+        DataProcessingHelpers::drainOutbound(services);
       };
 
       auto matcher = [policy = spec.dispatchPolicy](o2::header::DataHeader const& header) {
