@@ -23,6 +23,8 @@
 #if !defined(GPUCA_GPUCODE) && !defined(GPUCA_STANDALONE)
 #include <vector>
 #include <functional>
+#include <algorithm>
+#include <cstddef>
 #endif
 
 class TFile;

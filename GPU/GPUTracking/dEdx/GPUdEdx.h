@@ -59,7 +59,7 @@ class GPUdEdx
 GPUdi() void GPUdEdx::checkSubThresh(int32_t roc)
 {
   if (roc != mLastROC) {
-    if (mNSubThresh && mCount + mNSubThresh < MAX_NCL) {
+    if (mNSubThresh && mCount + mNSubThresh <= MAX_NCL) {
       for (int32_t i = 0; i < mNSubThresh; i++) {
         mChargeTot[mCount] = (GPUCA_PAR_DEDX_STORAGE_TYPE_A)mSubThreshMinTot;
         mChargeMax[mCount++] = (GPUCA_PAR_DEDX_STORAGE_TYPE_A)mSubThreshMinMax;
@@ -87,10 +87,7 @@ GPUdnii() void GPUdEdx::fillCluster(float qtot, float qmax, int32_t padRow, uint
     return;
   }
   GPUCA_DEBUG_STREAMER_CHECK(const float clqTot = qtot; const float clqMax = qmax;)
-  float snp2 = trackSnp * trackSnp;
-  if (snp2 > constants::MAX_SIN_PHI_LOW) {
-    snp2 = constants::MAX_SIN_PHI_LOW;
-  }
+  const float snp2 = CAMath::Min(trackSnp * trackSnp, constants::MAX_SIN_PHI_LOW);
 
   // setting maximum for snp for which the calibration object was created
   const float snp = CAMath::Abs(trackSnp);
@@ -105,7 +102,7 @@ GPUdnii() void GPUdEdx::fillCluster(float qtot, float qmax, int32_t padRow, uint
   const float absRelPad = CAMath::Abs(pad - padPos);
   const int32_t region = geo.GetRegion(padRow);
   z = CAMath::Abs(z);
-  const float threshold = calibContainer->getZeroSupressionThreshold(sector, padRow, padPos); // TODO: Use the mean zero supresion threshold of all pads in the cluster?
+  const float threshold = calibContainer->getZeroSupressionThreshold(sector, padRow, padPos); // TODO: Use the mean zero suppression threshold of all pads in the cluster?
   const bool useFullGainMap = calibContainer->isUsageOfFullGainMap();
   float qTotIn = qtot;
   const float fullGainMapGain = calibContainer->getGain(sector, padRow, padPos);
@@ -137,12 +134,8 @@ GPUdnii() void GPUdEdx::fillCluster(float qtot, float qmax, int32_t padRow, uint
   mChargeTot[mCount] = (GPUCA_PAR_DEDX_STORAGE_TYPE_A)qtot;
   mChargeMax[mCount++] = (GPUCA_PAR_DEDX_STORAGE_TYPE_A)qmax;
   mNClsROC[roc]++;
-  if (qtot < mSubThreshMinTot) {
-    mSubThreshMinTot = qtot;
-  }
-  if (qmax < mSubThreshMinMax) {
-    mSubThreshMinMax = qmax;
-  }
+  mSubThreshMinTot = CAMath::Min(mSubThreshMinTot, qtot);
+  mSubThreshMinMax = CAMath::Min(mSubThreshMinMax, qmax);
 
   GPUCA_DEBUG_STREAMER_CHECK(if (o2::utils::DebugStreamer::checkStream(o2::utils::StreamFlags::streamdEdx)) {
     float padlx = geo.Row2X(padRow);

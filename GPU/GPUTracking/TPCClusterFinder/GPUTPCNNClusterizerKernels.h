@@ -60,10 +60,14 @@ class GPUTPCNNClusterizerKernels : public GPUKernelTemplate
   GPUd() static void Thread(int32_t, int32_t, int32_t, int32_t, GPUSharedMemory&, processorType&, uint8_t = 0, int8_t = 0, int8_t = 0, uint = 0, Args...);
 
  private:
-  static GPUd() int32_t padOffset(int32_t, int32_t);
-  static GPUd() int32_t rowOffset(int32_t, int32_t);
-  static GPUd() bool isBoundary(int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
+  static GPUd() int32_t inputRowPads(int32_t row, int32_t targetRow);
+  static GPUdi() bool isPadBoundary(int32_t pad, int32_t nPads) { return pad < 0 || pad >= nPads; }
   static GPUd() bool isBoundaryPublish(int32_t, int32_t, float&, float&);
+  static GPUdi() void writeInput(GPUTPCNNClusterizer&, int8_t, uint32_t, float);
+  static GPUdi() float readProbability(const GPUTPCNNClusterizer&, int8_t, uint32_t);
+  template <class T>
+  static GPUdi() void setClusterFromNN(ClusterAccumulator&, const T*, const int8_t*, const CfChargePos&, float, tpccf::TPCTime, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, bool, bool);
+  static GPUdi() bool storeCluster(GPUTPCClusterFinder&, const GPUTPCNNClusterizer&, ClusterAccumulator&, const CfChargePos&, float, const CfArray2D<PackedCharge>&, uint32_t, uint32_t, MCLabelAccumulator*, bool);
 };
 
 } // namespace o2::gpu

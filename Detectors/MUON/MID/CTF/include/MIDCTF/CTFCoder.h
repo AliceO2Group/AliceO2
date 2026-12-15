@@ -55,52 +55,6 @@ class CTFCoder final : public o2::ctf::CTFCoderBase
   void readFromTree(TTree& tree, int entry, std::array<std::vector<ROFRecord>, NEvTypes>& rofVec, std::array<std::vector<ColumnData>, NEvTypes>& colVec);
 };
 
-/// entropy-encode clusters to buffer with CTF
-template <typename VEC>
-o2::ctf::CTFIOSize CTFCoder::encode(VEC& buff, const CTFHelper::TFData& tfData)
-{
-  using MD = o2::ctf::Metadata::OptStore;
-  // what to do which each field: see o2::ctd::Metadata explanation
-  constexpr MD optField[CTF::getNBlocks()] = {
-    MD::EENCODE_OR_PACK, // BLC_bcIncROF
-    MD::EENCODE_OR_PACK, // BLC_orbitIncROF
-    MD::EENCODE_OR_PACK, // BLC_entriesROF
-    MD::EENCODE_OR_PACK, // BLC_evtypeROF
-    MD::EENCODE_OR_PACK, // BLC_pattern
-    MD::EENCODE_OR_PACK, // BLC_deId
-    MD::EENCODE_OR_PACK  // BLC_colId
-  };
-  CTFHelper helper(tfData);
-
-  // book output size with some margin
-  auto szIni = sizeof(CTFHeader) + helper.getSize() * 2. / 3; // will be autoexpanded if needed
-  buff.resize(szIni);
-
-  auto ec = CTF::create(buff);
-  using ECB = CTF::base;
-
-  ec->setHeader(helper.createHeader());
-  assignDictVersion(static_cast<o2::ctf::CTFDictHeader&>(ec->getHeader()));
-  ec->setANSHeader(mANSVersion);
-  // at every encoding the buffer might be autoexpanded, so we don't work with fixed pointer ec
-  o2::ctf::CTFIOSize iosize;
-#define ENCODEMID(beg, end, slot, bits) CTF::get(buff.data())->encode(beg, end, int(slot), bits, optField[int(slot)], &buff, mCoders[int(slot)], getMemMarginFactor());
-  // clang-format off
-  iosize += ENCODEMID(helper.begin_bcIncROF(),    helper.end_bcIncROF(),     CTF::BLC_bcIncROF,    0);
-  iosize += ENCODEMID(helper.begin_orbitIncROF(), helper.end_orbitIncROF(),  CTF::BLC_orbitIncROF, 0);
-  iosize += ENCODEMID(helper.begin_entriesROF(),  helper.end_entriesROF(),   CTF::BLC_entriesROF,  0);
-  iosize += ENCODEMID(helper.begin_evtypeROF(),   helper.end_evtypeROF(),    CTF::BLC_evtypeROF,   0);
-
-  iosize += ENCODEMID(helper.begin_pattern(),     helper.end_pattern(),      CTF::BLC_pattern,     0);
-  iosize += ENCODEMID(helper.begin_deId(),        helper.end_deId(),         CTF::BLC_deId,        0);
-  iosize += ENCODEMID(helper.begin_colId(),       helper.end_colId(),        CTF::BLC_colId,       0);
-  // clang-format on
-  CTF::get(buff.data())->print(getPrefix(), mVerbosity);
-  finaliseCTFOutput<CTF>(buff);
-  iosize.rawIn = iosize.ctfIn;
-  return iosize;
-}
-
 /// decode entropy-encoded clusters to standard compact clusters
 template <typename VROF, typename VCOL>
 o2::ctf::CTFIOSize CTFCoder::decode(const CTF::base& ec, std::array<VROF, NEvTypes>& rofVec, std::array<VCOL, NEvTypes>& colVec)

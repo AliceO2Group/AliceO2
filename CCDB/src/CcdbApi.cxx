@@ -26,6 +26,7 @@
 #include "Framework/DataTakingContext.h"
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <sstream>
 #include <TFile.h>
@@ -1146,9 +1147,7 @@ void* CcdbApi::navigateURLsAndRetrieveContent(CurlHandle* curl_handle, std::stri
   bool errorflag = false;
   if (res == CURLE_OK && curl_easy_getinfo(curl_handle, CURLINFO_RESPONSE_CODE, &response_code) == CURLE_OK) {
     if (headers) {
-      for (auto& p : headerData) {
-        (*headers)[p.first] = p.second;
-      }
+      addTransferHeaders(*headers, headerData);
     }
     if (200 <= response_code && response_code < 300) {
       // good response and the content is directly provided and should have been dumped into "chunk"
@@ -1273,6 +1272,9 @@ void* CcdbApi::retrieveFromTFile(std::type_info const& tinfo, std::string const&
 
   curl_slist* option_list = nullptr;
   initCurlHTTPHeaderOptionsForRetrieve(curl_handle, option_list, timestamp, headers, etag, createdNotAfter, createdNotBefore, fullUrl);
+  if (headers) {
+    clearTransferHeaders(*headers);
+  }
   auto content = navigateURLsAndRetrieveContent(curl_handle, fullUrl, tinfo, headers);
 
   for (size_t hostIndex = 1; hostIndex < hostsPool.size() && !(content); hostIndex++) {
@@ -1281,6 +1283,9 @@ void* CcdbApi::retrieveFromTFile(std::type_info const& tinfo, std::string const&
     curl_slist_free_all(option_list);
     option_list = nullptr;
     initCurlHTTPHeaderOptionsForRetrieve(curl_handle, option_list, timestamp, headers, etag, createdNotAfter, createdNotBefore, fullUrl);
+    if (headers) {
+      clearTransferHeaders(*headers);
+    }
     content = navigateURLsAndRetrieveContent(curl_handle, fullUrl, tinfo, headers);
   }
   if (content) {
@@ -1566,21 +1571,35 @@ bool jsonfile_to_stdmap(std::map<std::string, std::string>& meta, std::string co
   return true;
 }
 
+namespace
+{
+// true if the stored validity of a CCDB entry covers the timestamp
+bool isValidAt(std::map<std::string, std::string> const& headers, long timestamp)
+{
+  auto from = headers.find("Valid-From");
+  auto until = headers.find("Valid-Until");
+  if (from == headers.end() || until == headers.end()) {
+    return false;
+  }
+  try {
+    return std::stol(from->second) <= timestamp && timestamp < std::stol(until->second);
+  } catch (std::exception const&) {
+    return false;
+  }
+}
+} // namespace
+
 std::map<std::string, std::string> CcdbApi::retrieveHeaders(std::string const& path, std::map<std::string, std::string> const& metadata, long timestamp) const
 {
-  // lambda that actually does the call to the CCDB server
-  auto do_remote_header_call = [this, &path, &metadata, timestamp]() -> std::map<std::string, std::string> {
+  // lambda that actually does the call to the CCDB server; empty optional if no host gave an answer
+  auto do_remote_header_call = [this, &path, &metadata, timestamp]() -> std::optional<std::map<std::string, std::string>> {
+    bool answered = false;
     CurlHandle* curl = curl_easy_init();
     CURLcode res = CURL_LAST;
-    std::string fullUrl = getFullUrlForRetrieval(curl, path, metadata, timestamp);
     std::map<std::string, std::string> headers;
 
     if (curl != nullptr) {
       struct curl_slist* list = nullptr;
-      list = curl_slist_append(list, ("If-None-Match: " + std::to_string(timestamp)).c_str());
-      list = appendGateToken(list, fullUrl);
-
-      curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
 
       /* get us the resource without a body! */
       curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
@@ -1595,7 +1614,14 @@ std::map<std::string, std::string> CcdbApi::retrieveHeaders(std::string const& p
       long httpCode = 404;
       CURLcode getCodeRes = CURL_LAST;
       for (size_t hostIndex = 0; hostIndex < hostsPool.size() && (httpCode >= 400 || res > 0 || getCodeRes > 0); hostIndex++) {
+        // the URL and the gate token are per host
+        std::string fullUrl = getFullUrlForRetrieval(curl, path, metadata, timestamp, hostIndex);
+        curl_slist_free_all(list);
+        list = curl_slist_append(nullptr, ("If-None-Match: " + std::to_string(timestamp)).c_str());
+        list = appendGateToken(list, fullUrl);
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
         curl_easy_setopt(curl, CURLOPT_URL, fullUrl.c_str());
+        headers.clear();
         res = static_cast<CURLcode>(CURL_perform(curl));
         if (res != CURLE_OK && res != CURLE_UNSUPPORTED_PROTOCOL) {
           // We take out the unsupported protocol error because we are only querying
@@ -1605,13 +1631,54 @@ std::map<std::string, std::string> CcdbApi::retrieveHeaders(std::string const& p
         }
         getCodeRes = curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
       }
+      answered = (res == CURLE_OK || res == CURLE_UNSUPPORTED_PROTOCOL) && getCodeRes == CURLE_OK && httpCode > 0 && (httpCode < 400 || httpCode == 404);
       if (httpCode == 404) {
         headers.clear();
       }
+      curl_slist_free_all(list);
       curl_easy_cleanup(curl);
+    }
+    if (!answered) {
+      return std::nullopt;
     }
     return headers;
   };
+
+  // the headers of an available snapshot are served like its object, without asking the server
+  std::string snapshotpath;
+  if (mInSnapshotMode) {
+    snapshotpath = getSnapshotFile(mSnapshotTopPath, path);
+  } else if (mPreferSnapshotCache) {
+    snapshotpath = getSnapshotFile(mSnapshotCachePath, path);
+  }
+  if (!snapshotpath.empty() && std::filesystem::exists(snapshotpath)) {
+    std::unique_ptr<CCDBSemaphore> semaphore_barrier;
+    if (!mSnapshotCachePath.empty()) {
+      semaphore_barrier = std::make_unique<CCDBSemaphore>(mSnapshotCachePath, path);
+    }
+    std::map<std::string, std::string> meta;
+    {
+      std::lock_guard<std::mutex> guard(gIOMutex);
+      auto oldlevel = gErrorIgnoreLevel;
+      gErrorIgnoreLevel = kFatal; // a snapshot may hold a non-ROOT blob
+      TFile f(snapshotpath.c_str(), "READ");
+      gErrorIgnoreLevel = oldlevel;
+      std::unique_ptr<std::map<std::string, std::string>> stored(f.IsZombie() ? nullptr : retrieveMetaInfo(f));
+      if (stored) {
+        meta = *stored;
+      }
+    }
+    if (isValidAt(meta, timestamp < 0 ? getCurrentTimestamp() : timestamp)) {
+      if (!mSnapshotCachePath.empty()) {
+        std::fstream out(mSnapshotCachePath + "/log", ios_base::out | ios_base::app);
+        if (out.is_open()) {
+          out << "CCDB-header-access[" << getpid() << "] of " << mUniqueAgentID << " to " << path << " timestamp " << timestamp << " served from snapshot " << snapshotpath << "\n";
+        }
+      }
+      return meta;
+    }
+    LOG(debug) << "Headers in snapshot " << snapshotpath << " missing or not valid at " << timestamp << ", asking the server";
+  }
 
   if (!mSnapshotCachePath.empty()) {
     // protect this sensitive section by a multi-process named semaphore
@@ -1629,22 +1696,26 @@ std::map<std::string, std::string> CcdbApi::retrieveHeaders(std::string const& p
       // if file not already here and valid --> snapshot it
       auto meta = do_remote_header_call();
 
-      // cache the result
-      if (!stdmap_to_jsonfile(meta, snapshotfile)) {
+      // cache the result, but not a failed call
+      if (!meta) {
+        LOG(warn) << "No answer from the server for the headers of " << path << ", not caching them";
+        return {};
+      }
+      if (!stdmap_to_jsonfile(*meta, snapshotfile)) {
         LOG(warn) << "Failed to cache the header information to disc";
       }
-      return meta;
+      return *meta;
     } else {
       out << "CCDB-header-access[" << getpid() << "]  ... " << mUniqueAgentID << "serving from local snapshot " << snapshotfile << "\n";
       std::map<std::string, std::string> meta;
       if (!jsonfile_to_stdmap(meta, snapshotfile)) {
         LOG(warn) << "Failed to read cached information from disc";
-        return do_remote_header_call();
+        return do_remote_header_call().value_or(std::map<std::string, std::string>{});
       }
       return meta;
     }
   }
-  return do_remote_header_call();
+  return do_remote_header_call().value_or(std::map<std::string, std::string>{});
 }
 
 bool CcdbApi::getCCDBEntryHeaders(std::string const& url, std::string const& etag, std::vector<std::string>& headers, const std::string& agentID)
@@ -1871,6 +1942,7 @@ void CcdbApi::scheduleDownload(RequestContext& requestContext, size_t* requestCo
   std::string fullUrl = getFullUrlForRetrieval(curl_handle, requestContext.path, requestContext.metadata, requestContext.timestamp);
 
   data->headers = &requestContext.headers;
+  clearTransferHeaders(requestContext.headers);
   data->hosts = hostsPool;
   data->path = requestContext.path;
   data->timestamp = requestContext.timestamp;

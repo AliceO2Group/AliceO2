@@ -37,7 +37,7 @@ class GPUTPCNeighboursCleaner : public GPUKernelTemplate
     uint32_t mNHits;  // number of hits
   };
 
-  typedef GPUconstantref() GPUTPCTracker processorType;
+  using processorType = GPUconstantref() GPUTPCTracker;
   GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::TPCSectorTracking; }
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {

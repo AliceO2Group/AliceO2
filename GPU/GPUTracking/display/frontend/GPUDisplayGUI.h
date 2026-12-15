@@ -20,7 +20,6 @@
 #include <QTimer>
 #include <functional>
 #include <optional>
-#include <utility>
 #include <vector>
 
 class QHBoxLayout;

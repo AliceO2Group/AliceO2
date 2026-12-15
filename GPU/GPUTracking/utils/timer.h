@@ -35,13 +35,11 @@ class HighResTimer
   void AddTime(double t);
 
  private:
-  double ElapsedTime = 0.;
-  double StartTime = 0.;
+  double ElapsedTime = 0.; // s
+  int64_t StartTime = 0;   // ns
   int32_t running = 0;
 
-  static double GetFrequency();
-  static double GetTime();
-  static double Frequency;
+  static int64_t GetTime();
 };
 
 #endif

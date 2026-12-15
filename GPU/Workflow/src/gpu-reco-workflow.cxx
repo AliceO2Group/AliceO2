@@ -14,9 +14,7 @@
 
 #include "Framework/WorkflowSpec.h"
 #include "Framework/ConfigParamSpec.h"
-#include "Framework/CompletionPolicyHelpers.h"
 #include "Framework/DispatchPolicy.h"
-#include "Framework/ConcreteDataMatcher.h"
 #include "TPCReaderWorkflow/TPCSectorCompletionPolicy.h"
 #include "Framework/CustomWorkflowTerminationHook.h"
 #include "GPUWorkflow/GPUWorkflowSpec.h"
@@ -26,12 +24,18 @@
 #include "Framework/CallbacksPolicy.h"
 #include "TPCBase/Sector.h"
 #include "Algorithm/RangeTokenizer.h"
-#include "GlobalTrackingWorkflowHelpers/InputHelper.h"
-#include "ReconstructionDataFormats/GlobalTrackID.h"
 #include "DataFormatsITSMFT/DPLAlpideParamInitializer.h"
 
 #include <unordered_map>
 #include <numeric>
+#include <algorithm>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace o2::framework;
 using namespace o2::dataformats;
@@ -61,8 +65,10 @@ void customize(std::vector<ConfigParamSpec>& workflowOptions)
     {"enableDoublePipeline", VariantType::Bool, false, {"enable GPU double pipeline mode"}},
     {"tpc-deadMap-sources", VariantType::Int, -1, {"Sources to consider for TPC dead channel map creation; -1=all, 0=deactivated"}},
     {"tpc-mc-time-gain", VariantType::Bool, false, {"use time gain calibration for MC (true) or for data (false)"}},
+    {"select-ir-frames", VariantType::Bool, false, {"Subscribe to external IR Frames and filter the TPC compressed clusters input accordingly"}},
     {"filtered-output-specs", VariantType::Bool, false, {"use filtered output specs for output DataDescriptions"}},
     {"disable-ctp-lumi-request", o2::framework::VariantType::Bool, false, {"do not request CTP lumi"}},
+    {"tpc-compressed-clusters-subspec", VariantType::Int, 0, {"subspec of the TPC/COMPCLUSTERSFLAT output (use non-0 if the TPC entropy encoder shall not take compressed clusters of another source)"}},
   };
   o2::raw::HBFUtilsInitializer::addConfigOption(options);
   o2::itsmft::DPLAlpideParamInitializer::addITSConfigOption(options);
@@ -186,6 +192,8 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfgc)
   cfg.enableDoublePipeline = cfgc.options().get<bool>("enableDoublePipeline");
   cfg.tpcDeadMapSources = cfgc.options().get<int32_t>("tpc-deadMap-sources");
   cfg.tpcUseMCTimeGain = cfgc.options().get<bool>("tpc-mc-time-gain");
+  cfg.tpcCompClustersFlatSubspec = (uint32_t)cfgc.options().get<int>("tpc-compressed-clusters-subspec");
+  cfg.tpcSelIRFrames = cfgc.options().get<bool>("select-ir-frames");
   cfg.runITSTracking = isEnabled(outputTypes, ioType::ITSTracks);
   cfg.itsStaggered = o2::itsmft::DPLAlpideParamInitializer::isITSStaggeringEnabled(cfgc);
   cfg.itsOverrBeamEst = isEnabled(inputTypes, ioType::MeanVertex);
@@ -201,7 +209,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfgc)
 
   specs.emplace_back(DataProcessorSpec{
     "gpu-reconstruction",
-    taskInputs,
+    std::move(taskInputs),
     task->outputs(),
     AlgorithmSpec{adoptTask<GPURecoWorkflowSpec>(task)},
     task->options()});
@@ -215,7 +223,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfgc)
     std::move(ggInputsPrepare.begin(), ggInputsPrepare.end(), std::back_inserter(taskInputsPrepare));
     specs.emplace_back(DataProcessorSpec{
       "gpu-reconstruction-prepare",
-      taskInputsPrepare,
+      std::move(taskInputsPrepare),
       taskPrepare->outputs(),
       AlgorithmSpec{adoptTask<GPURecoWorkflowSpec>(taskPrepare)},
       taskPrepare->options()});

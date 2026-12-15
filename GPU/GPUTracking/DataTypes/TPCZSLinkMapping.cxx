@@ -17,7 +17,6 @@
 #include "TPCBase/Mapper.h"
 #endif
 
-#include <algorithm>
 #include <cassert>
 
 using namespace o2::gpu;

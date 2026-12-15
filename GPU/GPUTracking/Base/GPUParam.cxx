@@ -22,11 +22,13 @@
 #include "GPUConstantMem.h"
 #include "DetectorsBase/Propagator.h"
 #include "GPUTPCGeometry.h"
+#include "GPUReconstruction.h"
 
 using namespace o2::gpu;
 
 #include <cstring>
 #include <tuple>
+#include <string>
 
 #include "utils/qconfig_rtc.h"
 
@@ -107,7 +109,7 @@ void GPUParam::UpdateSettings(const GPUSettingsGRP* g, const GPUSettingsProcessi
   if (w) {
     par.dodEdx = dodEdxEnabled = w->steps.isSet(gpudatatypes::RecoStep::TPCdEdx);
     if (dodEdxEnabled && p && p->tpcDownscaledEdx != 0) {
-      dodEdxEnabled = p->tpcDownscaledEdx <= 100 && (rand() % 100) < p->tpcDownscaledEdx;
+      dodEdxEnabled = p->tpcDownscaledEdx <= 100 && (GPUReconstruction::GetRandom() % 100) < p->tpcDownscaledEdx;
     }
   }
   if (d) {
@@ -159,13 +161,10 @@ void GPUParamRTC::setFrom(const GPUParam& param)
   memcpy((void*)this, (void*)&param, sizeof(param));
 }
 
-std::string GPUParamRTC::generateRTCCode(const GPUParam& param, bool useConstexpr, bool gpuConstexprArrayInConstantMem)
+std::string GPUParamRTC::generateRTCCode(const GPUParam& param, bool useConstexpr, int32_t gpuConstexprArrayInConstantMem, const char* prelude)
 {
-  return "#include <string>\n"
-         "#include <vector>\n"
-         "#include <cstdint>\n"
-         "#include <cstddef>\n"
-         "namespace o2::gpu { class GPUDisplayFrontendInterface; }\n" +
+  return std::string(prelude) +
+         "namespace o2::gpu { class GPUDisplayFrontendInterface; struct GPUTPCClusterInputFilter; }\n" +
          qConfigPrintRtc(std::make_tuple(&param.rec.tpc, &param.rec.trd, &param.rec, &param.par), useConstexpr, gpuConstexprArrayInConstantMem);
 }
 

@@ -28,6 +28,9 @@
 #include "GPU/TPCFastTransform.h"
 #include "TPCReconstruction/TPCFastTransformHelperO2.h"
 #include "TPCSpaceCharge/SpaceCharge.h"
+#include <iostream>
+#include <memory>
+#include <ostream>
 
 #endif
 

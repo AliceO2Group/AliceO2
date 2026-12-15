@@ -20,6 +20,11 @@
 #include "TPCFastTransformPOD.h"
 #include "GPUDebugStreamer.h"
 #include "GPUCommonLogger.h"
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <stdexcept>
+#include <vector>
 
 namespace o2
 {

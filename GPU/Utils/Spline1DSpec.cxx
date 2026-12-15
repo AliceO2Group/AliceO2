@@ -157,7 +157,7 @@ void Spline1DContainer<DataT, FlatObject>::print() const
 template <class DataT>
 void Spline1DContainer<DataT, FlatObject>::approximateFunction(
   double xMin, double xMax,
-  std::function<void(double x, double f[])> F,
+  const std::function<void(double x, double f[])>& F,
   int32_t nAxiliaryDataPoints)
 {
   /// approximate a function F with this spline

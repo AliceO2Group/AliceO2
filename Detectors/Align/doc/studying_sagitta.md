@@ -84,3 +84,51 @@ geometric part from the rest.
 - The sign flip between B+ and B− shows that IBEdge has a geometric sagitta, k ≈ 2.
 - HBonly_v2 adds about Δk ≈ +1.4 on top of it; HBonly_v2b leaves it unchanged.
 - The HB-only fit solPbHBA0 fell into the helix family, with k ≈ −11.
+
+### Results for the final 2025 alignments (December 2026)
+
+The alignments compared here (see [align2025.md](align2025.md) for how they were built):
+- **v10n**: the starting alignment of the 2025 work.
+- **IBEdge**: the ITS before the sagitta correction. It is also the ITS of the TRD/TOF fit `solB1A4`.
+- **`solB2v4tR2`**: the base final alignment, up to the regularisation (`bestReg_solB2v4tR2`), fitted on the
+  beginning-of-2025 cosmic + B0 + B+ data.
+  - Its ITS is `v4tR2`: IBEdge plus the direct sagitta correction and the reduced pede fit. The TRD/TOF refit kept
+    the ITS fixed at `v4tR2`.
+  - The regularisation keeps the sensors in place, so the `v4tR2` numbers below hold for `solB2v4tR2` and
+    `bestReg_solB2v4tR2`.
+- **`solPb24_tuneHB_bestReg_solB2v4tR2`** and **`solPb25_tuneHB_bestReg_solB2v4tR2`**: the half-barrel-level
+  retunes of `bestReg_solB2v4tR2` for PbPb 2024 and PbPb 2025. Both use `ITS_RB_HBonly_v3c.json`, which pins the
+  `sagitta` mode over the half-barrels.
+
+All values are for all φ together, with δ in 1e-4 (GeV/c)⁻¹. In pp, the same B+ and B− runs were refitted with each
+geometry:
+
+| geometry | pp B+ 562837 | pp B− 564644 | geometric (B+ − B−)/2 | field-even (B+ + B−)/2 | k ≈ geometric/13 |
+|---|---|---|---|---|---|
+| v10n | −9 ± 4.5 | +14 ± 2.5 | −11.5 | +2.5 | 0.9 |
+| IBEdge | −24 ± 4 | +30 ± 3 | −27 | +3 | 2.1 |
+| `v4tR2` (= `solB2v4tR2`) | −3 ± 5.5 | +11 ± 3 | −7 | +4 | 0.5 |
+
+In PbPb only one polarity is available (B+), so the field-even part, +2.5 to +4 in pp, cannot be removed:
+
+| geometry | PbPb 2024, LHC24ar 559544 | PbPb 2025, LHC25as 568664 |
+|---|---|---|
+| v10n | −8 ± 3 | −14 ± 3 |
+| IBEdge | — | −28 ± 2.5 |
+| `solB2v4tR2` (before the retune) | −4 ± 2.5 | — |
+| `solPb2x_tuneHB_bestReg_solB2v4tR2` | −6 ± 3 | −7 ± 3 |
+
+- **`v4tR2` removes about three quarters of the IBEdge sagitta.** The geometric part drops from −27 to −7. That is
+  k ≈ 0.5, below the v10n level of k ≈ 0.9. The v10n value agrees with the v10n cosmic estimate of the curl mode,
+  k = 0.93 ± 0.18.
+- **The removal is concentrated at 300–360°**, where IBEdge had its largest sagitta. Per 60° sector, B+ goes from −85
+  to −36 and B− from +70 to +15. These are differences between geometries on the same data, so they are valid per
+  sector.
+- **The HB-level retunes keep the `v4tR2` sagitta.**
+  - PbPb 2025: IBEdge → retune is +21, the same as `v4tR2` − IBEdge in pp B+ (+21).
+  - PbPb 2024: before and after the retune agree within errors (−4 and −6).
+  - So the `sagitta` mode of `ITS_RB_HBonly_v3c.json` prevents the half-barrel motion from creating a new sagitta, which
+    the unconstrained HB-only fits above did (`solPbHBA0`, `solPbHBA0v2`).
+- **Not covered:** this estimator needs B ≠ 0. A direct B0 measurement of k for `v4tR2` (from the ITS-only straight-line
+  fits of the debug tree) has not been made; only the earlier prototype of the correction was checked that way
+  (k 1.36 → 0.07).

@@ -135,6 +135,8 @@ class Clusterer
     std::array<Label, MaxLabels> labelsBuff; //! temporary buffer for building cluster labels
     std::vector<PixelData> pixArrBuff;       //! temporary buffer for pattern calc.
     std::vector<PreCluster> preClusters;     //! preclusters info
+    std::vector<int> nextInGroup;            //! next precluster of the same cluster, filled at the clusters building
+    std::vector<int> groupTail;              //! last precluster so far of the cluster rooted at this precluster
     //
     /// temporary storage for the thread output
     CompClusCont compClusters;
@@ -147,6 +149,22 @@ class Clusterer
 
     ///< swap current and previous column buffers
     void swapColumnBuffers() { std::swap(prev, curr); }
+
+    ///< precluster the given one was eventually merged to: the column buffers may still refer to a
+    ///< precluster which was merged to another one after its index was stored there
+    int findRoot(int preClusIndex)
+    {
+      int root = preClusIndex;
+      while (preClusters[root].index != root) {
+        root = preClusters[root].index;
+      }
+      while (preClusters[preClusIndex].index != preClusIndex) { // path compression: links always point to a smaller index
+        int next = preClusters[preClusIndex].index;
+        preClusters[preClusIndex].index = root;
+        preClusIndex = next;
+      }
+      return root;
+    }
 
     ///< add cluster at row (entry ip in the ChipPixeData) to the precluster with given index
     ///< add cluster at row (entry ip in the ChipPixeData) to the precluster with given index
@@ -290,7 +308,9 @@ void Clusterer::streamCluster(const std::vector<PixelData>& pixbuf, const std::a
   auto colSpanW = bbox.colSpan();
   auto rowSpanW = bbox.rowSpan();
   // add to compact clusters, which must be always filled
-  std::array<unsigned char, itsmft::ClusterPattern::MaxPatternBytes> patt{};
+  std::array<unsigned char, itsmft::ClusterPattern::MaxPatternBytes> patt;
+  int nBytes = (rowSpanW * colSpanW + 7) / 8; // only this many bytes of the pattern are used
+  std::memset(patt.data(), 0, nBytes);
   for (const auto& pix : pixbuf) {
     uint32_t ir = pix.getRowDirect() - bbox.rowMin, ic = pix.getCol() - bbox.colMin;
     int nbits = ir * colSpanW + ic;
@@ -310,10 +330,6 @@ void Clusterer::streamCluster(const std::vector<PixelData>& pixbuf, const std::a
     if (patternsPtr) {
       patternsPtr->emplace_back((unsigned char)rowSpanW);
       patternsPtr->emplace_back((unsigned char)colSpanW);
-      int nBytes = rowSpanW * colSpanW / 8;
-      if (((rowSpanW * colSpanW) % 8) != 0) {
-        nBytes++;
-      }
       patternsPtr->insert(patternsPtr->end(), std::begin(patt), std::begin(patt) + nBytes);
     }
   }

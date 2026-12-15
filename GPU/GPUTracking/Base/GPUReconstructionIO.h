@@ -17,7 +17,11 @@
 
 #include "GPUReconstruction.h"
 #include "GPUSettings.h"
+#include "utils/unique_file.h"
 #include <type_traits>
+#include <memory>
+#include <new>
+#include <stdexcept>
 
 namespace o2::gpu
 {
@@ -39,7 +43,7 @@ inline T* GPUReconstruction::AllocateIOMemoryHelper(size_t n, const T*& ptr, std
     }
   } else {
     if constexpr (std::is_same_v<D, std::default_delete<T[]>>) {
-      u.reset(new T[n]);
+      u = std::make_unique_for_overwrite<T[]>(n);
     } else {
       u.reset(alignedAllocator<T, D::alignment>::allocate(n * sizeof(T)));
     }
@@ -86,10 +90,8 @@ inline size_t GPUReconstruction::ReadData(FILE* fp, const T** entries, S* num, s
     return 0;
   }
   InOutPointerType inType;
-  [[maybe_unused]] size_t r;
   size_t pos = ftell(fp);
-  r = fread(&inType, sizeof(inType), 1, fp);
-  if (r != 1 || inType != type) {
+  if (fread(&inType, sizeof(inType), 1, fp) != 1 || inType != type) {
     fseek(fp, pos, SEEK_SET);
     return 0;
   }
@@ -97,13 +99,18 @@ inline size_t GPUReconstruction::ReadData(FILE* fp, const T** entries, S* num, s
   int32_t count = getNIOTypeMultiplicity(type);
   size_t numTotal = 0;
   for (int32_t i = 0; i < count; i++) {
-    r = fread(&num[i], sizeof(num[i]), 1, fp);
+    if (fread(&num[i], sizeof(num[i]), 1, fp) != 1) {
+      num[i] = 0;
+      GPUError("Error reading %s, file truncated", IOTYPENAMES[type]);
+      throw std::runtime_error("invalid file");
+    }
     T* m = AllocateIOMemoryHelper(num[i], entries[i], mem[i]);
     if (nonConstPtrs) {
       nonConstPtrs[i] = m;
     }
-    if (num[i]) {
-      r = fread(m, sizeof(*entries[i]), num[i], fp);
+    if (num[i] && fread(m, sizeof(*entries[i]), num[i], fp) != (size_t)num[i]) {
+      GPUError("Error reading %s, file truncated", IOTYPENAMES[type]);
+      throw std::runtime_error("invalid file");
     }
     numTotal += num[i];
   }
@@ -116,37 +123,34 @@ inline size_t GPUReconstruction::ReadData(FILE* fp, const T** entries, S* num, s
 template <class T>
 inline void GPUReconstruction::DumpFlatObjectToFile(const T* obj, const char* file)
 {
-  FILE* fp = fopen(file, "w+b");
-  if (fp == nullptr) {
+  unique_file fp(fopen(file, "w+b"));
+  if (!fp) {
     return;
   }
   size_t size[2] = {sizeof(*obj), obj->getFlatBufferSize()};
-  fwrite(size, sizeof(size[0]), 2, fp);
-  fwrite(obj, 1, size[0], fp);
-  fwrite(obj->getFlatBufferPtr(), 1, size[1], fp);
-  fclose(fp);
+  fwrite(size, sizeof(size[0]), 2, fp.get());
+  fwrite(obj, 1, size[0], fp.get());
+  fwrite(obj->getFlatBufferPtr(), 1, size[1], fp.get());
 }
 
 template <class T>
 inline std::unique_ptr<T> GPUReconstruction::ReadFlatObjectFromFile(const char* file)
 {
-  FILE* fp = fopen(file, "rb");
-  if (fp == nullptr) {
+  unique_file fp(fopen(file, "rb"));
+  if (!fp) {
     return nullptr;
   }
   size_t size[2] = {0}, r;
-  r = fread(size, sizeof(size[0]), 2, fp);
+  r = fread(size, sizeof(size[0]), 2, fp.get());
   if (r == 0 || size[0] != sizeof(T)) {
-    fclose(fp);
     GPUError("ERROR reading %s, invalid size: %zu (%zu expected)", file, size[0], sizeof(T));
     throw std::runtime_error("invalid size");
   }
-  std::unique_ptr<T> retVal(new T);
+  std::unique_ptr<T> retVal = std::make_unique_for_overwrite<T>();
   retVal->destroy();
   char* buf = new char[size[1]]; // Not deleted as ownership is transferred to FlatObject
-  r = fread((void*)retVal.get(), 1, size[0], fp);
-  r = fread(buf, 1, size[1], fp);
-  fclose(fp);
+  r = fread((void*)retVal.get(), 1, size[0], fp.get());
+  r = fread(buf, 1, size[1], fp.get());
   if (GetProcessingSettings().debugLevel >= 2 && !GetProcessingSettings().debugSilent) {
     GPUInfo("Read %zu bytes from %s", r, file);
   }
@@ -159,30 +163,28 @@ inline std::unique_ptr<T> GPUReconstruction::ReadFlatObjectFromFile(const char* 
 template <class T>
 inline void GPUReconstruction::DumpStructToFile(const T* obj, const char* file)
 {
-  FILE* fp = fopen(file, "w+b");
-  if (fp == nullptr) {
+  unique_file fp(fopen(file, "w+b"));
+  if (!fp) {
     return;
   }
   size_t size = sizeof(*obj);
-  fwrite(&size, sizeof(size), 1, fp);
-  fwrite(obj, 1, size, fp);
-  fclose(fp);
+  fwrite(&size, sizeof(size), 1, fp.get());
+  fwrite(obj, 1, size, fp.get());
 }
 
 template <class T>
 inline std::unique_ptr<T> GPUReconstruction::ReadStructFromFile(const char* file, T* obj, bool* errorOnMissing, bool allowSmaller)
 {
-  FILE* fp = fopen(file, "rb");
-  if (fp == nullptr) {
+  unique_file fp(fopen(file, "rb"));
+  if (!fp) {
     if (errorOnMissing) {
       *errorOnMissing = true;
     }
     return nullptr;
   }
   size_t size, r;
-  r = fread(&size, sizeof(size), 1, fp);
+  r = fread(&size, sizeof(size), 1, fp.get());
   if (r == 0 || (!allowSmaller && size != sizeof(T))) {
-    fclose(fp);
     GPUError("ERROR reading %s, invalid size: %zu (%zu expected)", file, size, sizeof(T));
     throw std::runtime_error("invalid size");
   }
@@ -191,8 +193,7 @@ inline std::unique_ptr<T> GPUReconstruction::ReadStructFromFile(const char* file
     retVal = std::make_unique<T>();
     obj = retVal.get();
   }
-  r = fread(obj, 1, size, fp);
-  fclose(fp);
+  r = fread(obj, 1, size, fp.get());
   if (r != size) {
     GPUError("ERROR reading %s, read %zu (%zu expected)", file, r, size);
     throw std::runtime_error("invalid size");
@@ -209,48 +210,43 @@ inline std::unique_ptr<T> GPUReconstruction::ReadStructFromFile(const char* file
 template <class T>
 inline void GPUReconstruction::DumpDynamicStructToFile(const T* obj, size_t dynamicSize, const char* file)
 {
-  FILE* fp = fopen(file, "w+b");
-  if (fp == nullptr) {
+  unique_file fp(fopen(file, "w+b"));
+  if (!fp) {
     return;
   }
   size_t size = sizeof(*obj);
-  fwrite(&size, sizeof(size), 1, fp);
-  fwrite(&dynamicSize, sizeof(dynamicSize), 1, fp);
-  fwrite(obj, 1, dynamicSize, fp);
-  fclose(fp);
+  fwrite(&size, sizeof(size), 1, fp.get());
+  fwrite(&dynamicSize, sizeof(dynamicSize), 1, fp.get());
+  fwrite(obj, 1, dynamicSize, fp.get());
 }
 
 template <class T, auto F>
 inline aligned_unique_buffer_ptr<T> GPUReconstruction::ReadDynamicStructFromFile(const char* file)
 {
-  FILE* fp = fopen(file, "rb");
-  if (fp == nullptr) {
+  unique_file fp(fopen(file, "rb"));
+  if (!fp) {
     return nullptr;
   }
   size_t size, dynsize, r, r2;
-  r = fread(&size, sizeof(size), 1, fp);
-  r2 = fread(&dynsize, sizeof(dynsize), 1, fp);
+  r = fread(&size, sizeof(size), 1, fp.get());
+  r2 = fread(&dynsize, sizeof(dynsize), 1, fp.get());
   if (r == 0 || r2 == 0 || size != sizeof(T) || dynsize < size) {
-    fclose(fp);
     GPUError("ERROR reading %s, invalid size: %zu (%zu buffer size, %zu object size expected)", file, size, dynsize, sizeof(T));
     throw std::runtime_error("invalid size");
   }
   std::unique_ptr<T> tmp = std::make_unique<T>();
-  r = fread(tmp.get(), sizeof(T), 1, fp);
+  r = fread(tmp.get(), sizeof(T), 1, fp.get());
   if (r == 0) {
-    fclose(fp);
     GPUError("ERROR reading %s %zu (%zu expected)", file, size, sizeof(T));
     throw std::runtime_error("read error");
   }
   if ((tmp.get()->*F)() != dynsize) {
-    fclose(fp);
     GPUError("ERROR in %s: invalid size: %zu (%zu expected)", file, dynsize, (tmp.get()->*F)());
     throw std::runtime_error("invalid size");
   }
   aligned_unique_buffer_ptr<T> newObj(dynsize);
   memcpy(newObj.get(), tmp.get(), sizeof(T));
-  r = fread(newObj.getraw() + sizeof(T), 1, dynsize - sizeof(T), fp);
-  fclose(fp);
+  r = fread(newObj.getraw() + sizeof(T), 1, dynsize - sizeof(T), fp.get());
   if (r != dynsize - sizeof(T)) {
     GPUError("ERROR in %s: File Read error: %zu (%zu expected)", file, r, dynsize - sizeof(T));
     throw std::runtime_error("invalid size");

@@ -1,0 +1,101 @@
+// Copyright 2019-2026 CERN and copyright holders of ALICE O2.
+// See https://alice-o2.web.cern.ch/copyright for details of the copyright holders.
+// All rights not expressly granted are reserved.
+//
+// This software is distributed under the terms of the GNU General Public
+// License v3 (GPL Version 3), copied verbatim in the file "COPYING".
+//
+// In applying this license CERN does not waive the privileges and immunities
+// granted to it by virtue of its status as an Intergovernmental Organization
+// or submit itself to any jurisdiction.
+#ifndef O2_FRAMEWORK_OUTBOUNDQUEUE_H_
+#define O2_FRAMEWORK_OUTBOUNDQUEUE_H_
+
+#include "Framework/RoutingIndices.h"
+#include "Framework/TimesliceSlot.h"
+
+#include <fairmq/Parts.h>
+
+#include <cstdint>
+#include <vector>
+
+typedef struct x9_inbox_internal x9_inbox;
+
+namespace o2::framework
+{
+
+/// Something which has to happen on whichever thread owns the channels.
+///
+/// A POD, because it travels through an x9 inbox: fair::mq::Parts is move-only,
+/// so like a SlotArena it stays behind and an index travels.
+struct OutboundItem {
+  enum struct Kind : uint8_t {
+    /// Output produced by a task, to go out through the DataSender.
+    Send,
+    /// Input being forwarded, to go out through the channel's ForwardingPolicy.
+    Forward,
+    /// The oldest possible timeslice moved on. Ordered against the two above:
+    /// it tells whoever is downstream that nothing older is still coming, so if
+    /// it overtakes the data it describes, that data is dropped on arrival.
+    OldestPossible,
+  };
+
+  Kind kind = Kind::Send;
+  ChannelIndex channel = {ChannelIndex::INVALID};
+  TimesliceSlot slot = {TimesliceSlot::INVALID};
+  uint64_t oldestPossibleTimeslice = -1;
+  uint32_t parts = 0;
+};
+
+/// Ordered hand-off of work to the thread which owns the channels.
+///
+/// Everything which reaches a channel goes through here, in one stream, so that
+/// an OldestPossible cannot pass the sends it refers to. Splitting them over two
+/// queues, or leaving one of them to go out directly, reintroduces exactly the
+/// race this exists to prevent.
+///
+/// Every item takes a parts slot, including OldestPossible which has none to
+/// carry. That keeps the inbox and the slots in lockstep, so available() alone
+/// says whether a push can succeed -- which callers who cannot retry depend on.
+///
+/// Threading: writes may come from several producers; x9 makes each producer's
+/// own items keep their order relative to each other, which is what the
+/// OldestPossible rule needs. release() and the free list belong to the thread
+/// which drains.
+class OutboundQueue
+{
+ public:
+  explicit OutboundQueue(size_t capacity);
+  ~OutboundQueue();
+  OutboundQueue(OutboundQueue const&) = delete;
+  OutboundQueue& operator=(OutboundQueue const&) = delete;
+
+  /// Hand over parts to be sent. On success they are moved in and `what.parts`
+  /// is filled; on failure nothing is taken and the parts are left untouched.
+  bool push(fair::mq::Parts& parts, OutboundItem what);
+  /// Hand over an item which carries nothing, i.e. an OldestPossible.
+  bool push(OutboundItem what);
+
+  /// Take the next item, false if there is none.
+  bool pop(OutboundItem& what);
+
+  /// The parts belonging to a popped item. Empty for an OldestPossible.
+  fair::mq::Parts& parts(uint32_t index) { return mParts[index]; }
+
+  /// Give an index back once the item has been dealt with.
+  void release(uint32_t index);
+
+  [[nodiscard]] size_t capacity() const { return mParts.size(); }
+  [[nodiscard]] size_t available() const { return mFree.size(); }
+
+ private:
+  bool publish(OutboundItem& what, uint32_t index);
+
+  std::vector<fair::mq::Parts> mParts;
+  std::vector<uint32_t> mFree;
+  x9_inbox* mInbox = nullptr;
+};
+
+} // namespace o2::framework
+
+#endif // O2_FRAMEWORK_OUTBOUNDQUEUE_H_

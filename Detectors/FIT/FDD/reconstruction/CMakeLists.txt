@@ -12,6 +12,7 @@
 o2_add_library(FDDReconstruction
                SOURCES src/Reconstructor.cxx
                        src/CTFCoder.cxx
+                       src/CTFCoderPipeline.cxx
                PUBLIC_LINK_LIBRARIES O2::FDDBase
                                      O2::DataFormatsFDD
                                      O2::DetectorsBase

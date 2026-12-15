@@ -84,7 +84,7 @@ static void BM_TRACKER(benchmark::State& state)
   state.counters["num"] = benchmark::Counter(num, benchmark::Counter::kIsRate);
 }
 
-static void CustomArguments(benchmark::internal::Benchmark* bench)
+static void CustomArguments(benchmark::Benchmark* bench)
 {
   for (int itrack = 1; itrack <= 8; ++itrack) {
     for (int imethod = 0; imethod < 2; ++imethod) {

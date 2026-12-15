@@ -176,7 +176,6 @@ void TRDGlobalTracking::updateTimeDependentParams(ProcessingContext& pc)
     LOGP(info, "Updating TPC VDrift factor of {} wrt reference {} and DriftTimeOffset correction {} wrt {} from source {}",
          vd.corrFact, vd.refVDrift, vd.timeOffsetCorr, vd.refTimeOffset, mTPCVDriftHelper.getSourceName());
     mTracker->SetTPCVdrift(mTPCVdrift);
-    mTracker->SetTPCTDriftOffset(mTPCTDriftOffset);
     mTPCVDriftHelper.acknowledgeUpdate();
   }
 }

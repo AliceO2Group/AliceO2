@@ -29,6 +29,7 @@
 
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <cstdint>
+#include <ostream>
 #endif
 #include "GPUCommonDef.h"
 #include "GPUCommonRtypes.h"

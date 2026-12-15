@@ -17,7 +17,6 @@
 
 #include "GPUO2ExternalUser.h"
 #include <memory>
-#include <vector>
 #include "GPUDataTypesIO.h"
 
 namespace o2::gpu

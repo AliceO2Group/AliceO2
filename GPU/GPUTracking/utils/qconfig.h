@@ -13,6 +13,9 @@
 /// \author David Rohr
 
 #include "qconfig_general.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <vector>
+#endif
 #define QCONFIG_H
 
 #ifndef BeginNamespace

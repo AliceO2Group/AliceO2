@@ -28,6 +28,10 @@
 #include <tuple>
 #include <mutex>
 #include <condition_variable>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 union hmm_mat4; // From HandMadeMath
 
@@ -133,14 +137,6 @@ class GPUDisplay : public GPUDisplayInterface
     vecpod<vtx> buffer;
     vecpod<int32_t> start[N_FINAL_TYPE];
     vecpod<uint32_t> count[N_FINAL_TYPE];
-    std::pair<vecpod<int32_t>*, vecpod<uint32_t>*> vBuf[N_FINAL_TYPE];
-    threadVertexBuffer() : buffer()
-    {
-      for (int32_t i = 0; i < N_FINAL_TYPE; i++) {
-        vBuf[i].first = start + i;
-        vBuf[i].second = count + i;
-      }
-    }
     void clear()
     {
       for (int32_t i = 0; i < N_FINAL_TYPE; i++) {
@@ -158,7 +154,6 @@ class GPUDisplay : public GPUDisplayInterface
   class opengl_spline
   {
    public:
-    opengl_spline() : ma(), mb(), mc(), md(), mx() {}
     void create(const vecpod<float>& x, const vecpod<float>& y);
     float evaluate(float x);
     void setVerbose() { mVerbose = true; }
@@ -185,10 +180,10 @@ class GPUDisplay : public GPUDisplayInterface
   const GPUTPCTracker& sectorTracker(int32_t iSector);
   const GPUTRDGeometry* trdGeometry();
   const GPUTrackingInOutPointers* mIOPtrs = nullptr;
-  void insertVertexList(std::pair<vecpod<int32_t>*, vecpod<uint32_t>*>& vBuf, size_t first, size_t last);
+  void insertVertexList(vecpod<int32_t>& start, vecpod<uint32_t>& count, size_t first, size_t last);
   void insertVertexList(int32_t iSector, size_t first, size_t last);
   template <typename... Args>
-  void SetInfo(Args... args);
+  void SetInfo(const char* format, Args... args);
   void PrintGLHelpText(float colorValue);
   void calcXYZ(const float*);
   void mAnimationCloseAngle(float& newangle, float lastAngle);
@@ -319,14 +314,14 @@ class GPUDisplay : public GPUDisplayInterface
   vecpod<bool> mITSStandaloneTracks;
   std::vector<bool> mTrackFilter;
 
-  volatile bool mUpdateTrackFilter = false;
+  bool mUpdateTrackFilter = false;
   std::string mTrackFilterMacroLoaded; // Track filter macro file loaded into ROOT, unloaded before loading another one (same function name)
   bool mUpdateGUIOptions = false;      // The Qt GUI must call the dynamic option lambdas of its elements again (new event, GUI started)
-  volatile bool mUpdateVertexLists = true;
-  volatile bool mUpdateEventData = false;
-  volatile bool mUpdateDrawCommands = true;
-  volatile bool mUpdateRenderPipeline = false;
-  volatile bool mLoadAndShowEvent = false;
+  bool mUpdateVertexLists = true;
+  std::atomic<bool> mUpdateEventData = false;
+  bool mUpdateDrawCommands = true;
+  bool mUpdateRenderPipeline = false;
+  bool mLoadAndShowEvent = false;
   uint32_t mNEventsShown = 0; // Events loaded and drawn, in the frontend thread
   bool mTracksArePropagated = false;
 

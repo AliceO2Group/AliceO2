@@ -26,6 +26,8 @@
 #include <MathUtils/SMatrixGPU.h>
 #include <Math/SMatrix.h>
 #include <random>
+#include <string>
+#include <vector>
 
 using MatSym3DGPU = o2::math_utils::detail::SMatrixGPU<double, 3, 3, o2::math_utils::detail::MatRepSymGPU<double, 3>>;
 using MatSym3D = ROOT::Math::SMatrix<double, 3, 3, ROOT::Math::MatRepSym<double, 3>>;

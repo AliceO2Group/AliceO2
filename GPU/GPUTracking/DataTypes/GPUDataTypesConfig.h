@@ -21,7 +21,6 @@
 // Please add complex data types required on the host but not GPU to GPUHostDataTypes.h and forward-declare!
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <type_traits> // for bitfield below
-#include <cstddef>
 #endif
 
 namespace o2::gpu

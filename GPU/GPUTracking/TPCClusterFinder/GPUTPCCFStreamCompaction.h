@@ -40,7 +40,7 @@ class GPUTPCCFStreamCompaction : public GPUKernelTemplate
   };
 #endif
 
-  typedef GPUTPCClusterFinder processorType;
+  using processorType = GPUTPCClusterFinder;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
     return processors.tpcClusterer;

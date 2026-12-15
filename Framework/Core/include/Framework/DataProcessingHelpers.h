@@ -14,6 +14,7 @@
 #include <cstddef>
 #include "Framework/TimesliceSlot.h"
 #include "Framework/TimesliceIndex.h"
+#include "Framework/SlotArena.h"
 #include <fairmq/FwdDecls.h>
 #include <fairmq/Message.h>
 #include <vector>
@@ -47,6 +48,10 @@ struct DataProcessingHelpers {
   static bool sendOldestPossibleTimeframe(ServiceRegistryRef const& ref, OutputChannelInfo const& info, OutputChannelState& state, size_t timeslice);
   /// Broadcast the oldest possible timeslice to all channels in output
   static void broadcastOldestPossibleTimeslice(ServiceRegistryRef const& ref, size_t timeslice);
+  /// An ordered consumer skips the timeslices from @a from to @a to, excluded: report them as dropped.
+  static void skipTimeslices(ServiceRegistryRef const& ref, int64_t from, int64_t to);
+  /// An ordered consumer consumes @a timeslice: report what was skipped before in the same source lane.
+  static void consumeTimeslice(ServiceRegistryRef const& ref, int64_t timeslice);
   /// change the device StreamingState to newState
   static void switchState(ServiceRegistryRef const& ref, StreamingState newState);
   /// check if spec is a source devide
@@ -54,13 +59,13 @@ struct DataProcessingHelpers {
   /// starts the EoS timers and returns the new TransitionHandlingState in case as new state is requested
   static TransitionHandlingState updateStateTransition(ServiceRegistryRef const& ref, ProcessingPolicies const& policies);
   /// Helper to route messages for forwarding
-  static std::vector<fair::mq::Parts> routeForwardedMessageSet(FairMQDeviceProxy& proxy, std::vector<std::span<fair::mq::MessagePtr>>& currentSetOfInputs,
+  static std::vector<fair::mq::Parts> routeForwardedMessageSet(FairMQDeviceProxy& proxy, SlotArena& currentSetOfInputs,
                                                                bool copy, bool consume);
   /// Helper to route messages for forwarding
-  static void routeForwardedMessages(FairMQDeviceProxy& proxy, std::span<fair::mq::MessagePtr>& currentSetOfInputs, std::vector<fair::mq::Parts>& forwardedParts,
+  static void routeForwardedMessages(FairMQDeviceProxy& proxy, std::span<fair::mq::MessagePtr> currentSetOfInputs, std::vector<fair::mq::Parts>& forwardedParts,
                                      bool copy, bool consume);
 
-  static void cleanForwardedMessages(std::span<fair::mq::MessagePtr>& currentSetOfInputs, bool consume);
+  static void cleanForwardedMessages(std::span<fair::mq::MessagePtr> currentSetOfInputs, bool consume);
 };
 } // namespace o2::framework
 #endif // O2_FRAMEWORK_DATAPROCESSINGHELPERS_H_

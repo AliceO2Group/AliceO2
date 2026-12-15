@@ -218,44 +218,39 @@ void Clusterer::ClustererThread::finishChip(ChipPixelData* curChipData, CompClus
       preClusters[i].index = preClusters[preClusters[i].index].index;
     }
   }
+  // chain the preclusters merged to the same cluster, otherwise the whole tail of the preclusters
+  // would have to be scanned for every cluster built
+  nextInGroup.clear();
+  nextInGroup.resize(nPreclusters, -1);
+  groupTail.resize(nPreclusters);
+  for (int i = 0; i < nPreclusters; i++) {
+    int root = preClusters[i].index; // always <= i, i.e. the root was already accounted for
+    if (root == i) {
+      groupTail[i] = i;
+    } else {
+      nextInGroup[groupTail[root]] = i;
+      groupTail[root] = i;
+    }
+  }
   for (int i1 = 0; i1 < nPreclusters; ++i1) {
-    auto& preCluster = preClusters[i1];
-    auto ci = preCluster.index;
-    if (ci < 0) {
+    if (preClusters[i1].index != i1) { // not a root, will be accounted for via the chain of its cluster
       continue;
     }
     BBox bbox(curChipData->getChipID());
     int nlab = 0;
-    int next = preCluster.head;
     pixArrBuff.clear();
-    while (next >= 0) {
-      const auto& pixEntry = pixels[next];
-      const auto pix = pixData[pixEntry.second];
-      pixArrBuff.push_back(pix); // needed for cluster topology
-      bbox.adjust(pix.getRowDirect(), pix.getCol());
-      if (labelsClusPtr) {
-        fetchMCLabels(curChipData->getDigitID(pixEntry.second), labelsDigPtr, nlab);
-      }
-      next = pixEntry.first;
-    }
-    preCluster.index = -1;
-    for (int i2 = i1 + 1; i2 < nPreclusters; ++i2) {
-      auto& preCluster2 = preClusters[i2];
-      if (preCluster2.index != ci) {
-        continue;
-      }
-      next = preCluster2.head;
+    for (int ipc = i1; ipc >= 0; ipc = nextInGroup[ipc]) { // all preclusters of this cluster
+      int next = preClusters[ipc].head;
       while (next >= 0) {
         const auto& pixEntry = pixels[next];
-        const auto pix = pixData[pixEntry.second]; // PixelData
-        pixArrBuff.push_back(pix);                 // needed for cluster topology
+        const auto pix = pixData[pixEntry.second];
+        pixArrBuff.push_back(pix); // needed for cluster topology
         bbox.adjust(pix.getRowDirect(), pix.getCol());
         if (labelsClusPtr) {
           fetchMCLabels(curChipData->getDigitID(pixEntry.second), labelsDigPtr, nlab);
         }
         next = pixEntry.first;
       }
-      preCluster2.index = -1;
     }
     if (bbox.isAcceptableSize()) {
       const bool isIB = constants::detID::isDetITS3(curChipData->getChipID());
@@ -318,7 +313,8 @@ void Clusterer::ClustererThread::finishChipSingleHitFast(uint32_t hit, ChipPixel
   auto ib = constants::detID::isDetITS3(curChipData->getChipID());
 
   // add to compact clusters, which must be always filled
-  unsigned char patt[ClusterPattern::MaxPatternBytes]{0x1 << (7 - (0 % 8))}; // unrolled 1 hit version of full loop in finishChip
+  unsigned char patt[ClusterPattern::MaxPatternBytes]; // unrolled 1 hit version of full loop in finishChip:
+  patt[0] = 0x1 << (7 - (0 % 8));                      // a single byte is used for the 1x1 topology
   uint16_t pattID = (parent->mPattIdConverter.size(ib) == 0) ? CompCluster::InvalidPatternID : parent->mPattIdConverter.findGroupID(1, 1, ib, patt);
   if ((pattID == CompCluster::InvalidPatternID || parent->mPattIdConverter.isGroup(pattID, ib)) && patternsPtr) {
     patternsPtr->emplace_back(1); // rowspan
@@ -399,12 +395,11 @@ void Clusterer::ClustererThread::updateChip(const ChipPixelData* curChipData, ui
     }
   } else {
     // row above should be always checked
-    int nnb = 0, lowestIndex = curr[row - 1], *nbrCol[4], nbrRow[4];
-    if (lowestIndex >= 0) {
+    int nnb = 0, *nbrCol[4], nbrRow[4], nbrIdx[4];
+    if (curr[row - 1] >= 0) {
       nbrCol[nnb] = curr;
-      nbrRow[nnb++] = row - 1;
-    } else {
-      lowestIndex = 0x7ffff;
+      nbrRow[nnb] = row - 1;
+      nbrIdx[nnb++] = curr[row - 1];
     }
 #ifdef _ALLOW_DIAGONAL_ALPIDE_CLUSTERS_
     for (int i : {-1, 0, 1}) {
@@ -412,32 +407,43 @@ void Clusterer::ClustererThread::updateChip(const ChipPixelData* curChipData, ui
       if (v >= 0) {
         nbrCol[nnb] = prev;
         nbrRow[nnb] = row + i;
-        if (v < lowestIndex) {
-          lowestIndex = v;
-        }
-        nnb++;
+        nbrIdx[nnb++] = v;
       }
     }
 #else
     if (prev[row] >= 0) {
       nbrCol[nnb] = prev;
       nbrRow[nnb] = row;
-      if (prev[row] < lowestIndex) {
-        lowestIndex = prev[row];
-      }
-      nnb++;
+      nbrIdx[nnb++] = prev[row];
     }
 #endif
     if (!nnb) {                  // no neighbours, create new precluster
       addNewPrecluster(ip, row); // start new precluster
-    } else {
-      expandPreCluster(ip, row, lowestIndex); // attach to the adjascent precluster with smallest index
-      if (nnb > 1) {
-        for (int inb = 0; inb < nnb; inb++) { // reassign precluster index to smallest one, replicating updated values to columns caches
-          auto& prevIndex = (nbrCol[inb])[nbrRow[inb]];
-          prevIndex = preClusters[prevIndex].index = lowestIndex;
-        }
+      return;
+    }
+    bool same = true; // all neighbours refer to the same precluster: nothing to merge, no need to resolve the roots
+    for (int inb = 1; inb < nnb; inb++) {
+      if (nbrIdx[inb] != nbrIdx[0]) {
+        same = false;
+        break;
       }
+    }
+    if (same) { // covers also the single neighbour case
+      expandPreCluster(ip, row, nbrIdx[0]);
+      return;
+    }
+    // the minimum must be taken over the roots of the merge chains and not over the raw values cached in the
+    // column buffers: the latter may refer to preclusters merged to another one after they were cached, in which
+    // case relinking them directly would destroy the earlier merge and split the cluster in two
+    int lowestIndex = 0x7fffffff;
+    for (int inb = 0; inb < nnb; inb++) {
+      nbrIdx[inb] = findRoot(nbrIdx[inb]);
+      lowestIndex = std::min(lowestIndex, nbrIdx[inb]);
+    }
+    expandPreCluster(ip, row, lowestIndex); // attach to the adjascent precluster with smallest index
+    for (int inb = 0; inb < nnb; inb++) {   // reassign precluster index to smallest one, replicating updated values to columns caches
+      preClusters[nbrIdx[inb]].index = lowestIndex;
+      (nbrCol[inb])[nbrRow[inb]] = lowestIndex;
     }
   }
 }

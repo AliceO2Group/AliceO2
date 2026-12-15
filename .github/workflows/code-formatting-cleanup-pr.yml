@@ -1,0 +1,21 @@
+---
+name: Formatting cleanup PR
+
+'on':
+  workflow_run:
+    workflows: ["Formatting"]   # must match the name of that repo's unprivileged caller
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  cleanup:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    permissions:
+      actions: read
+      pull-requests: read
+    uses: alisw/ali-bot/.github/workflows/c++-code-formatting-cleanup-pr.yml@master
+    secrets:
+      alibuild_github_token: ${{ secrets.ALIBUILD_GITHUB_TOKEN }}

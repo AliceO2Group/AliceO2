@@ -172,6 +172,58 @@ class SegmentationChip
     return (row >= 0 && row < nRows && col >= 0 && col < nCols);
   }
 
+  /// Pixel Macro (PM) segmentation of the ALMIRA readout (VD: ALMIRA-V; ML, OT and FT3: ALMIRA-T).
+  /// The PMs tile the chip starting from row 0 and are centred in z.
+  /// TEMPORARY: the pixels which do not fit in an integer number of PMs (rows at the high-row side,
+  /// columns split between the two z ends) are treated as dead by the digitizer, until the final
+  /// chip size is defined.
+  static int getPMSizeRows(int subDetID) noexcept { return subDetID == 0 ? constants::VD::pixelMacro::nRows : constants::moduleMLOT::pixelMacro::nRows; }
+  static int getPMSizeCols(int subDetID) noexcept { return subDetID == 0 ? constants::VD::pixelMacro::nCols : constants::moduleMLOT::pixelMacro::nCols; }
+  static int getNPMRows(int subDetID, int layer) noexcept // depends on the number of VD petals
+  {
+    return subDetID == 0 ? getNRowsVD(layer) / constants::VD::pixelMacro::nRows : constants::moduleMLOT::pixelMacro::nPMRows;
+  }
+  static int getNPMCols(int subDetID) noexcept { return subDetID == 0 ? constants::VD::pixelMacro::nPMCols : constants::moduleMLOT::pixelMacro::nPMCols; }
+  static int getPMFirstCol(int subDetID) noexcept // first pixel column covered by the PMs
+  {
+    const int nCols = subDetID == 0 ? constants::VD::petal::layer::nCols : constants::moduleMLOT::chip::nCols;
+    return (nCols - getNPMCols(subDetID) * getPMSizeCols(subDetID)) / 2;
+  }
+  static int getAckDelayCycles(int subDetID) noexcept { return subDetID == 0 ? constants::VD::pixelMacro::nAckDelayCycles : constants::moduleMLOT::pixelMacro::nAckDelayCycles; }
+
+  /// true if the pixel belongs to a PM, false if it is in the (temporary) dead zone
+  static bool isInPixelMacro(int row, int col, int subDetID, int layer) noexcept
+  {
+    const int colPM = col - getPMFirstCol(subDetID);
+    return row >= 0 && row < getNPMRows(subDetID, layer) * getPMSizeRows(subDetID) &&
+           colPM >= 0 && colPM < getNPMCols(subDetID) * getPMSizeCols(subDetID);
+  }
+
+  /// index of the PM of a pixel in the chip, row-major (pmRow * nPMCols + pmCol); -1 in the dead zone
+  static int getPMIndex(int row, int col, int subDetID, int layer) noexcept
+  {
+    if (!isInPixelMacro(row, col, subDetID, layer)) {
+      return -1;
+    }
+    const int pmRow = row / getPMSizeRows(subDetID);
+    const int pmCol = (col - getPMFirstCol(subDetID)) / getPMSizeCols(subDetID);
+    return pmRow * getNPMCols(subDetID) + pmCol;
+  }
+
+  /// index of the PM column (= one End-of-Column, EoC) of a pixel in the chip; -1 in the dead zone.
+  /// A PM column is one PM wide in z and nRowsColumn rows high in r-phi, starting from row 0.
+  /// TEMPORARY: the last PM column in r-phi can be partial; the arrangement of the PM columns in r-phi
+  /// in the final chips is to be confirmed
+  static int getPMColumnIndex(int row, int col, int subDetID, int layer) noexcept
+  {
+    if (!isInPixelMacro(row, col, subDetID, layer)) {
+      return -1;
+    }
+    const int nRowsColumn = subDetID == 0 ? constants::VD::pixelMacro::nRowsColumn : constants::moduleMLOT::pixelMacro::nRowsColumn;
+    const int pmCol = (col - getPMFirstCol(subDetID)) / getPMSizeCols(subDetID);
+    return (row / nRowsColumn) * getNPMCols(subDetID) + pmCol;
+  }
+
   /// Transformation from Detector cell coordinates to Geant detector centered
   /// local coordinates (cm)
   /// \param int iRow Detector x cell coordinate.
@@ -275,6 +327,14 @@ class SegmentationChip
 
     LOG(info) << "Pitch rows x cols [um]:\nVD: " << PitchRowVD * 1e4 << "x" << PitchColVD * 1e4
               << "\nML/OT chip: " << PitchRowMLOT * 1e4 << "x" << PitchColMLOT * 1e4;
+    LOG(info) << "Pixel Macros (rows x cols) in the chip, dead pixels outside PMs (TEMPORARY):"
+              << "\nVD L0: " << getNPMRows(0, 0) << "x" << getNPMCols(0) << ", dead rows " << getNRowsVD(0) - getNPMRows(0, 0) * getPMSizeRows(0)
+              << "\nVD L1: " << getNPMRows(0, 1) << "x" << getNPMCols(0) << ", dead rows " << getNRowsVD(1) - getNPMRows(0, 1) * getPMSizeRows(0)
+              << "\nVD L2: " << getNPMRows(0, 2) << "x" << getNPMCols(0) << ", dead rows " << getNRowsVD(2) - getNPMRows(0, 2) * getPMSizeRows(0)
+              << "\nVD dead cols: " << constants::VD::petal::layer::nCols - getNPMCols(0) * getPMSizeCols(0)
+              << "\nML/OT chip: " << getNPMRows(1, 0) << "x" << getNPMCols(1)
+              << ", dead rows " << constants::moduleMLOT::chip::nRows - getNPMRows(1, 0) * getPMSizeRows(1)
+              << ", dead cols " << constants::moduleMLOT::chip::nCols - getNPMCols(1) * getPMSizeCols(1);
   }
 };
 

@@ -149,7 +149,7 @@ std::vector<KeyInfo> RootFile::readKeyList(DirectoryInfo const& dir)
 
 std::vector<uint8_t> RootFile::readMetadata(uint64_t offset, size_t len)
 {
-  if (offset + len <= mHead.size()) {
+  if (offset <= mHead.size() && len <= mHead.size() - offset) {
     return {mHead.begin() + offset, mHead.begin() + offset + len};
   }
   if (auto it = mAhead.find(offset); it != mAhead.end() && it->second.size() == len) {

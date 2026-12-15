@@ -23,7 +23,7 @@
 #define AddHelpAll(cmd, cmdshort)
 #endif
 #ifndef AddCommand
-#define AddCommand(cmd, cmdshort, command)
+#define AddCommand(cmd, cmdshort, command, help)
 #endif
 #ifndef AddShortcut
 #define AddShortcut(cmd, cmdshort, forward, help, ...)

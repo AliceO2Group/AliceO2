@@ -947,6 +947,8 @@ class O2TrivialMCEngine : public TVirtualMC
     fApplication->FinishEvent();
     Info("processEventImpl", "Popped %d primaries", nPopped);
   }
+
+  ClassDefOverride(O2TrivialMCEngine, 0);
 };
 
 } // namespace mc

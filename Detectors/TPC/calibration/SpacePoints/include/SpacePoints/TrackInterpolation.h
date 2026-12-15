@@ -110,8 +110,8 @@ struct UnbinnedResid {
 
   /// true if tgSlp was saturated at +-param::MaxTgSlp (scdcalib.clampTgSlp): unclamped values have |tgSlp| <= 0x7fff - 1
   bool isTgSlpClamped() const { return tgSlp == 0x7fff || tgSlp == -0x7fff; }
-  /// tgSlp marker of a position-only TPC cluster (scdcalib.keepClustersOnPropFail): no reference track at this cluster,
-  /// y and z are the cluster position, dy = dz = 0. Not reachable by the tgSlp packing (|tgSlp| <= 0x7fff)
+  /// tgSlp marker of a position-only TPC cluster (scdcalib.keepClustersOnPropFail): no reference track at this cluster, or a residual
+  /// beyond param::MaxResid; y and z are the cluster position, dy = dz = 0. Not reachable by the tgSlp packing (|tgSlp| <= 0x7fff)
   static constexpr short TgSlpPositionOnly = -0x8000;
   bool isPositionOnly() const { return tgSlp == TgSlpPositionOnly; }
   bool isTPC() const { return row < constants::MAXGLOBALPADROW; }
@@ -560,6 +560,7 @@ class TrackInterpolation
   size_t mNRejLoop = 0;
   size_t mNPosOnlyTracks = 0;   ///< tracks kept with position-only clusters after a propagation failure (keepClustersOnPropFail)
   size_t mNPosOnlyClusters = 0; ///< position-only TPC clusters stored (keepClustersOnPropFail)
+  size_t mNPosOnlyOutOfRange = 0; ///< TPC clusters whose residual or reference is outside the packing range (keepClustersOnPropFail: stored position-only)
 
   ClassDefNV(TrackInterpolation, 1);
 };

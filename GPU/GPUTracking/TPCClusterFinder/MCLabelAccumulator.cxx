@@ -17,6 +17,9 @@
 #include "GPUHostDataTypes.h"
 #include "GPUTPCClusterFinder.h"
 #include "SimulationDataFormat/MCTruthContainer.h"
+#include <algorithm>
+#include <atomic>
+#include <utility>
 
 using namespace o2::gpu;
 using namespace o2::gpu::tpccf;

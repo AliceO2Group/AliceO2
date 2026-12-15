@@ -23,6 +23,8 @@
 #include "Framework/TimingHelpers.h"
 #include "../src/DataRelayerHelpers.h"
 #include "Framework/DataProcessingHeader.h"
+#include "Framework/DataDescriptorQueryBuilder.h"
+#include "Framework/DataSpecUtils.h"
 #include "Framework/ServiceRegistryHelpers.h"
 #include "Framework/WorkflowSpec.h"
 #include <Monitoring/Monitoring.h>
@@ -32,6 +34,8 @@
 #include "Framework/ExpirationHandler.h"
 #include "Framework/LifetimeHelpers.h"
 #include <array>
+#include <random>
+#include <fmt/format.h>
 #include <cstring>
 #include <new>
 #include <cstdlib>
@@ -127,7 +131,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAny();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(4);
 
     // Let's create a dummy O2 Message with two headers in the stack:
@@ -177,7 +181,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAny();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(4);
 
     // Let's create a dummy O2 Message with two headers in the stack:
@@ -239,7 +243,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAll();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(4);
 
     auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
@@ -320,7 +324,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAll();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(3);
 
     auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
@@ -403,7 +407,7 @@ TEST_CASE("DataRelayer")
     std::vector<InputChannelInfo> infos{1};
     TimesliceIndex index{1, infos};
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     // Only two messages to fill the cache.
     relayer.setPipelineLength(2);
 
@@ -481,7 +485,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::processWhenAny();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     // Only two messages to fill the cache.
     relayer.setPipelineLength(2);
 
@@ -553,7 +557,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::processWhenAny();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     // Only two messages to fill the cache.
     relayer.setPipelineLength(3);
 
@@ -612,7 +616,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::processWhenAny();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     // Only two messages to fill the cache.
     relayer.setPipelineLength(1);
 
@@ -673,7 +677,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::processWhenAny();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     // Only two messages to fill the cache.
     relayer.setPipelineLength(1);
 
@@ -742,7 +746,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAny();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(4);
 
     DataHeader dh{"CLUSTERS", "TPC", 0};
@@ -796,7 +800,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAny();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(4);
 
     auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
@@ -853,6 +857,63 @@ TEST_CASE("DataRelayer")
     }
   }
 
+  SECTION("ConsumeExistingMultiPayload")
+  {
+    InputSpec spec1{"clusters", "TST", "COUNTER"};
+    InputSpec spec2{"tracks", "TST", "TRACKS"};
+    std::vector<InputRoute> inputs = {
+      InputRoute{spec1, 0, "Fake1", 0},
+      InputRoute{spec2, 1, "Fake2", 0},
+    };
+    std::vector<InputChannelInfo> infos{1};
+    TimesliceIndex index{1, infos};
+    ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
+
+    auto policy = CompletionPolicyHelpers::processWhenAny();
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
+    relayer.setPipelineLength(1);
+
+    auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
+    auto channelAlloc = o2::pmr::getTransportAllocator(transport.get());
+    // One header announcing three payloads which follow it without headers.
+    constexpr size_t nPayloads = 3;
+    DataHeader dh{"COUNTER", "TST", 0};
+    dh.splitPayloadIndex = nPayloads;
+    dh.splitPayloadParts = nPayloads;
+    std::vector<fair::mq::MessagePtr> messages;
+    messages.emplace_back(o2::pmr::getMessage(Stack{channelAlloc, dh, DataProcessingHeader{0, 1}}));
+    for (size_t i = 0; i < nPayloads; ++i) {
+      messages.emplace_back(transport->CreateMessage(sizeof(size_t) * (i + 1)));
+      *(reinterpret_cast<size_t*>(messages.back()->GetData())) = 100 + i;
+    }
+    DataRelayer::InputInfo fakeInfo{0, messages.size(), DataRelayer::InputType::Data, {ChannelIndex::INVALID}};
+    relayer.relay(messages[0]->GetData(), messages.data(), fakeInfo, messages.size(), nPayloads);
+
+    std::vector<RecordAction> ready;
+    relayer.getReadyToProcess(ready);
+    REQUIRE(ready.size() == 1);
+    REQUIRE(ready[0].op == CompletionPolicy::CompletionOp::Process);
+
+    auto messageSet = relayer.consumeExistingInputsForTimeslice(ready[0].slot);
+    REQUIRE((messageSet | count_inputs{}) == 2);
+    REQUIRE(messageSet[0].size() == nPayloads + 1);
+    REQUIRE((messageSet[0] | count_parts{}) == 1);
+    REQUIRE((messageSet[0] | count_payloads{}) == nPayloads);
+    for (size_t pi = 0; pi < nPayloads; ++pi) {
+      auto& payload = messageSet[0] | get_payload{0, pi};
+      REQUIRE(payload);
+      REQUIRE(payload->GetSize() == sizeof(size_t) * (pi + 1));
+      REQUIRE(*(reinterpret_cast<size_t const*>(payload->GetData())) == 100 + pi);
+    }
+    REQUIRE(messageSet[1].empty());
+
+    // The header stays in the slot, so a later call still finds the part.
+    auto again = relayer.consumeExistingInputsForTimeslice(ready[0].slot);
+    REQUIRE(again[0].size() == nPayloads + 1);
+    REQUIRE((again[0] | get_header{0}) != nullptr);
+    REQUIRE((again[0] | get_num_payloads{0}) == nPayloads);
+  }
+
   SECTION("ProcessDanglingInputs")
   {
     InputSpec spec{"condition", "TST", "COND"};
@@ -878,7 +939,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<FairMQDeviceProxy>(&proxy));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAny();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(4);
 
     auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
@@ -918,7 +979,7 @@ TEST_CASE("DataRelayer")
     };
 
     std::vector<ExpirationHandler> handlers{handler};
-    auto activity = relayer.processDanglingInputs(handlers, {registry}, true);
+    auto activity = relayer.processDanglingInputs(handlers, ServiceRegistryRef{registry}, true);
 
     REQUIRE(activity.newSlots == 1);
     REQUIRE(activity.expiredSlots == 1);
@@ -960,7 +1021,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<FairMQDeviceProxy>(&proxy));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAny();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(4);
 
     auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
@@ -998,12 +1059,12 @@ TEST_CASE("DataRelayer")
     std::vector<ExpirationHandler> handlers{handler};
 
     // First call: slot is empty, so the handler fires and materialises data
-    auto activity1 = relayer.processDanglingInputs(handlers, {registry}, true);
+    auto activity1 = relayer.processDanglingInputs(handlers, ServiceRegistryRef{registry}, true);
     REQUIRE(activity1.expiredSlots == 1);
     REQUIRE(handlerCallCount == 1);
 
     // Second call: slot already has data — the handler must NOT fire again
-    auto activity2 = relayer.processDanglingInputs(handlers, {registry}, false);
+    auto activity2 = relayer.processDanglingInputs(handlers, ServiceRegistryRef{registry}, false);
     REQUIRE(activity2.expiredSlots == 0);
     REQUIRE(handlerCallCount == 1); // handler was not called a second time
   }
@@ -1032,7 +1093,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAll();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(1);
 
     auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
@@ -1105,6 +1166,85 @@ TEST_CASE("DataRelayer")
     checkContents();
   }
 
+  // Many parts per input, relayed one by one with the inputs taking turns, and
+  // one input sending twice as often: every part comes back in order, and the
+  // slot's buffer stays linear in the number of messages.
+  SECTION("InterleavedManyParts")
+  {
+    constexpr size_t K = 3;
+    constexpr size_t P = 40;
+    std::vector<InputRoute> inputs;
+    std::array<DataHeader, K> prototypes;
+    for (size_t i = 0; i < K; ++i) {
+      prototypes[i].dataOrigin = "TST";
+      prototypes[i].dataDescription = "PARTS";
+      prototypes[i].subSpecification = i;
+      inputs.push_back(InputRoute{InputSpec{"in" + std::to_string(i), "TST", "PARTS", static_cast<DataHeader::SubSpecificationType>(i)}, i, "Fake", 0});
+    }
+
+    std::vector<InputChannelInfo> infos{1};
+    TimesliceIndex index{1, infos};
+    ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
+
+    auto policy = CompletionPolicyHelpers::consumeWhenAll();
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
+    relayer.setPipelineLength(1);
+
+    auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
+    auto channelAlloc = o2::pmr::getTransportAllocator(transport.get());
+
+    auto stampOf = [](size_t input, size_t part) -> uint32_t {
+      return 1000u * static_cast<uint32_t>(input + 1) + static_cast<uint32_t>(part);
+    };
+    std::array<size_t, K> sent{};
+    auto relayOne = [&](size_t input) {
+      DataHeader dh = prototypes[input];
+      dh.splitPayloadIndex = 0;
+      dh.splitPayloadParts = 1;
+      dh.payloadSize = sizeof(uint32_t);
+      std::array<fair::mq::MessagePtr, 2> msgs;
+      msgs[0] = o2::pmr::getMessage(Stack{channelAlloc, dh, DataProcessingHeader{0, 1}});
+      msgs[1] = transport->CreateMessage(sizeof(uint32_t));
+      uint32_t const stamp = stampOf(input, sent[input]++);
+      memcpy(msgs[1]->GetData(), &stamp, sizeof(stamp));
+      DataRelayer::InputInfo info{0, 2, DataRelayer::InputType::Data, {ChannelIndex::INVALID}};
+      relayer.relay(msgs[0]->GetData(), msgs.data(), info, 2);
+      REQUIRE(msgs[0].get() == nullptr);
+    };
+
+    for (size_t p = 0; p < P; ++p) {
+      for (size_t i = 0; i < K; ++i) {
+        relayOne(i);
+      }
+      relayOne(1);
+    }
+
+    std::vector<RecordAction> ready;
+    relayer.getReadyToProcess(ready);
+    REQUIRE(ready.size() == 1);
+    auto result = relayer.consumeAllInputsForTimeslice(ready[0].slot);
+    REQUIRE((result | count_inputs{}) == K);
+    size_t total = 0;
+    for (size_t i = 0; i < K; ++i) {
+      REQUIRE((result[i] | count_parts{}) == sent[i]);
+      for (size_t p = 0; p < sent[i]; ++p) {
+        auto& header = result[i] | get_header{p};
+        REQUIRE(header.get() != nullptr);
+        auto* dh = o2::header::get<DataHeader*>(header->GetData());
+        REQUIRE(dh != nullptr);
+        REQUIRE(dh->subSpecification == i);
+        auto& payload = result[i] | get_payload{p, 0};
+        REQUIRE(payload.get() != nullptr);
+        uint32_t seen = 0;
+        memcpy(&seen, payload->GetData(), sizeof(seen));
+        REQUIRE(seen == stampOf(i, p));
+      }
+      total += 2 * sent[i];
+    }
+    REQUIRE(result.totalMessages() == total);
+    REQUIRE(result.arenaSize() <= 4 * total);
+  }
+
   // The analysis CCDB fetcher sends a CCDB table followed by the objects it
   // refers to, all for the same route. The consumer must get them in the same
   // slot, with the table as the first part, which holds when they are relayed
@@ -1124,7 +1264,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAll();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(4);
 
     auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
@@ -1224,7 +1364,7 @@ TEST_CASE("DataRelayer")
     ref.registerService(ServiceRegistryHelpers::handleForService<FairMQDeviceProxy>(&proxy));
 
     auto policy = CompletionPolicyHelpers::consumeWhenAll();
-    DataRelayer relayer(policy, inputs, index, {registry}, -1);
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
     relayer.setPipelineLength(1);
 
     auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
@@ -1276,7 +1416,7 @@ TEST_CASE("DataRelayer")
     };
 
     std::vector<ExpirationHandler> handlers{handler};
-    auto activity = relayer.processDanglingInputs(handlers, {registry}, true);
+    auto activity = relayer.processDanglingInputs(handlers, ServiceRegistryRef{registry}, true);
     REQUIRE(activity.expiredSlots == 1);
 
     std::vector<RecordAction> ready;
@@ -1331,7 +1471,7 @@ TEST_CASE("DataRelayer")
         ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
 
         auto policy = CompletionPolicyHelpers::consumeWhenAll();
-        DataRelayer relayer(policy, inputs, index, {registry}, -1);
+        DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
         relayer.setPipelineLength(1);
 
         auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
@@ -1374,10 +1514,66 @@ TEST_CASE("DataRelayer")
           auto result = cycle(msgs);
           allocations = AllocationCounter::count();
         }
-        // With one vector per input this measures 18 for eight inputs. The exact
-        // figure matters less than the fact that it must not grow when the way a
-        // slot's messages are stored changes; tighten the bound if it drops.
-        REQUIRE(allocations <= 18);
+        // One vector per input cost 18 for eight inputs; one arena per slot
+        // costs 10, and the arena's share no longer scales with the number of
+        // inputs. Tighten whenever it drops -- a budget with slack catches
+        // nothing.
+        REQUIRE(allocations <= 10);
+      }
+    }
+  }
+}
+
+// matchToContext looks the concrete routes up in a map: on random, overlapping
+// routes it must pick the route a scan in order picks (dpl-lean RoutingCost:
+// fast_eq; hash first and scan on a miss would not, naive_ne).
+TEST_CASE("RouteLookupIsTheScan")
+{
+  std::mt19937 gen(4242);
+  auto pick = [&gen](int n) { return std::uniform_int_distribution<int>(0, n - 1)(gen); };
+  o2::header::DataOrigin origins[] = {"TST", "ITS", "T"};
+  o2::header::DataDescription descriptions[] = {"A", "B"};
+  for (int iteration = 0; iteration < 500; ++iteration) {
+    std::vector<InputRoute> routes;
+    for (size_t ri = 0, re = 1 + pick(10); ri < re; ++ri) {
+      auto origin = origins[pick(3)];
+      auto description = descriptions[pick(2)];
+      uint32_t subSpec = pick(3);
+      auto binding = "x" + std::to_string(ri);
+      std::vector<InputSpec> specs{InputSpec{binding, origin, description, subSpec},
+                                   InputSpec{binding, DataSpecUtils::dataDescriptorMatcherFrom(ConcreteDataMatcher{origin, description, subSpec})},
+                                   InputSpec{binding, ConcreteDataTypeMatcher{origin, description}},
+                                   InputSpec{binding, origin},
+                                   DataDescriptorQueryBuilder::parse(fmt::format("{}:{}/{}/!{}", binding, origin.as<std::string>(), description.as<std::string>(), subSpec).c_str())[0]};
+      routes.push_back(InputRoute{specs[pick(specs.size())], ri, "from_A_to_B", pick(5) == 0 ? 1u : 0u});
+    }
+    auto distinct = DataRelayerHelpers::createDistinctRouteIndex(routes);
+    auto matchers = DataRelayerHelpers::createInputMatchers(routes);
+    auto routeIndex = DataRelayerHelpers::createInputRouteIndex(routes, distinct);
+    auto scan = [&](void const* data, data_matcher::VariableContext& context) -> size_t {
+      for (size_t ri = 0; ri < distinct.size(); ++ri) {
+        if (matchers[distinct[ri]].match(reinterpret_cast<char const*>(data), context)) {
+          context.commit();
+          return ri;
+        }
+        context.discard();
+      }
+      return -1;
+    };
+    // The contexts keep the bindings of earlier matches, as a slot does.
+    data_matcher::VariableContext scanContext;
+    data_matcher::VariableContext lookupContext;
+    for (int message = 0; message < 20; ++message) {
+      DataHeader dh{descriptions[pick(2)], origins[pick(3)], (uint32_t)pick(3)};
+      if (pick(4) == 0) {
+        dh.dataOrigin.str[2] = 'X'; // Not canonical: "T\0X" is origin "T" for the matchers.
+      }
+      Stack stack{dh, DataProcessingHeader{(uint64_t)pick(2), 1}};
+      auto expected = scan(stack.data(), scanContext);
+      REQUIRE(matchToContext(stack.data(), matchers, distinct, routeIndex, lookupContext) == expected);
+      if (pick(5) == 0) {
+        scanContext.reset();
+        lookupContext.reset();
       }
     }
   }

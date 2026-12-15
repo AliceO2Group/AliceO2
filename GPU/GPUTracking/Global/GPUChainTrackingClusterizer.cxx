@@ -45,11 +45,7 @@
 #include "DataFormatsTPC/Constants.h"
 #include "TPCBase/RDHUtils.h"
 
-#ifdef GPUCA_HAS_ONNX
-#include "GPUTPCNNClusterizerKernels.h"
-#include "GPUTPCNNClusterizerHost.h"
-#include "ORTRootSerializer.h"
-#endif
+#include "GPUChainTrackingNN.h"
 
 #ifndef GPUCA_STANDALONE
 #include "CommonDataFormat/InteractionRecord.h"
@@ -61,6 +57,14 @@
 #include <numeric>
 #include <random>
 #include <vector>
+#include <format>
+#include <iterator>
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
 
 // #define INSERT_SATURATED_SIGNALS
 
@@ -161,34 +165,29 @@ void GPUChainTracking::TPCClusterizerEnsureZSOffsets(uint32_t iSector, const CfF
   }
 }
 
+vecpod<PackedCharge> GPUChainTracking::TPCClusterizerDownloadChargeMap(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs)
+{
+  if (clusterer.mPmemory->frag.index != 0 || extraADCs.digitsBySector[clusterer.mISector].empty()) {
+    return {};
+  }
+  vecpod<PackedCharge> chargeMapHostData(TPCMapMemoryLayout<PackedCharge>::items(GetProcessingSettings().overrideClusterizerFragmentLen));
+  GPUMemCpy(RecoStep::TPCClusterFinding, chargeMapHostData.data(), clustererShadow.mPchargeMap, chargeMapHostData.size() * sizeof(PackedCharge), lane, false);
+  SynchronizeStream(lane);
+  return chargeMapHostData;
+}
+
 void GPUChainTracking::TPCClusterizerTransferExtraADC(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs)
 {
-  const int32_t iSector = clusterer.mISector;
+  vecpod<PackedCharge> chargeMapHostData = TPCClusterizerDownloadChargeMap(clusterer, clustererShadow, lane, extraADCs);
+  if (chargeMapHostData.empty()) {
+    return;
+  }
   const auto& frag = clusterer.mPmemory->frag;
-  const auto& digits = extraADCs.digitsBySector[iSector];
-
-  if (frag.index != 0) {
-    return;
-  }
-
-  if (digits.empty()) {
-    return;
-  }
-
-  const size_t chargeMapSize = TPCMapMemoryLayout<PackedCharge>::items(GetProcessingSettings().overrideClusterizerFragmentLen);
-  const size_t chargeMapSizeBytes = chargeMapSize * sizeof(PackedCharge);
-
-  vecpod<uint16_t> chargeMapHostData;
-  chargeMapHostData.resize(chargeMapSize);
-
-  CfArray2D<PackedCharge> chargeMapHost(reinterpret_cast<PackedCharge*>(chargeMapHostData.data()));
+  const auto& digits = extraADCs.digitsBySector[clusterer.mISector];
+  CfArray2D<PackedCharge> chargeMapHost(chargeMapHostData.data());
 
   vecpod<CfChargePos> extraPositions;
   extraPositions.reserve(digits.size());
-
-  GPUMemCpy(RecoStep::TPCClusterFinding, chargeMapHostData.data(), clustererShadow.mPchargeMap, chargeMapSizeBytes, lane, false);
-  SynchronizeStream(lane);
-
   for (const auto& d : digits) {
     if (!frag.contains(d.getTimeStamp())) {
       continue;
@@ -200,7 +199,7 @@ void GPUChainTracking::TPCClusterizerTransferExtraADC(GPUTPCClusterFinder& clust
     extraPositions.push_back(pos);
   }
 
-  GPUMemCpy(RecoStep::TPCClusterFinding, clustererShadow.mPchargeMap, chargeMapHostData.data(), chargeMapSizeBytes, lane, true);
+  GPUMemCpy(RecoStep::TPCClusterFinding, clustererShadow.mPchargeMap, chargeMapHostData.data(), chargeMapHostData.size() * sizeof(PackedCharge), lane, true);
 
   const size_t nPositions = clusterer.mPmemory->counters.nPositions;
   const size_t extraPositionsOffset = nPositions - extraPositions.size();
@@ -209,32 +208,15 @@ void GPUChainTracking::TPCClusterizerTransferExtraADC(GPUTPCClusterFinder& clust
 
 void GPUChainTracking::TPCClusterizerCheckExtraADCZeros(GPUTPCClusterFinder& clusterer, GPUTPCClusterFinder& clustererShadow, int lane, const GPUTPCExtraADC& extraADCs)
 {
-  const int32_t iSector = clusterer.mISector;
+  vecpod<PackedCharge> chargeMapHostData = TPCClusterizerDownloadChargeMap(clusterer, clustererShadow, lane, extraADCs);
+  if (chargeMapHostData.empty()) {
+    return;
+  }
   const auto& frag = clusterer.mPmemory->frag;
-  const auto& digits = extraADCs.digitsBySector[iSector];
-
-  if (frag.index != 0) {
-    return;
-  }
-
-  if (digits.empty()) {
-    return;
-  }
-
-  const size_t chargeMapSize = TPCMapMemoryLayout<PackedCharge>::items(GetProcessingSettings().overrideClusterizerFragmentLen);
-  const size_t chargeMapSizeBytes = chargeMapSize * sizeof(PackedCharge);
-
-  vecpod<uint16_t> chargeMapHostData;
-  chargeMapHostData.resize(chargeMapSize);
-
-  CfArray2D<PackedCharge> chargeMapHost(reinterpret_cast<PackedCharge*>(chargeMapHostData.data()));
-
-  GPUMemCpy(RecoStep::TPCClusterFinding, chargeMapHostData.data(), clustererShadow.mPchargeMap, chargeMapSizeBytes, lane, false);
-  SynchronizeStream(lane);
+  CfArray2D<PackedCharge> chargeMapHost(chargeMapHostData.data());
 
   size_t nNonZeroADCs = 0;
-
-  for (const auto& d : digits) {
+  for (const auto& d : extraADCs.digitsBySector[clusterer.mISector]) {
     if (!frag.contains(d.getTimeStamp())) {
       continue;
     }
@@ -333,8 +315,7 @@ std::pair<uint32_t, uint32_t> GPUChainTracking::TPCClusterizerDecodeZSCount(uint
   mRec->getGeneralStepTimer(GeneralStep::Prepare).Start();
   uint32_t nDigits = 0;
   uint32_t nPages = 0;
-  uint32_t endpointAdcSamples[GPUTrackingInOutZS::NENDPOINTS];
-  memset(endpointAdcSamples, 0, sizeof(endpointAdcSamples));
+  uint32_t endpointAdcSamples[GPUTrackingInOutZS::NENDPOINTS] = {};
   bool doGPU = mRec->GetRecoStepsGPU() & gpudatatypes::RecoStep::TPCClusterFinding;
   int32_t firstHBF = (mIOPtrs.settingsTF && mIOPtrs.settingsTF->hasTfStartOrbit) ? mIOPtrs.settingsTF->tfStartOrbit : ((mIOPtrs.tpcZS->sector[iSector].count[0] && mIOPtrs.tpcZS->sector[iSector].nZSPtr[0][0]) ? o2::raw::RDHUtils::getHeartBeatOrbit(*(const o2::header::RAWDataHeader*)mIOPtrs.tpcZS->sector[iSector].zsPtr[0][0]) : 0);
 
@@ -391,18 +372,16 @@ std::pair<uint32_t, uint32_t> GPUChainTracking::TPCClusterizerDecodeZSCount(uint
           }
         } else if (mCFContext->zsVersion != (int32_t)hdr->version) {
           GPUError("Received TPC ZS 8kb page of mixed versions, expected %d, received %d (linkid %d, feeCRU %d, feeEndpoint %d, feelinkid %d)", mCFContext->zsVersion, (int32_t)hdr->version, (int32_t)o2::raw::RDHUtils::getLinkID(*rdh), (int32_t)rdh_utils::getCRU(*rdh), (int32_t)rdh_utils::getEndPoint(*rdh), (int32_t)rdh_utils::getLink(*rdh));
-          constexpr size_t bufferSize = 3 * std::max(sizeof(*rdh), sizeof(*hdr)) + 1;
-          char dumpBuffer[bufferSize];
+          std::string dumpBuffer;
           for (size_t i = 0; i < sizeof(*rdh); i++) {
-            // "%02X " guaranteed to be 3 chars + ending 0.
-            snprintf(dumpBuffer + 3 * i, 4, "%02X ", (int32_t)((uint8_t*)rdh)[i]);
+            std::format_to(std::back_inserter(dumpBuffer), "{:02X} ", ((uint8_t*)rdh)[i]);
           }
-          GPUAlarm("RDH of page: %s", dumpBuffer);
+          GPUAlarm("RDH of page: %s", dumpBuffer.c_str());
+          dumpBuffer.clear();
           for (size_t i = 0; i < sizeof(*hdr); i++) {
-            // "%02X " guaranteed to be 3 chars + ending 0.
-            snprintf(dumpBuffer + 3 * i, 4, "%02X ", (int32_t)((uint8_t*)hdr)[i]);
+            std::format_to(std::back_inserter(dumpBuffer), "{:02X} ", ((uint8_t*)hdr)[i]);
           }
-          GPUAlarm("Metainfo of page: %s", dumpBuffer);
+          GPUAlarm("Metainfo of page: %s", dumpBuffer.c_str());
           if (GetProcessingSettings().ignoreNonFatalGPUErrors) {
             mCFContext->abandonTimeframe = true;
             return {0, 0};
@@ -531,12 +510,7 @@ std::pair<uint32_t, uint32_t> GPUChainTracking::TPCClusterizerDecodeZSCount(uint
   mCFContext->nPagesTotal += nPages;
   mCFContext->nPagesSector[iSector] = nPages;
 
-  mCFContext->nDigitsEndpointMax[iSector] = 0;
-  for (uint32_t i = 0; i < GPUTrackingInOutZS::NENDPOINTS; i++) {
-    if (endpointAdcSamples[i] > mCFContext->nDigitsEndpointMax[iSector]) {
-      mCFContext->nDigitsEndpointMax[iSector] = endpointAdcSamples[i];
-    }
-  }
+  mCFContext->nDigitsEndpointMax[iSector] = *std::max_element(std::begin(endpointAdcSamples), std::end(endpointAdcSamples));
   uint32_t nDigitsFragmentMax = 0;
   for (uint32_t i = 0; i < mCFContext->nFragments; i++) {
     uint32_t pagesInFragment = 0;
@@ -660,7 +634,7 @@ int32_t GPUChainTracking::RunTPCClusterizer_prepare(bool restorePointers, const 
   const auto& holdContext = GetThreadContext();
   mRec->MemoryScalers()->nTPCdigits = 0;
   if (mCFContext == nullptr) {
-    mCFContext.reset(new GPUTPCCFChainContext);
+    mCFContext = std::make_unique<GPUTPCCFChainContext>();
   }
   const int16_t maxFragmentLen = GetProcessingSettings().overrideClusterizerFragmentLen;
   const uint32_t maxAllowedTimebin = param().par.continuousTracking ? std::max<int32_t>(param().continuousMaxTimeBin, maxFragmentLen) : constants::TPC_MAX_TIME_BIN_TRIGGERED;
@@ -684,8 +658,8 @@ int32_t GPUChainTracking::RunTPCClusterizer_prepare(bool restorePointers, const 
 
       if (GetProcessingSettings().prefetchTPCpageScan >= 1 && iSector < NSECTORS - 1) {
         for (uint32_t j = 0; j < GPUTrackingInOutZS::NENDPOINTS; j++) {
-          for (uint32_t k = 0; k < mIOPtrs.tpcZS->sector[iSector].count[j]; k++) {
-            for (uint32_t l = 0; l < mIOPtrs.tpcZS->sector[iSector].nZSPtr[j][k]; l++) {
+          for (uint32_t k = 0; k < mIOPtrs.tpcZS->sector[iSector + 1].count[j]; k++) {
+            for (uint32_t l = 0; l < mIOPtrs.tpcZS->sector[iSector + 1].nZSPtr[j][k]; l++) {
               Vc::Common::prefetchFar(((const uint8_t*)mIOPtrs.tpcZS->sector[iSector + 1].zsPtr[j][k]) + l * TPCZSHDR::TPC_ZS_PAGE_SIZE);
               Vc::Common::prefetchFar(((const uint8_t*)mIOPtrs.tpcZS->sector[iSector + 1].zsPtr[j][k]) + l * TPCZSHDR::TPC_ZS_PAGE_SIZE + sizeof(o2::header::RAWDataHeader));
             }
@@ -773,7 +747,24 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
   extraADCs = GenerateSaturatedSignals();
 #endif
 
+  auto notifyForeignChainFinished = [this]() {
+    if (mPipelineNotifyCtx) {
+      SynchronizeStream(OutputStream()); // Must finish before updating ioPtrs in (global) constant memory
+      std::lock_guard<std::mutex> lock(mPipelineNotifyCtx->mutex);
+      mPipelineNotifyCtx->ready = true;
+      mPipelineNotifyCtx->cond.notify_one();
+    }
+  };
+  auto releaseForeignChain = [&]() {
+    if (mPipelineNotifyCtx) {
+      notifyForeignChainFinished();
+      mRec->UnblockStackedMemory();
+      mPipelineNotifyCtx = nullptr;
+    }
+  };
+
   if (RunTPCClusterizer_prepare(mPipelineNotifyCtx && GetProcessingSettings().doublePipelineClusterizer, extraADCs)) {
+    releaseForeignChain();
     return GPUReconstruction::retValValue::retError;
   }
   if (GetProcessingSettings().autoAdjustHostThreads && !doGPU) {
@@ -808,134 +799,13 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
 
   if (doGPU && mIOPtrs.tpcZS) {
     processorsShadow()->ioPtrs.tpcZS = mInputsShadow->mPzsMeta;
-    WriteToConstantMemory(RecoStep::TPCClusterFinding, (char*)&processors()->ioPtrs - (char*)processors(), &processorsShadow()->ioPtrs, sizeof(processorsShadow()->ioPtrs), mRec->NStreams() - 1);
+    WriteToConstantMemory(RecoStep::TPCClusterFinding, &GPUConstantMem::ioPtrs, processorsShadow()->ioPtrs, mRec->NStreams() - 1);
   }
   if (doGPU) {
-    WriteToConstantMemory(RecoStep::TPCClusterFinding, (char*)processors()->tpcClusterer - (char*)processors(), processorsShadow()->tpcClusterer, sizeof(GPUTPCClusterFinder) * NSECTORS, mRec->NStreams() - 1, &mEvents->init);
+    WriteToConstantMemory(RecoStep::TPCClusterFinding, &GPUConstantMem::tpcClusterer, processorsShadow()->tpcClusterer, mRec->NStreams() - 1);
   }
 
-#ifdef GPUCA_HAS_ONNX
-  const GPUSettingsProcessingNNclusterizer& nn_settings = GetProcessingSettings().nn;
-  GPUTPCNNClusterizerHost nnApplications[GetProcessingSettings().nTPCClustererLanes];
-
-  // Maximum of 4 lanes supported
-  HighResTimer* nnTimers[12];
-
-  if (nn_settings.applyNNclusterizer) {
-    int32_t deviceId = -1;
-    int32_t numLanes = GetProcessingSettings().nTPCClustererLanes;
-    int32_t maxThreads = mRec->getNKernelHostThreads(true);
-    // bool recreateMemoryAllocator = false;
-
-    if (GetProcessingSettings().debugLevel >= 1) {
-      nnTimers[0] = &getTimer<GPUTPCNNClusterizer, 0>("GPUTPCNNClusterizer_ONNXClassification_0_", 0);
-      nnTimers[1] = &getTimer<GPUTPCNNClusterizer, 1>("GPUTPCNNClusterizer_ONNXRegression_1_", 1);
-      nnTimers[2] = &getTimer<GPUTPCNNClusterizer, 2>("GPUTPCNNClusterizer_ONNXRegression2_2_", 2);
-      nnTimers[3] = &getTimer<GPUTPCNNClusterizer, 3>("GPUTPCNNClusterizer_ONNXClassification_0_", 3);
-      nnTimers[4] = &getTimer<GPUTPCNNClusterizer, 4>("GPUTPCNNClusterizer_ONNXRegression_1_", 4);
-      nnTimers[5] = &getTimer<GPUTPCNNClusterizer, 5>("GPUTPCNNClusterizer_ONNXRegression2_2_", 5);
-      nnTimers[6] = &getTimer<GPUTPCNNClusterizer, 6>("GPUTPCNNClusterizer_ONNXClassification_0_", 6);
-      nnTimers[7] = &getTimer<GPUTPCNNClusterizer, 7>("GPUTPCNNClusterizer_ONNXRegression_1_", 7);
-      nnTimers[8] = &getTimer<GPUTPCNNClusterizer, 8>("GPUTPCNNClusterizer_ONNXRegression2_2_", 8);
-      nnTimers[9] = &getTimer<GPUTPCNNClusterizer, 9>("GPUTPCNNClusterizer_ONNXClassification_0_", 9);
-      nnTimers[10] = &getTimer<GPUTPCNNClusterizer, 10>("GPUTPCNNClusterizer_ONNXRegression_1_", 10);
-      nnTimers[11] = &getTimer<GPUTPCNNClusterizer, 11>("GPUTPCNNClusterizer_ONNXRegression2_2_", 11);
-    }
-
-    mRec->runParallelOuterLoop(doGPU, numLanes, [&](uint32_t lane) {
-      nnApplications[lane].init(nn_settings, GetProcessingSettings().deterministicGPUReconstruction);
-      if (nnApplications[lane].mModelsUsed[0]) {
-        SetONNXGPUStream(*(nnApplications[lane].mModelClass).getSessionOptions(), lane, &deviceId);
-        (nnApplications[lane].mModelClass).setDeviceId(deviceId);
-        if (nnApplications[lane].mModelClass.getIntraOpNumThreads() > maxThreads) {
-          nnApplications[lane].mModelClass.setIntraOpNumThreads(maxThreads);
-        }
-        (nnApplications[lane].mModelClass).initEnvironment();
-        // Registering this once seems to be enough, even with different environmnents / models. ONNX apparently uses this per device and stores the OrtAllocator internally. All models will then use the volatile allocation.
-        // But environment must be valid, so we init the model environment first and use it here afterwards.
-        // Either this is done in one environment with lane == 0 or by recreating the allocator using recreateMemoryAllocator.
-        // TODO: Volatile allocation works for reserving, but not yet for allocations when binding the input tensor
-        // if (lane == 0) {
-        //   nnApplications[lane].directOrtAllocator((nnApplications[lane].mModelClass).getEnv(), (nnApplications[lane].mModelClass).getMemoryInfo(), mRec, recreateMemoryAllocator);
-        // }
-        // recreateMemoryAllocator = true;
-        if (!nn_settings.nnLoadFromCCDB) {
-          (nnApplications[lane].mModelClass).initSession(); // loads from file
-        } else {
-          (nnApplications[lane].mModelClass).initSessionFromBuffer((processors()->calibObjects.nnClusterizerNetworks[0])->getONNXModel(), (processors()->calibObjects.nnClusterizerNetworks[0])->getONNXModelSize()); // loads from CCDB
-        }
-      }
-      if (nnApplications[lane].mModelsUsed[1]) {
-        SetONNXGPUStream(*(nnApplications[lane].mModelReg1).getSessionOptions(), lane, &deviceId);
-        (nnApplications[lane].mModelReg1).setDeviceId(deviceId);
-        if (nnApplications[lane].mModelReg1.getIntraOpNumThreads() > maxThreads) {
-          nnApplications[lane].mModelReg1.setIntraOpNumThreads(maxThreads);
-        }
-        // (nnApplications[lane].mModelReg1).setEnv((nnApplications[lane].mModelClass).getEnv());
-        (nnApplications[lane].mModelReg1).initEnvironment();
-        // nnApplications[lane].directOrtAllocator((nnApplications[lane].mModelReg1).getEnv(), (nnApplications[lane].mModelReg1).getMemoryInfo(), mRec, recreateMemoryAllocator);
-        if (!nn_settings.nnLoadFromCCDB) {
-          (nnApplications[lane].mModelReg1).initSession(); // loads from file
-        } else {
-          (nnApplications[lane].mModelReg1).initSessionFromBuffer((processors()->calibObjects.nnClusterizerNetworks[1])->getONNXModel(), (processors()->calibObjects.nnClusterizerNetworks[1])->getONNXModelSize()); // loads from CCDB
-        }
-      }
-      if (nnApplications[lane].mModelsUsed[2]) {
-        SetONNXGPUStream(*(nnApplications[lane].mModelReg2).getSessionOptions(), lane, &deviceId);
-        (nnApplications[lane].mModelReg2).setDeviceId(deviceId);
-        if (nnApplications[lane].mModelReg2.getIntraOpNumThreads() > maxThreads) {
-          nnApplications[lane].mModelReg2.setIntraOpNumThreads(maxThreads);
-        }
-        // (nnApplications[lane].mModelReg2).setEnv((nnApplications[lane].mModelClass).getEnv());
-        (nnApplications[lane].mModelReg2).initEnvironment();
-        // nnApplications[lane].directOrtAllocator((nnApplications[lane].mModelClass).getEnv(), (nnApplications[lane].mModelClass).getMemoryInfo(), mRec, recreateMemoryAllocator);
-        if (!nn_settings.nnLoadFromCCDB) {
-          (nnApplications[lane].mModelReg2).initSession(); // loads from file
-        } else {
-          (nnApplications[lane].mModelReg2).initSessionFromBuffer((processors()->calibObjects.nnClusterizerNetworks[2])->getONNXModel(), (processors()->calibObjects.nnClusterizerNetworks[2])->getONNXModelSize()); // loads from CCDB
-        }
-      }
-      if (nn_settings.nnClusterizerVerbosity > 0) {
-        LOG(info) << "(ORT) Allocated ONNX stream for lane " << lane << " and device " << deviceId;
-      }
-    });
-    const int16_t maxFragmentLen = GetProcessingSettings().overrideClusterizerFragmentLen;
-    const uint32_t maxAllowedTimebin = param().par.continuousTracking ? std::max<int32_t>(param().continuousMaxTimeBin, maxFragmentLen) : constants::TPC_MAX_TIME_BIN_TRIGGERED;
-    for (int32_t sector = 0; sector < NSECTORS; sector++) {
-      GPUTPCNNClusterizer& clustererNN = processors()->tpcNNClusterer[sector];
-      GPUTPCNNClusterizer& clustererNNShadow = doGPU ? processorsShadow()->tpcNNClusterer[sector] : clustererNN;
-      int32_t lane = sector % numLanes;
-      clustererNN.mDeviceId = deviceId;
-      clustererNN.mISector = sector;
-      clustererNN.mNnClusterizerTotalClusters = processors()->tpcClusterer[lane].mNMaxClusters;
-      nnApplications[lane].initClusterizer(nn_settings, clustererNN, maxFragmentLen, maxAllowedTimebin);
-      if (doGPU) {
-        clustererNNShadow.mDeviceId = deviceId;
-        clustererNNShadow.mISector = sector;
-        clustererNNShadow.mNnClusterizerTotalClusters = processors()->tpcClusterer[lane].mNMaxClusters;
-        nnApplications[lane].initClusterizer(nn_settings, clustererNNShadow, maxFragmentLen, maxAllowedTimebin);
-      }
-      if (nn_settings.nnClusterizerVerbosity > 2) {
-        LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Processor initialized. Sector " << sector << ", lane " << lane << ", max clusters " << clustererNN.mNnClusterizerTotalClusters << " (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
-      }
-      AllocateRegisteredMemory(clustererNN.mMemoryId);
-      if (nn_settings.nnClusterizerVerbosity > 2) {
-        LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Memory registered for memoryId " << clustererNN.mMemoryId << " (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
-      }
-      // nnApplications[lane].createBoundary(clustererNNShadow);
-      // nnApplications[lane].createIndexLookup(clustererNNShadow);
-    }
-    if (doGPU) {
-      if (nn_settings.nnClusterizerVerbosity > 2) {
-        LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Writing to constant memory...";
-      }
-      WriteToConstantMemory(RecoStep::TPCClusterFinding, (char*)&processors()->tpcNNClusterer - (char*)processors(), &processorsShadow()->tpcNNClusterer, sizeof(GPUTPCNNClusterizer) * NSECTORS, mRec->NStreams() - 1, &mEvents->init);
-      if (nn_settings.nnClusterizerVerbosity > 2) {
-        LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Writing to constant memory done";
-      }
-    }
-  }
-#endif
+  auto nnState = RunTPCClusterizerNN_prepare(doGPU);
 
   size_t nClsTotal = 0;
   ClusterNativeAccess* tmpNativeAccess = mClusterNativeAccess.get();
@@ -983,14 +853,6 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
   int8_t transferRunning[NSECTORS] = {0};
   uint32_t outputQueueStart = mOutputQueue.size();
 
-  auto notifyForeignChainFinished = [this]() {
-    if (mPipelineNotifyCtx) {
-      SynchronizeStream(OutputStream()); // Must finish before updating ioPtrs in (global) constant memory
-      std::lock_guard<std::mutex> lock(mPipelineNotifyCtx->mutex);
-      mPipelineNotifyCtx->ready = true;
-      mPipelineNotifyCtx->cond.notify_one();
-    }
-  };
   bool synchronizeCalibUpdate = false;
 
   for (uint32_t iSectorBase = 0; iSectorBase < NSECTORS; iSectorBase += GetProcessingSettings().nTPCClustererLanes) {
@@ -1226,139 +1088,7 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
         const auto nRegularClusters = clusterer.mPmemory->counters.nClusters;
         if (nRegularClusters != 0) {
           if (GetProcessingSettings().nn.applyNNclusterizer) {
-#ifdef GPUCA_HAS_ONNX
-            GPUTPCNNClusterizer& clustererNN = processors()->tpcNNClusterer[lane];
-            GPUTPCNNClusterizer& clustererNNShadow = doGPU ? processorsShadow()->tpcNNClusterer[lane] : clustererNN;
-            GPUTPCNNClusterizerHost& nnApplication = nnApplications[lane];
-
-            // int withMC = (doGPU && propagateMCLabels);
-
-            if (nn_settings.nnClusterizerApplyCfDeconvolution) {
-              runKernel<GPUTPCCFDeconvolution>({GetGrid(clusterer.mPmemory->counters.nPositions, lane), {iSector}}, true);
-            } else if (clustererNNShadow.mNnClusterizerSetDeconvolutionFlags) {
-              runKernel<GPUTPCCFDeconvolution>({GetGrid(clusterer.mPmemory->counters.nPositions, lane), {iSector}}, false);
-            }
-
-            // float time_clusterizer = 0, time_fill = 0, time_networks = 0;
-            if (nn_settings.nnClusterizerVerbosity > 2) {
-              LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Starting loop over batched data. clustererNNShadow.mNnClusterizerBatchedMode=" << clustererNNShadow.mNnClusterizerBatchedMode << ", numLoops=" << std::ceil((float)clusterer.mPmemory->counters.nClusters / clustererNNShadow.mNnClusterizerBatchedMode) << ", numClusters=" << clusterer.mPmemory->counters.nClusters << ". (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
-            }
-            for (int batch = 0; batch < std::ceil((float)clusterer.mPmemory->counters.nClusters / clustererNNShadow.mNnClusterizerBatchedMode); batch++) {
-              if (nn_settings.nnClusterizerVerbosity > 3) {
-                LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Start. Loop=" << batch << ". (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
-              }
-              uint batchStart = batch * clustererNNShadow.mNnClusterizerBatchedMode;
-              size_t iSize = CAMath::Min((uint)clustererNNShadow.mNnClusterizerBatchedMode, (uint)(clusterer.mPmemory->counters.nClusters - batchStart));
-
-              // Filling the data
-              if (mRec->IsGPU() || GetProcessingSettings().nn.nnClusterizerForceGpuInputFill) {
-                // Fills element by element of each input matrix -> better parallelizability, but worse on CPU due to unnecessary computations
-                runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::fillInputNNGPU>({GetGrid(iSize * clustererNNShadow.mNnClusterizerRowTimeSizeThreads , lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceInputDType, propagateMCLabels, batchStart);
-              } else {
-                // Fills the whole input matrix at once -> better performance on CPU, but worse parallelizability
-                runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::fillInputNNCPU>({GetGrid(iSize, lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceInputDType, propagateMCLabels, batchStart);
-              }
-              if (nn_settings.nnClusterizerVerbosity > 3) {
-                LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Done filling data. Loop=" << batch << ". (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
-              }
-
-              if (clustererNNShadow.mNnClusterizerSetDeconvolutionFlags) {
-                runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::publishDeconvolutionFlags>({GetGrid(iSize, lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceInputDType, propagateMCLabels, batchStart); // Publishing the deconvolution flags
-                if (nn_settings.nnClusterizerVerbosity > 3) {
-                  LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Done setting deconvolution flags. Loop=" << batch << ". (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
-                }
-              }
-
-              // NN evaluations
-              if(clustererNNShadow.mNnClusterizerUseClassification) {
-                if(GetProcessingSettings().debugLevel >= 1 && (doGPU || lane < 4)) { nnTimers[3*lane]->Start(); }
-                if (clustererNNShadow.mNnInferenceInputDType == 0) {
-                  if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                    (nnApplication.mModelClass).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mModelProbabilities_32);
-                  } else {
-                    (nnApplication.mModelClass).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mModelProbabilities_16);
-                  }
-                } else if (clustererNNShadow.mNnInferenceInputDType == 1) {
-                  if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                    (nnApplication.mModelClass).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mModelProbabilities_32);
-                  } else {
-                    (nnApplication.mModelClass).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mModelProbabilities_16);
-                  }
-                }
-                if(GetProcessingSettings().debugLevel >= 1 && (doGPU || lane < 4)) { nnTimers[3*lane]->Stop(); } // doGPU || lane<4 -> only for GPU or first 4 CPU lanes (to limit number of concurrent timers). At least gives some statistics for CPU time...
-                if (nn_settings.nnClusterizerVerbosity > 3) {
-                  LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Done with NN classification inference. Loop=" << batch << ". (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
-                }
-              }
-              if (!clustererNNShadow.mNnClusterizerUseCfRegression) {
-                if(GetProcessingSettings().debugLevel >= 1 && (doGPU || lane < 4)) { nnTimers[3*lane + 1]->Start(); }
-                if (clustererNNShadow.mNnInferenceInputDType == 0) {
-                  if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                    (nnApplication.mModelReg1).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mOutputDataReg1_32);
-                  } else {
-                    (nnApplication.mModelReg1).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mOutputDataReg1_16);
-                  }
-                } else {
-                  if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                    (nnApplication.mModelReg1).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mOutputDataReg1_32);
-                  } else {
-                    (nnApplication.mModelReg1).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mOutputDataReg1_16);
-                  }
-                }
-                if(GetProcessingSettings().debugLevel >= 1 && (doGPU || lane < 4)) { nnTimers[3*lane + 1]->Stop(); }
-                if (nnApplication.mModelClass.getNumOutputNodes()[0][1] > 1 && nnApplication.mModelReg2.isInitialized()) {
-                  if(GetProcessingSettings().debugLevel >= 1 && (doGPU || lane < 4)) { nnTimers[3*lane + 2]->Start(); }
-                  if (clustererNNShadow.mNnInferenceInputDType == 0) {
-                    if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                      (nnApplication.mModelReg2).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mOutputDataReg2_32);
-                    } else {
-                      (nnApplication.mModelReg2).inference(clustererNNShadow.mInputData_32, iSize, clustererNNShadow.mOutputDataReg2_16);
-                    }
-                  } else if (clustererNNShadow.mNnInferenceInputDType == 1) {
-                    if (clustererNNShadow.mNnInferenceOutputDType == 0) {
-                      (nnApplication.mModelReg2).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mOutputDataReg2_32);
-                    } else {
-                      (nnApplication.mModelReg2).inference(clustererNNShadow.mInputData_16, iSize, clustererNNShadow.mOutputDataReg2_16);
-                    }
-                  }
-                  if(GetProcessingSettings().debugLevel >= 1 && (doGPU || lane < 4)) { nnTimers[3*lane + 2]->Stop(); }
-                }
-                if (nn_settings.nnClusterizerVerbosity > 3) {
-                  LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Done with NN regression inference. Loop=" << batch << ". (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
-                }
-              }
-
-              // Publishing kernels for class labels and regression results
-              // In case classification should not be used, this kernel should still be executed to fill the mOutputDataClass array with default values
-              if (nnApplication.mModelClass.getNumOutputNodes()[0][1] == 1) {
-                runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::determineClass1Labels>({GetGrid(iSize, lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceOutputDType, propagateMCLabels, batchStart); // Assigning class labels
-              } else {
-                runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::determineClass2Labels>({GetGrid(iSize, lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceOutputDType, propagateMCLabels, batchStart); // Assigning class labels
-              }
-              if (!clustererNNShadow.mNnClusterizerUseCfRegression) {
-                runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::publishClass1Regression>({GetGrid(iSize, lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceOutputDType, propagateMCLabels, batchStart); // Publishing class 1 regression results
-                if (nnApplication.mModelClass.getNumOutputNodes()[0][1] > 1 && nnApplication.mModelReg2.isInitialized()) {
-                  runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::publishClass2Regression>({GetGrid(iSize, lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceOutputDType, propagateMCLabels, batchStart); // Publishing class 2 regression results
-                }
-              }
-              if (nn_settings.nnClusterizerVerbosity > 3) {
-                LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Done publishing. Loop=" << batch << ". (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
-              }
-            }
-
-            if (clustererNNShadow.mNnClusterizerUseCfRegression) {
-              if(!nn_settings.nnClusterizerApplyCfDeconvolution) { // If it is already applied don't do it twice, otherwise apply now
-                runKernel<GPUTPCCFDeconvolution>({GetGrid(clusterer.mPmemory->counters.nPositions, lane), {iSector}}, true);
-              }
-              DoDebugAndDump(RecoStep::TPCClusterFinding, GPUChainTrackingDebugFlags::TPCClustererChargeMapSplit, clusterer, &GPUTPCClusterFinder::DumpChargeMap, *mDebugFile, "Split Charges");
-              runKernel<GPUTPCNNClusterizerKernels, GPUTPCNNClusterizerKernels::runCfClusterizer>({GetGrid(clusterer.mPmemory->counters.nClusters, lane), krnlRunRangeNone}, iSector, clustererNNShadow.mNnInferenceInputDType, propagateMCLabels, 0); // Running the CF regression kernel - no batching needed: batchStart = 0
-              if (nn_settings.nnClusterizerVerbosity > 3) {
-                LOG(info) << "(NNCLUS, GPUChainTrackingClusterizer, this=" << this << ") Done with CF regression. (clustererNN=" << &clustererNN << ", clustererNNShadow=" << &clustererNNShadow << ")";
-              }
-            }
-#else
-            GPUFatal("Project not compiled with neural network clusterization. Aborting.");
-#endif
+            RunTPCClusterizerNN(*nnState, clusterer, iSector, lane, doGPU, propagateMCLabels);
           } else {
             runKernel<GPUTPCCFDeconvolution>({GetGrid(clusterer.mPmemory->counters.nPositions, lane), {iSector}}, true);
             DoDebugAndDump(RecoStep::TPCClusterFinding, GPUChainTrackingDebugFlags::TPCClustererChargeMapSplit, clusterer, &GPUTPCClusterFinder::DumpChargeMap, *mDebugFile, "Split Charges");
@@ -1384,6 +1114,7 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
           }
           if (doGPU && propagateMCLabels) {
             TransferMemoryResourceLinkToHost(RecoStep::TPCClusterFinding, clusterer.mScratchClustersId, lane);
+            GPUMemCpy(RecoStep::TPCClusterFinding, clusterer.mPhipClusterPosInRow, clustererShadow.mPhipClusterPosInRow, GPUTPCGeometry::NROWS * GPUTPCCFHIPClusterizer::MaxHIPTailsPerRow * sizeof(*clusterer.mPhipClusterPosInRow), lane, false); // Written by the kernel above, part of the scratch memory
             SynchronizeStream(lane);
             runKernel<GPUTPCCFHIPClusterizer>({GetGrid(GPUTPCGeometry::NROWS, lane, GPUReconstruction::krnlDeviceType::CPU), {iSector}}, 1); // Computes MC labels
           }
@@ -1482,23 +1213,14 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
     }
     if (mWaitForFinalInputs && iSectorBase >= 30 && (int32_t)iSectorBase < 30 + GetProcessingSettings().nTPCClustererLanes) {
       if (mWaitForFinalInputs()) {
+        releaseForeignChain();
         return GPUReconstruction::retValValue::retAbort;
       }
-      synchronizeCalibUpdate = DoQueuedUpdates(0, false);
+      synchronizeCalibUpdate = DoQueuedUpdates(0, false); // Needed only when sector tracking starts
     }
   }
   for (int32_t i = 0; i < GetProcessingSettings().nTPCClustererLanes; i++) {
-#ifdef GPUCA_HAS_ONNX
-    if (GetProcessingSettings().nn.applyNNclusterizer) {
-      if (GetProcessingSettings().nn.nnClusterizerVerbosity > 0) {
-        LOG(info) << "(ORT) Environment releasing...";
-      }
-      GPUTPCNNClusterizerHost& nnApplication = nnApplications[i];
-      nnApplication.mModelClass.release(true);
-      nnApplication.mModelReg1.release(true);
-      nnApplication.mModelReg2.release(true);
-    }
-#endif
+    RunTPCClusterizerNN_finalize(*nnState, i);
     if (transferRunning[i]) {
       ReleaseEvent(mEvents->stream[i], doGPU);
     }
@@ -1539,10 +1261,7 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
     o2::dataformats::MCTruthContainer<o2::MCCompLabel> mcLabels;
     std::pair<ConstMCLabelContainer*, ConstMCLabelContainerView*> buffer;
     auto& labelOutputControl = mSubOutputControls[GPUTrackingOutputs::getIndex(&GPUTrackingOutputs::clusterLabels)];
-    if (!GetProcessingSettings().tpcWriteClustersAfterRejection && !sortClusters && labelOutputControl && labelOutputControl->useExternal()) {
-      if (!labelOutputControl->allocator) {
-        throw std::runtime_error("Cluster MC Label buffer missing");
-      }
+    if (!GetProcessingSettings().tpcWriteClustersAfterRejection && !sortClusters && labelOutputControl && labelOutputControl->useExternal() && labelOutputControl->allocator) {
       ClusterNativeAccess::ConstMCLabelContainerViewWithBuffer* container = reinterpret_cast<ClusterNativeAccess::ConstMCLabelContainerViewWithBuffer*>(labelOutputControl->allocator(0));
       buffer = {&container->first, &container->second};
     } else {
@@ -1590,12 +1309,7 @@ int32_t GPUChainTracking::RunTPCClusterizer(bool synchronizeOutput)
   }
 
   if (buildNativeGPU) {
-    processorsShadow()->ioPtrs.clustersNative = mInputsShadow->mPclusterNativeAccess;
-    WriteToConstantMemory(RecoStep::TPCClusterFinding, (char*)&processors()->ioPtrs - (char*)processors(), &processorsShadow()->ioPtrs, sizeof(processorsShadow()->ioPtrs), 0);
-    *mInputsHost->mPclusterNativeAccess = *mIOPtrs.clustersNative;
-    mInputsHost->mPclusterNativeAccess->clustersLinear = mInputsShadow->mPclusterNativeBuffer;
-    mInputsHost->mPclusterNativeAccess->setOffsetPtrs();
-    TransferMemoryResourceLinkToGPU(RecoStep::TPCClusterFinding, mInputsHost->mResourceClusterNativeAccess, 0);
+    SetupClustersNativeOnGPU(RecoStep::TPCClusterFinding, *mIOPtrs.clustersNative, true, 0);
   }
   if (doGPU && (synchronizeOutput || sortClusters)) { // SortClusters works on the host copy of the clusters, which is transferred on this stream
     SynchronizeStream(mRec->NStreams() - 1);
@@ -1630,7 +1344,7 @@ void GPUChainTracking::SortClusters(bool buildNativeGPU, bool propagateMCLabels,
     for (uint32_t i = 0; i < NSECTORS; i++) {
       for (uint32_t j = 0; j < GPUTPCGeometry::NROWS; j++) {
         const uint32_t offset = clusterAccess->clusterOffset[i][j];
-        std::sort(&clsOrder[offset], &clsOrder[offset + clusterAccess->nClusters[i][j]], [&clusters](const uint32_t a, const uint32_t b) {
+        std::sort(clsOrder.begin() + offset, clsOrder.begin() + offset + clusterAccess->nClusters[i][j], [&clusters](const uint32_t a, const uint32_t b) {
           return clusters[a] < clusters[b];
         });
         tmpClusters.resize(clusterAccess->nClusters[i][j]);

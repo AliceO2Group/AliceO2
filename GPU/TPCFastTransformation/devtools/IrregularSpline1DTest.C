@@ -21,6 +21,8 @@
 #include "TH1.h"
 #include "TCanvas.h"
 #include "IrregularSpline1D.h"
+#include <iostream>
+#include <ostream>
 
 const int32_t PolynomDegree = 7;
 double coeff[PolynomDegree + 1];

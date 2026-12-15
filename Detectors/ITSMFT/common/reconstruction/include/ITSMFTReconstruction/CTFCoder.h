@@ -89,63 +89,6 @@ class CTFCoder final : public o2::ctf::CTFCoderBase
   bool mDoStaggering{false};
 };
 
-/// entropy-encode clusters to buffer with CTF
-template <int N>
-template <typename VEC>
-o2::ctf::CTFIOSize CTFCoder<N>::encode(VEC& buff, const gsl::span<const ROFRecord>& rofRecVec, const gsl::span<const CompClusterExt>& cclusVec,
-                                       const gsl::span<const unsigned char>& pattVec, const LookUp& clPattLookup, int layer)
-{
-  using MD = o2::ctf::Metadata::OptStore;
-  const auto& par = DPLAlpideParam<N>::Instance();
-  int strobeLength = mDoStaggering ? par.roFrameLayerLengthInBC[layer] : par.roFrameLengthInBC;
-  // what to do which each field: see o2::ctd::Metadata explanation
-  constexpr MD optField[CTF::getNBlocks()] = {
-    MD::EENCODE_OR_PACK, // BLCfirstChipROF
-    MD::EENCODE_OR_PACK, // BLCbcIncROF
-    MD::EENCODE_OR_PACK, // BLCorbitIncROF
-    MD::EENCODE_OR_PACK, // BLCnclusROF
-    MD::EENCODE_OR_PACK, // BLCchipInc
-    MD::EENCODE_OR_PACK, // BLCchipMul
-    MD::EENCODE_OR_PACK, // BLCrow
-    MD::EENCODE_OR_PACK, // BLCcolInc
-    MD::EENCODE_OR_PACK, // BLCpattID
-    MD::EENCODE_OR_PACK  // BLCpattMap
-  };
-  CompressedClusters compCl;
-  compress(compCl, rofRecVec, cclusVec, pattVec, clPattLookup, strobeLength);
-  compCl.header.maxStreams = mDoStaggering ? par.getNLayers() : 1;
-  compCl.header.streamID = mDoStaggering ? layer : 0;
-  // book output size with some margin
-  auto szIni = estimateCompressedSize(compCl);
-  buff.resize(szIni);
-
-  auto ec = CTF::create(buff);
-  using ECB = CTF::base;
-
-  ec->setHeader(compCl.header);
-  assignDictVersion(static_cast<o2::ctf::CTFDictHeader&>(ec->getHeader()));
-  ec->setANSHeader(mANSVersion);
-  // at every encoding the buffer might be autoexpanded, so we don't work with fixed pointer ec
-  o2::ctf::CTFIOSize iosize;
-#define ENCODEITSMFT(part, slot, bits) CTF::get(buff.data())->encode(part, int(slot), bits, optField[int(slot)], &buff, mCoders[int(slot)], getMemMarginFactor());
-  // clang-format off
-  iosize += ENCODEITSMFT(compCl.firstChipROF, CTF::BLCfirstChipROF, 0);
-  iosize += ENCODEITSMFT(compCl.bcIncROF, CTF::BLCbcIncROF, 0);
-  iosize += ENCODEITSMFT(compCl.orbitIncROF, CTF::BLCorbitIncROF, 0);
-  iosize += ENCODEITSMFT(compCl.nclusROF, CTF::BLCnclusROF, 0);
-  //
-  iosize += ENCODEITSMFT(compCl.chipInc, CTF::BLCchipInc, 0);
-  iosize += ENCODEITSMFT(compCl.chipMul, CTF::BLCchipMul, 0);
-  iosize += ENCODEITSMFT(compCl.row, CTF::BLCrow, 0);
-  iosize += ENCODEITSMFT(compCl.colInc, CTF::BLCcolInc, 0);
-  iosize += ENCODEITSMFT(compCl.pattID, CTF::BLCpattID, 0);
-  iosize += ENCODEITSMFT(compCl.pattMap, CTF::BLCpattMap, 0);
-  // clang-format on
-  //CTF::get(buff.data())->print(getPrefix());
-  iosize.rawIn = rofRecVec.size() * sizeof(ROFRecord) + cclusVec.size() * sizeof(CompClusterExt) + pattVec.size() * sizeof(unsigned char);
-  return iosize;
-}
-
 /// decode entropy-encoded clusters to standard compact clusters
 template <int N>
 template <typename VROF, typename VCLUS, typename VPAT>

@@ -61,10 +61,9 @@ class GPUTPCGMPropagator
   GPUdDefault() GPUTPCGMPropagator() = default;
 
   struct MaterialCorrection {
-    GPUhd() MaterialCorrection() : radLen(28811.7f), rho(1.025e-3f), radLenInv(1.f / radLen), DLMax(0.f), EP2(0.f), sigmadE2(0.f), k22(0.f), k33(0.f), k43(0.f), k44(0.f) {}
-    float radLen;                                              // [cm]
-    float rho;                                                 // [g/cm^3]
-    float radLenInv, DLMax, EP2, sigmadE2, k22, k33, k43, k44; // precalculated values for MS and EnergyLoss correction
+    float radLen = 28811.7f;                                                                                              // [cm]
+    float rho = 1.025e-3f;                                                                                                // [g/cm^3]
+    float radLenInv = 1.f / 28811.7f, DLMax = 0.f, EP2 = 0.f, sigmadE2 = 0.f, k22 = 0.f, k33 = 0.f, k43 = 0.f, k44 = 0.f; // precalculated values for MS and EnergyLoss correction
   };
 
   GPUd() void SetMaterial(float radLen, float rho);
@@ -81,8 +80,6 @@ class GPUTPCGMPropagator
   GPUd() void SetPropagateBzOnly(bool Flag) { mPropagateBzOnly = Flag; }
   GPUd() void SetSeedingErrors(bool Flag) { mSeedingErrors = Flag; }
   GPUd() void SetMatLUT(const o2::base::MatLayerCylSet* lut) { mMatLUT = lut; }
-
-  GPUd() void SetMaxSinPhi(float maxSinPhi) { mMaxSinPhi = maxSinPhi; }
 
   GPUd() void SetTrack(GPUTPCGMTrackParam* track, float Alpha);
   GPUd() void ResetT0()
@@ -105,25 +102,7 @@ class GPUTPCGMPropagator
   GPUd() void InterpolateFill(gputpcgmmergertypes::InterpolationErrorHit* inter);
   GPUd() float PredictChi2(float posY, float posZ, int32_t iRow, const GPUParam& param, int16_t clusterState, uint8_t sector, float time, float avgCharge, float charge) const;
   GPUd() float PredictChi2(float posY, float posZ, float err2Y, float err2Z) const;
-  GPUd() static int32_t RejectCluster(float chiY, float chiZ, uint8_t clusterState)
-  {
-    if (chiY > 9.f || chiZ > 9.f) {
-      return 2;
-    }
-    if (chiZ > 6.25f && (clusterState & (GPUTPCGMMergedTrackHit::flagSplit | GPUTPCGMMergedTrackHit::flagShared | GPUTPCGMMergedTrackHit::flagEdge | GPUTPCGMMergedTrackHit::flagSingle))) {
-      return 2;
-    }
-    if (chiY > 6.25f && (clusterState & (GPUTPCGMMergedTrackHit::flagSplit | GPUTPCGMMergedTrackHit::flagShared))) {
-      return 2;
-    }
-    if (chiY > 1.f && (clusterState & GPUTPCGMMergedTrackHit::flagEdge)) {
-      return 2;
-    }
-    if (chiY > 2.f && (clusterState & GPUTPCGMMergedTrackHit::flagSingle)) {
-      return 2;
-    }
-    return 0;
-  }
+  GPUd() static int32_t RejectCluster(float chi2Y, float chi2Z, uint8_t clusterState, const GPUParam& param);
 
   /// Bz in local coordinates rotated to mAlpha
   GPUd() float GetBz(float X, float Y, float Z) const;
@@ -180,7 +159,6 @@ class GPUTPCGMPropagator
   float mAlpha = 0.f;    // rotation angle of the track coordinate system
   float mCosAlpha = 1.f; // cos of the rotation angle
   float mSinAlpha = 0.f; // sin of the rotation angle
-  float mMaxSinPhi = constants::MAX_SIN_PHI;
   GPUTPCGMPhysicalTrackModel mT0;
   MaterialCorrection mMaterial;
   FieldRegion mFieldRegion = TPC;

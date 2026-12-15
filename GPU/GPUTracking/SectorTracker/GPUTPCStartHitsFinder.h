@@ -37,7 +37,7 @@ class GPUTPCStartHitsFinder : public GPUKernelTemplate
     GPUAtomic(uint32_t) mNRowStartHits; // start hits found in the row
   };
 
-  typedef GPUconstantref() GPUTPCTracker processorType;
+  using processorType = GPUconstantref() GPUTPCTracker;
   GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::TPCSectorTracking; }
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {

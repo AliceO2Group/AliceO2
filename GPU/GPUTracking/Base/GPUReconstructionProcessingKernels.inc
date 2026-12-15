@@ -17,6 +17,7 @@
 
 #include "GPUReconstructionProcessing.h"
 #include "GPUReconstructionKernelIncludes.h"
+#include <tuple>
 
 namespace o2::gpu
 {
@@ -41,7 +42,7 @@ void GPUReconstructionProcessing::KernelInterface<T, S>::runKernelVirtual(const 
   } // clang-format on
 }
 
-#pragma GCC diagnostic push
+#pragma GCC diagnostic pop
 
 } // namespace o2::gpu
 

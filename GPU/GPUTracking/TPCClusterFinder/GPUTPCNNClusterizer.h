@@ -56,8 +56,8 @@ class GPUTPCNNClusterizer : public GPUProcessor
   int32_t mNnClusterizerModelClassNumOutputNodes = -1;
   int32_t mNnClusterizerModelReg1NumOutputNodes = -1;
   int32_t mNnClusterizerModelReg2NumOutputNodes = -1;
-  int32_t mNnInferenceInputDType = 0;  // 0: float16, 1: float32
-  int32_t mNnInferenceOutputDType = 0; // 0: float16, 1: float32
+  int32_t mNnInferenceInputDType = 0;  // 0: float32, 1: float16
+  int32_t mNnInferenceOutputDType = 0; // 0: float32, 1: float16
   int32_t mISector = -1;
   int32_t mDeviceId = -1;
 
@@ -102,6 +102,8 @@ class GPUTPCNNClusterizer : public GPUProcessor
   OrtDataType::Float16_t* mOutputDataReg1_16 = nullptr;
   OrtDataType::Float16_t* mOutputDataReg2_16 = nullptr;
 
+  char* mSofieWorkspace = nullptr;
+  size_t mSofieWorkspaceSize = 0;
   int16_t mMemoryId = -1;
 }; // class GPUTPCNNClusterizer
 

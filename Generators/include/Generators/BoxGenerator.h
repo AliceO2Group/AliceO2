@@ -158,6 +158,8 @@ class BoxGenerator : public Generator
   bool mEkinRangeIsSet{false}; // True if kinetic energy range is set
 
   std::vector<TParticle> mEvent; // internal event container
+
+  ClassDefOverride(BoxGenerator, 0);
 };
 
 } // namespace o2::eventgen

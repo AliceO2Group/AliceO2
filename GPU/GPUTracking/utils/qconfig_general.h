@@ -27,6 +27,7 @@ struct qConfigRTTIentry;
 #ifndef GPUCA_GPUCODE_DEVICE
 int32_t qConfigParse(int argc, const char** argv, const char* filename = nullptr); // Parse qConfig options
 void qConfigPrint();                                                               // Print all settings
+void qConfigHelp(const char* subConfig = nullptr, int32_t followSub = 0);          // Print help text
 template <class T>
 void qConfigPrint(const T& qconfig_tmp_object, const std::string& blockName = "");                                                           // Print one sub config, specializations created in qconfig.cxx
 std::tuple<std::vector<qConfigRTTIentry>, std::vector<std::string>> qConfigGenRTTI(const std::vector<std::string>* configStructs = nullptr); // Entries and list of config structs, for the given config structs (all if nullptr)

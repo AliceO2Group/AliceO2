@@ -17,7 +17,7 @@
 #include "benchmark/benchmark.h"
 #include "MCHMappingInterface/Segmentation.h"
 
-static void segmentationList(benchmark::internal::Benchmark* b)
+static void segmentationList(benchmark::Benchmark* b)
 {
   o2::mch::mapping::forOneDetectionElementOfEachSegmentationType([&b](int detElemId) {
     b->Args({detElemId});

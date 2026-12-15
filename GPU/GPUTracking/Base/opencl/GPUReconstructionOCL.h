@@ -16,6 +16,9 @@
 #define GPURECONSTRUCTIONOCL_H
 
 #include "GPUReconstructionDeviceBase.h"
+#include <memory>
+#include <string>
+#include <vector>
 
 #ifdef _WIN32
 extern "C" __declspec(dllexport) o2::gpu::GPUReconstruction* GPUReconstruction_Create_OCL(const o2::gpu::GPUSettingsDeviceBackend& cfg);
@@ -59,20 +62,25 @@ class GPUReconstructionOCL : public GPUReconstructionProcessing::KernelInterface
   template <class T, int32_t I = 0>
   int32_t AddKernel();
 
+  std::unique_ptr<GPUReconstructionOCLInternals> mInternalsOwner;
   GPUReconstructionOCLInternals* mInternals;
   float mOclVersion;
-  bool mOclPoCL = false;
+  int32_t mOclBackendType = 0; // OpenCL runtime: 0 = other, 1 = PoCL, 2 = rusticl
 
   template <class S, class T, int32_t I>
   S& getKernelObject();
 
   int32_t GetOCLPrograms();
-  void PrintPoCLHint();
+  std::string oclBuildFlags(bool baseFlags, bool noFastMath) const;
+  bool backendSupportsRTC() const override { return true; }
+  int8_t rtcCompilePerKernelDefault() const override { return 0; }
+  int32_t genRTC(std::string& filename, uint32_t& nCompile);
+  void genAndLoadRTC(std::vector<char>& spirv);
+  void loadRTCParameters();
+  void PrintOCLBackendHint();
 
  private:
   static const char* convertErrorToString(int32_t errorCode);
-  template <typename T, typename... Args>
-  static inline int64_t OCLsetKernelParameters_helper(cl_kernel& kernel, int32_t i, const T& firstParameter, const Args&... restOfParameters);
   template <typename... Args>
   static int64_t OCLsetKernelParameters(cl_kernel& kernel, const Args&... args);
   static int64_t clExecuteKernelA(cl_command_queue queue, cl_kernel krnl, size_t local_size, size_t global_size, cl_event* pEvent = nullptr, cl_event* wait = nullptr, cl_int nWaitEvents = 1);

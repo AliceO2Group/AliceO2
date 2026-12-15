@@ -14,75 +14,31 @@
 
 #include "GPUWorkflow/GPUWorkflowSpec.h"
 #include "Headers/DataHeader.h"
-#include "Framework/WorkflowSpec.h" // o2::framework::mergeInputs
-#include "Framework/DataRefUtils.h"
-#include "Framework/DataSpecUtils.h"
-#include "Framework/DeviceSpec.h"
-#include "Framework/ControlService.h"
-#include "Framework/ConfigParamRegistry.h"
-#include "Framework/InputRecordWalker.h"
-#include "Framework/SerializationMethods.h"
 #include "Framework/Logger.h"
-#include "Framework/CallbackService.h"
-#include "Framework/CCDBParamSpec.h"
-#include "DataFormatsTPC/TPCSectorHeader.h"
-#include "DataFormatsTPC/ClusterNative.h"
-#include "DataFormatsTPC/CompressedClusters.h"
-#include "DataFormatsTPC/Helpers.h"
-#include "DataFormatsTPC/ZeroSuppression.h"
-#include "DataFormatsTPC/RawDataTypes.h"
-#include "DataFormatsTPC/WorkflowHelper.h"
 #include "DataFormatsGlobalTracking/TrackTuneParams.h"
-#include "TPCReconstruction/TPCTrackingDigitsPreCheck.h"
 #include "TPCReconstruction/TPCFastTransformHelperO2.h"
-#include "DataFormatsTPC/Digit.h"
-#include "DetectorsBase/MatLayerCylSet.h"
-#include "DetectorsBase/Propagator.h"
-#include "DetectorsBase/GeometryManager.h"
-#include "DetectorsRaw/HBFUtils.h"
-#include "DetectorsBase/GRPGeomHelper.h"
-#include "CommonUtils/NameConf.h"
-#include "TPCBase/RDHUtils.h"
 #include "GPUO2InterfaceConfiguration.h"
-#include "GPUO2InterfaceQA.h"
-#include "GPUO2Interface.h"
 #include "GPUO2InterfaceUtils.h"
-#include "CalibdEdxContainer.h"
 #include "ORTRootSerializer.h"
-#include "GPUNewCalibValues.h"
-#include "TPCPadGainCalib.h"
-#include "TPCZSLinkMapping.h"
-#include "display/GPUDisplayInterface.h"
-#include "TPCBase/Sector.h"
 #include "TPCBase/Utils.h"
-#include "TPCBaseRecSim/CDBInterface.h"
 #include "TPCCalibration/VDriftHelper.h"
-#include "TPCCalibration/IDCContainer.h"
 #include "TPCBaseRecSim/DeadChannelMapCreator.h"
-#include "SimulationDataFormat/ConstMCTruthContainer.h"
-#include "SimulationDataFormat/MCCompLabel.h"
-#include "DataFormatsGlobalTracking/RecoContainer.h"
 #include "DataFormatsTPC/AltroSyncSignal.h"
-#include "CommonUtils/VerbosityConfig.h"
-#include "CommonUtils/DebugStreamer.h"
+#include "DataFormatsTPC/TrackTPC.h"
+#include "TPCBase/FEEConfig.h"
+
+#include "TPCPadGainCalib.h"
+#include "CalibdEdxContainer.h"
+#include "TPCZSLinkMapping.h"
+
 #include <filesystem>
-#include <memory> // for make_shared
-#include <vector>
-#include <iomanip>
+#include <memory>
 #include <stdexcept>
-#include <regex>
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <chrono>
-#include "GPUReconstructionConvert.h"
-#include "DetectorsRaw/RDHUtils.h"
-#include <TStopwatch.h>
-#include <TObjArray.h>
-#include <TH1F.h>
-#include <TH2F.h>
-#include <TH1D.h>
-#include <TGraphAsymmErrors.h>
+#include <cstring>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
 
 using namespace o2::framework;
 using namespace o2::header;
@@ -90,18 +46,15 @@ using namespace o2::gpu;
 using namespace o2::base;
 using namespace o2::dataformats;
 
-namespace o2::gpu
-{
-
 void GPURecoWorkflowSpec::initFunctionTPCCalib(InitContext& ic)
 {
-  mTPCDeadChannelMapCreator.reset(new o2::tpc::DeadChannelMapCreator());
+  mTPCDeadChannelMapCreator = std::make_unique<o2::tpc::DeadChannelMapCreator>();
   const auto deadMapSource = (mSpecConfig.tpcDeadMapSources > -1) ? static_cast<tpc::SourcesDeadMap>(mSpecConfig.tpcDeadMapSources) : tpc::SourcesDeadMap::All;
   mTPCDeadChannelMapCreator->init();
   mTPCDeadChannelMapCreator->setSource(deadMapSource);
 
-  mCalibObjects.mdEdxCalibContainer.reset(new o2::tpc::CalibdEdxContainer());
-  mTPCVDriftHelper.reset(new o2::tpc::VDriftHelper());
+  mCalibObjects.mdEdxCalibContainer = std::make_unique<o2::tpc::CalibdEdxContainer>();
+  mTPCVDriftHelper = std::make_unique<o2::tpc::VDriftHelper>();
 
   gpu::TPCFastTransformPOD::create(mCalibObjects.mFastTransformBuffer, *o2::tpc::TPCFastTransformHelperO2::instance()->create(0));
   mConfig->configCalib.fastTransform = mCalibObjects.mFastTransformBuffer.get();
@@ -151,7 +104,7 @@ void GPURecoWorkflowSpec::initFunctionTPCCalib(InitContext& ic)
       mCalibObjects.mdEdxCalibContainer->disableCorrectionCCDB(o2::tpc::CalibsdEdx::CalTopologyPol);
 
       if (std::filesystem::exists(mConfParam->thresholdCalibFile)) {
-        LOG(info) << "Loading tpc zero supression map from file " << mConfParam->thresholdCalibFile;
+        LOG(info) << "Loading tpc zero suppression map from file " << mConfParam->thresholdCalibFile;
         const auto* thresholdMap = o2::tpc::utils::readCalPads(mConfParam->thresholdCalibFile, "ThresholdMap")[0];
         mCalibObjects.mdEdxCalibContainer->setZeroSupresssionThreshold(*thresholdMap);
 
@@ -159,9 +112,9 @@ void GPURecoWorkflowSpec::initFunctionTPCCalib(InitContext& ic)
         mCalibObjects.mdEdxCalibContainer->disableCorrectionCCDB(o2::tpc::CalibsdEdx::CalThresholdMap);
       } else {
         if (not mConfParam->thresholdCalibFile.empty()) {
-          LOG(warn) << "Couldn't find tpc zero supression file " << mConfParam->thresholdCalibFile << ". Not setting any zero supression.";
+          LOG(warn) << "Couldn't find tpc zero suppression file " << mConfParam->thresholdCalibFile << ". Not setting any zero suppression.";
         }
-        LOG(info) << "Setting default zero supression map";
+        LOG(info) << "Setting default zero suppression map";
         mCalibObjects.mdEdxCalibContainer->setDefaultZeroSupresssionThreshold();
       }
     } else if (!mConfParam->dEdxSplineTopologyCorrFile.empty()) {
@@ -205,7 +158,7 @@ void GPURecoWorkflowSpec::initFunctionTPCCalib(InitContext& ic)
   }
   mConfig->configCalib.tpcPadGain = mCalibObjects.mTPCPadGainCalib.get();
 
-  mTPCZSLinkMapping.reset(new TPCZSLinkMapping{tpc::Mapper::instance()});
+  mTPCZSLinkMapping = std::make_unique<TPCZSLinkMapping>(tpc::Mapper::instance());
   mConfig->configCalib.tpcZSLinkMapping = mTPCZSLinkMapping.get();
 }
 
@@ -295,7 +248,7 @@ void GPURecoWorkflowSpec::finaliseCCDBTPC(ConcreteDataMatcher& matcher, void* ob
 }
 
 template <>
-bool GPURecoWorkflowSpec::fetchCalibsCCDBTPC<GPUCalibObjectsConst>(ProcessingContext& pc, GPUCalibObjectsConst& newCalibObjects, calibObjectStruct& oldCalibObjects)
+bool GPURecoWorkflowSpec::fetchCalibsCCDBTPC<GPUCalibObjectsConst>(ProcessingContext& pc, GPUCalibObjectsConst& newCalibObjects, calibObjectStructTPC& oldCalibObjects)
 {
   // update calibrations for clustering and tracking
   mCreationForCalib = pc.services().get<o2::framework::TimingInfo>().creation;
@@ -429,5 +382,3 @@ void GPURecoWorkflowSpec::doTrackTuneTPC(GPUTrackingInOutPointers& ptrs, char* b
     }
   }
 }
-
-} // namespace o2::gpu

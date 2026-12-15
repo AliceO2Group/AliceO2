@@ -15,7 +15,7 @@
 #pragma link off all classes;
 #pragma link off all functions;
 
-#pragma link C++ std::unordered_map < uint8_t, bool> + ;
+#pragma link C++ class std::unordered_map < uint8_t, bool> + ;
 #pragma link C++ struct o2::fit::DeadChannelMap + ;
 
 // TODO AM: Move this to DataFormatsFIT when unused class warning is solved.

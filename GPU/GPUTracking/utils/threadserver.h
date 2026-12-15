@@ -65,7 +65,7 @@ class qThreadParam
  protected:
   int32_t pinCPU;
   qSem threadMutex[2];
-  volatile bool terminate;
+  bool terminate;
 };
 
 template <class S>

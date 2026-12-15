@@ -27,9 +27,6 @@
     #define ClassDefOverride(name, id)
     #define ClassImp(name)
     #define templateClassImp(name)
-    #ifndef GPUCA_GPUCODE_DEVICE
-      #include <iostream>
-    #endif
   #endif
 #else
   #include "Rtypes.h"

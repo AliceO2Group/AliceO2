@@ -16,6 +16,9 @@
 
 #if !defined(GPUCA_GPUCODE)
 #include "GPUHostDataTypes.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <algorithm>
+#endif
 #endif
 
 using namespace o2::gpu;

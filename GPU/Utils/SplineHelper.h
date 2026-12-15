@@ -57,7 +57,7 @@ class SplineHelper
   /// Create best-fit spline parameters for a given input function F
   void approximateFunction(SplineContainer<DataT>& spline,
                            const double xMin[/* Xdim */], const double xMax[/* Xdim */],
-                           std::function<void(const double x[/* Xdim */], double f[/* Fdim */])> F,
+                           const std::function<void(const double x[/* Xdim */], double f[/* Fdim */])>& F,
                            const int32_t nAxiliaryDataPoints[/* Xdim */] = nullptr);
 
   /// _______________   Interface for a step-wise construction of the best-fit spline   ________________________
@@ -68,12 +68,12 @@ class SplineHelper
   /// approximate std::function, output in Fparameters
   void approximateFunction(
     DataT* Fparameters, const double xMin[/* mXdimensions */], const double xMax[/* mXdimensions */],
-    std::function<void(const double x[/* mXdimensions */], double f[/* mFdimensions */])> F) const;
+    const std::function<void(const double x[/* mXdimensions */], double f[/* mFdimensions */])>& F) const;
 
   /// approximate std::function, output in Fparameters. F calculates values for a batch of points.
   void approximateFunctionBatch(
     DataT* Fparameters, const double xMin[/* mXdimensions */], const double xMax[/* mXdimensions */],
-    std::function<void(const std::vector<double> x[/* mXdimensions */], double f[/*mFdimensions*/])> F,
+    const std::function<void(const std::vector<double> x[/* mXdimensions */], double f[/*mFdimensions*/])>& F,
     uint32_t batchsize) const;
 
   /// approximate a function given as an array of values at data points
@@ -116,7 +116,7 @@ template <typename DataT>
 void SplineHelper<DataT>::approximateFunction(
   SplineContainer<DataT>& spline,
   const double xMin[/* Xdim */], const double xMax[/* Xdim */],
-  std::function<void(const double x[/* Xdim */], double f[/* Fdim */])> F,
+  const std::function<void(const double x[/* Xdim */], double f[/* Fdim */])>& F,
   const int32_t nAxiliaryDataPoints[/* Xdim */])
 {
   /// Create best-fit spline parameters for a given input function F

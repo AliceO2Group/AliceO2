@@ -126,15 +126,13 @@ class GPUTPCTrackParam
 
   GPUd() void ShiftZ(float z1, float z2, float x1, float x2, float bz, float defaultZOffsetOverR);
   GPUd() void ConstrainZ(float& z, uint32_t sector, float& z0, float& lastZ);
+  GPUd() void RotateCovariance(float j0, float j2);                                                 // Covariance update of Rotate
+  GPUd() void TransportCovariance(float h2, float h4, float dS, float dxBz, bool noPosErrDecrease); // Covariance update of TransportToX, noPosErrDecrease: Y / Z errors do not decrease
   GPUd() int32_t GetPropagatedYZ(float bz, float x, float& projY, float& projZ) const;
 
   GPUdi() void ConstrainSinPhi(float limit = constants::MAX_SIN_PHI)
   {
-    if (GetSinPhi() > limit) {
-      SetSinPhi(limit);
-    } else if (GetSinPhi() < -limit) {
-      SetSinPhi(-limit);
-    }
+    SetSinPhi(CAMath::Clamp(GetSinPhi(), -limit, limit));
   }
 
   GPUd() void Print() const;

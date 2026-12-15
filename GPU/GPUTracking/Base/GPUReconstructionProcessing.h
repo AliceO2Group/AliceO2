@@ -20,6 +20,14 @@
 #include "utils/timer.h"
 #include <functional>
 #include <atomic>
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <vector>
 
 namespace Ort
 {
@@ -126,7 +134,7 @@ class GPUReconstructionProcessing : public GPUReconstruction
   template <class T, int32_t I = 0, typename... Args>
   struct krnlSetupArgs : public kernelInterfaceArguments<T, I> {
     const krnlSetupTime s;
-    std::tuple<typename std::conditional<(sizeof(Args) > sizeof(void*)), const Args&, const Args>::type...> v;
+    std::tuple<std::conditional_t<(sizeof(Args) > sizeof(void*)), const Args&, const Args>...> v;
   };
 
   template <class T, class S>
@@ -200,6 +208,7 @@ class GPUReconstructionProcessing : public GPUReconstruction
   template <class T, int32_t J = -1>
   HighResTimer& getTimer(const char* name, int32_t num = -1);
 
+  std::unique_ptr<GPUDefParameters> mParCPUOwner, mParDeviceOwner;
   GPUDefParameters* mParCPU = nullptr;
   GPUDefParameters* mParDevice = nullptr;
 
@@ -208,13 +217,13 @@ class GPUReconstructionProcessing : public GPUReconstruction
   timerMeta* getTimerById(uint32_t id, bool increment = true);
   timerMeta* insertTimer(uint32_t id, std::string&& name, int32_t J, int32_t num, int32_t type, RecoStep step);
 
-  static std::atomic_flag mTimerFlag;
+  static inline std::atomic_flag mTimerFlag;
 };
 
 template <class T>
 inline void GPUReconstructionProcessing::AddGPUEvents(T*& events)
 {
-  mEvents.emplace_back(std::vector<deviceEvent>(sizeof(T) / sizeof(deviceEvent)));
+  mEvents.emplace_back(sizeof(T) / sizeof(deviceEvent));
   events = (T*)mEvents.back().data();
 }
 

@@ -17,6 +17,11 @@
 
 #include "TLinearFitter.h"
 #include <algorithm>
+#include <iterator>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 using namespace o2::gpu;
 
@@ -145,13 +150,15 @@ Type MultivariatePolynomialHelper<0, 0, false>::combination_with_repetiton(const
             term *= x[pos[i]];
           }
           val += term;
-        } else {
+        } else if constexpr (std::is_same_v<Type, std::vector<std::string>>) {
           std::string term{};
           for (size_t i = 1; i <= degree; ++i) {
             term += fmt::format("x[{}] * ", pos[i]);
           }
           term += fmt::format("par[{}]", indexPar++);
-          val.emplace_back(term);
+          val.emplace_back(std::move(term));
+        } else {
+          static_assert(sizeof(Type) == 0, "Invalid template");
         }
       }
 

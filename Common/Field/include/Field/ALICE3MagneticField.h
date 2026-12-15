@@ -74,7 +74,7 @@ class ALICE3MagneticField : public FairField
   void init();
   void initJITFieldFunction();
 
-  //  ClassDefOverride(o2::field::ALICE3MagneticField, 1)
+  ClassDefOverride(ALICE3MagneticField, 1);
 };
 
 } // end namespace field

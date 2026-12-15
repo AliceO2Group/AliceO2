@@ -21,6 +21,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <map>
 
 #include "Framework/Logger.h"
@@ -28,9 +30,25 @@
 namespace o2::tpc
 {
 
+namespace
+{
+std::string trim(const std::string& str)
+{
+  const auto s = str.find_first_not_of(" \t\r\n");
+  const auto e = str.find_last_not_of(" \t\r\n");
+  return (s == std::string::npos) ? "" : str.substr(s, e - s + 1);
+}
+
+/// true if the string is a non-empty sequence of digits
+bool isNumber(const std::string& str)
+{
+  return !str.empty() && std::all_of(str.begin(), str.end(), [](unsigned char c) { return std::isdigit(c); });
+}
+} // namespace
+
 int SectorEdgeFluctuations::parseSectorId(const std::string& sectorStr)
 {
-  if (sectorStr.size() < 2) {
+  if (sectorStr.size() < 2 || sectorStr.size() > 3) {
     return -1;
   }
 
@@ -39,18 +57,40 @@ int SectorEdgeFluctuations::parseSectorId(const std::string& sectorStr)
     return -1;
   }
 
-  int num = -1;
-  try {
-    num = std::stoi(sectorStr.substr(1));
-  } catch (...) {
+  // the sector number: digits only, nothing after it
+  const std::string numStr = sectorStr.substr(1);
+  if (!isNumber(numStr)) {
     return -1;
   }
+  const int num = std::stoi(numStr);
 
   if (num < 0 || num > 17) {
     return -1;
   }
 
   return (side == 'A') ? num : (num + SECTORSPERSIDE);
+}
+
+std::pair<int, int> SectorEdgeFluctuations::parseBoundaryId(const std::string& boundaryStr)
+{
+  const auto barPos = boundaryStr.find('|');
+  if (barPos == std::string::npos || boundaryStr.find('|', barPos + 1) != std::string::npos) {
+    return {-1, -1};
+  }
+  const int sec0 = parseSectorId(trim(boundaryStr.substr(0, barPos)));
+  const int sec1 = parseSectorId(trim(boundaryStr.substr(barPos + 1)));
+  if (sec0 < 0 || sec1 < 0 || (sec0 / SECTORSPERSIDE) != (sec1 / SECTORSPERSIDE)) {
+    return {-1, -1};
+  }
+  const int sideOffset = (sec0 / SECTORSPERSIDE) * SECTORSPERSIDE;
+  const auto next = [sideOffset](int sec) { return sideOffset + (sec - sideOffset + 1) % SECTORSPERSIDE; };
+  if (next(sec0) == sec1) {
+    return {sec0, sec1};
+  }
+  if (next(sec1) == sec0) {
+    return {sec1, sec0};
+  }
+  return {-1, -1};
 }
 
 bool SectorEdgeFluctuations::loadFromCSVFile(const std::string& filename)
@@ -83,10 +123,7 @@ bool SectorEdgeFluctuations::loadFromCSVFile(const std::string& filename)
       std::stringstream ss(line);
       std::string tok;
       while (std::getline(ss, tok, ',')) {
-        // trim leading/trailing whitespace
-        const auto s = tok.find_first_not_of(" \t\r\n");
-        const auto e = tok.find_last_not_of(" \t\r\n");
-        tokens.push_back((s == std::string::npos) ? "" : tok.substr(s, e - s + 1));
+        tokens.push_back(trim(tok));
       }
     }
 
@@ -99,6 +136,9 @@ bool SectorEdgeFluctuations::loadFromCSVFile(const std::string& filename)
 
     int run = -1;
     try {
+      if (!isNumber(tokens[0])) {
+        throw std::invalid_argument(tokens[0]);
+      }
       run = std::stoi(tokens[0]);
     } catch (...) {
       LOGP(warning, "SectorEdgeFluctuations: cannot parse run number on line {}", lineNum);
@@ -108,6 +148,9 @@ bool SectorEdgeFluctuations::loadFromCSVFile(const std::string& filename)
 
     SectorEdgeInterval interval;
     try {
+      if (!isNumber(tokens[1]) || !isNumber(tokens[2])) {
+        throw std::invalid_argument(tokens[1] + ", " + tokens[2]);
+      }
       interval.startTimeMS = std::stoll(tokens[1]);
       interval.endTimeMS = std::stoll(tokens[2]);
     } catch (...) {
@@ -122,43 +165,76 @@ bool SectorEdgeFluctuations::loadFromCSVFile(const std::string& filename)
       continue;
     }
 
-    // tokens[4] is the human-readable label; sectors start at index 5
+    // deduplicate: last occurrence of a sector edge in the line wins
+    const auto setScale = [](std::vector<std::pair<int, float>>& sectors, int sectorId, float scale) {
+      auto dup = std::find_if(sectors.begin(), sectors.end(), [sectorId](const std::pair<int, float>& p) { return p.first == sectorId; });
+      if (dup != sectors.end()) {
+        dup->second = scale;
+      } else {
+        sectors.emplace_back(sectorId, scale);
+      }
+    };
+
+    // tokens[4] is the human-readable label; sectors and boundaries start at index 5
+    int nTokens = 0;
     for (size_t i = 5; i < tokens.size(); ++i) {
+      if (tokens[i].empty()) {
+        continue;
+      }
+      ++nTokens;
       std::string sectorStr = tokens[i];
       float scale = 1.0f;
 
-      // parse optional "SectorID=scale" suffix
+      // parse optional "SectorID=scale" / "BoundaryID=scale" suffix
       const auto eqPos = sectorStr.find('=');
       if (eqPos != std::string::npos) {
+        const std::string scaleStr = trim(sectorStr.substr(eqPos + 1));
+        size_t nUsed = 0;
         try {
-          scale = std::stof(sectorStr.substr(eqPos + 1));
+          scale = std::stof(scaleStr, &nUsed);
         } catch (...) {
-          LOGP(warning, "SectorEdgeFluctuations: cannot parse scale in '{}' on line {}, using 1.0", tokens[i], lineNum);
+          nUsed = 0;
         }
-        sectorStr = sectorStr.substr(0, eqPos);
+        if (scaleStr.empty() || nUsed != scaleStr.size() || !std::isfinite(scale)) {
+          LOGP(warning, "SectorEdgeFluctuations: cannot parse scale in '{}' on line {}, skipping token", tokens[i], lineNum);
+          continue;
+        }
+        sectorStr = trim(sectorStr.substr(0, eqPos));
       }
 
+      // boundary "A3|A4": scale of the upper edge of A3 (CalSecEdgeCorrection) and of the lower edge of A4 (CalSecEdgeCorrLower)
+      if (sectorStr.find('|') != std::string::npos) {
+        const auto [secLow, secUp] = parseBoundaryId(sectorStr);
+        if (secLow < 0) {
+          LOGP(warning, "SectorEdgeFluctuations: unknown boundary '{}' on line {}, skipping token", sectorStr, lineNum);
+          continue;
+        }
+        setScale(interval.sectors, secLow, scale);
+        setScale(interval.sectorsLower, secUp, scale);
+        continue;
+      }
+
+      // sector "A3": both edges of A3
       const int sectorId = parseSectorId(sectorStr);
       if (sectorId < 0) {
         LOGP(warning, "SectorEdgeFluctuations: unknown sector '{}' on line {}, skipping token", sectorStr, lineNum);
         continue;
       }
-
-      // deduplicate: last occurrence in the line wins
-      auto dup = std::find_if(interval.sectors.begin(), interval.sectors.end(), [sectorId](const std::pair<int, float>& p) { return p.first == sectorId; });
-      if (dup != interval.sectors.end()) {
-        dup->second = scale;
-      } else {
-        interval.sectors.emplace_back(sectorId, scale);
-      }
+      setScale(interval.sectors, sectorId, scale);
+      setScale(interval.sectorsLower, sectorId, scale);
     }
 
-    if (interval.sectors.empty()) {
-      // no sector tokens (or all invalid): apply interval to all 36 sectors
+    if (nTokens == 0) {
+      // no sector or boundary tokens: both edges of all 36 sectors
       const int nSec = SECTORSPERSIDE * SIDES;
       for (int s = 0; s < nSec; ++s) {
         interval.sectors.emplace_back(s, 1.0f);
+        interval.sectorsLower.emplace_back(s, 1.0f);
       }
+    } else if (interval.sectors.empty() && interval.sectorsLower.empty()) {
+      LOGP(warning, "SectorEdgeFluctuations: no valid sector or boundary on line {}, skipping line", lineNum);
+      ++nSkipped;
+      continue;
     }
     mIntervals[run].push_back(std::move(interval));
     ++nLoaded;
@@ -175,7 +251,7 @@ bool SectorEdgeFluctuations::loadFromCSVFile(const std::string& filename)
   return true;
 }
 
-std::vector<std::pair<int, float>> SectorEdgeFluctuations::getSectorsAtTime(int run, Long64_t timestampMS) const
+std::vector<std::pair<int, float>> SectorEdgeFluctuations::getSectorsAtTime(int run, Long64_t timestampMS, bool lowerMap) const
 {
   const auto runIt = mIntervals.find(run);
   if (runIt == mIntervals.end()) {
@@ -195,7 +271,7 @@ std::vector<std::pair<int, float>> SectorEdgeFluctuations::getSectorsAtTime(int 
     if (it->endTimeMS < timestampMS) {
       continue;
     }
-    for (const auto& [sector, scale] : it->sectors) {
+    for (const auto& [sector, scale] : (lowerMap ? it->sectorsLower : it->sectors)) {
       auto sit = sectorBestScale.find(sector);
       if (sit == sectorBestScale.end() || it->endTimeMS > sit->second.second) {
         sectorBestScale[sector] = {scale, it->endTimeMS};

@@ -73,17 +73,17 @@ class Spline1DHelperOld
 
   /// Create best-fit spline parameters for a given input function F
   void approximateFunction(Spline1DContainer<DataT, FlatObject>& spline,
-                           double xMin, double xMax, std::function<void(double x, double f[/*spline.getFdimensions()*/])> F,
+                           double xMin, double xMax, const std::function<void(double x, double f[/*spline.getFdimensions()*/])>& F,
                            int32_t nAuxiliaryDataPoints = 4);
 
   /// Create best-fit spline parameters gradually for a given input function F
   void approximateFunctionGradually(Spline1DContainer<DataT, FlatObject>& spline,
-                                    double xMin, double xMax, std::function<void(double x, double f[/*spline.getFdimensions()*/])> F,
+                                    double xMin, double xMax, const std::function<void(double x, double f[/*spline.getFdimensions()*/])>& F,
                                     int32_t nAuxiliaryDataPoints = 4);
 
   /// Create classic spline parameters for a given input function F
   void approximateFunctionClassic(Spline1DContainer<DataT, FlatObject>& spline,
-                                  double xMin, double xMax, std::function<void(double x, double f[/*spline.getFdimensions()*/])> F);
+                                  double xMin, double xMax, const std::function<void(double x, double f[/*spline.getFdimensions()*/])>& F);
 
   /// _______________   Interface for a step-wise construction of the best-fit spline   ________________________
 
@@ -94,10 +94,10 @@ class Spline1DHelperOld
   int32_t setSpline(const Spline1DContainer<DataT, FlatObject>& spline, int32_t nFdimensions, double xMin, double xMax, double vx[], int32_t nDataPoints);
 
   /// approximate std::function, output in Fparameters
-  void approximateFunction(DataT* Fparameters, double xMin, double xMax, std::function<void(double x, double f[])> F) const;
+  void approximateFunction(DataT* Fparameters, double xMin, double xMax, const std::function<void(double x, double f[])>& F) const;
 
   /// approximate std::function gradually, output in Fparameters
-  void approximateFunctionGradually(DataT* Fparameters, double xMin, double xMax, std::function<void(double x, double f[])> F) const;
+  void approximateFunctionGradually(DataT* Fparameters, double xMin, double xMax, const std::function<void(double x, double f[])>& F) const;
 
   /// number of data points
   int32_t getNumberOfDataPoints() const { return mDataPoints.size(); }

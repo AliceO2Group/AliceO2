@@ -14,7 +14,7 @@
 
 // GPUChkErr and GPUChkErrI will both check x for an error, using the loaded backend of GPUReconstruction (requiring GPUReconstruction.h to be included by the user).
 // In case of an error, it will print out the corresponding CUDA / HIP / OpenCL error code
-// GPUChkErr will download GPUReconstruction error values from GPU, print them, and terminate the application with an exception if an error occured.
+// GPUChkErr will download GPUReconstruction error values from GPU, print them, and terminate the application with an exception if an error occurred.
 // GPUChkErrI will return 0 or 1, depending on whether an error has occurred.
 // These Macros must be called ona GPUReconstruction instance.
 // The GPUChkErrS and GPUChkErrSI are similar but static, without required GPUReconstruction instance.
@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <functional>
 #include <stdexcept>
+#include <cstddef>
 
 namespace o2::gpu::internal
 {
@@ -56,7 +57,7 @@ static inline int32_t GPUReconstructionChkErr(const int64_t error, const char* f
   if (retVal && failOnError) {
     throw std::runtime_error("GPU API Call Failure");
   }
-  return error;
+  return retVal;
 }
 #undef GPUCOMMON_INTERNAL_CAT_A
 #undef GPUCOMMON_INTERNAL_CAT

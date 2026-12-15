@@ -47,6 +47,24 @@ void SVertexer::process(const o2::globaltracking::RecoContainer& recoData, o2::f
   mPVertices = recoData.getPrimaryVertices();
   buildT2V(recoData); // build track->vertex refs from vertex->track (if other workflow will need this, consider producing a message in the VertexTrackMatcher)
   int ntrP = mTracksPool[POS].size(), ntrN = mTracksPool[NEG].size();
+  mV0Rejections.clear();
+#ifdef _FILL_SV_POOL_REJECTIONS_
+  for (auto& m : mV0RejectionsTmp) {
+    m.clear();
+  }
+  for (int pn = 0; pn < 2; pn++) { // MC labels of pool tracks and PVs, needed to record the V0 pairs rejection
+    mPoolMCLabels[pn].clear();
+    if (mUseMC) {
+      mPoolMCLabels[pn].reserve(mTracksPool[pn].size());
+      for (const auto& t : mTracksPool[pn]) {
+        mPoolMCLabels[pn].push_back(recoData.getTrackMCLabel(t.gid));
+      }
+    }
+  }
+  if (mUseMC) {
+    mPVMCLabels = recoData.getPrimaryVertexMCLabels();
+  }
+#endif
   if (mStrTracker) {
     mStrTracker->loadData(recoData);
     mStrTracker->prepareITStracks();
@@ -79,6 +97,14 @@ void SVertexer::process(const o2::globaltracking::RecoContainer& recoData, o2::f
       checkV0(seedP, seedN, itp, itn, iThread);
     }
   }
+#ifdef _FILL_SV_POOL_REJECTIONS_
+  for (auto& m : mV0RejectionsTmp) { // merge per-thread maps (same GID pair can be checked more than once, e.g. for TPC clones of different vertices)
+    for (const auto& [key, rej] : m) {
+      mV0Rejections[key] |= rej;
+    }
+    m.clear();
+  }
+#endif
 
   produceOutput(pc);
 }
@@ -346,6 +372,7 @@ void SVertexer::setupThreads()
   mCascadesTmp.resize(mNThreads);
   m3bodyTmp.resize(mNThreads);
   mV0sIdxTmp.resize(mNThreads);
+  mV0RejectionsTmp.resize(mNThreads);
   mCascadesIdxTmp.resize(mNThreads);
   m3bodyIdxTmp.resize(mNThreads);
   mFitterV0.resize(mNThreads);
@@ -604,13 +631,25 @@ void SVertexer::buildT2V(const o2::globaltracking::RecoContainer& recoData) // a
 bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, int iN, int ithread)
 {
   auto& fitterV0 = mFitterV0[ithread];
+  // pair rejection info is collected only in MC, for the pairs of likely daughters of the same MC particle
+#ifdef _FILL_SV_POOL_REJECTIONS_
+  const bool mcPair = mUseMC && isSameMCParent(iP, iN);
+  const o2::MCCompLabel mcLab = mcPair ? mPoolMCLabels[POS][iP] : o2::MCCompLabel{};
+  if (mcPair) {
+    mV0RejectionsTmp[ithread][o2::dataformats::V0RejRecord::getV0RejectionKey(seedP.gid, seedN.gid)] |= V0RejBit(V0Checked);
+  }
+#else
+  constexpr bool mcPair = false;
+#endif
+  uint32_t rejAfter3Body = 0, rejIfNotCasc = 0; // reasons of the deferred rejections
+  bool pvMatchInList = false;                   // MC event of some vertex compatible with both prongs coincides with their event
   // Fast rough cuts on pairs before feeding to DCAFitter, tracks are not in the same Frame or at same X
   bool isTPConly = (seedP.gid.getSource() == GIndex::TPC || seedN.gid.getSource() == GIndex::TPC);
   if (mSVParams->mTPCTrackPhotonTune && isTPConly) {
     // Check if Tgl is close enough
     if (std::abs(seedP.getTgl() - seedN.getTgl()) > mSVParams->maxV0TglAbsDiff) {
       LOG(debug) << "RejTgl";
-      return false;
+      return rejectV0(mcPair, seedP, seedN, ithread, V0RejTgl);
     }
     // Check in transverse plane
     float sna, csa;
@@ -625,7 +664,7 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
     float dcr = c2c - r2r;
     if (std::abs(dcr) > mSVParams->mTPCTrackD2R) {
       LOG(debug) << "RejD2R " << c2c << " " << r2r << " " << dcr;
-      return false;
+      return rejectV0(mcPair, seedP, seedN, ithread, V0RejD2R);
     }
     // Will the conversion point look somewhat reasonable
     float r1_r = trkPosCircle.rC / r2r;
@@ -633,7 +672,7 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
     float dR = std::hypot(r2_r * trkPosCircle.xC + r1_r * trkEleCircle.xC, r2_r * trkPosCircle.yC + r1_r * trkEleCircle.yC);
     if (dR > mSVParams->mTPCTrackDR) {
       LOG(debug) << "RejDR" << dR;
-      return false;
+      return rejectV0(mcPair, seedP, seedN, ithread, V0RejDR);
     }
 
     // Setup looser cuts for the DCAFitter
@@ -655,7 +694,7 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
 
   if (nCand == 0) { // discard this pair
     LOG(debug) << "RejDCAFitter";
-    return false;
+    return rejectV0(mcPair, seedP, seedN, ithread, V0RejDCAFitter);
   }
   const auto& v0XYZ = fitterV0.getPCACandidate();
   // validate V0 radial position
@@ -663,7 +702,7 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
   float dxv0 = v0XYZ[0] - mMeanVertex.getX(), dyv0 = v0XYZ[1] - mMeanVertex.getY(), r2v0 = dxv0 * dxv0 + dyv0 * dyv0;
   if (r2v0 < mMinR2ToMeanVertex) {
     LOG(debug) << "RejMinR2ToMeanVertex";
-    return false;
+    return rejectV0(mcPair, seedP, seedN, ithread, V0RejMinR2ToMeanVertex);
   }
   float rv0 = std::sqrt(r2v0), drv0P = rv0 - seedP.minR, drv0N = rv0 - seedN.minR;
   // upper side of the causality check: the V0 must not lie beyond the innermost measured point of a prong. The lower side
@@ -674,12 +713,12 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
   if (drv0PUp > mSVParams->causalityRTolerance || drv0P < -mSVParams->maxV0ToProngsRDiff ||
       drv0NUp > mSVParams->causalityRTolerance || drv0N < -mSVParams->maxV0ToProngsRDiff) {
     LOG(debug) << "RejCausality " << drv0PUp << " " << drv0P << " " << drv0NUp << " " << drv0N;
-    return false;
+    return rejectV0(mcPair, seedP, seedN, ithread, V0RejCausality);
   }
   const int cand = 0;
   if (!fitterV0.isPropagateTracksToVertexDone(cand) && !fitterV0.propagateTracksToVertex(cand)) {
     LOG(debug) << "RejProp failed";
-    return false;
+    return rejectV0(mcPair, seedP, seedN, ithread, V0RejPropagation);
   }
   const auto& trPProp = fitterV0.getTrack(0, cand);
   const auto& trNProp = fitterV0.getTrack(1, cand);
@@ -694,11 +733,11 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
   float pt2V0 = pV0[0] * pV0[0] + pV0[1] * pV0[1], prodXYv0 = dxv0 * pV0[0] + dyv0 * pV0[1], tDCAXY = prodXYv0 / pt2V0;
   if (pt2V0 < mMinPt2V0) { // pt cut
     LOG(debug) << "RejPt2 " << pt2V0;
-    return false;
+    return rejectV0(mcPair, seedP, seedN, ithread, V0RejPt2);
   }
   if (pV0[2] * pV0[2] / pt2V0 > mMaxTgl2V0) { // tgLambda cut
     LOG(debug) << "RejTgL " << pV0[2] * pV0[2] / pt2V0;
-    return false;
+    return rejectV0(mcPair, seedP, seedN, ithread, V0RejTgLambda);
   }
   float p2V0 = pt2V0 + pV0[2] * pV0[2], ptV0 = std::sqrt(pt2V0);
   // apply mass selections
@@ -751,9 +790,10 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
   if (!goodHyp && mSVParams->checkV0Hypothesis) {
     LOG(debug) << "RejHypo";
     if (!checkFor3BodyDecays && !checkForCascade) {
-      return false;
+      return rejectV0(mcPair, seedP, seedN, ithread, V0RejHypothesis);
     } else {
       rejectAfter3BodyCheck = true;
+      rejAfter3Body |= V0RejBit(V0RejHypothesis);
     }
   }
 
@@ -764,9 +804,10 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
     if (dca2 > mMaxDCAXY2ToMeanVertexV0Casc || cosPAXY < mSVParams->minCosPAXYMeanVertexCascV0) {
       LOG(debug) << "Rej for cascade DCAXY2: " << dca2 << " << cosPAXY: " << cosPAXY;
       if (!checkFor3BodyDecays) {
-        return false;
+        return rejectV0(mcPair, seedP, seedN, ithread, V0RejCascDCAXY);
       } else {
         rejectAfter3BodyCheck = true;
+        rejAfter3Body |= V0RejBit(V0RejCascDCAXY);
       }
     }
   }
@@ -780,16 +821,18 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
   if (dca2 > mMaxDCAXY2ToMeanVertex || cosPAXY < mSVParams->minCosPAXYMeanVertex) {
     if (checkForCascade) {
       rejectIfNotCascade = true;
+      rejIfNotCasc |= V0RejBit(V0RejDCAXY);
     } else if (checkFor3BodyDecays) {
       rejectAfter3BodyCheck = true;
+      rejAfter3Body |= V0RejBit(V0RejDCAXY);
     } else {
       if (mSVParams->mTPCTrackPhotonTune && isTPConly) {
         // Check for looser cut for tpc-only photons only
         if (dca2 > mSVParams->mTPCTrackMaxDCAXY2ToMeanVertex) {
-          return false;
+          return rejectV0(mcPair, seedP, seedN, ithread, V0RejDCAXY);
         }
       } else {
-        return false;
+        return rejectV0(mcPair, seedP, seedN, ithread, V0RejDCAXY);
       }
     }
   }
@@ -803,6 +846,11 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
 
   for (int iv = vlist.getMin(); iv <= vlist.getMax(); iv++) {
     const auto& pv = mPVertices[iv];
+#ifdef _FILL_SV_POOL_REJECTIONS_
+    if (mcPair && pvMatchesMCLabel(mcLab, iv)) {
+      pvMatchInList = true;
+    }
+#endif
     const auto v0XYZ = fitterV0.getPCACandidatePos(cand);
     // check cos of pointing angle
     float dx = v0XYZ[0] - pv.getX(), dy = v0XYZ[1] - pv.getY(), dz = v0XYZ[2] - pv.getZ(), prodXYZv0 = dx * pV0[0] + dy * pV0[1] + dz * pV0[2];
@@ -822,13 +870,19 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
     bestCosPA = cosPA;
   }
   if (!candFound) {
-    return false;
+    return rejectV0(mcPair && pvMatchInList, seedP, seedN, ithread, V0RejCosPA);
   }
   if (bestCosPA < mSVParams->minCosPACascV0) {
     rejectAfter3BodyCheck = true;
+    if (pvMatchInList) {
+      rejAfter3Body |= V0RejBit(V0RejCosPACascV0);
+    }
   }
   if (bestCosPA < mSVParams->minCosPA && checkForCascade) {
     rejectIfNotCascade = true;
+    if (pvMatchInList) {
+      rejIfNotCasc |= V0RejBit(V0RejCosPA);
+    }
   }
   int nV0Ini = mV0sIdxTmp[ithread].size();
   // check 3 body decays
@@ -838,7 +892,7 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
     n3bodyDecays += check3bodyDecays(v0Idxnew, v0new, rv0, pV0, p2V0, iP, POS, vlist, ithread);
   }
   if (rejectAfter3BodyCheck) {
-    return false;
+    return rejectV0(mcPair, seedP, seedN, ithread, rejAfter3Body);
   }
 
   // check cascades
@@ -875,6 +929,8 @@ bool SVertexer::checkV0(const TrackCand& seedP, const TrackCand& seedN, int iP, 
     if (mSVParams->createFullV0s) {
       mV0sTmp[ithread].push_back(v0new);
     }
+  } else {
+    rejectV0(mcPair, seedP, seedN, ithread, rejIfNotCasc | V0RejBit(V0RejNotUsedAsCascV0));
   }
 
   if (mStrTracker) {
@@ -1034,7 +1090,12 @@ int SVertexer::checkCascades(const V0Index& v0Idx, const V0& v0, float rv0, std:
         mV0sIdxTmp[ithread].emplace_back(cascVtxID, v0Idx.getProngs());
         if (mSVParams->createFullV0s) {
           mV0sTmp[ithread].push_back(v0);
-          float dx = v0.getX() - pv.getX(), dy = v0.getY() - pv.getY(), dz = v0.getZ() - pv.getZ(), prodXYZ = dx * pV0[0] + dy * pV0[1] + dz * pV0[2];
+          // cosPA to the cascade's vertex: the V0 position in global coordinates (getX/getY are in the V0's sector frame)
+          const auto v0XYZ = v0.getXYZGlo();
+          float dx = v0XYZ.X() - pv.getX();
+          float dy = v0XYZ.Y() - pv.getY();
+          float dz = v0XYZ.Z() - pv.getZ();
+          float prodXYZ = dx * pV0[0] + dy * pV0[1] + dz * pV0[2];
           mV0sTmp[ithread].back().setCosPA(prodXYZ / std::sqrt((dx * dx + dy * dy + dz * dz) * p2V0));
         }
       }

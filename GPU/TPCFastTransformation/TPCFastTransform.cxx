@@ -21,11 +21,11 @@
 #include "TPCFastTransform.h"
 #include "GPUCommonLogger.h"
 
-#include <iostream>
 
 #if !defined(GPUCA_STANDALONE)
 #include "TFile.h"
 #include "GPUCommonLogger.h"
+#include <string>
 #endif
 
 using namespace o2::gpu;

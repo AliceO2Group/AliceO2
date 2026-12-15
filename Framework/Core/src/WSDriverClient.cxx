@@ -308,7 +308,7 @@ void WSDriverClient::awake()
 
 void WSDriverClient::flushPending(ServiceRegistryRef mainThreadRef)
 {
-  if (mainThreadRef.isMainThread() == false) {
+  if (mainThreadRef.isGlobalContext() == false) {
     LOG(error) << "flushPending not called from main thread";
   }
   std::lock_guard<std::mutex> lock(mClientMutex);

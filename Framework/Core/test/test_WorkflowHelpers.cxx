@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <memory>
 #include <list>
+#include <random>
 
 using namespace o2::framework;
 
@@ -645,6 +646,70 @@ TEST_CASE("TestOriginWildcard")
     {
       REQUIRE(inActions[ai].requiresNewDevice == expectedInActions[ai].requiresNewDevice);
       REQUIRE(inActions[ai].requiresNewChannel == expectedInActions[ai].requiresNewChannel);
+    }
+  }
+}
+
+// B declares a: TST/A/1 and b: TST/A, A outputs TST/A/1 ... TST/A/n. The edges
+// A->B of a and b have the same (consumer, timeIndex, producer, producerTimeIndex):
+// B's routes must follow the declaration order, a before b, whatever the order
+// of the edges, or b takes TST/A/1 and a starves. With x: TST/C from C declared
+// first and n = 32, std::sort used to put b first even on the edges in the order
+// constructGraph makes them.
+TEST_CASE("TestSortEdgesTies")
+{
+  for (size_t n : {2, 32}) {
+    for (bool withC : {false, true}) {
+      Outputs outputs;
+      for (size_t i = 1; i <= n; ++i) {
+        outputs.emplace_back(OutputSpec{"TST", "A", static_cast<o2::header::DataHeader::SubSpecificationType>(i)});
+      }
+      Inputs inputs{InputSpec{"a", "TST", "A", 1}, InputSpec{"b", ConcreteDataTypeMatcher{"TST", "A"}}};
+      WorkflowSpec workflow{{"A", {}, outputs}, {"B", inputs}};
+      if (withC) {
+        workflow[1].inputs.insert(workflow[1].inputs.begin(), InputSpec{"x", "TST", "C"});
+        workflow.push_back({"C", {}, {OutputSpec{"TST", "C"}}});
+      }
+      std::vector<DeviceConnectionEdge> edges;
+      std::vector<OutputSpec> allOutputs;
+      std::vector<LogicalForwardInfo> forwards;
+      WorkflowHelpers::constructGraph(workflow, edges, allOutputs, forwards);
+      REQUIRE(edges.size() == n + 1 + withC);
+
+      auto sorted = [](std::vector<DeviceConnectionEdge> const& edges) {
+        std::vector<size_t> inIndex;
+        std::vector<size_t> outIndex;
+        WorkflowHelpers::sortEdges(inIndex, outIndex, edges);
+        std::vector<std::tuple<size_t, size_t, size_t, size_t, size_t, size_t, bool>> result;
+        for (auto i : inIndex) {
+          auto& e = edges[i];
+          result.emplace_back(e.producer, e.consumer, e.timeIndex, e.producerTimeIndex, e.outputGlobalIndex, e.consumerInputIndex, e.isForward);
+        }
+        for (auto i : outIndex) {
+          auto& e = edges[i];
+          result.emplace_back(e.producer, e.consumer, e.timeIndex, e.producerTimeIndex, e.outputGlobalIndex, e.consumerInputIndex, e.isForward);
+        }
+        return result;
+      };
+      auto expected = sorted(edges);
+      // The routes are B's inputs in the order of their first in-edge.
+      std::vector<size_t> routes;
+      for (size_t i = 0; i < edges.size(); ++i) {
+        auto inputIndex = std::get<5>(expected[i]);
+        if (std::find(routes.begin(), routes.end(), inputIndex) == routes.end()) {
+          routes.push_back(inputIndex);
+        }
+      }
+      INFO("n = " << n << ", withC = " << withC);
+      REQUIRE(routes == (withC ? std::vector<size_t>{1, 2, 0} : std::vector<size_t>{0, 1}));
+
+      std::mt19937 gen(42);
+      for (int pi = 0; pi < 64; ++pi) {
+        auto permuted = edges;
+        std::shuffle(permuted.begin(), permuted.end(), gen);
+        INFO("permutation " << pi);
+        REQUIRE(sorted(permuted) == expected);
+      }
     }
   }
 }

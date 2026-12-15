@@ -23,6 +23,9 @@
 #include "Spline.h"
 #include "GPUCommonRtypes.h"
 #include "DataFormatsTPC/Defs.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <string>
+#endif
 
 #if !defined(GPUCA_GPUCODE) && !defined(GPUCA_STANDALONE) // code invisible on GPU and in the standalone compilation
 #include <fmt/format.h>

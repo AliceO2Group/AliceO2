@@ -19,6 +19,7 @@
 #include <cstring>
 #include <tuple>
 #include <stdexcept>
+#include <string_view>
 
 using namespace o2::gpu;
 
@@ -41,10 +42,11 @@ static inline T* createHelper(Args... args)
 
 void* GPUTrackingDisplayLoader(const char* type, void* args)
 {
-  if (strcmp(type, "display") == 0) {
+  const std::string_view t = type;
+  if (t == "display") {
     auto x = (std::tuple<GPUDisplayFrontend*, GPUChainTracking*, GPUQA*, const GPUParam*, const GPUCalibObjectsConst*, const GPUSettingsDisplay*, const GPUSettingsProcessing*>*)args;
     return std::apply([](auto&&... y) { return internal::createHelper<GPUDisplay>(y...); }, *x);
-  } else if (strcmp(type, "frontend") == 0) {
+  } else if (t == "frontend") {
     auto x = (std::tuple<const char*>*)args;
     return std::apply([](auto&&... y) { return GPUDisplayFrontend::getFrontend(y...); }, *x);
   } else {

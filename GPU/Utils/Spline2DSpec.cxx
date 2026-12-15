@@ -210,7 +210,7 @@ void Spline2DContainerBase<DataT, FlatBase>::recreate(int32_t nYdim,
 template <typename DataT, class FlatBase>
 void Spline2DContainerBase<DataT, FlatBase>::approximateFunction(
   double x1Min, double x1Max, double x2Min, double x2Max,
-  std::function<void(double x1, double x2, double f[])> F,
+  const std::function<void(double x1, double x2, double f[])>& F,
   int32_t nAuxiliaryDataPointsX1, int32_t nAuxiliaryDataPointsX2)
 {
   /// approximate a function F with this spline
@@ -221,7 +221,7 @@ void Spline2DContainerBase<DataT, FlatBase>::approximateFunction(
 template <typename DataT, class FlatBase>
 void Spline2DContainerBase<DataT, FlatBase>::approximateFunctionViaDataPoints(
   double x1Min, double x1Max, double x2Min, double x2Max,
-  std::function<void(double x1, double x2, double f[])> F,
+  const std::function<void(double x1, double x2, double f[])>& F,
   int32_t nAuxiliaryDataPointsX1, int32_t nAuxiliaryDataPointsX2)
 {
   /// approximate a function F with this spline

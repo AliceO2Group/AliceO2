@@ -26,7 +26,6 @@ using namespace o2::gpu;
 GPUd() void GPUTPCCompressionTrackModel::Init(float x, float y, float z, float alpha, uint8_t qPt, const GPUParam& GPUrestrict() param)
 {
   mProp.SetMaterialTPC();
-  mProp.SetMaxSinPhi(constants::MAX_SIN_PHI);
   mProp.SetSeedingErrors(true); // Larger errors for seeds, better since we don't start with good hypothesis
   mProp.SetFitInProjections(true);
   mProp.SetPropagateBzOnly(true);
@@ -888,10 +887,7 @@ GPUd() float GPUTPCCompressionTrackModel::approximateBetheBloch(float beta2)
 
 GPUd() void GPUTPCCompressionTrackModel::getClusterErrors2(int32_t iRow, float z, float sinPhi, float DzDs, float& ErrY2, float& ErrZ2) const
 {
-  int32_t rowType = iRow < 97 ? (iRow < 63 ? 0 : 1) : (iRow < 127 ? 2 : 3);
-  if (rowType > 2) {
-    rowType = 2;
-  }
+  const int32_t rowType = iRow < 63 ? 0 : (iRow < 97 ? 1 : 2); // No region 3 to be compatible with old data, Rows >= 127 use the parameters of the third region
   constexpr float tpcLength = 250.f - 0.275f;
   z = CAMath::Abs(tpcLength - CAMath::Abs(z));
   float s2 = sinPhi * sinPhi;

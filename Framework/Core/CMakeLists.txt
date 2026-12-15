@@ -68,6 +68,9 @@ o2_add_library(Framework
                        src/SourceInfoHeader.cxx
                        src/DataProcessor.cxx
                        src/DataRelayer.cxx
+                       src/SlotArena.cxx
+                       src/CompletedSlots.cxx
+                       src/OutboundQueue.cxx
                        src/DataRelayerHelpers.cxx
                        src/DataSpecUtils.cxx
                        src/DeviceConfigInfo.cxx
@@ -250,15 +253,20 @@ add_executable(o2-test-framework-core
               test/test_DataModelViews.cxx
               test/test_InputSpan.cxx
               test/test_InputSpec.cxx
+              test/test_LifetimeHelpers.cxx
               test/test_LogParsingHelpers.cxx
               test/test_Mermaid.cxx
               test/test_MessageSet.cxx
+              test/test_MultipartIngress.cxx
               test/test_OptionsHelpers.cxx
               test/test_OverrideLabels.cxx
               test/test_O2DataModelHelpers.cxx
               test/test_RootConfigParamHelpers.cxx
               test/test_ResourcesMonitoringHelpers.cxx
               test/test_Services.cxx
+              test/test_CompletedSlots.cxx
+              test/test_OutboundQueue.cxx
+              test/test_SlotArena.cxx
               test/test_StringHelpers.cxx
               test/test_StaticFor.cxx
               test/test_TableSpawner.cxx
@@ -394,6 +402,7 @@ foreach(w
         Forwarding
         ParallelPipeline
         ParallelProducer
+        PipelinedSourceEndOfStream
         SlowConsumer
         SlowProducerWithWildCard
         SimpleDataProcessingDevice01
@@ -404,6 +413,7 @@ foreach(w
         SimpleWildcard02
         SingleDataSource
         Task
+        TimerForwardingEndOfStream
         ExternalFairMQDeviceWorkflow
         VariablePayloadSequenceWorkflow
         DataDescriptorMatcherWorkflow
@@ -431,6 +441,17 @@ if (BUILD_TESTING)
 # TODO: DanglingInput test not working for the moment [ERROR] Unable to relay
 # part. [WARN] Incoming data is already obsolete, not relaying.
 set_property(TEST test_Framework_test_DanglingInputs PROPERTY DISABLED TRUE)
+# The ended lane never produces its timeslices, so the ordered consumers must not report them as dropped,
+# but they must report a timeframe really missing on the live lane, or dropped by a device upstream.
+set_property(TEST test_Framework_test_PipelinedSourceEndOfStream PROPERTY FAIL_REGULAR_EXPRESSION "CRITICAL\\] Some Lifetime::Timeframe data got dropped")
+# Once its timeframe input ended, a timer input must not move the oldest possible timeslice to wall-clock time.
+set_property(TEST test_Framework_test_TimerForwardingEndOfStream PROPERTY FAIL_REGULAR_EXPRESSION "CRITICAL\\] Some Lifetime::Timeframe data got dropped")
+foreach(missing direct relayed)
+  add_test(NAME test_Framework_test_PipelinedSourceEndOfStream_${missing}
+           COMMAND O2test-framework-PipelinedSourceEndOfStream ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --missing ${missing})
+  set_tests_properties(test_Framework_test_PipelinedSourceEndOfStream_${missing} PROPERTIES LABELS "framework;workflow" TIMEOUT 30
+                       PASS_REGULAR_EXPRESSION "ordered-${missing}\\]: [^ ]*CRITICAL\\] Some Lifetime::Timeframe data got dropped starting at 20[^0-9]")
+endforeach()
 
 endif()
 

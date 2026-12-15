@@ -38,7 +38,7 @@ std::vector<TestPoint> generateUniformTestPoints(int n, double xmin, double ymin
   return testPoints;
 }
 
-static void segmentationList(benchmark::internal::Benchmark* b)
+static void segmentationList(benchmark::Benchmark* b)
 {
   o2::mch::mapping::forOneDetectionElementOfEachSegmentationType([&b](int detElemId) {
     for (auto bending : {true, false}) {

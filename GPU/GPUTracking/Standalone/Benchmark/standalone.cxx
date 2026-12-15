@@ -48,19 +48,24 @@
 
 #include "DataFormatsTPC/CompressedClusters.h"
 
-#include <iostream>
 #include <fstream>
+#include <filesystem>
 #include <cstdio>
 #include <cstring>
-#include <chrono>
-#include <tuple>
 #include <algorithm>
 #include <thread>
 #include <future>
 #include <atomic>
+#include "utils/stdspinlock.h"
 #include <vector>
 #include <map>
 #include <sstream>
+#include <format>
+#include <memory>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -76,6 +81,7 @@
 #include "utils/timer.h"
 #include "utils/qmaths_helpers.h"
 #include "utils/vecpod.h"
+#include "standaloneMultiProcess.h"
 
 using namespace o2::gpu;
 
@@ -96,6 +102,7 @@ std::unique_ptr<GPUDisplayFrontendInterface> eventDisplay;
 std::unique_ptr<GPUReconstructionTimeframe> tf;
 int32_t nEventsInDirectory = 0;
 std::atomic<uint32_t> nIteration, nIterationEnd;
+GPUStandaloneMultiProcess gMultiProcess;
 bool benchmark = false, benchmarkGPU = false; // From configStandalone.benchmark
 
 std::vector<GPUTrackingInOutPointers> ioPtrEvents;
@@ -125,12 +132,12 @@ int32_t ReadConfiguration(int argc, char** argv)
     std::istringstream benchmarkStream(configStandalone.benchmark);
     std::string mode, dev, timing;
     std::getline(std::getline(std::getline(benchmarkStream, mode, '-'), dev, '-'), timing);
-    const bool gpu = benchmarkGPU = dev == "gpu", kernel = timing == "kernel";
+    const bool gpu = benchmarkGPU = dev == "gpu", kernel = timing == "kernel", steps = timing == "steps";
     const bool nSet = configStandalone.nEvents != -1 && configStandalone.nEvents != configStandalone.StartEvent + 1;
-    const bool pipeline = gpu && (mode == "sync" || mode == "combined") && !kernel;
+    const bool pipeline = gpu && (mode == "sync" || mode == "combined") && !kernel && !steps;
     const int32_t iterations = nSet ? configStandalone.nEvents - configStandalone.StartEvent : configStandalone.runs;
     const std::pair<bool, const char*> checks[] = {
-      {(mode != "sync" && mode != "async" && mode != "combined" && mode != "alldetectors") || (!gpu && dev != "cpu") || (!kernel && timing != "wall"), "format must be [sync|async|combined|alldetectors]-[gpu|cpu]-[wall|kernel]"},
+      {(mode != "sync" && mode != "async" && mode != "combined" && mode != "alldetectors") || (!gpu && dev != "cpu") || (!kernel && !steps && timing != "wall"), "format must be [sync|async|combined|alldetectors]-[gpu|cpu]-[wall|steps|kernel]"},
       {(configStandalone.testSync && mode != "sync") || (configStandalone.testAsync && mode != "async") || configStandalone.testSyncAsync, "--sync / --async / --syncAsync contradict the mode"},
       {configStandalone.recoSteps != -1, "--recoSteps must not be set"},
       {configStandalone.proc.debugLevel != -1 && configStandalone.proc.debugLevel != kernel, "--debug contradicts the timing mode"},
@@ -150,6 +157,7 @@ int32_t ReadConfiguration(int argc, char** argv)
     configStandalone.runTRD = mode == "alldetectors" ? 1 : (mode == "async" ? configStandalone.runTRD : 0);
     configStandalone.timeFrameTime = !kernel;
     configStandalone.proc.debugLevel = kernel;
+    configStandalone.proc.recoTaskTiming = steps;
     configStandalone.proc.debugSilent = 1;
     configStandalone.proc.doublePipeline = pipeline;
     if (gpu) {
@@ -266,6 +274,10 @@ int32_t ReadConfiguration(int argc, char** argv)
       return 1;
     }
     configStandalone.proc.tpcSortClusters = true;
+  }
+  if (configStandalone.multiProcess > 1 && (!configStandalone.preloadEvents || configStandalone.dumpEvents || configStandalone.proc.debugLevel >= 6 || configStandalone.proc.debugDumpFinal || configStandalone.promptOnExit)) {
+    printf("multiProcess requires preloadEvents and is incompatible with dumpEvents, debug >= 6, debugDumpFinal and promptOnExit\n");
+    return 1;
   }
   if (configStandalone.proc.doublePipeline && (configStandalone.runs < 4 || !configStandalone.outputcontrolmem)) {
     printf("Double pipeline mode needs at least 4 runs per event and external output. To cycle though multiple events, use --preloadEvents and --runs n for n iterations round-robin\n");
@@ -608,7 +620,7 @@ int32_t SetupReconstruction()
     if (recSetAsync.tpc.rejectionStrategy >= GPUSettings::RejectionStrategyB) {
       procSetAsync.tpcInputWithClusterRejection = 1;
     }
-    GPUChainTracking::ApplySyncSettings(procSetAsync, recSetAsync, stepsAsync.steps, false, true, configStandalone.rundEdx);
+    GPUChainTracking::ApplySyncSettings(procSetAsync, recSetAsync, stepsAsync.steps, false, configStandalone.testSyncAsyncNoSyncSettings < 2, configStandalone.rundEdx);
     finalizeSteps(stepsAsync, procSetAsync);
     recAsync->SetSettings(&grp, &recSetAsync, &procSetAsync, &stepsAsync);
   }
@@ -682,7 +694,7 @@ int32_t ReadEvent(int32_t n)
   if (configStandalone.inputcontrolmem && !configStandalone.preloadEvents) {
     rec->SetInputControl(inputmemory.get(), configStandalone.inputcontrolmem);
   }
-  int32_t r = chainTracking->ReadData((eventsDir + GPUCA_EVDUMP_FILE "." + std::to_string(n) + ".dump").c_str());
+  int32_t r = chainTracking->ReadData(std::format("{}" GPUCA_EVDUMP_FILE ".{}.dump", eventsDir, n).c_str());
   if (r) {
     return r;
   }
@@ -691,7 +703,7 @@ int32_t ReadEvent(int32_t n)
     GPUChainTracking* chain = (configStandalone.testSyncAsyncMC && !configStandalone.testSyncAsyncQcInSync) ? chainTrackingAsync : chainTracking;
     chain->ForceInitQA();
     chain->GetQA()->UpdateChain(chain);
-    if (chain->GetQA()->ReadO2MCData((eventsDir + "mc." + std::to_string(n) + ".dump").c_str()) &&
+    if (chain->GetQA()->ReadO2MCData(std::format("{}mc.{}.dump", eventsDir, n).c_str()) &&
         chain->GetQA()->ReadO2MCData((eventsDir + "mc.0.dump").c_str()) && configStandalone.proc.runQA) {
       throw std::runtime_error("Error reading O2 MC dump");
     }
@@ -770,13 +782,11 @@ void OutputStat(GPUChainTracking* t, size_t* nTracksTotal = nullptr, size_t* nCl
   if (t->GetProcessingSettings().createO2Output) {
     nTracks += t->mIOPtrs.nOutputTracksTPCO2;
   } else {
-    for (uint32_t k = 0; k < t->mIOPtrs.nMergedTracks; k++) {
-      if (t->mIOPtrs.mergedTracks[k].OK()) {
-        nTracks++;
-      }
-    }
+    nTracks = std::count_if(t->mIOPtrs.mergedTracks, t->mIOPtrs.mergedTracks + t->mIOPtrs.nMergedTracks, [](const auto& trk) { return trk.OK(); });
   }
   if (nTracksTotal && nClustersTotal) {
+    static std::atomic_flag statMutex;
+    stdspinlock spinlock(statMutex);
     *nTracksTotal += nTracks;
     *nClustersTotal += t->mIOPtrs.nMergedTrackHits;
   }
@@ -804,6 +814,10 @@ int32_t RunBenchmark(GPUReconstruction* recUse, GPUChainTracking* chainTrackingU
     }
     const GPUTrackingInOutPointers& ioPtrs = ioPtrEvents[!configStandalone.preloadEvents ? 0 : (configStandalone.proc.doublePipeline ? (iteration % ioPtrEvents.size()) : (iEvent - configStandalone.StartEvent))];
     chainTrackingUse->mIOPtrs = ioPtrs;
+    if (timerPipeline && iRun == 0 && !gMultiProcess.Barrier("pipeline start", 2)) { // Both pipeline threads (of all processes with multiProcess) start their first timed iteration together
+      nIteration.store(runs);
+      return 1;
+    }
     if (iteration == (configStandalone.proc.doublePipeline ? 2 : (configStandalone.runs - 1))) {
       if (configStandalone.proc.doublePipeline && timerPipeline) {
         timerPipeline->Start();
@@ -817,6 +831,9 @@ int32_t RunBenchmark(GPUReconstruction* recUse, GPUChainTracking* chainTrackingU
     if (iterationEnd == configStandalone.runs - 1) {
       if (configStandalone.proc.doublePipeline && timerPipeline) {
         timerPipeline->Stop();
+        if (!gMultiProcess.Barrier("pipeline end")) {
+          tmpRetVal = 1;
+        }
       }
       if (configStandalone.controlProfiler) {
         rec->endGPUProfiling();
@@ -855,9 +872,7 @@ int32_t RunBenchmark(GPUReconstruction* recUse, GPUChainTracking* chainTrackingU
         chainTrackingAsync->GenerateCompressionMCLabels(*chainTracking);
       }
       if (configStandalone.dumpEvents == 2 && iRun == 0) {
-        char fname[1024];
-        snprintf(fname, 1024, "event.%d.dump", iEvent - configStandalone.StartEvent);
-        chainTrackingAsync->DumpData(fname);
+        chainTrackingAsync->DumpData(std::format("event.{}.dump", iEvent - configStandalone.StartEvent).c_str());
         if (iEvent == configStandalone.StartEvent) {
           GPUSettingsGRP grpAsync = recAsync->GetGRPSettings();
           grpAsync.needsClusterer = 0;
@@ -881,11 +896,12 @@ int32_t RunBenchmark(GPUReconstruction* recUse, GPUChainTracking* chainTrackingU
       configStandalone.promptOnExit = 0;
     }
     if (tmpRetVal == GPUReconstruction::retValValue::retNonFatalErrorCode && configStandalone.proc.ignoreNonFatalGPUErrors) {
-      printf("GPU Standalone Benchmark: Non-FATAL GPU error occured, ignoring\n");
+      printf("GPU Standalone Benchmark: Non-FATAL GPU error occurred, ignoring\n");
     } else if (tmpRetVal && !configStandalone.continueOnError) {
       if (tmpRetVal != GPUReconstruction::retValValue::retDoExit) {
-        printf("GPU Standalone Benchmark: Error occured\n");
+        printf("GPU Standalone Benchmark: Error occurred\n");
       }
+      nIteration.store(runs); // Stop also the other thread of the double pipeline
       return 1;
     }
     iRun++;
@@ -901,7 +917,7 @@ int32_t main(int argc, char** argv)
 {
   std::unique_ptr<GPUReconstruction> recUnique, recUniqueAsync, recUniquePipeline;
 
-  if (ReadConfiguration(argc, argv)) {
+  if (ReadConfiguration(argc, argv) || gMultiProcess.Init(configStandalone.multiProcess, []() { configStandalone.proc.debugLevel = -1; })) {
     return 1;
   }
   configStandalone.proc.runsStandalone = true;
@@ -922,7 +938,7 @@ int32_t main(int argc, char** argv)
     recUniquePipeline.reset(GPUReconstruction::CreateInstance(deviceSet));
     recPipeline = recUniquePipeline.get();
   }
-  if (rec == nullptr || (configStandalone.testSyncAsync && recAsync == nullptr)) {
+  if (rec == nullptr || (configStandalone.testSyncAsync && recAsync == nullptr) || (configStandalone.proc.doublePipeline && recPipeline == nullptr)) {
     printf("Error initializing GPUReconstruction\n");
     return 1;
   }
@@ -970,23 +986,17 @@ int32_t main(int argc, char** argv)
     printf("Using random seed %d\n", configStandalone.seed);
   }
 
-  srand(configStandalone.seed);
+  GPUReconstruction::SeedRandom(configStandalone.seed);
 
   nEventsInDirectory = 0;
   if (!configStandalone.noEvents) {
-    while (true) {
-      std::ifstream in;
-      in.open((eventsDir + GPUCA_EVDUMP_FILE "." + std::to_string(nEventsInDirectory) + ".dump").c_str(), std::ifstream::binary);
-      if (in.fail()) {
-        break;
-      }
-      in.close();
+    while (std::filesystem::exists(std::format("{}" GPUCA_EVDUMP_FILE ".{}.dump", eventsDir, nEventsInDirectory))) {
       nEventsInDirectory++;
     }
   }
 
   if (configStandalone.TF.bunchSim || configStandalone.TF.nMerge) {
-    tf.reset(new GPUReconstructionTimeframe(chainTracking, ReadEvent, nEventsInDirectory));
+    tf = std::make_unique<GPUReconstructionTimeframe>(chainTracking, ReadEvent, nEventsInDirectory);
   }
 
   if (configStandalone.eventGenerator) {
@@ -1015,6 +1025,10 @@ int32_t main(int argc, char** argv)
     }
   }
 
+  if (configStandalone.preloadEvents && configStandalone.StartEvent >= nEvents) {
+    printf("Start event %d beyond the %d available events\n", configStandalone.StartEvent, nEvents);
+    return 1;
+  }
   ioPtrEvents.resize(configStandalone.preloadEvents ? (nEvents - configStandalone.StartEvent) : 1);
   ioMemEvents.resize(configStandalone.preloadEvents ? (nEvents - configStandalone.StartEvent) : 1);
   if (configStandalone.preloadEvents) {
@@ -1032,10 +1046,14 @@ int32_t main(int argc, char** argv)
 
   std::unique_ptr<std::thread> pipelineThread;
   if (configStandalone.proc.doublePipeline) {
-    pipelineThread.reset(new std::thread([]() { rec->RunPipelineWorker(); }));
+    pipelineThread = std::make_unique<std::thread>([]() { rec->RunPipelineWorker(); });
   }
 
   int32_t retVal = 1;
+  double timePerEvent = 0.; // Exchanged between the processes with multiProcess
+  if (!gMultiProcess.Barrier("start")) {
+    goto breakrun;
+  }
   for (int32_t iRunOuter = 0; iRunOuter < configStandalone.runs2; iRunOuter++) {
     if (configStandalone.QA.inputHistogramsOnly) {
       chainTracking->ForceInitQA();
@@ -1065,9 +1083,7 @@ int32_t main(int argc, char** argv)
           goto breakrun;
         }
         if (configStandalone.dumpEvents == 1) {
-          char fname[1024];
-          snprintf(fname, 1024, "event.%d.dump", nEventsProcessed);
-          chainTracking->DumpData(fname);
+          chainTracking->DumpData(std::format("event.{}.dump", nEventsProcessed).c_str());
           if (nEventsProcessed == 0) {
             rec->DumpSettings();
           }
@@ -1108,13 +1124,14 @@ int32_t main(int argc, char** argv)
         if (pipeline1.get() || pipeline2.get()) {
           goto breakrun;
         }
-        pipelineWalltime = timerPipeline.GetElapsedTime() / (configStandalone.runs - 2);
+        timePerEvent = pipelineWalltime = timerPipeline.GetElapsedTime() / (configStandalone.runs - 2);
         printf("Pipeline wall time: %f, %d iterations, %f per event\n", timerPipeline.GetElapsedTime(), configStandalone.runs - 2, pipelineWalltime);
       } else {
         printf("Processing Event %d\n", iEvent);
         if (RunBenchmark(rec, chainTracking, configStandalone.runs, iEvent, &nTracksTotal, &nClustersTotal)) {
           goto breakrun;
         }
+        timePerEvent = rec->GetStatWallTime() / 1000000.;
       }
       nEventsProcessed++;
 
@@ -1127,13 +1144,12 @@ int32_t main(int argc, char** argv)
           const double nClsPerTF = 755851. * nOrbits * colRate / orbitRate;
           double timePerTF = (configStandalone.proc.doublePipeline ? pipelineWalltime : ((configStandalone.proc.debugLevel ? rec->GetStatKernelTime() : rec->GetStatWallTime()) / 1000000.)) * nClsPerTF / nClusters;
           const double nGPUsReq = timePerTF * orbitRate / nOrbits;
-          char stat[1024];
-          snprintf(stat, 1024, "Sync phase: %.2f sec per %d orbit TF, %.1f GPUs required", timePerTF, nOrbits, nGPUsReq);
+          std::string stat = std::format("Sync phase: {:.2f} sec per {} orbit TF, {:.1f} GPUs required", timePerTF, nOrbits, nGPUsReq);
           if (configStandalone.testSyncAsync) {
             timePerTF = (configStandalone.proc.debugLevel ? recAsync->GetStatKernelTime() : recAsync->GetStatWallTime()) / 1000000. * nClsPerTF / nClusters;
-            snprintf(stat + strlen(stat), 1024 - strlen(stat), " - Async phase: %f sec per TF", timePerTF);
+            stat += std::format(" - Async phase: {:f} sec per TF", timePerTF);
           }
-          printf("%s (Measured %s time - Extrapolated from %d clusters to %d)\n", stat, configStandalone.proc.debugLevel ? "kernel" : "wall", (int32_t)nClusters, (int32_t)nClsPerTF);
+          printf("%s (Measured %s time - Extrapolated from %d clusters to %d)\n", stat.c_str(), configStandalone.proc.debugLevel ? "kernel" : "wall", (int32_t)nClusters, (int32_t)nClsPerTF);
         }
       }
       if (configStandalone.testSyncAsync && chainTracking->mIOPtrs.clustersNative && chainTrackingAsync->mIOPtrs.clustersNative) {
@@ -1156,6 +1172,7 @@ breakrun:
   if (rec->GetProcessingSettings().memoryAllocationStrategy == GPUMemoryResource::ALLOCATION_GLOBAL) {
     rec->PrintMemoryMax();
   }
+  fflush(stdout); // Deinitialization can print to stderr, which must not end up within buffered stdout lines
 
 #ifndef _WIN32
   if (configStandalone.proc.runQA && configStandalone.fpe) {
@@ -1177,6 +1194,9 @@ breakrun:
     }
   }
   rec->Exit();
+  if (const auto [average, maximum] = gMultiProcess.Finish(retVal, timePerEvent); average >= 0.) {
+    printf("Multi-process: %u processes, average per event per process: %f (average %f, max %f)\n", configStandalone.multiProcess, average / configStandalone.multiProcess, average, maximum);
+  }
 
   if (configStandalone.promptOnExit) {
     printf("Press a key to exit!\n");

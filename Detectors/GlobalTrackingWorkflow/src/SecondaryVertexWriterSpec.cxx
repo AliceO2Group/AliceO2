@@ -35,6 +35,7 @@ using CascadeIndex = o2::dataformats::CascadeIndex;
 using Decay3Body = o2::dataformats::Decay3Body;
 using Decay3BodyIndex = o2::dataformats::Decay3BodyIndex;
 using PoolRejRecord = o2::dataformats::PoolRejRecord;
+using V0RejRecord = o2::dataformats::V0RejRecord;
 
 template <typename T>
 using BranchDefinition = MakeRootTreeWriterSpec::BranchDefinition<T>;
@@ -65,6 +66,7 @@ DataProcessorSpec getSecondaryVertexWriterSpec()
   auto inp3BodyID = InputSpec{"decays3bodyIdx", "GLO", "DECAYS3BODY_IDX", 0};
   auto inp3BodyRef = InputSpec{"pv23bodyref", "GLO", "PVTX_3BODYREFS", 0};
   auto inpPoolRej = InputSpec{"poolrej", "GLO", "SVREJPOOL", 0};
+  auto inpV0Rej = InputSpec{"v0rej", "GLO", "SVREJV0", 0};
 
   return MakeRootTreeWriterSpec("secondary-vertex-writer",
                                 "o2_secondary_vertex.root",
@@ -81,7 +83,8 @@ DataProcessorSpec getSecondaryVertexWriterSpec()
                                 BranchDefinition<std::vector<Decay3Body>>{inp3Body, "Decays3Body"},
                                 BranchDefinition<std::vector<RRef>>{inp3BodyRef, "PV23BodyRefs"},
 
-                                BranchDefinition<std::vector<PoolRejRecord>>{inpPoolRej, "PoolRejections"})();
+                                BranchDefinition<std::vector<PoolRejRecord>>{inpPoolRej, "PoolRejections"},
+                                BranchDefinition<std::vector<V0RejRecord>>{inpV0Rej, "V0Rejections"})();
 }
 
 } // namespace vertexing

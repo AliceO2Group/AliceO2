@@ -130,7 +130,7 @@ void Spline1DHelperOld<DataT>::getDDDScoefficients(const typename Spline1D<doubl
 
 template <typename DataT>
 void Spline1DHelperOld<DataT>::approximateFunctionClassic(Spline1DContainer<DataT, FlatObject>& spline,
-                                                          double xMin, double xMax, std::function<void(double x, double f[/*spline.getFdimensions()*/])> F)
+                                                          double xMin, double xMax, const std::function<void(double x, double f[/*spline.getFdimensions()*/])>& F)
 {
   /// Create classic spline parameters for a given input function F
   /// set slopes at the knots such, that the second derivative of the spline is continious.
@@ -266,7 +266,7 @@ void Spline1DHelperOld<DataT>::approximateDataPoints(
 
 template <typename DataT>
 void Spline1DHelperOld<DataT>::approximateFunction(
-  Spline1DContainer<DataT, FlatObject>& spline, double xMin, double xMax, std::function<void(double x, double f[/*spline.getFdimensions()*/])> F,
+  Spline1DContainer<DataT, FlatObject>& spline, double xMin, double xMax, const std::function<void(double x, double f[/*spline.getFdimensions()*/])>& F,
   int32_t nAuxiliaryDataPoints)
 {
   /// Create best-fit spline parameters for a given input function F
@@ -277,7 +277,7 @@ void Spline1DHelperOld<DataT>::approximateFunction(
 
 template <typename DataT>
 void Spline1DHelperOld<DataT>::approximateFunctionGradually(
-  Spline1DContainer<DataT, FlatObject>& spline, double xMin, double xMax, std::function<void(double x, double f[/*spline.getFdimensions()*/])> F,
+  Spline1DContainer<DataT, FlatObject>& spline, double xMin, double xMax, const std::function<void(double x, double f[/*spline.getFdimensions()*/])>& F,
   int32_t nAuxiliaryDataPoints)
 {
   /// Create best-fit spline parameters gradually for a given input function F
@@ -288,7 +288,7 @@ void Spline1DHelperOld<DataT>::approximateFunctionGradually(
 
 template <typename DataT>
 void Spline1DHelperOld<DataT>::approximateFunction(
-  DataT* Sparameters, double xMin, double xMax, std::function<void(double x, double f[])> F) const
+  DataT* Sparameters, double xMin, double xMax, const std::function<void(double x, double f[])>& F) const
 {
   /// Create best-fit spline parameters for a given input function F
   /// output in Sparameters
@@ -302,7 +302,7 @@ void Spline1DHelperOld<DataT>::approximateFunction(
 
 template <typename DataT>
 void Spline1DHelperOld<DataT>::approximateFunctionGradually(
-  DataT* Sparameters, double xMin, double xMax, std::function<void(double x, double f[])> F) const
+  DataT* Sparameters, double xMin, double xMax, const std::function<void(double x, double f[])>& F) const
 {
   /// Create best-fit spline parameters gradually for a given input function F
   /// output in Sparameters
@@ -938,7 +938,7 @@ int32_t Spline1DHelperOld<DataT>::test(const bool draw, const bool drawDataPoint
       knotsU[nKnots - 1] = uMax;
       spline1.recreate(nKnots, knotsU);
       if (nKnots != spline1.getNumberOfKnots()) {
-        LOG(info) << "warning: n knots changed during the initialisation " << nKnots
+        LOG(info) << "warning: n knots changed during the initialization " << nKnots
                   << " -> " << spline1.getNumberOfKnots();
         continue;
       }

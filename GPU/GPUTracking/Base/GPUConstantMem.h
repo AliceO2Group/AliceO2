@@ -34,7 +34,7 @@
 #include "GPUKernelDebugOutput.h"
 #endif
 
-#ifdef GPUCA_HAS_ONNX
+#if defined(GPUCA_HAS_ONNX) || defined(GPUCA_HAS_SOFIE)
 #include "GPUTPCNNClusterizer.h"
 #endif
 
@@ -56,23 +56,21 @@ struct GPUConstantMem {
 #ifdef GPUCA_KERNEL_DEBUGGER_OUTPUT
   GPUKernelDebugOutput debugOutput;
 #endif
-#ifdef GPUCA_HAS_ONNX
+#if defined(GPUCA_HAS_ONNX) || defined(GPUCA_HAS_SOFIE)
   GPUTPCNNClusterizer tpcNNClusterer[GPUTPCGeometry::NSECTORS];
 #endif
   template <int32_t I>
-  GPUd() auto& getTRDTracker();
+  GPUdi() auto& getTRDTracker()
+  {
+    if constexpr (I == 0) {
+      return trdTrackerGPU;
+    } else if constexpr (I == 1) {
+      return trdTrackerO2;
+    } else {
+      static_assert(I == 0 || I == 1, "Invalid TRD tracker version");
+    }
+  }
 };
-
-template <>
-GPUdi() auto& GPUConstantMem::getTRDTracker<0>()
-{
-  return trdTrackerGPU;
-}
-template <>
-GPUdi() auto& GPUConstantMem::getTRDTracker<1>()
-{
-  return trdTrackerO2;
-}
 
 union GPUConstantMemCopyable {
 #if !defined(__OPENCL__) || defined(__OPENCL_HOST__)

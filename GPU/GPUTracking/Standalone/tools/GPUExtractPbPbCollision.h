@@ -12,6 +12,10 @@
 /// \file GPUExtractPbPbCollision.h
 /// \author David Rohr
 
+#include <algorithm>
+#include <stdexcept>
+#include <vector>
+
 static void GPUExtractPbPbCollision(GPUParam& param, GPUTrackingInOutPointers& ioPtrs)
 {
   std::vector<uint32_t> counts(param.continuousMaxTimeBin + 1);

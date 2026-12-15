@@ -68,6 +68,9 @@ struct DeviceSpec {
   size_t inputTimesliceId;
   /// The maximum number of time pipelining for this device.
   size_t maxInputTimeslices;
+  /// The lcm of the lane counts of the time pipelined, enumeration driven sources upstream: their
+  /// lane l gets the timeslices t with t % lanes == l, and a lane can end before the others.
+  size_t upstreamSourceLanes = 1;
   /// The completion policy to use for this device.
   CompletionPolicy completionPolicy;
   DispatchPolicy dispatchPolicy;

@@ -10,7 +10,7 @@
 # or submit itself to any jurisdiction.
 
 o2_add_library(ZDCReconstruction
-               SOURCES src/CTFCoder.cxx
+               SOURCES src/CTFCoder.cxx src/CTFCoderPipeline.cxx
                        src/CTFHelper.cxx
                        src/DigiReco.cxx
                        src/DigiParser.cxx

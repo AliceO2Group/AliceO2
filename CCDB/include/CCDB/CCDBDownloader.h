@@ -64,6 +64,17 @@ typedef struct DownloaderRequestData {
 } DownloaderRequestData;
 #endif
 
+/**
+ * Add the headers of a transfer to the headers collected for a request. The validity, creation time and ETag stay those
+ * of the first CCDB entry; a different value from a redirect target is added with the prefix "Redirect-".
+ */
+void addTransferHeaders(std::map<std::string, std::string>& collected, std::multimap<std::string, std::string> const& transfer);
+
+/**
+ * Remove the entry headers kept by addTransferHeaders, before a new request or host.
+ */
+void clearTransferHeaders(std::map<std::string, std::string>& collected);
+
 /*
  Some functions below aren't member functions of CCDBDownloader because both curl and libuv require callback functions which have to be either static or non-member.
  Because non-static functions are used in the functions below, they must be non-member.

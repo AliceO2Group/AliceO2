@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <streambuf>
 #include <ostream>
+#include <string>
 
 class HashStreamBuf : public std::streambuf
 {

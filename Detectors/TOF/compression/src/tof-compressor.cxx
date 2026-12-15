@@ -107,17 +107,19 @@ WorkflowSpec defineDataProcessing(ConfigContext const& cfgc)
       inputs.emplace_back("stdDist", "FLP", "DISTSUBTIMEFRAME", 0, Lifetime::Timeframe);
     }
     workflow.emplace_back(DataProcessorSpec{
-      std::string("tof-compressor-") + std::to_string(idevice),
+      .name = std::string("tof-compressor-") + std::to_string(idevice),
       //      select(iconfig.c_str()),
-      inputs,
-      outputs,
-      algoSpec,
-      Options{
+      .inputs = inputs,
+      .outputs = outputs,
+      .algorithm = algoSpec,
+      .options = Options{
         {"tof-compressor-output-buffer-size", VariantType::Int, 1048576, {"Encoder output buffer size (in bytes). Zero = automatic (careful)."}},
         {"tof-compressor-conet-mode", VariantType::Bool, false, {"Decoder CONET flag"}},
         {"tof-compressor-decoder-verbose", VariantType::Bool, false, {"Decoder verbose flag"}},
         {"tof-compressor-encoder-verbose", VariantType::Bool, false, {"Encoder verbose flag"}},
-        {"tof-compressor-checker-verbose", VariantType::Bool, false, {"Checker verbose flag"}}}});
+        {"tof-compressor-checker-verbose", VariantType::Bool, false, {"Checker verbose flag"}}},
+      // With a DPL thread pool, a compressor for each stream, compressing a TF each at once.
+      .labels = {{"per-stream"}}});
     idevice++;
   }
 

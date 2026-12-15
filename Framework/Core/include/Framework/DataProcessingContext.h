@@ -11,10 +11,12 @@
 #ifndef O2_FRAMEWORK_DATAPROCESSORCONTEXT_H_
 #define O2_FRAMEWORK_DATAPROCESSORCONTEXT_H_
 
+#include "Framework/CompletedSlots.h"
 #include "Framework/DataRelayer.h"
 #include "Framework/AlgorithmSpec.h"
 #include <atomic>
 #include <functional>
+#include <mutex>
 
 namespace o2::framework
 {
@@ -44,6 +46,15 @@ struct DataProcessorContext {
 
   // FIXME: move stuff here from the list below... ;-)
   ServiceRegistry* registry = nullptr;
+  /// Slots which passed the completion policy, on their way to whoever runs the
+  /// task. One per data processor rather than one per device: a slow processor
+  /// then fills its own queue and stops completing its own slots, instead of
+  /// taking room from the others sharing the device.
+  CompletedSlots completedSlots{completedSlotsCapacity()};
+  /// Held while a slot goes through completedSlots and straight back out. Every
+  /// stream of this processor dispatches into the same queue, so without it one
+  /// stream could pop the arena another has just pushed and run it as its own.
+  std::mutex completedSlotsMutex;
   std::vector<ExpirationHandler> expirationHandlers;
   AlgorithmSpec::InitCallback init;
   AlgorithmSpec::ProcessCallback statefulProcess;

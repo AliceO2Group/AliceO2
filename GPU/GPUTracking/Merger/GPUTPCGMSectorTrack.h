@@ -105,19 +105,6 @@ class GPUTPCGMSectorTrack
   GPUd() void SetPrevSegmentNeighbour(int32_t v) { mSegmentNeighbour[0] = v; }
   GPUd() void SetNextSegmentNeighbour(int32_t v) { mSegmentNeighbour[1] = v; }
 
-  GPUd() void CopyParamFrom(const GPUTPCGMSectorTrack& t)
-  {
-    mParam.mX = t.mParam.mX;
-    mParam.mY = t.mParam.mY;
-    mParam.mZ = t.mParam.mZ;
-    mParam.mSinPhi = t.mParam.mSinPhi;
-    mParam.mDzDs = t.mParam.mDzDs;
-    mParam.mQPt = t.mParam.mQPt;
-    mParam.mCosPhi = t.mParam.mCosPhi;
-    mParam.mSecPhi = t.mParam.mSecPhi;
-    mAlpha = t.mAlpha;
-  }
-
   GPUd() bool FilterErrors(const GPUTPCGMMerger* merger, int32_t iSector, float maxSinPhi = constants::MAX_SIN_PHI, float sinPhiMargin = 0.f);
   template <int I = 0>
   GPUd() bool TransportToX(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov = true) const;
@@ -126,6 +113,30 @@ class GPUTPCGMSectorTrack
   struct sectorTrackParam {
     float mX, mY, mZ, mSinPhi, mDzDs, mQPt, mCosPhi, mSecPhi; // parameters
     float mC0, mC2, mC3, mC5, mC7, mC9, mC10, mC12, mC14;     // covariances
+    template <class T>
+    GPUd() void SetPar(const T& trk) // Parameters of a track (GetX(), ...), cos / sec phi from sin phi
+    {
+      mX = trk.GetX();
+      mY = trk.GetY();
+      mZ = trk.GetZ();
+      mDzDs = trk.GetDzDs();
+      mSinPhi = trk.GetSinPhi();
+      mQPt = trk.GetQPt();
+      mCosPhi = CAMath::Sqrt(1.f - mSinPhi * mSinPhi);
+      mSecPhi = 1.f / mCosPhi;
+    }
+    GPUd() void SetCov(const float* GPUrestrict() c) // From the 15 element covariance matrix
+    {
+      mC0 = c[0];
+      mC2 = c[2];
+      mC3 = c[3];
+      mC5 = c[5];
+      mC7 = c[7];
+      mC9 = c[9];
+      mC10 = c[10];
+      mC12 = c[12];
+      mC14 = c[14];
+    }
   };
 
  private:

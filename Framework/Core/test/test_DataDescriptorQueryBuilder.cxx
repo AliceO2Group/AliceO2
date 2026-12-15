@@ -42,4 +42,17 @@ TEST_CASE("TestQueryBuilder")
   REQUIRE(DataSpecUtils::match(ispecs[0], header0) == false);
   REQUIRE(DataSpecUtils::match(ispecs[0], header1) == true);
   REQUIRE(DataSpecUtils::match(ispecs[1], header2) == true);
+
+  // A '!' further down the query only negates its own subspec.
+  ispecs = DataDescriptorQueryBuilder::parse("A:TPC/CLUSTERS/12;B:ITS/CLUSTERS/!3");
+  REQUIRE(ispecs.size() == 2);
+  REQUIRE(DataSpecUtils::match(ispecs[0], DataHeader{"CLUSTERS", "TPC", 12}) == true);
+  REQUIRE(DataSpecUtils::match(ispecs[0], DataHeader{"CLUSTERS", "TPC", 5}) == false);
+  REQUIRE(DataSpecUtils::match(ispecs[1], DataHeader{"CLUSTERS", "ITS", 3}) == false);
+  REQUIRE(DataSpecUtils::match(ispecs[1], DataHeader{"CLUSTERS", "ITS", 4}) == true);
+
+  ispecs = DataDescriptorQueryBuilder::parse("A:TPC/CLUSTERS/1;B:ITS/CLUSTERS/!2");
+  REQUIRE(ispecs.size() == 2);
+  REQUIRE(DataSpecUtils::match(ispecs[0], header0) == true);
+  REQUIRE(DataSpecUtils::match(ispecs[1], DataHeader{"CLUSTERS", "ITS", 2}) == false);
 }

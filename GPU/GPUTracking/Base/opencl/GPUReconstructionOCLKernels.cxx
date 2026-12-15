@@ -17,6 +17,7 @@
 
 #include "GPUReconstructionOCLKernelsSpecialize.inc"
 #include "GPUReconstructionProcessingKernels.inc"
+#include <string>
 template void GPUReconstructionProcessing::KernelInterface<GPUReconstructionOCL, GPUReconstructionDeviceBase>::runKernelVirtual(const int num, const void* args);
 
 template <class T, int32_t I, typename... Args>

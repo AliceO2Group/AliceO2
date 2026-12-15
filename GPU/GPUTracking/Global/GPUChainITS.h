@@ -16,6 +16,7 @@
 #define GPUCHAINITS_H
 
 #include "GPUChain.h"
+#include <memory>
 namespace o2::its
 {
 struct Cluster;

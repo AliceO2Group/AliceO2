@@ -29,7 +29,7 @@ struct ConstPtr;
 template <template <typename T> class S>
 struct GPUCalibObjectsTemplate;
 typedef GPUCalibObjectsTemplate<ConstPtr> GPUCalibObjectsConst;
-struct GPUDisplayFrontendInterface;
+class GPUDisplayFrontendInterface;
 struct GPUSettingsDisplay;
 struct GPUSettingsProcessing;
 

@@ -99,10 +99,10 @@ class GPUTrackingRefit
   const GPUParam* mPparam = nullptr;                             // Ptr to GPUParam
   template <class T, class S>
   GPUd() int32_t RefitTrack(T& trk, bool outward, bool resetCov);
-  template <class T, class S, class U>
-  GPUd() void convertTrack(T& trk, const S& trkX, U& prop, float* chi2);
-  template <class U>
-  GPUd() void initProp(U& prop);
+  template <class T, class S, class P>
+  GPUd() void loadTrack(S& trk, const T& trkX, P& prop, float& chi2); // init propagator and convert input track T to fit track S
+  template <class T, class S, class P>
+  GPUd() void storeTrack(T& trkX, const S& trk, const P& prop, float chi2);
 };
 
 class GPUTrackingRefitProcessor : public GPUTrackingRefit, public GPUProcessor
@@ -114,6 +114,8 @@ class GPUTrackingRefitProcessor : public GPUTrackingRefit, public GPUProcessor
   void SetMaxData(const GPUTrackingInOutPointers& io);
 #endif
   GPUTPCGMMergedTrack* mPTracks = nullptr;
+  o2::tpc::TrackTPC* mPTracksO2 = nullptr;
+  uint32_t mNTracksO2 = 0;
 };
 
 } // namespace o2::gpu

@@ -39,8 +39,8 @@ class GPUTRDpadPlane : private o2::trd::PadPlane
   GPUd() float GetColEnd() const { return getColEnd(); }
   GPUd() float GetRowPos(int32_t row) const { return getRowPos(row); }
   GPUd() float GetColPos(int32_t col) const { return getColPos(col); }
-  GPUd() float GetNrows() const { return getNrows(); }
-  GPUd() float GetNcols() const { return getNcols(); }
+  GPUd() int32_t GetNrows() const { return getNrows(); }
+  GPUd() int32_t GetNcols() const { return getNcols(); }
   GPUd() int32_t GetPadRowNumber(double z) const { return getPadRowNumber(z); }
   GPUd() int32_t GetPadColNumber(double y) const { return getPadColNumber(y); }
 };

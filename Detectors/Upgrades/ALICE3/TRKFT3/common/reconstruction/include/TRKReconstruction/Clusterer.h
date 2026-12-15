@@ -110,6 +110,8 @@ class Clusterer
     std::vector<std::pair<int, uint32_t>> pixels;
     std::vector<int> preClusterHeads;
     std::vector<int> preClusterIndices;
+    std::vector<int> nextInGroup; ///< next pre-cluster of the same cluster, filled at the clusters building
+    std::vector<int> groupTail;   ///< last pre-cluster so far of the cluster rooted at this pre-cluster
     uint16_t currCol = 0xffff;
     bool noLeftCol = true;
 
@@ -125,6 +127,22 @@ class Clusterer
     void resetColumn(int* buff) const { std::memset(buff, -1, sizeof(int) * (size - 2)); }
     ///< swap current and previous column buffers
     void swapColumnBuffers() { std::swap(prev, curr); }
+
+    ///< pre-cluster the given one was eventually merged to: the column buffers may still refer to a
+    ///< pre-cluster which was merged to another one after its index was stored there
+    int findRoot(int preClusterIndex)
+    {
+      int root = preClusterIndex;
+      while (preClusterIndices[root] != root) {
+        root = preClusterIndices[root];
+      }
+      while (preClusterIndices[preClusterIndex] != preClusterIndex) { // path compression: links always point to a smaller index
+        int next = preClusterIndices[preClusterIndex];
+        preClusterIndices[preClusterIndex] = root;
+        preClusterIndex = next;
+      }
+      return root;
+    }
 
     ///< append pixel ip to the pre-cluster headed at preClusterIndex
     void expandPreCluster(uint32_t ip, uint16_t row, int preClusterIndex)

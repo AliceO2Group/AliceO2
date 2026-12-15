@@ -23,8 +23,13 @@
 
 #if !defined(__CLING__) || defined(__ROOTCLING__)
 
-#include <filesystem>
 #include <string>
+#include <algorithm>
+#include <iostream>
+#include <memory>
+#include <ostream>
+#include <stdexcept>
+#include <vector>
 #include "TFile.h"
 #include "TSystem.h"
 #include "TTree.h"

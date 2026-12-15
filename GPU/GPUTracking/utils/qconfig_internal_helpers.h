@@ -55,15 +55,17 @@ struct qcheck_result {
 
 template <typename T>
 struct qConfigSettings {
-  qConfigSettings() : checkMin(false), checkMax(false), doSet(false), doDefault(false), min(), max(), set(), message(nullptr), allowEmpty(false) {};
-  template <typename S> // clang-format off
-  qConfigSettings(const qConfigSettings<S> v) : checkMin(false), checkMax(false), doSet(false), doDefault(false), min(), max(), set(), message(v.message), allowEmpty(v.allowEmpty) {}; // clang-format on
-  bool checkMin, checkMax;
-  bool doSet, doDefault;
-  T min, max;
-  T set;
-  const char* message;
-  bool allowEmpty;
+  qConfigSettings() = default;
+  template <typename S>
+  qConfigSettings(const qConfigSettings<S> v) : message(v.message), allowEmpty(v.allowEmpty)
+  {
+  } // Only the type independent settings
+  bool checkMin = false, checkMax = false;
+  bool doSet = false, doDefault = false;
+  T min{}, max{};
+  T set{};
+  const char* message = nullptr;
+  bool allowEmpty = false;
 };
 
 template <typename T>
@@ -105,12 +107,10 @@ struct qConfigSettingsParser { // Parse the additional settings (min, max, set, 
     settings.set = set.v;
   }
 
-  static inline void qAddOptionSettings(qConfigSettings<T>& /*settings*/) {}
-  template <typename Arg1, typename... Args>
-  static inline void qAddOptionSettings(qConfigSettings<T>& settings, Arg1&& arg1, Args&&... args)
+  template <typename... Args>
+  static inline void qAddOptionSettings(qConfigSettings<T>& settings, Args&&... args)
   {
-    qProcessSetting(settings, arg1);
-    qAddOptionSettings(settings, args...);
+    (qProcessSetting(settings, args), ...);
   }
 
   template <typename... Args>

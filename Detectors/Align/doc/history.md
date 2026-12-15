@@ -1507,3 +1507,54 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   (`badProcPb25.sh`, `badProcTrdTof*.sh`). They now carry the production values: `minPt` 0.4 → 0.8, `useMultiTrackPVConstraint` 1 → 4,
   `extraClsErrY/ZITS` 0.001 → 0.0003, `extraClsErrY/ZTRD` 0.05/1.5, `extraClsErrY/ZTOF` 0.5/0.5. Also changed: `extraClsErrY/ZTPC` 0 → 0.1,
   `CollGBLSeedITSOnly` true → false (no observation recorded for these two). Runs which relied on the old defaults must now set them.
+
+## 2026-12-02: q/p as the GBL curvature parameter
+
+- GBL keeps its curvature parameter continuous across a scatterer; the kinks act on the two direction parameters only. The
+  parametrisation inherited from the ITS3 alignment (`toGBLOrder`: q/pt, snp, tgl, Y, Z) therefore forbids the change of q/pt that
+  every scattering in tgl implies at fixed |p| (q/pt = q sqrt(1 + tgl²) / p, d(q/pt)/dtgl = (q/pt) tgl / (1 + tgl²)). The KF keeps it
+  (the cov(tgl, q/pt) term of `correctForMaterial`). On MC, q/pt(propagated) − q/pt(true) between the ITS and the TPC follows this
+  prediction from Δtgl with slope 1.01, largest at |tgl| ≳ 1 where the material is.
+- Changed: with field the GBL curvature parameter is q/p; the transport jacobians are transformed at both ends, D(to) J D(from)⁻¹ with
+  D = d(q/p, snp, tgl, Y, Z) / d(q/pt, snp, tgl, Y, Z) at the reference states. Scatterers, measurements and global derivatives are
+  unchanged (they act on the directions and offsets); `gblRefCorr[0]` of the debug output is converted back to q/pt. At B = 0 nothing changes.
+- Validation (no-distortion Pb-Pb MC, 161 k tracks with truth at the last ITS and the first TPC point): the fitted q/pt jump between the
+  two points minus the true one, regressed on the predicted coupling, slope −0.97 with q/pt → −0.04 with q/p; q/pt at the ITS end 10–21 %
+  sharper at |tgl| ≥ 0.9; TPC end, χ²/ndf and accepted tracks unchanged; mean unbiased TPC residuals per voxel change by ≤ 2 µm, ITS residual
+  means by ≤ 0.3 µm (widths ≤ 1 %). Cosmics (19 k, with the inversion step): χ²/ndf, kink pulls and acceptance identical, residual means ≤ 0.1 µm.
+
+## 2026-12-06 … 12-07: logarithmic term of the scattering angle per GBL point
+
+- Seen: with `minMS` = 1e-6 rad nearly every TPC pad row gets its own scatterer (debug output of a Pb-Pb collision arm: 107 819 of 108 690
+  TPC points, ~100 per track). The logarithmic term of the Highland formula, evaluated per point with the x/X0 since the previous point
+  (~3e-5 for a pad row), gives a factor 0.6 on theta0 instead of ~0.9 for the whole path, and the summed scattering depends on the number of
+  points: the formula holds for the whole thickness crossed (PDG Sec. 34.3; Lynch & Dahl, NIM B58 (1991) 6, Sec. 8; Gottschalk et al.,
+  NIM B74 (1993) 467, Eq. 29). For the ITS layers (x/X0 0.4–1 %, kinks resolved) the difference is 7–14 %, within the accuracy of the formula.
+- Changed: `msLogX2X0` (0 = per point, as before; > 0 = this x/X0 in the logarithmic term of every scatterer; < 0 = no logarithmic term, as
+  the O2 Kalman filter) and `msLogWholePath` (the x/X0 between the first and last point of the trajectory, one logarithmic term per track,
+  independent of the number of points; if that extra propagation fails, the track keeps `msLogX2X0`; the GBL summary prints the mean and the
+  failures). Defaults unchanged by this entry: without them the scattering is as before. (The default θ0 does change with the charge and beta
+  entry of 12-07 below: ~+7 % for a 0.5 GeV/c proton, a factor 2.1–2.3 for He3. `msLogWholePath` was replaced by `msLogMinX2X0`, next entry.)
+- Effect (TPC distortion map of Pb-Pb run 568041, ITS-TPC-TOF collision tracks + cosmics): K0s MC mass pull 1.33 (per point) → 1.16
+  (whole path) / 1.12 (no logarithmic term); the broad TPC map moves by 40–50 µm (up to 1 mm at |z|/x > 1.1); whole path and no
+  logarithmic term agree within 8 µm.
+
+## 2026-12-07 (review of the previous entry): a floor on the x/X0 of the log term instead of the whole path
+
+- Seen in the review: with `msLogWholePath` an inner scatterer gets the log term of everything the track crosses later, so the same ITS layer
+  scatters ~8 % more (θ0) on a track reaching TRD/TOF (whole path ~0.5 X0) than on an ITS-TPC track (~0.08 X0), and the weighting depends on the
+  track mix; cumulative increments from the start of the track would instead depend on the earlier material and on the start point.
+- Changed: `msLogWholePath` (and its extra path propagation) removed. `msLogMinX2X0`: the x/X0 in the log term is max(x/X0 of the scatterer,
+  msLogMinX2X0) (with `msLogX2X0` = 0). Scatterers thinner than the floor get the same log factor, so their variances add linearly in x/X0:
+  N thin pieces of a block of the floor's thickness give the Highland angle of that block, independent of how many there are, of the track type
+  and of the start point. 3e-3 keeps every ITS2 layer (>= 3.6e-3) at its own value, but not the ITS3 inner layers (45 µm Si + 5 µm Cu,
+  ~8e-4: θ0 +7 %); TPC pad rows (~3e-5) then get the factor of the gas as one block (~0.78 instead of 0.60 per row). Lynch & Dahl fitted the
+  formula down to 1e-3. Default 0 (no floor, as before). The floor needs `msLogX2X0` = 0; a warning at init says when it is ignored.
+
+## 2026-12-07 (pre-existing, found in the same review): charge and beta in the scattering angle
+
+- Seen: the scattering angle (as ITS's `MSangle`, used for every GBL scatterer) had neither the particle charge z nor beta in the log term:
+  for He3 / alpha θ0 was a factor 2 too small (the O2 Kalman filter's correctForMaterial does include z²).
+- Changed (Align's own `getMSAngle` only, the shared ITS `MSangle` is unchanged): Highland in the PDG form, |z| in front and x z²/β² in the log term
+  (Lynch & Dahl Eq. 6). Effect on the default θ0: a factor 2.1–2.3 for He3 above 2 GeV/c, < 1 % for pions above 0.35 GeV/c,
+  ~+7 % for a 0.5 GeV/c proton. In the log term x is at least 1e-6, also by default (before the factor z²/β²).

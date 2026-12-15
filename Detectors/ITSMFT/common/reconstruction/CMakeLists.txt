@@ -30,6 +30,7 @@ o2_add_library(ITSMFTReconstruction
                        src/RUDecodeData.cxx
                        src/RawPixelDecoder.cxx
                        src/CTFCoder.cxx
+                       src/CTFCoderPipeline.cxx
                        src/DecodingStat.cxx
                PUBLIC_LINK_LIBRARIES O2::ITSMFTBase
                                      O2::CommonDataFormat
@@ -68,3 +69,5 @@ if (OpenMP_CXX_FOUND)
     target_link_libraries(${targetName} PRIVATE OpenMP::OpenMP_CXX)
 endif()
 
+
+add_subdirectory(test)

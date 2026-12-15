@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <numeric>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -1231,8 +1232,19 @@ void DeviceSpecHelpers::dataProcessorSpecs2DeviceSpecs(const WorkflowSpec& workf
 
   WorkflowHelpers::validateEdges(workflow, policiesVector, logicalEdges, outputs);
 
+  std::vector<size_t> upstreamSourceLanes(workflow.size(), 1);
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (auto& edge : logicalEdges) {
+      auto& producer = workflow[edge.producer];
+      bool enumeratedSource = std::ranges::all_of(producer.inputs, [](InputSpec const& input) { return input.lifetime == Lifetime::Enumeration; });
+      auto lanes = std::lcm(upstreamSourceLanes[edge.consumer], std::lcm(upstreamSourceLanes[edge.producer], enumeratedSource ? producer.maxInputTimeslices : 1));
+      changed |= std::exchange(upstreamSourceLanes[edge.consumer], lanes) != lanes;
+    }
+  }
   for (auto& device : devices) {
     device.resourceMonitoringInterval = resourcesMonitoringInterval;
+    device.upstreamSourceLanes = upstreamSourceLanes[std::ranges::find(workflow, device.name, &DataProcessorSpec::name) - workflow.begin()];
   }
 
   auto findDeviceIndex = [&deviceIndex](size_t processorIndex, size_t timeslice) {

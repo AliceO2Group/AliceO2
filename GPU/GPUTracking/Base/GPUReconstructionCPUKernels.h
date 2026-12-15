@@ -18,6 +18,7 @@
 #include "GPUReconstructionCPU.h"
 #include "GPUSettings.h"
 #include "GPULogging.h"
+#include <stdexcept>
 
 namespace o2::gpu
 {

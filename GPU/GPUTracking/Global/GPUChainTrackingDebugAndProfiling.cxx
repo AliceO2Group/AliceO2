@@ -17,10 +17,22 @@
 #include "GPUMemorySizeScalers.h"
 #include "GPUConstantMem.h"
 #include "GPUTPCClusterFilter.h"
+#include "TPCClusterDecompressionFilter.inc"
+#include "TPCFastTransformPOD.h"
+#include "utils/unique_file.h"
 #include <map>
 #include <memory>
 #include <string>
 #include <numeric>
+#include <format>
+#include <algorithm>
+#include <functional>
+#include <ostream>
+#include <stdexcept>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 #ifdef GPUCA_TRACKLET_CONSTRUCTOR_DO_PROFILE
 #include "bitmapfile.h"
@@ -48,8 +60,8 @@ int32_t GPUChainTracking::DoProfile()
   std::unique_ptr<char[]> stageAtSync{new char[PROFILE_MAX_SIZE]};
   mRec->GPUMemCpy(stageAtSync.get(), processorsShadow()->tpcTrackers[0].mStageAtSync, PROFILE_MAX_SIZE, -1, false);
 
-  FILE* fp = fopen("profile.txt", "w+");
-  FILE* fp2 = fopen("profile.bmp", "w+b");
+  unique_file file(fopen("profile.txt", "w+")), file2(fopen("profile.bmp", "w+b"));
+  FILE *fp = file.get(), *fp2 = file2.get();
 
   const int32_t bmpheight = 8192;
   BITMAPFILEHEADER bmpFH;
@@ -106,8 +118,6 @@ int32_t GPUChainTracking::DoProfile()
     // if (nEmptySync == GPUCA_SCHED_ROW_STEP + 2) break;
   }
 
-  fclose(fp);
-  fclose(fp2);
 #endif
   return 0;
 }
@@ -132,8 +142,7 @@ struct GPUChainTrackingMemUsage {
 
 void addToMap(std::string name, std::map<std::string, GPUChainTrackingMemUsage>& map, uint64_t n, uint64_t bound)
 {
-  GPUChainTrackingMemUsage& obj = map.insert({name, {}}).first->second;
-  obj.add(n, bound);
+  map[name].add(n, bound);
 }
 } // namespace
 
@@ -172,8 +181,8 @@ void GPUChainTracking::PrintMemoryStatistics()
   }
 #endif
 
-  for (auto& elem : usageMap) {
-    printf("Mem Usage %-30s : %'14zu / %'14zu (%3.0f%% / %3.0f%% / count %3u / max %'14zu)\n", elem.first.c_str(), elem.second.nSum, elem.second.nBoundSum, 100. * elem.second.nSum / std::max<size_t>(1, elem.second.nBoundSum), 100. * elem.second.maxUse, elem.second.count, elem.second.nMax);
+  for (const auto& [name, u] : usageMap) {
+    printf("Mem Usage %-30s : %'14zu / %'14zu (%3.0f%% / %3.0f%% / count %3u / max %'14zu)\n", name.c_str(), u.nSum, u.nBoundSum, 100. * u.nSum / std::max<size_t>(1, u.nBoundSum), 100. * u.maxUse, u.count, u.nMax);
   }
 }
 
@@ -198,7 +207,7 @@ void GPUChainTracking::PrepareKernelDebugOutput()
   const auto& holdContext = GetThreadContext();
   if (mRec->IsGPU()) {
     SetupGPUProcessor(&processors()->debugOutput, false);
-    WriteToConstantMemory(RecoStep::NoRecoStep, (char*)&processors()->debugOutput - (char*)processors(), &processorsShadow()->debugOutput, sizeof(processors()->debugOutput), -1);
+    WriteToConstantMemory(RecoStep::NoRecoStep, &GPUConstantMem::debugOutput, processorsShadow()->debugOutput, -1);
     memset(processors()->debugOutput.memory(), 0, processors()->debugOutput.memorySize() * sizeof(processors()->debugOutput.memory()[0]));
   }
   runKernel<GPUMemClean16>({{BlockCount(), ThreadCount(), 0, RecoStep::TPCSectorTracking}}, (mRec->IsGPU() ? processorsShadow() : processors())->debugOutput.memory(), processorsShadow()->debugOutput.memorySize() * sizeof(processors()->debugOutput.memory()[0]));
@@ -233,12 +242,7 @@ void GPUChainTracking::PrintOutputStat()
         nAttachedClustersFitted += mIOPtrs.mergedTracks[k].NClustersFitted();
       }
     }
-    for (uint32_t k = 0; k < nCls; k++) {
-      int32_t attach = mIOPtrs.mergedTrackHitAttachment[k];
-      if (attach & gputpcgmmergertypes::attachFlagMask) {
-        nAdjacentClusters++;
-      }
-    }
+    nAdjacentClusters = std::count_if(mIOPtrs.mergedTrackHitAttachment, mIOPtrs.mergedTrackHitAttachment + nCls, [](int32_t attach) { return attach & gputpcgmmergertypes::attachFlagMask; });
     outputType = "GPU";
   }
   if (mIOPtrs.tpcCompressedClusters) {
@@ -246,7 +250,7 @@ void GPUChainTracking::PrintOutputStat()
     nCompressedClusters = c.nAttachedClusters + c.nUnattachedClusters;
   }
 
-  char trdText[1024] = "";
+  std::string trdText;
   if (GetRecoSteps() & gpudatatypes::RecoStep::TRDTracking) {
     int32_t nTRDTracks = 0;
     int32_t nTRDTracklets = 0;
@@ -261,15 +265,16 @@ void GPUChainTracking::PrintOutputStat()
         nTRDTracks += trk.getNtracklets() != 0;
       }
     }
-    snprintf(trdText, 1024, " - TRD Tracker reconstructed %d tracks (%d tracklets)", nTRDTracks, nTRDTracklets);
+    trdText = std::format(" - TRD Tracker reconstructed {} tracks ({} tracklets)", nTRDTracks, nTRDTracklets);
   }
-  GPUInfo("Output Tracks (%s): %d - Clusters: %d / %d / %d / %d / %d (attached / total / compressed / fitted / adjacent)%s", outputType, nTracks, nAttachedClusters, nCls, nCompressedClusters, nAttachedClustersFitted, nAdjacentClusters, trdText);
+  GPUInfo("Output Tracks (%s): %d - Clusters: %d / %d / %d / %d / %d (attached / total / compressed / fitted / adjacent)%s", outputType, nTracks, nAttachedClusters, nCls, nCompressedClusters, nAttachedClustersFitted, nAdjacentClusters, trdText.c_str());
 }
 
 void GPUChainTracking::DumpOccupancyMap(std::ostream& out)
 {
   const uint32_t* map = mInputsHost->mTPCClusterOccupancyMap;
-  out << "\nTPC Occupancy Map: total " << map[0] << ", bins " << (map[1] >> 16) << ", average " << (map[1] & 0xFFFF) << ", entries " << mInputsHost->mTPCClusterOccupancyMapSize << "\n";
+  const uint32_t binInfo = mInputsHost->mTPCClusterOccupancyMapSize ? map[1] : 0;
+  out << std::format("\nTPC Occupancy Map: total {}, bins {}, average {}, entries {}\n", map[0], binInfo >> 16, binInfo & 0xFFFF, mInputsHost->mTPCClusterOccupancyMapSize);
   for (uint32_t i = 0; i < mInputsHost->mTPCClusterOccupancyMapSize; i++) {
     out << map[2 + i] << (i % 100 == 99 ? "\n" : " ");
   }
@@ -314,14 +319,14 @@ void GPUChainTracking::OutputSanityCheck()
     if (ref.getFirstEntry() > mIOPtrs.nOutputClusRefsTPCO2) {
       if (nErrors++ < 1000) {
         GPUError("Invalid getFirst() entry in cluster reference: %u > %u", ref.getFirstEntry(), mIOPtrs.nOutputClusRefsTPCO2);
-        continue;
       }
+      continue;
     }
     if (ref.getFirstEntry() + (ref.getEntries() * 3 + 1) / 2 > mIOPtrs.nOutputClusRefsTPCO2) {
       if (nErrors++ < 1000) {
         GPUError("Invalid getEntries() entry in cluster reference: %u > %u", ref.getFirstEntry() + (ref.getEntries() * 3 + 1) / 2, mIOPtrs.nOutputClusRefsTPCO2);
-        continue;
       }
+      continue;
     }
     for (int32_t j = 0; j < trk.getNClusters(); j++) {
       uint8_t sector, row;
@@ -330,8 +335,8 @@ void GPUChainTracking::OutputSanityCheck()
       if (sector >= GPUTPCGeometry::NSECTORS || row >= GPUTPCGeometry::NROWS) {
         if (nErrors++ < 1000) {
           GPUError("Invalid sector / row %d / %d", (int32_t)sector, (int32_t)row);
-          continue;
         }
+        continue;
       }
       if (cl >= mIOPtrs.clustersNative->nClusters[sector][row]) {
         if (nErrors++ < 1000) {
@@ -389,6 +394,42 @@ void GPUChainTracking::RunTPCClusterFilter(o2::tpc::ClusterNativeAccess* cluster
   }
 }
 
+std::shared_ptr<const o2::tpc::CompressedClusters> GPUChainTracking::RunTPCClusterFilterInput(const o2::tpc::CompressedClustersFlat* input, std::function<bool(const o2::InteractionRecord& chkVal, float chkExt)> chkFunction)
+{
+  if (!chkFunction) {
+    return nullptr;
+  }
+  struct Holder { // Owns the filtered clusters and all arrays they point to
+    o2::tpc::CompressedClusters clusters;
+    std::vector<std::pair<std::vector<uint32_t>, std::vector<uint16_t>>> tmpBuffer; // Reencoded padDiffU / timeDiffU
+    std::vector<std::unique_ptr<char[]>> buffers;                                   // All other filtered arrays
+  };
+  auto holder = std::make_shared<Holder>();
+  const o2::tpc::CompressedClusters c = *input;
+  auto& f = holder->clusters = c;
+  std::vector<bool> rejectHits, rejectTracks, rejectTrackHits, rejectTrackHitsReduced;
+  const auto filter = [&holder](uint32_t n, const std::vector<bool>* reject, auto*&... ptrs) { // Replace the arrays of n entries by copies owned by the holder without the rejected entries
+    const auto filterOne = [&](auto*& ptr) {
+      auto* out = (std::remove_reference_t<decltype(*ptr)>*)holder->buffers.emplace_back(new char[n * sizeof(*ptr)]).get();
+      for (uint32_t i = 0, j = 0; i < n; i++) {
+        if (!reject || !(*reject)[i]) {
+          out[j++] = ptr[i];
+        }
+      }
+      ptr = out;
+    };
+    (filterOne(ptrs), ...);
+  };
+  filter(c.nSliceRows, nullptr, f.nSliceRowClusters); // Modified in place by runFilter
+  const auto firstOrbit = mIOPtrs.settingsTF && mIOPtrs.settingsTF->hasTfStartOrbit ? mIOPtrs.settingsTF->tfStartOrbit : 0u;
+  o2::gpu::TPCClusterDecompressionFilter::runFilter(param(), *processors()->calibObjects.fastTransform, c, f, rejectHits, rejectTracks, rejectTrackHits, rejectTrackHitsReduced, holder->tmpBuffer, 1, firstOrbit, chkFunction, GetProcessingSettings().tpcInputFilter->etaFactor, GetProcessingSettings().tpcInputFilter->maxZ);
+  filter(c.nAttachedClusters, &rejectTrackHits, f.qTotA, f.qMaxA, f.flagsA, f.sigmaPadA, f.sigmaTimeA); // Same assignment of the reject vectors as in o2::tpc::CTFCoder::encode
+  filter(c.nAttachedClustersReduced, &rejectTrackHitsReduced, f.rowDiffA, f.sliceLegDiffA, f.padResA, f.timeResA);
+  filter(c.nTracks, &rejectTracks, f.qPtA, f.rowA, f.sliceA, f.timeA, f.padA, f.nTrackClusters);
+  filter(c.nUnattachedClusters, &rejectHits, f.qTotU, f.qMaxU, f.flagsU, f.sigmaPadU, f.sigmaTimeU);
+  return {holder, &holder->clusters};
+}
+
 void GPUChainTracking::DumpClusters(std::ostream& out, const o2::tpc::ClusterNativeAccess* clusters)
 {
   out << "\nTPC Clusters:\n";
@@ -398,7 +439,7 @@ void GPUChainTracking::DumpClusters(std::ostream& out, const o2::tpc::ClusterNat
       out << "  Row: " << i << ": " << clusters->nClusters[iSec][i] << " clusters:\n";
       for (uint32_t j = 0; j < clusters->nClusters[iSec][i]; j++) {
         const auto& cl = clusters->clusters[iSec][i][j];
-        out << "    " << std::hex << cl.timeFlagsPacked << std::dec << " " << cl.padPacked << " " << int32_t{cl.sigmaTimePacked} << " " << int32_t{cl.sigmaPadPacked} << " " << cl.qMax << " " << cl.qTotPacked << "\n";
+        out << std::format("    {:x} {} {} {} {} {}\n", cl.timeFlagsPacked, cl.padPacked, cl.sigmaTimePacked, cl.sigmaPadPacked, cl.qMax, cl.qTotPacked);
       }
     }
   }
@@ -414,11 +455,7 @@ void GPUChainTracking::DebugSortCompressedClusters(o2::tpc::CompressedClustersFl
            std::tie(c.sliceA[b], c.rowA[b], c.timeA[b], c.padA[b], c.qPtA[b]);
   };
   std::sort(sorted.begin(), sorted.end(), sorter);
-  uint32_t offset = 0;
-  for (uint32_t i = 0; i < c.nTracks; i++) {
-    offsets[i] = offset;
-    offset += c.nTrackClusters[i];
-  }
+  std::exclusive_scan(c.nTrackClusters, c.nTrackClusters + c.nTracks, offsets.begin(), 0u);
 
   auto sortArray = [&c, &sorted, &offsets](auto* src, size_t totalSize, auto getOffset, auto getSize) {
     auto buf = std::make_unique<std::remove_reference_t<decltype(src[0])>[]>(totalSize);
@@ -477,13 +514,12 @@ void GPUChainTracking::DoDebugMergerNClDump(const GPUTPCGMMerger& merger)
     if (GetRecoStepsGPU() & RecoStep::TPCMerging) {
       SynchronizeGPU();
     }
-    FILE* fout = fopen("merger_tracks_ncl.txt", "w+");
-    if (fout == nullptr) {
+    unique_file fout(fopen("merger_tracks_ncl.txt", "w+"));
+    if (!fout) {
       throw std::runtime_error("Error Opening Debug File");
     }
     for (int32_t i = 0; i < merger.NMergedTracks(); i++) {
-      fprintf(fout, "Track %7d NCl %5u\n", i, merger.MergedTracks()[i].OK() ? merger.MergedTracks()[i].NClustersFitted() : 0u);
+      fprintf(fout.get(), "Track %7d NCl %5u\n", i, merger.MergedTracks()[i].OK() ? merger.MergedTracks()[i].NClustersFitted() : 0u);
     }
-    fclose(fout);
   }
 }

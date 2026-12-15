@@ -28,6 +28,7 @@
   #define GPUFatal(...)
 #elif defined(GPUCA_STANDALONE) && !defined(GPUCA_GPUCODE_DEVICE) && !defined(GPUCA_NO_FMT)
   #include <cstdio>
+#include <exception>
   #pragma GCC diagnostic push
   #if defined(__FAST_MATH__) && defined(__clang__)
   #pragma GCC diagnostic ignored "-Wnan-infinity-disabled"
@@ -63,6 +64,7 @@
     #define GPUWarning(...) GPUInfo(__VA_ARGS__)
     #define GPUAlarm(...) GPUInfo(__VA_ARGS__)
     #define GPUError(...) GPUInfo(__VA_ARGS__)
+    #define GPUCritical(...) GPUInfo(__VA_ARGS__)
     #define GPUFatal(...) GPUInfo(__VA_ARGS__)
   #else
     #define GPUWarning(string, ...)                  \

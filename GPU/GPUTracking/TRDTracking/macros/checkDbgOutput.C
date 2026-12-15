@@ -35,6 +35,8 @@
 #include "TH2.h"
 #include "TF1.h"
 #include "TLegend.h"
+#include <algorithm>
+#include <vector>
 #endif
 
 TFile* f = 0x0;    // input file (TRDhlt.root)

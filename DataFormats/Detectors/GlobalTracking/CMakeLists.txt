@@ -46,4 +46,5 @@ o2_target_root_dictionary(
   HEADERS include/DataFormatsGlobalTracking/FilteredRecoTF.h
           include/DataFormatsGlobalTracking/TrackTuneParams.h
           include/DataFormatsGlobalTracking/TrackCosmicsExtended.h
+          include/DataFormatsGlobalTracking/TrackV0Extended.h
 )

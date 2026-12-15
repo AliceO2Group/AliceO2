@@ -948,12 +948,12 @@ void WorkflowHelpers::sortEdges(std::vector<size_t>& inEdgeIndex,
   auto outSorter = [&edges](size_t i, size_t j) {
     auto& a = edges[i];
     auto& b = edges[j];
-    return std::tie(a.producer, a.producerTimeIndex, a.timeIndex, a.consumer) < std::tie(b.producer, b.producerTimeIndex, b.timeIndex, b.consumer);
+    return std::tie(a.producer, a.producerTimeIndex, a.timeIndex, a.consumer, a.consumerInputIndex, a.outputGlobalIndex) < std::tie(b.producer, b.producerTimeIndex, b.timeIndex, b.consumer, b.consumerInputIndex, b.outputGlobalIndex);
   };
   auto inSorter = [&edges](size_t i, size_t j) {
     auto& a = edges[i];
     auto& b = edges[j];
-    return std::tie(a.consumer, a.timeIndex, a.producer, a.producerTimeIndex) < std::tie(b.consumer, b.timeIndex, b.producer, b.producerTimeIndex);
+    return std::tie(a.consumer, a.timeIndex, a.producer, a.producerTimeIndex, a.consumerInputIndex, a.outputGlobalIndex) < std::tie(b.consumer, b.timeIndex, b.producer, b.producerTimeIndex, b.consumerInputIndex, b.outputGlobalIndex);
   };
 
   std::sort(inEdgeIndex.begin(), inEdgeIndex.end(), inSorter);

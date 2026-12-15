@@ -29,6 +29,9 @@
 #include "backend/GPUDisplayBackendOpenGL.h"
 #include "GPUDisplay.h"
 #include "GPULogging.h"
+#include <array>
+#include <memory>
+#include <stdexcept>
 
 using namespace o2::gpu;
 

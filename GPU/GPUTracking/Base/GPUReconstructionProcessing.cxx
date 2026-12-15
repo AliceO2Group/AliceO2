@@ -18,14 +18,24 @@
 #include "GPUReconstructionKernelIncludes.h"
 #include "GPUSettings.h"
 #include "GPULogging.h"
+#include "utils/stdspinlock.h"
+#include <algorithm>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace o2::gpu;
 
 GPUReconstructionProcessing::GPUReconstructionProcessing(const GPUSettingsDeviceBackend& cfg) : GPUReconstruction(cfg)
 {
   if (mMaster == nullptr) {
-    mParCPU = new GPUDefParameters(o2::gpu::internal::GPUDefParametersLoad());
-    mParDevice = new GPUDefParameters();
+    mParCPUOwner = std::make_unique<GPUDefParameters>(o2::gpu::internal::GPUDefParametersLoad());
+    mParDeviceOwner = std::make_unique<GPUDefParameters>();
+    mParCPU = mParCPUOwner.get();
+    mParDevice = mParDeviceOwner.get();
   } else {
     GPUReconstructionProcessing* master = dynamic_cast<GPUReconstructionProcessing*>(mMaster);
     mParCPU = master->mParCPU;
@@ -33,13 +43,7 @@ GPUReconstructionProcessing::GPUReconstructionProcessing(const GPUSettingsDevice
   }
 }
 
-GPUReconstructionProcessing::~GPUReconstructionProcessing()
-{
-  if (mMaster == nullptr) {
-    delete mParCPU;
-    delete mParDevice;
-  }
-}
+GPUReconstructionProcessing::~GPUReconstructionProcessing() = default;
 
 int32_t GPUReconstructionProcessing::getNKernelHostThreads(bool splitCores)
 {
@@ -88,18 +92,15 @@ uint32_t GPUReconstructionProcessing::SetAndGetNActiveThreadsOuterLoop(bool cond
   } else {
     mNActiveThreadsOuterLoop = 1;
   }
-  if (GetProcessingSettings().debugLevel >= 5) {
+  if (GetProcessingSettings().debugLevel >= 5 && !GetProcessingSettings().debugSilent) {
     printf("Running %d threads in outer loop\n", mNActiveThreadsOuterLoop);
   }
   return mNActiveThreadsOuterLoop;
 }
 
-std::atomic_flag GPUReconstructionProcessing::mTimerFlag = ATOMIC_FLAG_INIT;
-
 GPUReconstructionProcessing::timerMeta* GPUReconstructionProcessing::insertTimer(uint32_t id, std::string&& name, int32_t J, int32_t num, int32_t type, RecoStep step)
 {
-  while (mTimerFlag.test_and_set()) {
-  }
+  stdspinlock spinlock(mTimerFlag);
   if (mTimers.size() <= id) {
     mTimers.resize(id + 1);
   }
@@ -107,25 +108,21 @@ GPUReconstructionProcessing::timerMeta* GPUReconstructionProcessing::insertTimer
     if (J >= 0) {
       name += std::to_string(J);
     }
-    mTimers[id].reset(new timerMeta{std::unique_ptr<HighResTimer[]>{new HighResTimer[num]}, name, num, type, 1u, step, (size_t)0});
+    mTimers[id] = std::make_unique<timerMeta>(std::make_unique<HighResTimer[]>(num), std::move(name), num, type, 1u, step, (size_t)0);
   } else {
     mTimers[id]->count++;
   }
-  timerMeta* retVal = mTimers[id].get();
-  mTimerFlag.clear();
-  return retVal;
+  return mTimers[id].get();
 }
 
 GPUReconstructionProcessing::timerMeta* GPUReconstructionProcessing::getTimerById(uint32_t id, bool increment)
 {
   timerMeta* retVal = nullptr;
-  while (mTimerFlag.test_and_set()) {
-  }
+  stdspinlock spinlock(mTimerFlag);
   if (mTimers.size() > id && mTimers[id]) {
     retVal = mTimers[id].get();
     retVal->count += increment;
   }
-  mTimerFlag.clear();
   return retVal;
 }
 

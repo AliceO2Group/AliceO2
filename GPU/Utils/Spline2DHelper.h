@@ -58,14 +58,14 @@ class Spline2DHelper
   void approximateFunction(
     Spline2DContainerBase<DataT, FlatObject>& spline,
     double x1Min, double x1Max, double x2Min, double x2Max,
-    std::function<void(double x1, double x2, double f[/*spline.getYdimensions()*/])> F,
+    const std::function<void(double x1, double x2, double f[/*spline.getYdimensions()*/])>& F,
     int32_t nAuxiliaryDataPointsU1 = 4, int32_t nAuxiliaryDataPointsU2 = 4);
 
   // A wrapper around approximateDataPoints()
   void approximateFunctionViaDataPoints(
     Spline2DContainerBase<DataT, FlatObject>& spline,
     double x1Min, double x1Max, double x2Min, double x2Max,
-    std::function<void(double x1, double x2, double f[/*spline.getYdimensions()*/])> F,
+    const std::function<void(double x1, double x2, double f[/*spline.getYdimensions()*/])>& F,
     int32_t nAuxiliaryDataPointsU1 = 4, int32_t nAuxiliaryDataPointsU2 = 4);
 
   /// Create best-fit spline parameters for a given set of data points
@@ -82,12 +82,12 @@ class Spline2DHelper
   /// approximate std::function, output in Fparameters
   void approximateFunction(
     DataT* Fparameters, double x1Min, double x1Max, double x2Min, double x2Max,
-    std::function<void(double x1, double x2, double f[/*mFdimensions*/])> F) const;
+    const std::function<void(double x1, double x2, double f[/*mFdimensions*/])>& F) const;
 
   /// approximate std::function, output in Fparameters. F calculates values for a batch of points.
   void approximateFunctionBatch(
     DataT* Fparameters, double x1Min, double x1Max, double x2Min, double x2Max,
-    std::function<void(const std::vector<double>& x1, const std::vector<double>& x2, std::vector<double> f[/*mFdimensions*/])> F,
+    const std::function<void(const std::vector<double>& x1, const std::vector<double>& x2, std::vector<double> f[/*mFdimensions*/])>& F,
     uint32_t batchsize) const;
 
   /// approximate a function given as an array of values at data points
@@ -135,7 +135,7 @@ template <typename DataT>
 void Spline2DHelper<DataT>::approximateFunction(
   Spline2DContainerBase<DataT, FlatObject>& spline,
   double x1Min, double x1Max, double x2Min, double x2Max,
-  std::function<void(double x1, double x2, double f[/*spline.getYdimensions()*/])> F,
+  const std::function<void(double x1, double x2, double f[/*spline.getYdimensions()*/])>& F,
   int32_t nAuxiliaryDataPointsU1, int32_t nAuxiliaryDataPointsU2)
 {
   /// Create best-fit spline parameters for a given input function F

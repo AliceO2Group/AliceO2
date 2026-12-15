@@ -37,7 +37,7 @@ class GPUTPCStartHitsSorter : public GPUKernelTemplate
     uint32_t mStartOffset; // start offset for hits sorted by this block
   };
 
-  typedef GPUconstantref() GPUTPCTracker processorType;
+  using processorType = GPUconstantref() GPUTPCTracker;
   GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::TPCSectorTracking; }
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {

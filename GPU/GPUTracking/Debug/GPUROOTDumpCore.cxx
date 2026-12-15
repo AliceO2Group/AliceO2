@@ -17,12 +17,14 @@
 #if (!defined(GPUCA_STANDALONE) || defined(GPUCA_BUILD_QA))
 #include <atomic>
 #include <memory>
+#include <algorithm>
+#include <stdexcept>
 #include <TFile.h>
 
 using namespace o2::gpu;
 
 std::weak_ptr<GPUROOTDumpCore> GPUROOTDumpCore::sInstance;
-std::atomic_flag GPUROOTDumpBase::mMutex = ATOMIC_FLAG_INIT;
+std::atomic_flag GPUROOTDumpBase::mMutex;
 
 GPUROOTDumpCore::GPUROOTDumpCore(GPUROOTDumpCore::GPUROOTDumpCorePrivate)
 {
@@ -41,7 +43,7 @@ GPUROOTDumpCore::~GPUROOTDumpCore()
 
 std::shared_ptr<GPUROOTDumpCore> GPUROOTDumpCore::getAndCreate(const char* filename)
 {
-  static std::atomic_flag lock = ATOMIC_FLAG_INIT;
+  static std::atomic_flag lock;
   while (lock.test_and_set(std::memory_order_acquire)) {
   }
   std::shared_ptr<GPUROOTDumpCore> retVal = sInstance.lock();
@@ -49,11 +51,14 @@ std::shared_ptr<GPUROOTDumpCore> GPUROOTDumpCore::getAndCreate(const char* filen
     retVal = std::make_shared<GPUROOTDumpCore>(GPUROOTDumpCorePrivate());
     sInstance = retVal;
   }
-  if (*filename != 0 && retVal->mFileName != "" && retVal->mFileName != filename) {
+  const bool fileNameMismatch = *filename != 0 && retVal->mFileName != "" && retVal->mFileName != filename;
+  if (!fileNameMismatch) {
+    retVal->mFileName = filename;
+  }
+  lock.clear(std::memory_order_release);
+  if (fileNameMismatch) {
     throw std::runtime_error("GPUROOTDump reinitialized with different file name");
   }
-  retVal->mFileName = filename;
-  lock.clear(std::memory_order_release);
   return retVal;
 }
 
@@ -69,7 +74,7 @@ GPUROOTDumpBase::GPUROOTDumpBase()
       throw std::runtime_error("GPUROOTDump output file name not set");
     }
     std::remove(p->mFileName.c_str());
-    p->mFile.reset(new TFile(p->mFileName.c_str(), "recreate"));
+    p->mFile = std::make_unique<TFile>(p->mFileName.c_str(), "recreate");
   }
   p->mFile->cd();
 }

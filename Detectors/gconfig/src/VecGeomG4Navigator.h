@@ -21,8 +21,7 @@ class VecGeomParallelWorld;
 
 /// A Geant4 tracking navigator that answers every navigation query from VecGeom while keeping the
 /// Geant4 navigation history, the touchable the scoring code reads, in step with the VecGeom state.
-/// Selected with G4.vecgeomNavigator=kRelocating, the default. It works as G4VecGeomNav's
-/// TG4VecGeomNavigator does:
+/// It works as G4VecGeomNav's TG4VecGeomNavigator does:
 ///
 /// - ComputeStep leaves the current volume alone. It records whether the step ends on a boundary
 ///   and, for a daughter hit, the state that enters it.
@@ -100,6 +99,8 @@ class VecGeomG4Navigator : public VecGeomG4NavigatorBase
   /// How far (cm) a boundary point is pushed along the direction before it is located. Keeps the
   /// global normal of the face in mPushNormal, for the exit block.
   double boundaryPush(const V3& point, const V3& dir);
+  /// The distance (cm) along \a dir from \a point, outside the current volume, to where it enters it.
+  double distanceToCurrentVolume(const V3& point, const V3& dir) const;
   /// The normal of the surface the last geometry-limited ComputeStep ended on, global, unit length.
   bool computeExitNormal(const G4ThreeVector& point, V3& globalNormal) const;
 
@@ -130,6 +131,9 @@ class VecGeomG4Navigator : public VecGeomG4NavigatorBase
   vecgeom::Vector3D<double> mNextDir{0., 0., 1.}; ///< direction of the step that found the boundary
   G4ThreeVector mLastLocatedPoint{-1e8, -1e8, -1e8};
   bool mLocatedOnBoundary = false;
+  G4ThreeVector mPushedFrom{-1e8, -1e8, -1e8}; ///< the point the last locate pushed before locating
+  /// How far short of the face (cm along the step) a point that the lean locate pushed past it can be.
+  static constexpr double kMaxFaceShortfall = 1.e-4;
   G4ThreeVector mSafetyOrig{-1e8, -1e8, -1e8}; ///< the last point a safety was computed for
   double mLastSafety = 0.;                     ///< mm
   double mLastSafetyLimit = kInfinity;         ///< mm; mLastSafety is exact below it, a lower bound above
@@ -175,9 +179,10 @@ class VecGeomG4Navigator : public VecGeomG4NavigatorBase
   long mUnmappableHistoryCount = 0;
   long mRelocatedResumeCount = 0;
   long mNoNormalCount = 0;
-  long mParallelEntries = 0;   ///< steps that ended on a parallel world node
-  long mParallelRelocated = 0; ///< locates the parallel world overrode
-  long mPushRestartCount = 0;  ///< runs of zero steps restarted after a push
+  long mParallelEntries = 0;     ///< steps that ended on a parallel world node
+  long mParallelRelocated = 0;   ///< locates the parallel world overrode
+  long mPushRestartCount = 0;    ///< runs of zero steps restarted after a push
+  long mCrossingRestepCount = 0; ///< steps after a crossing redone from the face ahead
 };
 
 } // namespace o2::simsetup

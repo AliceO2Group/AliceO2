@@ -58,16 +58,19 @@ class ServiceRegistryRef
   // cannot be accessed if the streamId is <= 0 and complain accordingly.
   // The dataProcessorId will be used to distinguish between different
   // data processors when
-  ServiceRegistryRef(ServiceRegistry& registry, ServiceRegistry::Salt salt = ServiceRegistry::globalDeviceSalt())
+  explicit ServiceRegistryRef(ServiceRegistry& registry, ServiceRegistry::Salt salt = ServiceRegistry::globalDeviceSalt())
     : mRegistry(registry),
       mSalt(salt)
   {
   }
 
-  // Wether or not this is the main thread
-  bool isMainThread()
+  // Whether this ref was made for the global context rather than for one of the
+  // streams -- GLOBAL_CONTEXT_SALT, i.e. streamId 0. Not a question about which
+  // thread is running: a stream's work can be executed on the main thread and
+  // still, correctly, hold a stream salt.
+  bool isGlobalContext()
   {
-    return mSalt.streamId == 0;
+    return mSalt.streamId == ServiceRegistry::GLOBAL_CONTEXT_SALT.streamId;
   }
 
   /// Check if service of type T is currently active.
@@ -112,7 +115,7 @@ class ServiceRegistryRef
     mRegistry.unlock(mSalt);
   }
 
-  static ServiceRegistryRef *globalDeviceRef(ServiceRegistryRef *ref = nullptr);
+  static ServiceRegistryRef* globalDeviceRef(ServiceRegistryRef* ref = nullptr);
 
  private:
   ServiceRegistry& mRegistry;

@@ -18,6 +18,7 @@
 #include "GPUDisplayBackend.h"
 
 #include <vector>
+#include <array>
 
 namespace o2::gpu
 {

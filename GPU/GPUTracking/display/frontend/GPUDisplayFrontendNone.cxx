@@ -14,6 +14,7 @@
 
 #include "GPUDisplayFrontendNone.h"
 #include "GPUDisplayGUIWrapper.h"
+#include <mutex>
 using namespace o2::gpu;
 
 GPUDisplayFrontendNone::GPUDisplayFrontendNone()

@@ -17,8 +17,13 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
+#include <list>
 #include <map>
 #include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace o2::conf::test
@@ -48,6 +53,13 @@ struct TestParam : public o2::conf::ConfigurableParamHelper<TestParam> {
   std::map<int, uint32_t> map;
   std::map<std::string, uint32_t> smap;
   std::set<uint16_t> set;
+  std::vector<bool> bvec;
+  std::vector<std::string> svec;
+  std::list<double> dlist;
+  std::deque<long long> lldeque;
+  std::unordered_set<int> uset;
+  std::unordered_map<std::string, float> umap;
+  std::map<unsigned char, signed char> cmap;
 
   O2ParamDef(TestParam, "TestParam");
 };

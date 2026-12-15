@@ -38,11 +38,12 @@ root -l IrregularSpline2D3DCalibratorTest.C++
 #include "TGraph2D.h"
 #include "TStyle.h"
 #include "algorithm"
-#include <chrono>
 
 #include "GPU/IrregularSpline2D3D.h"
 #include "GPU/SemiregularSpline2D3D.h"
 #include "GPU/IrregularSpline2D3DCalibrator.h"
+#include <iostream>
+#include <ostream>
 
 #endif
 

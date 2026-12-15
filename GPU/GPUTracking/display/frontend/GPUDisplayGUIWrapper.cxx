@@ -23,6 +23,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <memory>
 
 using namespace o2::gpu;
 

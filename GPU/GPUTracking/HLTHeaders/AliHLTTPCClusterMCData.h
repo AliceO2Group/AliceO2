@@ -28,8 +28,6 @@ struct AliHLTTPCClusterMCWeight {
   float fWeight; // weight of the track ID
 };
 
-typedef struct AliHLTTPCClusterMCWeight AliHLTTPCClusterMCWeight;
-
 /**
  * @struct AliHLTTPCClusterMCLabel
  * This in a struct for MC labels
@@ -38,8 +36,6 @@ typedef struct AliHLTTPCClusterMCWeight AliHLTTPCClusterMCWeight;
 struct AliHLTTPCClusterMCLabel {
   AliHLTTPCClusterMCWeight fClusterID[3]; // three most relevant MC labels
 };
-
-typedef struct AliHLTTPCClusterMCLabel AliHLTTPCClusterMCLabel;
 
 /**
  * @struct AliHLTTPCClusterMCData
@@ -54,7 +50,5 @@ struct AliHLTTPCClusterMCData {
   AliHLTTPCClusterMCLabel fLabels[0];
 #endif
 };
-
-typedef struct AliHLTTPCClusterMCData AliHLTTPCClusterMCData;
 
 #endif

@@ -17,6 +17,7 @@ o2_add_library(HMPIDReconstruction
                        src/CTFHelper.cxx
                        src/Recon.cxx
                        src/CTFCoder.cxx
+                       src/CTFCoderPipeline.cxx
                PUBLIC_LINK_LIBRARIES O2::HMPIDBase
                                      O2::DataFormatsHMP
                                      ROOT::Physics

@@ -20,6 +20,9 @@
 #include "IrregularSpline1D.h"
 #include "FlatObject.h"
 #include "GPUCommonDef.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <type_traits>
+#endif
 
 #if !defined(__CLING__) && !defined(G__ROOT) && !defined(GPUCA_GPUCODE) && !defined(GPUCA_NO_VC)
 #include <Vc/Vc>
@@ -44,7 +47,7 @@ namespace gpu
 /// It is an extension of IrregularSpline1D class, see IrregularSpline1D.h for more details.
 ///
 /// Important:
-///   -- The number of knots and their positions may change during initialisation
+///   -- The number of knots and their positions may change during initialization
 ///   -- Don't forget to call correctEdges() for the array of F values (see IrregularSpline1D.h )
 ///
 /// ------------

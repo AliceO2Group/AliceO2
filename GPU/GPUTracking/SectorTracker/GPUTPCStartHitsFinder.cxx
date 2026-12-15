@@ -62,10 +62,12 @@ GPUdii() void GPUTPCStartHitsFinder::Thread<0>(int32_t /*nBlocks*/, int32_t nThr
   if constexpr (GPUCA_PAR_SORT_STARTHITS > 0) {
     if (iThread == 0) {
       uint32_t nOffset = CAMath::AtomicAdd(&tracker.mCommonMem->nStartHits, s.mNRowStartHits);
-      tracker.mRowStartHitCountOffset[s.mIRow] = s.mNRowStartHits;
       if (nOffset + s.mNRowStartHits > tracker.mNMaxStartHits) {
         tracker.raiseError(GPUErrors::ERROR_STARTHIT_OVERFLOW, tracker.ISector() * 1000 + s.mIRow, nOffset + s.mNRowStartHits, tracker.mNMaxStartHits);
         CAMath::AtomicExch(&tracker.mCommonMem->nStartHits, tracker.mNMaxStartHits);
+        tracker.mRowStartHitCountOffset[s.mIRow] = nOffset < tracker.mNMaxStartHits ? tracker.mNMaxStartHits - nOffset : 0; // Fill up to the maximum, so that the row counts add up to nStartHits
+      } else {
+        tracker.mRowStartHitCountOffset[s.mIRow] = s.mNRowStartHits;
       }
     }
   }

@@ -148,12 +148,14 @@ TimesliceIndex::OldestInputInfo TimesliceIndex::setOldestPossibleInput(Timeslice
                                  timestamp.value, channel.value, mChannels[channel.value].oldestForChannel.value);
   }
   mChannels[channel.value].oldestForChannel = timestamp;
-  OldestInputInfo result{timestamp, channel};
+  // A completed channel with nothing left to relay will not send anything anymore.
+  auto done = [](InputChannelInfo const& info) { return info.state == InputChannelState::Completed && info.parts.Size() == 0; };
+  OldestInputInfo result{done(mChannels[channel.value]) ? TimesliceId{TimesliceId::INVALID} : timestamp, channel};
   bool changed = false;
   for (int ci = 0; ci < mChannels.size(); ci++) {
-    // Check if this is a real channel. Skip otherwise.
+    // Check if this is a real channel which can still send data. Skip otherwise.
     auto& channelRef = mChannels[ci];
-    if (channelRef.channelType != ChannelAccountingType::DPL) {
+    if (channelRef.channelType != ChannelAccountingType::DPL || done(channelRef)) {
       continue;
     }
     auto& a = channelRef.oldestForChannel;
@@ -161,6 +163,14 @@ TimesliceIndex::OldestInputInfo TimesliceIndex::setOldestPossibleInput(Timeslice
       changed = true;
       result = {a, ChannelIndex{ci}};
     }
+  }
+  // A timer (Pull) channel counts in wall-clock time: once the data channels completed, it must not move
+  // the oldest possible input out of the timeslice numbering, here and downstream.
+  auto isData = [](InputChannelInfo const& info) { return info.channelType == ChannelAccountingType::DPL && info.state != InputChannelState::Pull; };
+  bool dataDone = std::ranges::any_of(mChannels, isData) && std::ranges::none_of(mChannels, [&](InputChannelInfo const& info) { return isData(info) && !done(info); });
+  if (TimesliceId::isValid(result.timeslice) == false || dataDone) {
+    // Every data channel completed: nothing can arrive anymore.
+    result = mOldestPossibleInput;
   }
   if (changed && mOldestPossibleInput.timeslice.value != result.timeslice.value) {
     O2_SIGNPOST_EVENT_EMIT(timeslice_index, tid, "setOldestPossibleInput", "Success (channel %d): Oldest possible input is %zu due to channel %d",

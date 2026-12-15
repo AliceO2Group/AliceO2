@@ -11,6 +11,8 @@
 
 #include "CorrectionMapsHelper.h"
 #include "GPUCommonLogger.h"
+#include <memory>
+#include <utility>
 
 using namespace o2::gpu;
 using namespace o2::tpc;
@@ -21,6 +23,8 @@ void CorrectionMapsHelper::clear()
   mLumiCTPAvailable = false;
   mCorrMap = nullptr;
   mCorrMapRef = nullptr;
+  mCorrMapSecEdgeFluc = nullptr;
+  mCorrMapSecEdgeFlucLower = nullptr;
   mCorrMapMShape.reset();
   mUpdatedFlags = 0;
   mInstLumiCTP = 0.f;

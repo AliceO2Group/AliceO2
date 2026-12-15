@@ -71,7 +71,7 @@ class EntropyEncoderSpec : public o2::framework::Task
 };
 
 /// create a processor spec
-framework::DataProcessorSpec getEntropyEncoderSpec(bool inputFromFile, bool selIR = false, const std::string& ctfdictOpt = "none");
+framework::DataProcessorSpec getEntropyEncoderSpec(bool inputFromFile, bool selIR = false, const std::string& ctfdictOpt = "none", uint32_t compClustersFlatSubspec = 0); // compClustersFlatSubspec: subspec of the COMPCLUSTERSFLAT input (not used with inputFromFile)
 
 } // end namespace tpc
 } // end namespace o2

@@ -94,7 +94,20 @@ kink rows (zero measurement, no global derivative): their errors are θ0·√((1
 θ0 = 0.0136/p·√(x/X0)·(1+0.038 ln(x/X0)). tgl is taken from the pair with the smallest error ratio, and p from the median
 over the first (ITS) kinks with nominal x/X0 (0.36 % IB, 0.9 % OB, times the path factor). The resolution is about 20 % per
 track, the scale good to about 10 %. Tracks with fewer than 4 ITS kinks get no estimate, and records without any are
-dropped. At B = 0 the kinks use the fixed `meanPtB0`, so the selection is meaningless there.
+dropped. At B = 0 the kinks use the fixed `meanPtB0`, so the selection is meaningless there. The estimate assumes the recording's
+default log term (each scatterer's own x/X0) for unit-charge particles with β = 1: `msLogX2X0` < 0 (no log term) shifts its scale by
+about 20 %, the β² of the log term by < 1 % for pions above 0.35 GeV/c; compare `-pt` selections only between records made with the same
+scattering keys. The effect of a floor `AlignParams.msLogMinX2X0` depends on the x/X0 of the layers (nominal, normal incidence):
+
+| layers | x/X0 | θ0 with `msLogMinX2X0` = 3e-3 |
+|---|---|---|
+| ITS2 inner barrel | 3.6e-3 | unchanged |
+| ITS3 inner layers (45 µm Si + 5 µm Cu) | 8e-4 | +7 % |
+| outer barrel (ITS2 and ITS3) | 9e-3 | unchanged |
+
+`-pt` is calibrated for ITS2 only, with or without the floor. The θ0 of the ITS3 inner layers is less than half of the nominal one used here,
+so they overestimate p, and the jump of θ0 to the first outer-barrel layer (about 3.7 with the x/X0 above) can be mistaken for the ITS-TPC one:
+the track then has fewer than 4 ITS kinks and gets no estimate.
 
 Records containing a `PVT/meanVertex` label (the multi-track vertex records, or tracks with a vertex constraint) are
 counted separately from the others.

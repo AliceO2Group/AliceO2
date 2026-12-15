@@ -84,7 +84,7 @@ class GPUKernelTemplate
 #endif
   };
 
-  typedef GPUconstantref() GPUConstantMem processorType;
+  using processorType = GPUconstantref() GPUConstantMem;
   GPUhdi() constexpr static gpudatatypes::RecoStep GetRecoStep() { return gpudatatypes::RecoStep::NoRecoStep; }
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {

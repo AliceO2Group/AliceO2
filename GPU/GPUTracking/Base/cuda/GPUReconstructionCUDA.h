@@ -19,6 +19,7 @@
 #include "GPUCommonAlgorithm.h"
 #include <vector>
 #include <string>
+#include <memory>
 
 #ifdef _WIN32
 extern "C" __declspec(dllexport) o2::gpu::GPUReconstruction* GPUReconstruction_Create_CUDA(const o2::gpu::GPUSettingsDeviceBackend& cfg);
@@ -56,6 +57,7 @@ class GPUReconstructionCUDA : public GPUReconstructionProcessing::KernelInterfac
   friend GPUh() void GPUCommonAlgorithm::sortOnDevice(auto* rec, int32_t stream, T* begin, size_t N, const S& comp);
 
  protected:
+  std::unique_ptr<GPUReconstructionCUDAInternals> mInternalsOwner;
   GPUReconstructionCUDAInternals* mInternals;
 
   int32_t InitDevice_Runtime() override;
@@ -75,6 +77,8 @@ class GPUReconstructionCUDA : public GPUReconstructionProcessing::KernelInterfac
   size_t GPUMemCpy(void* dst, const void* src, size_t size, int32_t stream, int32_t toGPU, deviceEvent* ev = nullptr, deviceEvent* evList = nullptr, int32_t nEvents = 1) override;
   void ReleaseEvent(deviceEvent ev) override;
   void RecordMarker(deviceEvent* ev, int32_t stream) override;
+  int32_t GetNativeGPUDevice() const override;
+  void* GetNativeGPUStream(int32_t stream) const override;
   void SetONNXGPUStream(Ort::SessionOptions& session_options, int32_t stream, int32_t* deviceId) override;
 
   void GetITSTraits(std::unique_ptr<o2::its::TrackerTraits<7>>* trackerTraits, std::unique_ptr<o2::its::VertexerTraits<7>>* vertexerTraits, std::unique_ptr<o2::its::TimeFrame<7>>* timeFrame) override;
@@ -91,6 +95,7 @@ class GPUReconstructionCUDA : public GPUReconstructionProcessing::KernelInterfac
   int32_t genRTC(std::string& filename, uint32_t& nCompile);
   void getGPURTCBackendCode(std::vector<std::string>& kernels, std::vector<std::string>& macroDefinitions); // Kernel calls and device macros for the RTC code, stringified with the backend's device macros
   void genAndLoadRTC();
+  void loadRTCParameters();
   void loadKernelModules(bool perKernel);
   const char *mRtcSrcExtension = ".src", *mRtcBinExtension = ".o";
 };

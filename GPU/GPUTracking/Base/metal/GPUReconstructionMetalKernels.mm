@@ -16,6 +16,8 @@
 
 #include "GPUReconstructionMetalKernelsSpecialize.inc"
 #include "GPUReconstructionProcessingKernels.inc"
+#include <format>
+#include <iterator>
 
 template void GPUReconstructionProcessing::KernelInterface<GPUReconstructionMetal, GPUReconstructionDeviceBase>::runKernelVirtual(const int num, const void* args);
 
@@ -60,7 +62,7 @@ inline void GPUReconstructionMetal::runKernelBackend(const krnlSetupTime& _xyz, 
     threadGroupSize = mInternals->maxThreadsPerGroup[num];
   }
   if (mInternals->timeline) {
-    mInternals->timelineOps[kExec.stream] += std::string(" k:") + GetKernelName<T, I>() + "/" + std::to_string(kExec.nBlocks);
+    std::format_to(std::back_inserter(mInternals->timelineOps[kExec.stream]), " k:{}/{}", GetKernelName<T, I>(), kExec.nBlocks);
     mInternals->timelineKernels[kExec.stream]++;
   }
   [computeEncoder dispatchThreadgroups:MTLSizeMake(kExec.nBlocks, 1, 1)

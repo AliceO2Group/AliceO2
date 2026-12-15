@@ -384,12 +384,10 @@ inline bool isContainer(const std::string& typeName)
   return ConfigurableParam::isRegisteredContainerType(typeName);
 }
 
+// The true type name (typedefs resolved) is the one ROOT knows the member's class by.
 inline bool isContainer(TDataMember const& dm)
 {
-  if (auto* cl = dm.GetClass(); cl && isContainer(cl->GetName())) {
-    return true;
-  }
-  return isContainer(dm.GetTrueTypeName()) || isContainer(dm.GetFullTypeName());
+  return isContainer(dm.GetTrueTypeName());
 }
 
 } // namespace o2::conf

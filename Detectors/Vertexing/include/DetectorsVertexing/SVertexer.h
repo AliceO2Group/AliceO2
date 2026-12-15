@@ -26,15 +26,14 @@
 #include "ReconstructionDataFormats/VtxTrackIndex.h"
 #include "ReconstructionDataFormats/VtxTrackRef.h"
 #include "CommonDataFormat/RangeReference.h"
-#include "DataFormatsTPC/ClusterNativeHelper.h"
 #include "DCAFitter/DCAFitterN.h"
 #include "DetectorsVertexing/SVertexerParams.h"
 #include "DetectorsVertexing/SVertexHypothesis.h"
 #include "StrangenessTracking/StrangenessTracker.h"
 #include "DataFormatsTPC/TrackTPC.h"
-#include <numeric>
 #include <unordered_map>
-#include <algorithm>
+#include "SimulationDataFormat/MCCompLabel.h"
+#include "SimulationDataFormat/MCEventLabel.h"
 #include "GPUO2InterfaceRefit.h"
 #include "DataFormatsTPC/PIDResponse.h"
 
@@ -95,19 +94,29 @@ class SVertexer
     NPoolRejections
   };
 
-  // key of the mPoolRejections map: (vertexID << 32) | GIndex.getRaw()
-  static uint64_t getPoolRejectionKey(GIndex gid, int iv)
-  {
-    return (uint64_t(iv) << 32) | uint64_t(gid.getRaw());
-  }
-
-  // inverse of getPoolRejectionKey: returns the track GIndex and the vertex ID
-  static std::pair<GIndex, int> rejectionKey2GidIv(uint64_t k)
-  {
-    GIndex gid;
-    gid.setRaw(static_cast<GIndex::Base_t>(k & 0xffffffff));
-    return {gid, int(k >> 32)};
-  }
+  // reasons for a pos/neg pair not to produce a V0 in checkV0 (bit = 0x1 << reason), recorded in MC only for pairs of prongs which look like daughters of the same MC particle (see isSameMCParent).
+  // Reasons marked [PV] involve the relation to the primary vertex and are recorded only if the MC event label of some vertex
+  // of the pair vertex-overlap coincides with the event label of the prongs.
+  enum V0Rejection : int {
+    V0Checked,              // the pair was evaluated in checkV0 (set for every checked MC pair, rejected or not)
+    V0RejTgl,               // photon tune: |tgl(P) - tgl(N)| too large
+    V0RejD2R,               // photon tune: circles distance vs sum of radii
+    V0RejDR,                // photon tune: conversion point too far
+    V0RejDCAFitter,         // DCAFitter found no candidate
+    V0RejMinR2ToMeanVertex, // V0 too close to the beam line
+    V0RejCausality,         // causality cuts wrt prongs innermost points
+    V0RejPropagation,       // propagation of the prongs to V0 failed
+    V0RejPt2,               // V0 pT cut
+    V0RejTgLambda,          // V0 tgLambda cut
+    V0RejHypothesis,        // no V0 mass hypothesis satisfied (and not needed for cascade / 3-body)
+    V0RejCascDCAXY,         // looser DCAXY / cosPAXY wrt mean vertex for cascade V0 candidates failed
+    V0RejDCAXY,             // DCAXY / cosPAXY wrt mean vertex
+    V0RejCosPA,             // [PV] cosPA wrt PV: no vertex passed, or the cascade-only V0 cut failed
+    V0RejCosPACascV0,       // [PV] cosPA wrt PV below minCosPACascV0 for a candidate which can be only 3-body / cascade
+    V0RejNotUsedAsCascV0,   // V0 accepted only as cascade V0 candidate but not used by any cascade
+    NV0Rejections
+  };
+  static constexpr uint32_t V0RejBit(V0Rejection r) { return uint32_t(0x1) << r; }
 
   enum HypCascade {
     XiMinus,
@@ -157,6 +166,7 @@ class SVertexer
   int getNStrangeTracks() const { return mNStrangeTracks; }
   auto& getMeanVertex() const { return mMeanVertex; }
   const auto& getPoolRejections() const { return mPoolRejections; } // empty unless compiled with _FILL_SV_POOL_REJECTIONS_
+  const auto& getV0Rejections() const { return mV0Rejections; }     // empty unless compiled with _FILL_SV_POOL_REJECTIONS_ and in MC mode
   void setMeanVertex(const o2::dataformats::MeanVertexObject* v)
   {
     if (v == nullptr) {
@@ -196,9 +206,42 @@ class SVertexer
   void flagPoolRejection(GIndex gid, int iv, PoolRejection reason)
   {
 #ifdef _FILL_SV_POOL_REJECTIONS_
-    mPoolRejections[getPoolRejectionKey(gid, iv)] |= uint16_t(0x1 << reason);
+    mPoolRejections[o2::dataformats::PoolRejRecord::getPoolRejectionKey(gid, iv)] |= uint16_t(0x1 << reason);
 #endif
   }
+  // records the reasons (mask of V0RejBit) of rejecting the pair if mcPair is true (pair of likely daughters of the same MC particle), returns false
+  bool rejectV0(bool mcPair, const TrackCand& seedP, const TrackCand& seedN, int ithread, uint32_t mask)
+  {
+#ifdef _FILL_SV_POOL_REJECTIONS_
+    if (mcPair && mask) {
+      mV0RejectionsTmp[ithread][o2::dataformats::V0RejRecord::getV0RejectionKey(seedP.gid, seedN.gid)] |= mask;
+    }
+#endif
+    return false;
+  }
+  bool rejectV0(bool mcPair, const TrackCand& seedP, const TrackCand& seedN, int ithread, V0Rejection reason)
+  {
+    return rejectV0(mcPair, seedP, seedN, ithread, V0RejBit(reason));
+  }
+#ifdef _FILL_SV_POOL_REJECTIONS_
+  // Do the pool tracks look like daughters of the same MC particle? Daughters of one particle get consecutive MC track IDs,
+  // so we require valid labels of the same event and source with track IDs differing by 1 (in any order).
+  bool isSameMCParent(int iP, int iN) const
+  {
+    const auto& lp = mPoolMCLabels[POS][iP];
+    const auto& ln = mPoolMCLabels[NEG][iN];
+    return lp.isValid() && ln.isValid() && lp.getEventID() == ln.getEventID() && lp.getSourceID() == ln.getSourceID() &&
+           std::abs(lp.getTrackID() - ln.getTrackID()) == 1;
+  }
+  bool pvMatchesMCLabel(const o2::MCCompLabel& lb, int iv) const // does the MC event of vertex iv coincide with that of the label?
+  {
+    if (iv < 0 || iv >= (int)mPVMCLabels.size()) {
+      return false;
+    }
+    const auto& pvl = mPVMCLabels[iv];
+    return pvl.isSet() && pvl.getEventID() == lb.getEventID() && pvl.getSourceID() == lb.getSourceID();
+  }
+#endif
   bool processTPCTrack(const o2::tpc::TrackTPC& trTPC, GIndex gid, int vtxid);
   float correctTPCTrack(TrackCand& trc, const o2::tpc::TrackTPC& tTPC, float tmus, float tmusErr) const;
   float getTPCInnermostR(const o2::tpc::TrackTPC& tTPC, float tTB) const;
@@ -227,6 +270,10 @@ class SVertexer
   std::vector<std::vector<Decay3BodyIndex>> m3bodyIdxTmp;
   std::array<std::vector<TrackCand>, 2> mTracksPool{}; // pools of positive and negative seeds sorted in min VtxID
   std::array<std::vector<int>, 2> mVtxFirstTrack{};    // 1st pos. and neg. track of the pools for each vertex
+  std::array<std::vector<o2::MCCompLabel>, 2> mPoolMCLabels{};            // MC labels of the pool tracks (filled only if _FILL_SV_POOL_REJECTIONS_ is defined, in MC mode)
+  gsl::span<const o2::MCEventLabel> mPVMCLabels;                          // MC labels of primary vertices (same conditions)
+  std::vector<std::unordered_map<uint64_t, uint32_t>> mV0RejectionsTmp{}; // per-thread V0 pair rejections
+  std::unordered_map<uint64_t, uint32_t> mV0Rejections{};                 // key: V0RejRecord::getV0RejectionKey(gidP, gidN); value: bit pattern (0x1<<V0Rejection)
   std::unordered_map<uint64_t, uint16_t> mPoolRejections{}; // key: (vertexID << 32) | GIndex.getRaw(); value: bit pattern (0x1<<PoolRejection) of reasons for not entering the pools (filled only if _FILL_SV_POOL_REJECTIONS_ is defined)
 
   o2::dataformats::VertexBase mMeanVertex{{0., 0., 0.}, {0.1 * 0.1, 0., 0.1 * 0.1, 0., 0., 6. * 6.}};

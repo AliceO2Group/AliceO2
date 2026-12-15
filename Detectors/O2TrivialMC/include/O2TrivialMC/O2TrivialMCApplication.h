@@ -56,6 +56,8 @@ class O2TrivialMCApplication : public TVirtualMCApplication
   {
     return new O2TrivialMCApplication(*this);
   }
+
+  ClassDefOverride(O2TrivialMCApplication, 0);
 };
 
 } // namespace mc

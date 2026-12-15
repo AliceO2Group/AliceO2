@@ -216,4 +216,85 @@ TEST_CASE("TestComputingQuotaEvaluator")
   REQUIRE(evaluator.mOffers[2].user == -1);
   REQUIRE(evaluator.mOffers[1].valid == false);
   REQUIRE(evaluator.mOffers[2].valid == false);
+
+  // Path G: an offer marked by a failed selectOffer which then expires must not be
+  // consumed, otherwise the reader takes -1 from it and two timeslices for one timeframe.
+  // Consumer and report as in wrapWithTimesliceConsumption and DataProcessingDevice.
+  ComputingQuotaConsumer consumeTimeslice = [](int taskId, std::array<ComputingQuotaOffer, 32>& offers, ComputingQuotaStats& stats,
+                                               std::function<void(ComputingQuotaOffer const&, ComputingQuotaStats&)> accountDisposed) {
+    ComputingQuotaOffer disposed;
+    int64_t timeslicesProcessed = 1;
+    for (auto& offer : offers) {
+      if (offer.user != taskId) {
+        continue;
+      }
+      int64_t toRemove = std::min(timeslicesProcessed, offer.timeslices);
+      offer.timeslices -= toRemove;
+      timeslicesProcessed -= toRemove;
+      disposed.timeslices += toRemove;
+      if (timeslicesProcessed <= 0) {
+        break;
+      }
+    }
+    return accountDisposed(disposed, stats);
+  };
+  static std::function<void(ComputingQuotaOffer const&, ComputingQuotaStats&)> reportTimeslice = [](ComputingQuotaOffer const& consumed, ComputingQuotaStats& stats) {
+    stats.totalConsumedTimeslices += std::min<int64_t>(consumed.timeslices, 1);
+  };
+  auto reader = ResourcePolicyHelpers::rateLimitedSharedMemoryBoundTask("internal-dpl-aod-reader.*", 100000000, 1);
+  auto run = [&](ComputingQuotaEvaluator& ev, uint64_t now) {
+    bool enough = ev.selectOffer(1, reader.request, now);
+    if (enough) {
+      ev.consume(1, consumeTimeslice, reportTimeslice);
+    }
+    ev.handleExpired(reportExpiredOffer);
+    if (enough) {
+      ev.dispose(1);
+    }
+    return enough;
+  };
+  auto held = [](ComputingQuotaEvaluator& ev) {
+    int64_t n = 0;
+    for (auto& offer : ev.mOffers) {
+      n += offer.valid ? offer.timeslices : 0;
+    }
+    return n;
+  };
+  auto shm = [](int64_t mb, int64_t runtime) { return ComputingQuotaOffer{.sharedMemory = mb * 1000000, .runtime = runtime}; };
+  auto ts = ComputingQuotaOffer{.timeslices = 1, .runtime = 10000};
+
+  // G (QuotaFindings.ghost): S (slot 2) is marked, then expires; the reader runs on C + T.
+  ComputingQuotaEvaluator g{ref};
+  std::vector<ComputingQuotaOffer> g1{shm(100, 150), shm(100, 10)};
+  g.updateOffers(g1, 100);
+  REQUIRE(!run(g, 120));
+  REQUIRE(g.mOffers[2].user == 1);
+  std::vector<ComputingQuotaOffer> g2{ts, shm(100, 10)};
+  g.updateOffers(g2, 200);
+  REQUIRE(!run(g, 300));
+  std::vector<ComputingQuotaOffer> g3{shm(100, 10000)};
+  g.updateOffers(g3, 400);
+  REQUIRE(run(g, 400));
+  CHECK(g.mStats.totalConsumedTimeslices == 1);
+  CHECK(g.mStats.totalExpiredTimeslices == 0);
+  CHECK(held(g) == 0);
+
+  // G2 (QuotaFindings.g2): G (slot 3) and Y (slot 5) are marked, G expires, the reader
+  // runs on C + X. One timeslice is consumed, Y is still held.
+  ComputingQuotaEvaluator q{ref};
+  std::vector<ComputingQuotaOffer> q1{ts, shm(100, 10), shm(50, 150), shm(100, 10), shm(100, 10)};
+  q.updateOffers(q1, 100);
+  REQUIRE(!run(q, 120));
+  REQUIRE(q.mOffers[3].user == 1);
+  REQUIRE(q.mOffers[5].user == 1);
+  std::vector<ComputingQuotaOffer> q2{ts, shm(100, 10), shm(100, 10)};
+  q.updateOffers(q2, 200);
+  REQUIRE(!run(q, 300));
+  std::vector<ComputingQuotaOffer> q3{shm(100, 10000)};
+  q.updateOffers(q3, 400);
+  REQUIRE(run(q, 400));
+  CHECK(q.mStats.totalConsumedTimeslices == 1);
+  CHECK(q.mStats.totalExpiredTimeslices == 0);
+  CHECK(held(q) == 1);
+  CHECK(q.mOffers[5].timeslices == 1);
 }

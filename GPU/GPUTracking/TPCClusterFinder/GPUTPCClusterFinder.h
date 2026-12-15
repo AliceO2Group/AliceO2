@@ -19,6 +19,10 @@
 #include "GPUProcessor.h"
 #include "GPUDataTypesIO.h"
 #include "CfFragment.h"
+#ifndef GPUCA_GPUCODE_DEVICE
+#include <ostream>
+#include <string_view>
+#endif
 
 namespace o2
 {
@@ -144,7 +148,6 @@ class GPUTPCClusterFinder : public GPUProcessor
   int16_t mScratchClustersId = -1;
   int16_t mZSId = -1;
   int16_t mZSOffsetId = -1;
-  int16_t mOutputId = -1;
 
 #ifndef GPUCA_GPUCODE
   void DumpDigits(std::ostream& out);

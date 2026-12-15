@@ -17,9 +17,9 @@
 
 #include "GPUReconstructionProcessing.h"
 #include <fstream>
-#include <stdexcept>
 #include <string>
-#include <vector>
+#include <cstddef>
+#include <memory>
 
 namespace Ort
 {
@@ -61,6 +61,8 @@ class GPUReconstructionCPU : public GPUReconstructionProcessing::KernelInterface
 
   GPUReconstructionCPU(const GPUSettingsDeviceBackend& cfg) : GPUReconstructionProcessing::KernelInterface<GPUReconstructionCPU, GPUReconstructionProcessing>(cfg) {}
 
+  void runKernelBlocks(uint32_t nBlocks, int32_t nThreads, void (*run)(const void* ctx, uint32_t iBegin, uint32_t iEnd), const void* ctx);
+
   int32_t registerMemoryForGPU_internal(const void* ptr, size_t size) override { return 0; }
   int32_t unregisterMemoryForGPU_internal(const void* ptr) override { return 0; }
 
@@ -86,6 +88,9 @@ class GPUReconstructionCPU : public GPUReconstructionProcessing::KernelInterface
   size_t WriteToConstantMemory(size_t offset, const void* src, size_t size, int32_t stream = -1, deviceEvent* ev = nullptr) override;
   virtual size_t TransferMemoryInternal(GPUMemoryResource* res, int32_t stream, deviceEvent* ev, deviceEvent* evList, int32_t nEvents, bool toGPU, const void* src, void* dst);
 
+  virtual int32_t GetNativeGPUDevice() const { throw std::runtime_error("Native GPU device is unavailable for this backend"); }
+  virtual void* GetNativeGPUStream(int32_t) const { throw std::runtime_error("Native GPU streams are unavailable for this backend"); }
+
   // ONNX runtime
   virtual void SetONNXGPUStream(Ort::SessionOptions&, int32_t, int32_t*) {}
 
@@ -109,7 +114,7 @@ class GPUReconstructionCPU : public GPUReconstructionProcessing::KernelInterface
   struct debugWriter {
     debugWriter(std::string filenameCSV, bool markdown, uint32_t statNEvents, bool silent);
     void header();
-    void row(char type, uint32_t count, std::string name, double gpu_time, double cpu_time, double total_time, std::size_t memSize, std::string nEventReport = "");
+    void row(char type, uint32_t count, const std::string& name, double gpu_time, double cpu_time, double total_time, std::size_t memSize, const std::string& nEventReport = "");
 
    private:
     std::ofstream streamCSV;

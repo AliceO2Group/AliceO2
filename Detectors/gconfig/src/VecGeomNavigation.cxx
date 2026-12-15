@@ -27,7 +27,6 @@
 #include "VecGeomG4Map.h"
 #include "VecGeomG4Navigator.h"
 #include "VecGeomParallelWorld.h"
-#include "VecGeomG4PropagatingNavigator.h"
 
 #include "TG4RootDetectorConstruction.h"
 #include "TG4RootNavMgr.h"
@@ -68,15 +67,9 @@ SharedVecGeomSetup gShared;
 void registerNavigator(TG4RootDetectorConstruction& detConstruction)
 {
   auto const& g4Params = o2::conf::G4Params::Instance();
-  G4Navigator* navigator = nullptr;
-  if (g4Params.vecgeomNavigator == o2::conf::EVecGeomNav::kPropagated) {
-    LOG(info) << "VecGeom navigation: propagating navigator";
-    navigator = new VecGeomG4PropagatingNavigator(gShared.map, g4Params.vecgeomZeroSafety);
-  } else {
-    LOG(info) << "VecGeom relocating navigator with the " << (gShared.leanLocate ? "lean" : "previous") << " locate";
-    navigator = new VecGeomG4Navigator(gShared.map, g4Params.vecgeomPushDepth, g4Params.vecgeomZeroSafety,
-                                       gShared.parallelWorld, gShared.leanLocate);
-  }
+  LOG(info) << "VecGeom relocating navigator with the " << (gShared.leanLocate ? "lean" : "previous") << " locate";
+  auto* navigator = new VecGeomG4Navigator(gShared.map, g4Params.vecgeomPushDepth, g4Params.vecgeomZeroSafety,
+                                           gShared.parallelWorld, gShared.leanLocate);
   navigator->SetWorldVolume(detConstruction.GetTopPV());
 
   // Same sequence TG4RootNavMgr::SetNavigator uses, run here because by the time the engine
@@ -103,11 +96,6 @@ void installVecGeomNavigator()
     LOG(fatal) << "G4.navmode=kVecGeom cannot be used with the multi-engine TMCManager: restoring a "
                   "geometry state across engines goes through the TGeo navigator";
   }
-  const bool useParallelWorld = o2::GeometryManagerParam::Instance().useParallelWorld;
-  if (useParallelWorld && g4Params.vecgeomNavigator != o2::conf::EVecGeomNav::kRelocating) {
-    LOG(fatal) << "GeometryManagerParam.useParallelWorld needs G4.vecgeomNavigator=kRelocating: the propagating "
-                  "navigator adopts the state VecGeom propagated, which knows no priority world";
-  }
   auto* navMgr = TG4RootNavMgr::GetInstance();
   if (navMgr == nullptr || navMgr->GetDetConstruction() == nullptr) {
     LOG(fatal) << "G4.navmode=kVecGeom needs the Geant4 geometry built from TGeo by g4root, which is what "
@@ -119,8 +107,8 @@ void installVecGeomNavigator()
                   "the TGeant4 engine has been created";
   }
 
-  if (!g4Params.vecgeomFlattenAssemblies && g4Params.vecgeomNavigator == o2::conf::EVecGeomNav::kRelocating) {
-    LOG(fatal) << "G4.vecgeomNavigator=kRelocating needs G4.vecgeomFlattenAssemblies=true: it enters a daughter by "
+  if (!g4Params.vecgeomFlattenAssemblies) {
+    LOG(fatal) << "G4.navmode=kVecGeom needs G4.vecgeomFlattenAssemblies=true: the navigator enters a daughter by "
                   "locating inside it, which an assembly cannot answer";
   }
 
@@ -129,8 +117,8 @@ void installVecGeomNavigator()
   o2::base::GeometryManager::buildVecGeomGeometry(g4Params.vecgeomFlattenAssemblies, g4Params.vecgeomBooleanThreshold);
   timer.Stop();
   LOG(info) << "VecGeom geometry built in " << timer.RealTime() << " s";
-  // The lean locate needs every mother with daughters stepped with the BVH navigator; kPropagated keeps the build's.
-  const bool leanLocate = g4Params.vecgeomLeanLocate && g4Params.vecgeomNavigator == o2::conf::EVecGeomNav::kRelocating;
+  // The lean locate needs every mother with daughters stepped with the BVH navigator; the previous one keeps the build's.
+  const bool leanLocate = g4Params.vecgeomLeanLocate;
   o2::base::GeometryManager::setVecGeomBvhForSmallMothers(leanLocate);
 
   timer.Start();
@@ -142,6 +130,7 @@ void installVecGeomNavigator()
   // The prioritised placements of the TGeo parallel world, navigated with VecGeom.
   auto& parallelWorld = gShared.parallelWorldStore;
   VecGeomParallelWorld const* parallelWorldPtr = nullptr;
+  const bool useParallelWorld = o2::GeometryManagerParam::Instance().useParallelWorld;
   if (useParallelWorld) {
     if (parallelWorld.build(*detConstruction, map)) {
       parallelWorldPtr = &parallelWorld;

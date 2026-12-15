@@ -26,6 +26,7 @@
 #include "GPUCommonMath.h"
 #ifndef GPUCA_GPUCODE_DEVICE
 #include <string>
+#include <ostream>
 #endif
 
 namespace o2::gpu::gpustd

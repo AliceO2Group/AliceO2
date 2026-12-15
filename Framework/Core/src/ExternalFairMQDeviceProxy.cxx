@@ -211,6 +211,10 @@ InjectorFunction o2DataModelAdaptor(OutputSpec const& spec, uint64_t startTime, 
     auto* device = ref.get<RawDeviceService>().device();
     for (int i = 0; i < parts.Size() / 2; ++i) {
       auto dh = o2::header::get<DataHeader*>(parts.At(i * 2)->GetData());
+      if (!dh) {
+        LOG(error) << "data on input " << i * 2 << " does not follow the O2 data model, DataHeader missing";
+        continue;
+      }
 
       DataProcessingHeader dph{newTimesliceId, 0};
       o2::header::Stack headerStack{*dh, dph};
@@ -233,7 +237,7 @@ auto getFinalIndex(DataHeader const& dh, size_t msgidx) -> size_t
     // because we are guaranteed they are all the same.
     // If splitPayloadParts = 0, we assume that means there is only one (header, payload)
     // pair.
-    finalBlockIndex = msgidx + (dh.splitPayloadParts > 0 ? dh.splitPayloadParts : 1) * 2;
+    finalBlockIndex = msgidx + (dh.splitPayloadParts > 0 ? dh.splitPayloadParts : 1) * size_t{2};
   }
   assert(finalBlockIndex >= msgidx + 2);
   return finalBlockIndex;
@@ -279,14 +283,14 @@ void injectMissingData(fair::mq::Device& device, fair::mq::Parts& parts, std::ve
   for (int msgidx = 0; msgidx < parts.Size(); msgidx += 2) {
     bool allFound = true;
     int addToSize = -1;
+    if (parts.At(msgidx).get() == nullptr) {
+      LOG(error) << "unexpected nullptr found. Skipping message pair.";
+      continue;
+    }
     const auto dh = o2::header::get<DataHeader*>(parts.At(msgidx)->GetData());
     auto const sih = o2::header::get<SourceInfoHeader*>(parts.At(msgidx)->GetData());
     if (sih != nullptr) {
       hassih = true;
-      continue;
-    }
-    if (parts.At(msgidx).get() == nullptr) {
-      LOG(error) << "unexpected nullptr found. Skipping message pair.";
       continue;
     }
     if (!dh) {
@@ -305,6 +309,10 @@ void injectMissingData(fair::mq::Device& device, fair::mq::Parts& parts, std::ve
     // Copy the DataProcessingHeader from the first message.
     if (dph == nullptr) {
       dph = o2::header::get<DataProcessingHeader*>(parts.At(msgidx)->GetData());
+      if (dph == nullptr) {
+        LOG(error) << "data on input " << msgidx << " does not follow the O2 data model, DataProcessingHeader missing";
+        continue;
+      }
       for (size_t pi = 0; pi < present.size(); ++pi) {
         if (routes[pi].timeslice != (dph->startTime % routes[pi].maxTimeslices)) {
           ignored[pi] = true;
@@ -333,7 +341,11 @@ void injectMissingData(fair::mq::Device& device, fair::mq::Parts& parts, std::ve
         break;
       }
     }
-    int msgidxLast = getFinalIndex(*dh, msgidx);
+    size_t msgidxLast = getFinalIndex(*dh, msgidx);
+    if (msgidxLast > parts.Size()) {
+      LOG(error) << "DataHeader::splitPayloadParts " << dh->splitPayloadParts << " at " << msgidx << " goes past the " << parts.Size() << " messages";
+      continue;
+    }
     if (addToSize >= 0) {
       int increment = (dh->splitPayloadParts > 0 && dh->splitPayloadParts == dh->splitPayloadIndex) ? 1 : 2;
       for (int msgidx2 = msgidx + 1; msgidx2 < msgidxLast; msgidx2 += increment) {
@@ -513,6 +525,10 @@ InjectorFunction dplModelAdaptor(std::vector<OutputSpec> const& filterSpecs, DPL
         LOG(error) << "unexpected nullptr found. Skipping message pair.";
         continue;
       }
+      if (msgidx + 1 == parts.Size()) {
+        LOG(error) << "data on input " << msgidx << " has no payload";
+        break;
+      }
       auto* header = parts.At(msgidx)->GetData();
       const auto dh = o2::header::get<DataHeader*>(header);
       if (!dh) {
@@ -545,7 +561,7 @@ InjectorFunction dplModelAdaptor(std::vector<OutputSpec> const& filterSpecs, DPL
 
       OutputSpec query{dh->dataOrigin, dh->dataDescription, dh->subSpecification};
       LOG(debug) << "processing " << DataSpecUtils::describe(OutputSpec{dh->dataOrigin, dh->dataDescription, dh->subSpecification}) << " time slice " << dph->startTime << " part " << dh->splitPayloadIndex << " of " << dh->splitPayloadParts;
-      int finalBlockIndex = 0;
+      size_t finalBlockIndex = 0;
       std::string channelName = "";
 
       for (auto const& spec : filterSpecs) {
@@ -562,8 +578,7 @@ InjectorFunction dplModelAdaptor(std::vector<OutputSpec> const& filterSpecs, DPL
       }
       finalBlockIndex = getFinalIndex(*dh, msgidx);
       if (finalBlockIndex > parts.Size()) {
-        // TODO error handling
-        // LOGP(error, "DataHeader::splitPayloadParts invalid");
+        LOGP(error, "DataHeader::splitPayloadParts invalid");
         continue;
       }
 

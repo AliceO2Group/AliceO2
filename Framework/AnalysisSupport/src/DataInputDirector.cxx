@@ -154,7 +154,7 @@ void DataInputDescriptor::addFileNameHolder(FileNameHolder fn)
     fn.fileName.erase(0, 7);
   } else if (!mAlienSupport && fn.fileName.rfind("alien://", 0) == 0 && !gGrid) {
     LOGP(debug, "AliEn file requested. Enabling support.");
-    TGrid::Connect("alien://");
+    connectToGrid();
     mAlienSupport = true;
   }
 

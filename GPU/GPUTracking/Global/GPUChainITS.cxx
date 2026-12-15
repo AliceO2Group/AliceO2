@@ -74,7 +74,7 @@ o2::its::TimeFrame<7>* GPUChainITS::GetITSTimeframe()
   }
 #if !defined(GPUCA_STANDALONE)
   if (mITSTimeFrame->isGPU()) {
-    mFrameworkAllocator.reset(new o2::its::GPUFrameworkExternalAllocator());
+    mFrameworkAllocator = std::make_unique<o2::its::GPUFrameworkExternalAllocator>();
     mFrameworkAllocator->setReconstructionFramework(rec());
     mITSTimeFrame->setFrameworkAllocator(mFrameworkAllocator.get());
   }

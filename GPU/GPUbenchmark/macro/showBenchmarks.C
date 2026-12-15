@@ -10,6 +10,7 @@
 #include <vector>
 #include <unordered_map>
 #include <iostream>
+#include <string>
 #endif
 
 int32_t nBins{500};

@@ -10,7 +10,7 @@
 # or submit itself to any jurisdiction.
 
 # NOTE!!!! - Whenever this file is changed, move it over to alidist/resources
-# FindO2GPU.cmake Version 27
+# FindO2GPU.cmake Version 28
 
 set(CUDA_COMPUTETARGET_DEFAULT_FULL 80-real;86-real;89-real;120-real;75-virtual)
 set(HIP_AMDGPUTARGET_DEFAULT_FULL gfx906;gfx908)
@@ -323,19 +323,19 @@ if(ENABLE_OPENCL)
      AND LLVM_PACKAGE_VERSION VERSION_GREATER_EQUAL 18.0)
     set(OPENCL_COMPATIBLE_CLANG_FOUND ON)
   endif()
-  if(OpenCL_VERSION_STRING VERSION_GREATER_EQUAL 2.2
+  if(OpenCL_VERSION_STRING VERSION_GREATER_EQUAL 3.0
      AND NOT LLVM_SPIRV STREQUAL "LLVM_SPIRV-NOTFOUND"
      AND OPENCL_COMPATIBLE_CLANG_FOUND)
     set(OPENCL_ENABLED_SPIRV ON)
   endif ()
   if(OPENCL_COMPATIBLE_CLANG_FOUND AND
-     (OpenCL_VERSION_STRING VERSION_GREATER_EQUAL 2.2
+     (OpenCL_VERSION_STRING VERSION_GREATER_EQUAL 3.0
      OR OPENCL_ENABLED_SPIRV))
     set(OPENCL_ENABLED ON)
     get_filename_component(OpenCL_LIBRARY_DIR "${OpenCL_LIBRARY}" DIRECTORY)
     message(STATUS "Found OpenCL ${OpenCL_VERSION_STRING} (Headers ${OpenCL_INCLUDE_DIR}, Library ${OpenCL_LIBRARY_DIR}, SPIR-V ${OPENCL_ENABLED_SPIRV} ${LLVM_CLANG} ${LLVM_PACKAGE_VERSION} ${LLVM_SPIRV})")
   elseif(NOT ENABLE_OPENCL STREQUAL "AUTO")
-    message(FATAL_ERROR "OpenCL >= 2.x not available")
+    message(FATAL_ERROR "OpenCL >= 3.0 not available")
   else()
     set(OPENCL_ENABLED OFF)
   endif()

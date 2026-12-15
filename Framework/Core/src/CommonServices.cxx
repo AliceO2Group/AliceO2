@@ -597,17 +597,11 @@ auto decongestionCallbackOrdered = [](AsyncTask& task, size_t id) -> void {
   auto& ref = task.user<DecongestionContext>().ref;
 
   auto& decongestion = ref.get<DecongestionService>();
-  auto& state = ref.get<DeviceState>();
   auto& timesliceIndex = ref.get<TimesliceIndex>();
-  O2_SIGNPOST_ID_GENERATE(cid, async_queue);
   int64_t oldNextTimeslice = decongestion.nextTimeslice;
   decongestion.nextTimeslice = std::max(decongestion.nextTimeslice, (int64_t)oldestPossibleOutput.timeslice.value);
   if (oldNextTimeslice != decongestion.nextTimeslice) {
-    if (state.transitionHandling != TransitionHandlingState::NoTransition && DefaultsHelpers::onlineDeploymentMode()) {
-      O2_SIGNPOST_EVENT_EMIT_WARN(async_queue, cid, "oldest_possible_timeslice", "Stop transition requested. Some Lifetime::Timeframe data got dropped starting at %" PRIi64, oldNextTimeslice);
-    } else {
-      O2_SIGNPOST_EVENT_EMIT_CRITICAL(async_queue, cid, "oldest_possible_timeslice", "Some Lifetime::Timeframe data got dropped starting at %" PRIi64, oldNextTimeslice);
-    }
+    DataProcessingHelpers::skipTimeslices(ref, oldNextTimeslice, decongestion.nextTimeslice);
     timesliceIndex.rescan();
   }
 };
@@ -676,6 +670,7 @@ o2::framework::ServiceSpec
           break;
         }
       }
+      decongestion->pendingGaps.assign(services.get<DeviceSpec const>().upstreamSourceLanes, -1);
       auto& queue = services.get<AsyncQueue>();
       decongestion->oldestPossibleTimesliceTask = AsyncQueueHelpers::create(queue, {.name = "oldest-possible-timeslice", .score = 100});
       return ServiceHandle{TypeIdHelpers::uniqueId<DecongestionService>(), decongestion, ServiceKind::Serial};
@@ -752,6 +747,7 @@ o2::framework::ServiceSpec
       decongestion->nextEnumerationTimesliceRewinded = false;
       decongestion->lastTimeslice = 0;
       decongestion->nextTimeslice = 0;
+      std::ranges::fill(decongestion->pendingGaps, -1);
       decongestion->oldestPossibleTimesliceTask = {0};
       auto &state = services.get<DeviceState>();
       for (auto &channel : state.inputChannelInfos) {
@@ -903,12 +899,12 @@ O2_DECLARE_DYNAMIC_LOG(monitoring_service);
 /// This will flush metrics only once every second.
 auto flushMetrics(ServiceRegistryRef registry, DataProcessingStats& stats) -> void
 {
-  // Flushing metrics should only happen on main thread to avoid
-  // having to have a mutex for the communication with the driver.
+  // Flushing metrics needs the global context: the communication with the driver
+  // has no mutex around it.
   O2_SIGNPOST_ID_GENERATE(sid, monitoring_service);
   O2_SIGNPOST_START(monitoring_service, sid, "flush", "flushing metrics");
-  if (registry.isMainThread() == false) {
-    LOGP(fatal, "Flushing metrics should only happen on the main thread.");
+  if (registry.isGlobalContext() == false) {
+    LOGP(fatal, "Flushing metrics needs a global context: it talks to the driver without a mutex.");
   }
   auto& monitoring = registry.get<Monitoring>();
   auto& relayer = registry.get<DataRelayer>();
@@ -1306,16 +1302,13 @@ o2::framework::ServiceSpec CommonServices::dataProcessingStats()
       stats->updateStats({(short)ProcessingStatsId::PERFORMED_COMPUTATIONS, DataProcessingStats::Op::Add, 1}); },
     .preDangling = [](DanglingContext& context, void* service) {
        auto* stats = (DataProcessingStats*)service;
-       sendRelayerMetrics(context.services(), *stats);
-       flushMetrics(context.services(), *stats); },
+       sendRelayerMetrics(context.services(), *stats); },
     .postDangling = [](DanglingContext& context, void* service) {
        auto* stats = (DataProcessingStats*)service;
-       sendRelayerMetrics(context.services(), *stats);
-       flushMetrics(context.services(), *stats); },
+       sendRelayerMetrics(context.services(), *stats); },
     .preEOS = [](EndOfStreamContext& context, void* service) {
       auto* stats = (DataProcessingStats*)service;
-      sendRelayerMetrics(context.services(), *stats);
-      flushMetrics(context.services(), *stats); },
+      sendRelayerMetrics(context.services(), *stats); },
     .preLoop = [](ServiceRegistryRef ref, void* service) {
       auto* stats = (DataProcessingStats*)service;
       flushMetrics(ref, *stats); },

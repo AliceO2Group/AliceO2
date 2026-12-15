@@ -20,10 +20,41 @@
 
 using namespace o2::gpu;
 
+template <bool StoreInverse, class T, class S> // Reorder items in place so that items[j] = old items[perm[j]] (cycle by cycle, perm entries are set to -1), optionally storing the inverse permutation in inv
+GPUdi() static void applyPermutation(T* GPUrestrict() items, int32_t* GPUrestrict() perm, S n, int32_t* GPUrestrict() inv)
+{
+  for (S j = 0; j < n; j++) {
+    if (perm[j] == (int32_t)j) {
+      if constexpr (StoreInverse) {
+        inv[j] = j;
+      }
+    } else if (perm[j] >= 0) {
+      int32_t firstIdx = j;
+      auto firstItem = items[firstIdx];
+      int32_t currIdx = firstIdx;
+      int32_t sourceIdx = perm[currIdx];
+      if constexpr (StoreInverse) {
+        inv[sourceIdx] = currIdx;
+      }
+      do {
+        perm[currIdx] = -1;
+        items[currIdx] = items[sourceIdx];
+        currIdx = sourceIdx;
+        sourceIdx = perm[currIdx];
+        if constexpr (StoreInverse) {
+          inv[sourceIdx] = currIdx;
+        }
+      } while (sourceIdx != firstIdx);
+      perm[currIdx] = -1;
+      items[currIdx] = firstItem;
+    }
+  }
+}
+
 template <>
 GPUdii() void GPUTPCGlobalDebugSortKernels::Thread<GPUTPCGlobalDebugSortKernels::clearIds>(int32_t nBlocks, int32_t nThreads, int32_t iBlock, int32_t iThread, GPUsharedref() GPUSharedMemory& smem, processorType& GPUrestrict() merger, int8_t)
 {
-  for (uint32_t i = iBlock * nThreads + iThread; i < GPUTPCGeometry::NSECTORS * merger.NMaxSingleSectorTracks(); i++) {
+  for (uint32_t i = iBlock * nThreads + iThread; i < GPUTPCGeometry::NSECTORS * merger.NMaxSingleSectorTracks(); i += nBlocks * nThreads) {
     merger.TrackIDs()[i] = -1;
   }
 }
@@ -71,22 +102,7 @@ GPUdii() void GPUTPCGlobalDebugSortKernels::Thread<GPUTPCGlobalDebugSortKernels:
   int32_t* GPUrestrict() tmp = merger.TmpSortMemory();
   GPUTPCGMSectorTrack* GPUrestrict() tracks = merger.SectorTrackInfos() + offset;
   if (iThread == 0) {
-    for (uint32_t j = 0; j < n; j++) {
-      if (tmp[j] >= 0 && tmp[j] != (int32_t)j) {
-        int32_t firstIdx = j;
-        auto firstItem = tracks[firstIdx];
-        int32_t currIdx = firstIdx;
-        int32_t sourceIdx = tmp[currIdx];
-        do {
-          tmp[currIdx] = -1;
-          tracks[currIdx] = tracks[sourceIdx];
-          currIdx = sourceIdx;
-          sourceIdx = tmp[currIdx];
-        } while (sourceIdx != firstIdx);
-        tmp[currIdx] = -1;
-        tracks[currIdx] = firstItem;
-      }
-    }
+    applyPermutation<false, GPUTPCGMSectorTrack, uint32_t>(tracks, tmp, n, nullptr);
   }
   if (parameter) {
     return;
@@ -125,26 +141,7 @@ GPUdii() void GPUTPCGlobalDebugSortKernels::Thread<GPUTPCGlobalDebugSortKernels:
   int32_t* GPUrestrict() tmp = merger.TmpSortMemory();
   int32_t* GPUrestrict() tmp2 = tmp + n;
   if (iThread == 0) {
-    for (int32_t j = 0; j < n; j++) {
-      if (tmp[j] == j) {
-        tmp2[j] = j;
-      } else if (tmp[j] >= 0) {
-        int32_t firstIdx = j;
-        auto firstItem = merger.MergedTracks()[firstIdx];
-        int32_t currIdx = firstIdx;
-        int32_t sourceIdx = tmp[currIdx];
-        tmp2[sourceIdx] = currIdx;
-        do {
-          tmp[currIdx] = -1;
-          merger.MergedTracks()[currIdx] = merger.MergedTracks()[sourceIdx];
-          currIdx = sourceIdx;
-          sourceIdx = tmp[currIdx];
-          tmp2[sourceIdx] = currIdx;
-        } while (sourceIdx != firstIdx);
-        tmp[currIdx] = -1;
-        merger.MergedTracks()[currIdx] = firstItem;
-      }
-    }
+    applyPermutation<true, GPUTPCGMMergedTrack, int32_t>(merger.MergedTracks(), tmp, n, tmp2);
     for (int32_t j = 0; j < n; j++) {
       if (merger.MergedTracks()[j].PrevSegment() >= 0) {
         merger.MergedTracks()[j].SetPrevSegment(tmp2[merger.MergedTracks()[j].PrevSegment()]);

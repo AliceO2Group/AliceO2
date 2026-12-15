@@ -17,6 +17,15 @@
 #include "GPUConstantMem.h"
 
 #include <map>
+#include <format>
+#include <array>
+#include <exception>
+#include <span>
+#include <string>
+#include <type_traits>
+#include <algorithm>
+#include <memory>
+#include <vector>
 
 static_assert(std::is_convertible_v<cl_event, void*>, "OpenCL event type incompatible to deviceEvent");
 
@@ -28,6 +37,9 @@ static_assert(std::is_convertible_v<cl_event, void*>, "OpenCL event type incompa
 
 #include "utils/qGetLdBinarySymbols.h"
 QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLCode_src);
+QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLFlags_base);
+QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLFlags_math);
+QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLFlags_no_fast_math);
 #ifdef OPENCL_ENABLED_SPIRV
 QGET_LD_BINARY_SYMBOLS(GPUReconstructionOCLCode_spirv);
 #endif
@@ -37,7 +49,8 @@ GPUReconstruction* GPUReconstruction_Create_OCL(const GPUSettingsDeviceBackend& 
 GPUReconstructionOCL::GPUReconstructionOCL(const GPUSettingsDeviceBackend& cfg) : GPUReconstructionProcessing::KernelInterface<GPUReconstructionOCL, GPUReconstructionDeviceBase>(cfg, sizeof(GPUReconstructionDeviceBase))
 {
   if (mMaster == nullptr) {
-    mInternals = new GPUReconstructionOCLInternals;
+    mInternalsOwner = std::make_unique<GPUReconstructionOCLInternals>();
+    mInternals = mInternalsOwner.get();
     *mParDevice = o2::gpu::internal::GPUDefParametersLoad();
   }
   mDeviceBackendSettings->deviceType = DeviceType::OCL;
@@ -46,9 +59,6 @@ GPUReconstructionOCL::GPUReconstructionOCL(const GPUSettingsDeviceBackend& cfg) 
 GPUReconstructionOCL::~GPUReconstructionOCL()
 {
   Exit(); // Make sure we destroy everything (in particular the ITS tracker) before we exit
-  if (mMaster == nullptr) {
-    delete mInternals;
-  }
 }
 
 static_assert(sizeof(cl_int) <= sizeof(int64_t) && CL_SUCCESS == 0);
@@ -61,6 +71,27 @@ int32_t GPUReconstructionOCL::GPUChkErrInternal(const int64_t retval, const char
   return retval != CL_SUCCESS;
 }
 
+namespace o2::gpu::internal
+{
+template <class T, class F, class... Args>
+T clInfo(F func, Args... args) // Query an OpenCL info value, e.g. clInfo<cl_uint>(clGetDeviceInfo, device, CL_DEVICE_MAX_COMPUTE_UNITS), std::string for string values
+{
+  if constexpr (std::is_same_v<T, std::string>) {
+    size_t size = 0;
+    func(args..., 0, nullptr, &size);
+    std::string retVal(size ? size - 1 : 0, '\0');
+    if (size) {
+      func(args..., size, retVal.data(), nullptr);
+    }
+    return retVal;
+  } else {
+    T retVal{};
+    func(args..., sizeof(retVal), &retVal, nullptr);
+    return retVal;
+  }
+}
+} // namespace o2::gpu::internal
+
 int32_t GPUReconstructionOCL::InitDevice_Runtime()
 {
   // Propagate processing settings to PoCL runtime.
@@ -68,6 +99,23 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
   if (int nThreads = mProcessingSettings->nHostThreads; nThreads > 0) {
     auto nThreadsStr = std::to_string(nThreads);
     setenv("POCL_CPU_MAX_CU_COUNT", nThreadsStr.c_str(), 1);
+  }
+
+#ifdef OPENCL_ENABLED_SPIRV
+  if (GetProcessingSettings().rtc.enable && mMaster == nullptr) {
+    loadRTCParameters();
+  }
+#endif
+  if (GetProcessingSettings().rtc.enable && GetProcessingSettings().rtctech.runTest == 2) {
+#ifdef OPENCL_ENABLED_SPIRV
+    // TODO: Clean up mWarpSize initialization to be either 1 or 32 in OpenCL.
+    mWarpSize = GetProcessingSettings().rtc.overrideWarpSize != -1 ? GetProcessingSettings().rtc.overrideWarpSize : GPUCA_WARP_SIZE;
+    std::vector<char> spirv;
+    genAndLoadRTC(spirv);
+    exit(0);
+#else
+    GPUErrorReturn("OpenCL RTC requires SPIR-V support");
+#endif
   }
 
   if (mMaster == nullptr) {
@@ -84,47 +132,47 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     }
 
     // Query platforms and devices
-    std::unique_ptr<cl_platform_id[]> platforms;
-    platforms.reset(new cl_platform_id[num_platforms]);
-    if (GPUChkErrI(clGetPlatformIDs(num_platforms, platforms.get(), nullptr))) {
+    std::vector<cl_platform_id> platforms(num_platforms);
+    if (GPUChkErrI(clGetPlatformIDs(num_platforms, platforms.data(), nullptr))) {
       GPUErrorReturn("Error getting OpenCL Platforms");
     }
 
-    auto query = [&](auto func, auto obj, auto var) {
-      size_t size;
-      func(obj, var, 0, nullptr, &size);
-      std::string retVal(size - 1, ' ');
-      func(obj, var, size, retVal.data(), nullptr);
-      return retVal;
-    };
-
     std::string platform_profile, platform_version, platform_name, platform_vendor;
-    float platform_version_f;
+    float platform_version_f = 0;
     auto queryPlatform = [&](auto platform) {
-      platform_profile = query(clGetPlatformInfo, platform, CL_PLATFORM_PROFILE);
-      platform_version = query(clGetPlatformInfo, platform, CL_PLATFORM_VERSION);
-      platform_name = query(clGetPlatformInfo, platform, CL_PLATFORM_NAME);
-      platform_vendor = query(clGetPlatformInfo, platform, CL_PLATFORM_VENDOR);
-      sscanf(platform_version.c_str(), "OpenCL %f", &platform_version_f);
+      platform_profile = internal::clInfo<std::string>(clGetPlatformInfo, platform, CL_PLATFORM_PROFILE);
+      platform_version = internal::clInfo<std::string>(clGetPlatformInfo, platform, CL_PLATFORM_VERSION);
+      platform_name = internal::clInfo<std::string>(clGetPlatformInfo, platform, CL_PLATFORM_NAME);
+      platform_vendor = internal::clInfo<std::string>(clGetPlatformInfo, platform, CL_PLATFORM_VENDOR);
+      if (sscanf(platform_version.c_str(), "OpenCL %f", &platform_version_f) != 1) {
+        platform_version_f = 0;
+      }
     };
 
     std::vector<cl_device_id> devices;
-    std::string device_vendor, device_name, device_il_version;
-    cl_device_type device_type;
-    cl_uint device_freq, device_shaders, device_nbits;
-    cl_bool device_endian;
-    auto queryDevice = [&](auto device) {
-      platform_name = query(clGetDeviceInfo, device, CL_DEVICE_NAME);
-      device_vendor = query(clGetDeviceInfo, device, CL_DEVICE_VENDOR);
-      device_il_version = query(clGetDeviceInfo, device, CL_DEVICE_IL_VERSION);
-      clGetDeviceInfo(device, CL_DEVICE_TYPE, sizeof(device_type), &device_type, nullptr);
-      clGetDeviceInfo(device, CL_DEVICE_MAX_CLOCK_FREQUENCY, sizeof(device_freq), &device_freq, nullptr);
-      clGetDeviceInfo(device, CL_DEVICE_MAX_COMPUTE_UNITS, sizeof(device_shaders), &device_shaders, nullptr);
-      clGetDeviceInfo(device, CL_DEVICE_ADDRESS_BITS, sizeof(device_nbits), &device_nbits, nullptr);
-      clGetDeviceInfo(device, CL_DEVICE_ENDIAN_LITTLE, sizeof(device_endian), &device_endian, nullptr);
+    struct deviceInfo {
+      std::string name, vendor, ilVersion, version, extensions;
+      cl_device_type type;
+      cl_uint freq, shaders, nbits;
+      cl_bool endian, genericAddressSpace;
     };
+    auto queryDevice = [](cl_device_id device) {
+      return deviceInfo{.name = internal::clInfo<std::string>(clGetDeviceInfo, device, CL_DEVICE_NAME),
+                        .vendor = internal::clInfo<std::string>(clGetDeviceInfo, device, CL_DEVICE_VENDOR),
+                        .ilVersion = internal::clInfo<std::string>(clGetDeviceInfo, device, CL_DEVICE_IL_VERSION),
+                        .version = internal::clInfo<std::string>(clGetDeviceInfo, device, CL_DEVICE_VERSION),
+                        .extensions = internal::clInfo<std::string>(clGetDeviceInfo, device, CL_DEVICE_EXTENSIONS),
+                        .type = internal::clInfo<cl_device_type>(clGetDeviceInfo, device, CL_DEVICE_TYPE),
+                        .freq = internal::clInfo<cl_uint>(clGetDeviceInfo, device, CL_DEVICE_MAX_CLOCK_FREQUENCY),
+                        .shaders = internal::clInfo<cl_uint>(clGetDeviceInfo, device, CL_DEVICE_MAX_COMPUTE_UNITS),
+                        .nbits = internal::clInfo<cl_uint>(clGetDeviceInfo, device, CL_DEVICE_ADDRESS_BITS),
+                        .endian = internal::clInfo<cl_bool>(clGetDeviceInfo, device, CL_DEVICE_ENDIAN_LITTLE),
+                        .genericAddressSpace = internal::clInfo<cl_bool>(clGetDeviceInfo, device, CL_DEVICE_GENERIC_ADDRESS_SPACE_SUPPORT)};
+    };
+    deviceInfo dev;
 
     cl_uint deviceCount, bestDevice = (cl_uint)-1, bestPlatform = (cl_uint)-1;
+    double bestDeviceSpeed = -1;
     for (uint32_t iPlatform = 0; iPlatform < num_platforms; iPlatform++) {
       if (GetProcessingSettings().backend.platformNum >= 0) {
         if (GetProcessingSettings().backend.platformNum >= (int32_t)num_platforms) {
@@ -139,6 +187,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
         if (GetProcessingSettings().backend.platformNum >= 0) {
           GPUErrorReturn("No device in requested platform or error obtaining device count");
         }
+        deviceCount = 0;
         platformUsageInfo += " - no devices";
       } else {
         if (platform_version_f >= 2.1f) {
@@ -165,44 +214,51 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
         for (uint32_t i = 0; i < deviceCount; i++) {
           if (GetProcessingSettings().deviceNum >= 0) {
             if (GetProcessingSettings().deviceNum >= (signed)deviceCount) {
-              GPUErrorReturn("Requested device ID %d does not exist", GetProcessingSettings().deviceNum);
+              if (GetProcessingSettings().backend.platformNum >= 0) {
+                GPUErrorReturn("Requested device ID %d does not exist", GetProcessingSettings().deviceNum);
+              }
+              break;
             }
             i = GetProcessingSettings().deviceNum;
           }
           bool deviceOK = true;
-          queryDevice(devices[i]);
+          dev = queryDevice(devices[i]);
           std::string deviceFailure;
-          if (GetProcessingSettings().gpuDeviceOnly && ((device_type & CL_DEVICE_TYPE_CPU) || !(device_type & CL_DEVICE_TYPE_GPU))) {
+          if (GetProcessingSettings().gpuDeviceOnly && ((dev.type & CL_DEVICE_TYPE_CPU) || !(dev.type & CL_DEVICE_TYPE_GPU))) {
             deviceOK = false;
             deviceFailure += " - No GPU device";
           }
-          if (device_nbits / 8 != sizeof(void*)) {
+          if (dev.nbits / 8 != sizeof(void*)) {
             deviceOK = false;
             deviceFailure += " - No 64 bit device";
           }
-          if (!device_endian) {
+          if (!dev.endian) {
             deviceOK = false;
             deviceFailure += " - No Little Endian Mode";
           }
+          float deviceVersionF = 0;
+          if (sscanf(dev.version.c_str(), "OpenCL %f", &deviceVersionF) == 1 && deviceVersionF >= 3.0f && !dev.genericAddressSpace) { // Optional since OpenCL 3.0, mandatory in 2.x
+            deviceOK = false;
+            deviceFailure += " - No generic address space";
+          }
           if (!GetProcessingSettings().backend.compileFromSources) {
             size_t pos = 0;
-            while ((pos = device_il_version.find("SPIR-V", pos)) != std::string::npos) {
-              float spirvVersion;
-              sscanf(device_il_version.c_str() + pos, "SPIR-V_%f", &spirvVersion);
-              if (spirvVersion >= GPUCA_OCL_SPIRV_VERSION) {
+            while ((pos = dev.ilVersion.find("SPIR-V", pos)) != std::string::npos) {
+              float spirvVersion = 0;
+              if (sscanf(dev.ilVersion.c_str() + pos, "SPIR-V_%f", &spirvVersion) == 1 && spirvVersion >= GPUCA_OCL_SPIRV_VERSION) {
                 break;
               }
               pos += strlen("SPIR-V_0.0");
             }
             if (pos == std::string::npos) {
               deviceOK = false;
-              deviceFailure += " - No SPIR-V " + std::to_string(GPUCA_OCL_SPIRV_VERSION) + " (" + device_il_version + ")";
+              deviceFailure += std::format(" - No SPIR-V {} ({})", GPUCA_OCL_SPIRV_VERSION, dev.ilVersion);
             }
           }
 
-          double bestDeviceSpeed = -1, deviceSpeed = (double)device_freq * (double)device_shaders;
+          double deviceSpeed = (double)dev.freq * (double)dev.shaders;
           if (GetProcessingSettings().debugLevel >= 2 && !GetProcessingSettings().debugSilent) {
-            GPUInfo("  Device %s%2d: %s %s (Frequency %d, Shaders %d, %d bit) (Speed Value: %ld)%s %s", deviceOK ? " " : "[", i, device_vendor.c_str(), device_name.c_str(), (int32_t)device_freq, (int32_t)device_shaders, (int32_t)device_nbits, (int64_t)deviceSpeed, deviceOK ? " " : " ]", deviceOK ? "" : deviceFailure.c_str());
+            GPUInfo("  Device %s%2d: %s %s (Frequency %d, Shaders %d, %d bit) (Speed Value: %ld)%s %s", deviceOK ? " " : "[", i, dev.vendor.c_str(), dev.name.c_str(), (int32_t)dev.freq, (int32_t)dev.shaders, (int32_t)dev.nbits, (int64_t)deviceSpeed, deviceOK ? " " : " ]", deviceOK ? "" : deviceFailure.c_str());
           }
           if (!deviceOK) {
             if (GetProcessingSettings().deviceNum >= 0) {
@@ -216,7 +272,7 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
             bestPlatform = iPlatform;
             bestDeviceSpeed = deviceSpeed;
             mOclVersion = platform_version_f;
-            mOclPoCL = platform_version.find("PoCL") != std::string::npos;
+            mOclBackendType = platform_version.find("PoCL") != std::string::npos ? 1 : (platform_name == "rusticl" ? 2 : 0);
           }
           if (GetProcessingSettings().deviceNum >= 0) {
             break;
@@ -229,29 +285,26 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     }
 
     if (bestDevice == (cl_uint)-1) {
-      GPUErrorReturn("Did not find compatible OpenCL Platform / Device, aborting OPENCL Initialisation");
+      GPUErrorReturn("Did not find compatible OpenCL Platform / Device, aborting OPENCL Initialization");
     }
     mInternals->platform = platforms[bestPlatform];
     GPUChkErr(clGetDeviceIDs(mInternals->platform, CL_DEVICE_TYPE_ALL, devices.size(), devices.data(), nullptr));
     mInternals->device = devices[bestDevice];
-    queryDevice(mInternals->device);
+    dev = queryDevice(mInternals->device);
 
-    cl_ulong deviceConstantBuffer, deviceGlobalMem, deviceLocalMem;
-    std::string deviceVersion;
-    size_t deviceMaxWorkGroup, deviceMaxWorkItems[3];
-    clGetDeviceInfo(mInternals->device, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof(deviceGlobalMem), &deviceGlobalMem, nullptr);
-    clGetDeviceInfo(mInternals->device, CL_DEVICE_MAX_CONSTANT_BUFFER_SIZE, sizeof(deviceConstantBuffer), &deviceConstantBuffer, nullptr);
-    clGetDeviceInfo(mInternals->device, CL_DEVICE_LOCAL_MEM_SIZE, sizeof(deviceLocalMem), &deviceLocalMem, nullptr);
-    clGetDeviceInfo(mInternals->device, CL_DEVICE_MAX_WORK_GROUP_SIZE, sizeof(deviceMaxWorkGroup), &deviceMaxWorkGroup, nullptr);
-    clGetDeviceInfo(mInternals->device, CL_DEVICE_MAX_WORK_ITEM_SIZES, sizeof(deviceMaxWorkItems), deviceMaxWorkItems, nullptr);
-    deviceVersion = query(clGetDeviceInfo, mInternals->device, CL_DEVICE_VERSION);
-    int versionMajor, versionMinor;
+    const cl_ulong deviceGlobalMem = internal::clInfo<cl_ulong>(clGetDeviceInfo, mInternals->device, CL_DEVICE_GLOBAL_MEM_SIZE);
+    const cl_ulong deviceConstantBuffer = internal::clInfo<cl_ulong>(clGetDeviceInfo, mInternals->device, CL_DEVICE_MAX_CONSTANT_BUFFER_SIZE);
+    const cl_ulong deviceLocalMem = internal::clInfo<cl_ulong>(clGetDeviceInfo, mInternals->device, CL_DEVICE_LOCAL_MEM_SIZE);
+    const size_t deviceMaxWorkGroup = internal::clInfo<size_t>(clGetDeviceInfo, mInternals->device, CL_DEVICE_MAX_WORK_GROUP_SIZE);
+    const auto deviceMaxWorkItems = internal::clInfo<std::array<size_t, 3>>(clGetDeviceInfo, mInternals->device, CL_DEVICE_MAX_WORK_ITEM_SIZES);
+    const std::string deviceVersion = internal::clInfo<std::string>(clGetDeviceInfo, mInternals->device, CL_DEVICE_VERSION);
+    int versionMajor = 0, versionMinor = 0;
     sscanf(deviceVersion.c_str(), "OpenCL %d.%d", &versionMajor, &versionMinor);
     if (GetProcessingSettings().debugLevel >= 2) {
-      GPUInfo("Using OpenCL platform %d / device %d: %s %s with properties:", bestPlatform, bestDevice, device_vendor.c_str(), device_name.c_str());
-      GPUInfo("\tVersion = %s", deviceVersion);
-      GPUInfo("\tFrequency = %d", (int32_t)device_freq);
-      GPUInfo("\tShaders = %d", (int32_t)device_shaders);
+      GPUInfo("Using OpenCL platform %d / device %d: %s %s with properties:", bestPlatform, bestDevice, dev.vendor.c_str(), dev.name.c_str());
+      GPUInfo("\tVersion = %s", deviceVersion.c_str());
+      GPUInfo("\tFrequency = %d", (int32_t)dev.freq);
+      GPUInfo("\tShaders = %d", (int32_t)dev.shaders);
       GPUInfo("\tGLobalMemory = %ld", (int64_t)deviceGlobalMem);
       GPUInfo("\tContantMemoryBuffer = %ld", (int64_t)deviceConstantBuffer);
       GPUInfo("\tLocalMemory = %ld", (int64_t)deviceLocalMem);
@@ -265,16 +318,24 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     }
 #endif
 
-    mDeviceName = device_name.c_str();
+    mDeviceName = dev.name.c_str();
     mDeviceName += " (OpenCL)";
-    mMultiprocessorCount = device_shaders;
+    mMultiprocessorCount = dev.shaders;
     mWarpSize = 32;
-    mMaxBackendThreads = std::max<int32_t>(mMaxBackendThreads, deviceMaxWorkGroup * mMultiprocessorCount);
+    mMaxBackendThreads = std::max<int32_t>(mMaxBackendThreads, (dev.type & CL_DEVICE_TYPE_CPU) ? std::max<int32_t>(4 * mMultiprocessorCount, deviceMaxWorkGroup) : deviceMaxWorkGroup * mMultiprocessorCount); // CPU devices run few work-items at a time: limit per-thread scratch memory (TRD), but allow at least one work-group
 
     mInternals->context = clCreateContext(nullptr, 1, &mInternals->device, nullptr, nullptr, &ocl_error);
     if (GPUChkErrI(ocl_error)) {
       GPUErrorReturn("Could not create OPENCL Device Context!");
     }
+    bool initDone = false;
+    const auto releaseOnError = [&](void*) { // Releases the context and all objects in it on any error return below
+      if (!initDone) {
+        mInternals->release(mHostMemoryBase);
+        mHostMemoryBase = nullptr;
+      }
+    };
+    std::unique_ptr<void, decltype(releaseOnError)> releaseGuard(this, releaseOnError);
 
     if (GetOCLPrograms()) {
       return 1;
@@ -284,20 +345,24 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
       GPUInfo("OpenCL program and kernels loaded successfully");
     }
 
-    mInternals->mem_gpu = clCreateBuffer(mInternals->context, CL_MEM_READ_WRITE, mDeviceMemorySize, nullptr, &ocl_error);
+    const bool deviceAddressExt = dev.extensions.find("cl_ext_buffer_device_address") != std::string::npos; // Guarantees a fixed device address of the buffer, which the processors store
+    if (deviceAddressExt) {
+      const cl_mem_properties props[] = {CL_MEM_DEVICE_PRIVATE_ADDRESS_EXT, CL_TRUE, 0};
+      mInternals->mem_gpu = clCreateBufferWithProperties(mInternals->context, props, CL_MEM_READ_WRITE, mDeviceMemorySize, nullptr, &ocl_error);
+    } else {
+      GPUWarning("OpenCL device does not support cl_ext_buffer_device_address, persistent device buffer addresses are not guaranteed");
+      mInternals->mem_gpu = clCreateBuffer(mInternals->context, CL_MEM_READ_WRITE, mDeviceMemorySize, nullptr, &ocl_error);
+    }
     if (GPUChkErrI(ocl_error)) {
-      clReleaseContext(mInternals->context);
       GPUErrorReturn("OPENCL Memory Allocation Error");
     }
 
     mInternals->mem_constant = clCreateBuffer(mInternals->context, CL_MEM_READ_ONLY, gGPUConstantMemBufferSize, nullptr, &ocl_error);
     if (GPUChkErrI(ocl_error)) {
-      clReleaseMemObject(mInternals->mem_gpu);
-      clReleaseContext(mInternals->context);
       GPUErrorReturn("OPENCL Constant Memory Allocation Error");
     }
 
-    if (device_type & CL_DEVICE_TYPE_CPU) {
+    if (dev.type & CL_DEVICE_TYPE_CPU) {
       if (GetProcessingSettings().deviceTimers && GetProcessingSettings().debugLevel >= 2) {
         GPUInfo("Disabling device timers for CPU device");
       }
@@ -342,10 +407,8 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     }
     ocl_error = clBuildProgram(program, 1, &mInternals->device, "", nullptr, nullptr);
     if (GPUChkErrI(ocl_error)) {
-      char build_log[16384];
-      clGetProgramBuildInfo(program, mInternals->device, CL_PROGRAM_BUILD_LOG, 16384, build_log, nullptr);
-      GPUImportant("Build Log:\n\n%s\n\n", build_log);
-      PrintPoCLHint();
+      GPUImportant("Build Log:\n\n%s\n\n", internal::clInfo<std::string>(clGetProgramBuildInfo, program, mInternals->device, CL_PROGRAM_BUILD_LOG).c_str());
+      PrintOCLBackendHint();
       GPUErrorReturn("Error compiling program");
     }
     cl_kernel kernel = clCreateKernel(program, "krnlGetPtr", &ocl_error);
@@ -370,6 +433,12 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     }
 
     mDeviceMemoryBase = mInternals->mem_gpu_ptr = ((void**)mHostMemoryBase)[0];
+    if (deviceAddressExt) {
+      cl_mem_device_address_ext deviceAddress = 0;
+      if (GPUChkErrI(clGetMemObjectInfo(mInternals->mem_gpu, CL_MEM_DEVICE_ADDRESS_EXT, sizeof(deviceAddress), &deviceAddress, nullptr)) || deviceAddress != (cl_mem_device_address_ext)mDeviceMemoryBase) {
+        GPUErrorReturn("Device memory address from cl_ext_buffer_device_address (0x%llx) does not match the address obtained in the kernel (%p)", (unsigned long long)deviceAddress, mDeviceMemoryBase);
+      }
+    }
     mDeviceConstantMem = (GPUConstantMem*)((void**)mHostMemoryBase)[1];
 
     if (GetProcessingSettings().debugLevel >= 1) {
@@ -377,7 +446,8 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
       memset(mHostMemoryBase, 0xDD, mHostMemorySize);
     }
 
-    GPUInfo("OPENCL Initialisation successfull (%d: %s %s (Frequency %d, Shaders %d), %ld / %ld bytes host / global memory, Stack frame %d, Constant memory %ld)", bestDevice, device_vendor, device_name, (int32_t)device_freq, (int32_t)device_shaders, (int64_t)mDeviceMemorySize, (int64_t)mHostMemorySize, -1, (int64_t)gGPUConstantMemBufferSize);
+    initDone = true;
+    GPUInfo("OPENCL Initialization successful (%d: %s %s (Frequency %d, Shaders %d), %ld / %ld bytes host / global memory, Stack frame %d, Constant memory %ld)", bestDevice, dev.vendor.c_str(), dev.name.c_str(), (int32_t)dev.freq, (int32_t)dev.shaders, (int64_t)mHostMemorySize, (int64_t)mDeviceMemorySize, -1, (int64_t)gGPUConstantMemBufferSize);
   } else {
     GPUReconstructionOCL* master = dynamic_cast<GPUReconstructionOCL*>(mMaster);
     mMultiprocessorCount = master->mMultiprocessorCount;
@@ -386,11 +456,6 @@ int32_t GPUReconstructionOCL::InitDevice_Runtime()
     mDeviceName = master->mDeviceName;
     mDeviceConstantMem = master->mDeviceConstantMem;
     mInternals = master->mInternals;
-  }
-
-  for (uint32_t i = 0; i < mEvents.size(); i++) {
-    cl_event* events = (cl_event*)mEvents[i].data();
-    new (events) cl_event[mEvents[i].size()];
   }
 
   return (0);
@@ -402,24 +467,7 @@ int32_t GPUReconstructionOCL::ExitDevice_Runtime()
   SynchronizeGPU();
 
   if (mMaster == nullptr) {
-    if (mDeviceMemoryBase) {
-      clReleaseMemObject(mInternals->mem_gpu);
-      clReleaseMemObject(mInternals->mem_constant);
-      for (uint32_t i = 0; i < mInternals->kernels.size(); i++) {
-        clReleaseKernel(mInternals->kernels[i]);
-      }
-      mInternals->kernels.clear();
-    }
-    if (mHostMemoryBase) {
-      clEnqueueUnmapMemObject(mInternals->command_queue[0], mInternals->mem_host, mHostMemoryBase, 0, nullptr, nullptr);
-      for (int32_t i = 0; i < mNStreams; i++) {
-        clReleaseCommandQueue(mInternals->command_queue[i]);
-      }
-      clReleaseMemObject(mInternals->mem_host);
-    }
-
-    clReleaseProgram(mInternals->program);
-    clReleaseContext(mInternals->context);
+    mInternals->release(mHostMemoryBase);
     GPUInfo("OPENCL Uninitialized");
   }
   mDeviceMemoryBase = nullptr;
@@ -445,6 +493,9 @@ size_t GPUReconstructionOCL::GPUMemCpy(void* dst, const void* src, size_t size, 
     }
   } else if (toGPU == -2) {
     GPUChkErr(clEnqueueCopyBuffer(mInternals->command_queue[stream == -1 ? 0 : stream], mInternals->mem_gpu, mInternals->mem_gpu, (char*)src - (char*)mInternals->mem_gpu_ptr, (char*)dst - (char*)mInternals->mem_gpu_ptr, size, nEvents, evList->getEventList<cl_event>(), ev->getEventList<cl_event>()));
+    if (stream == -1) {
+      GPUChkErr(clFinish(mInternals->command_queue[0]));
+    }
   } else if (toGPU) {
     GPUChkErr(clEnqueueWriteBuffer(mInternals->command_queue[stream == -1 ? 0 : stream], mInternals->mem_gpu, stream == -1, (char*)dst - (char*)mInternals->mem_gpu_ptr, size, src, nEvents, evList->getEventList<cl_event>(), ev->getEventList<cl_event>()));
   } else {
@@ -493,8 +544,8 @@ void GPUReconstructionOCL::StreamWaitForEvents(int32_t stream, deviceEvent* evLi
 bool GPUReconstructionOCL::IsEventDone(deviceEvent* evList, int32_t nEvents)
 {
   cl_int eventdone;
-  for (int32_t i = 0; i < nEvents; i++) {
-    GPUChkErr(clGetEventInfo(evList[i].get<cl_event>(), CL_EVENT_COMMAND_EXECUTION_STATUS, sizeof(eventdone), &eventdone, nullptr));
+  for (auto& ev : std::span(evList, nEvents)) {
+    GPUChkErr(clGetEventInfo(ev.get<cl_event>(), CL_EVENT_COMMAND_EXECUTION_STATUS, sizeof(eventdone), &eventdone, nullptr));
     if (eventdone != CL_COMPLETE) {
       return false;
     }
@@ -519,29 +570,57 @@ int32_t GPUReconstructionOCL::GPUDebug(const char* state, int32_t stream, bool f
   return (0);
 }
 
-void GPUReconstructionOCL::PrintPoCLHint()
+void GPUReconstructionOCL::PrintOCLBackendHint()
 {
   static bool printed = false;
-  if (mOclPoCL && !printed) {
+  if (mOclBackendType && !printed) {
     printed = true;
-    GPUError("OpenCL runtime is PoCL: run with POCL_DEBUG=error to get the details of the failure");
+    if (mOclBackendType == 1) {
+      GPUError("OpenCL runtime is PoCL: run with POCL_DEBUG=error to get the details of the failure");
+    } else if (mOclBackendType == 2) {
+      GPUInfo("OpenCL runtime is rusticl: run with MESA_SPIRV_LOG_LEVEL=info RUSTICL_DEBUG=program to get the details of the failure, RUSTICL_FEATURES=fp64 enables double precision if the driver does not by default");
+    }
   }
+}
+
+std::string GPUReconstructionOCL::oclBuildFlags(bool baseFlags, bool noFastMath) const
+{
+  return (baseFlags ? std::string(_binary_GPUReconstructionOCLFlags_base_start, _binary_GPUReconstructionOCLFlags_base_len) + " " : std::string()) +
+         (noFastMath ? std::string(_binary_GPUReconstructionOCLFlags_no_fast_math_start, _binary_GPUReconstructionOCLFlags_no_fast_math_len) : std::string(_binary_GPUReconstructionOCLFlags_math_start, _binary_GPUReconstructionOCLFlags_math_len));
 }
 
 int32_t GPUReconstructionOCL::GetOCLPrograms()
 {
   cl_int ocl_error;
-
-  const char* oclBuildFlags = GetProcessingSettings().backend.overrideSourceBuildFlags != "" ? GetProcessingSettings().backend.overrideSourceBuildFlags.c_str() : GPUCA_M_STR(GPUCA_OCL_BUILD_FLAGS);
+  const bool useSpirv = mOclVersion >= 2.1f && !GetProcessingSettings().backend.compileFromSources;
+  std::string buildFlags;
+  if (GetProcessingSettings().rtc.enable) {
+#ifdef OPENCL_ENABLED_SPIRV
+    if (!useSpirv) {
+      GPUErrorReturn("OpenCL RTC requires SPIR-V, not available with compileFromSources or OpenCL < 2.1");
+    }
+#else
+    GPUErrorReturn("OpenCL RTC requires SPIR-V support");
+#endif
+  }
 
 #ifdef OPENCL_ENABLED_SPIRV // clang-format off
-  if (mOclVersion >= 2.1f && !GetProcessingSettings().backend.compileFromSources) {
-    GPUInfo("Reading OpenCL program from SPIR-V IL (Platform version %4.2f)", mOclVersion);
-    mInternals->program = clCreateProgramWithIL(mInternals->context, _binary_GPUReconstructionOCLCode_spirv_start, _binary_GPUReconstructionOCLCode_spirv_len, &ocl_error);
-    oclBuildFlags = GPUCA_M_STR(GPUCA_OCL_SPIRV_BUILD_FLAGS);
+  if (useSpirv) {
+    if (GetProcessingSettings().rtc.enable) {
+      std::vector<char> rtcSpirv;
+      genAndLoadRTC(rtcSpirv);
+      mInternals->program = clCreateProgramWithIL(mInternals->context, rtcSpirv.data(), rtcSpirv.size(), &ocl_error);
+      buildFlags = oclBuildFlags(false, GetProcessingSettings().rtc.deterministic);
+      GPUInfo("Reading OpenCL program from RTC SPIR-V IL (Platform version %4.2f)", mOclVersion);
+    } else {
+      mInternals->program = clCreateProgramWithIL(mInternals->context, _binary_GPUReconstructionOCLCode_spirv_start, _binary_GPUReconstructionOCLCode_spirv_len, &ocl_error);
+      buildFlags = oclBuildFlags(false, false); // The embedded SPIR-V is compiled with the default math flags of the build
+      GPUInfo("Reading OpenCL program from SPIR-V IL (Platform version %4.2f)", mOclVersion);
+    }
   } else
 #endif // clang-format on
   {
+    buildFlags = GetProcessingSettings().backend.overrideSourceBuildFlags != "" ? GetProcessingSettings().backend.overrideSourceBuildFlags : oclBuildFlags(true, GetProcessingSettings().rtc.deterministic);
     GPUInfo("Compiling OpenCL program from sources (Platform version %4.2f)", mOclVersion);
     size_t program_sizes[1] = {_binary_GPUReconstructionOCLCode_src_len};
     char* programs_sources[1] = {_binary_GPUReconstructionOCLCode_src_start};
@@ -550,21 +629,16 @@ int32_t GPUReconstructionOCL::GetOCLPrograms()
 
   if (GPUChkErrI(ocl_error)) {
     GPUError("Error creating OpenCL program from binary");
-    PrintPoCLHint();
+    PrintOCLBackendHint();
     return 1;
   }
 
-  if (GPUChkErrI(clBuildProgram(mInternals->program, 1, &mInternals->device, oclBuildFlags, nullptr, nullptr))) {
+  if (GPUChkErrI(clBuildProgram(mInternals->program, 1, &mInternals->device, buildFlags.c_str(), nullptr, nullptr))) {
     cl_build_status status;
     if (GPUChkErrI(clGetProgramBuildInfo(mInternals->program, mInternals->device, CL_PROGRAM_BUILD_STATUS, sizeof(status), &status, nullptr)) == 0 && status == CL_BUILD_ERROR) {
-      size_t log_size;
-      clGetProgramBuildInfo(mInternals->program, mInternals->device, CL_PROGRAM_BUILD_LOG, 0, nullptr, &log_size);
-      std::unique_ptr<char[]> build_log(new char[log_size + 1]);
-      clGetProgramBuildInfo(mInternals->program, mInternals->device, CL_PROGRAM_BUILD_LOG, log_size, build_log.get(), nullptr);
-      build_log[log_size] = 0;
-      GPUError("Build Log:\n\n%s\n", build_log.get());
+      GPUError("Build options: %s\nBuild Log:\n\n%s\n", buildFlags.c_str(), internal::clInfo<std::string>(clGetProgramBuildInfo, mInternals->program, mInternals->device, CL_PROGRAM_BUILD_LOG).c_str());
     }
-    PrintPoCLHint();
+    PrintOCLBackendHint();
     return 1;
   }
 

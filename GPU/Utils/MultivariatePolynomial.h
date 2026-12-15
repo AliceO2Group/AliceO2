@@ -22,7 +22,8 @@
 
 #if !defined(GPUCA_GPUCODE)
 #include <algorithm>
-#include <type_traits>
+#include <cstddef>
+#include <vector>
 #if !defined(GPUCA_STANDALONE)
 #include <TFile.h>
 #endif
@@ -48,15 +49,17 @@ class MultivariatePolynomial : public FlatObject, public MultivariatePolynomialH
   /// constructor for runtime evaluation of polynomial formula
   /// \param nDim number of dimensions
   /// \param degree degree of the polynomial
-  template <bool IsEnabled = true, typename std::enable_if<(IsEnabled && (Dim == 0 && Degree == 0)), int32_t>::type = 0>
-  MultivariatePolynomial(const uint32_t nDim, const uint32_t degree, const bool interactionOnly = false) : MultivariatePolynomialHelper<Dim, Degree, false>{nDim, degree, interactionOnly}, mNParams{this->getNParameters(degree, nDim, interactionOnly)}
+  MultivariatePolynomial(const uint32_t nDim, const uint32_t degree, const bool interactionOnly = false)
+    requires(Dim == 0 && Degree == 0)
+    : MultivariatePolynomialHelper<Dim, Degree, false>{nDim, degree, interactionOnly}, mNParams{this->getNParameters(degree, nDim, interactionOnly)}
   {
     construct();
   }
 
   /// constructor for compile time evaluation of polynomial formula
-  template <bool IsEnabled = true, typename std::enable_if<(IsEnabled && (Dim != 0 && Degree != 0)), int32_t>::type = 0>
-  MultivariatePolynomial() : mNParams{this->template getNParameters<Degree, Dim, InteractionOnly>()}
+  MultivariatePolynomial()
+    requires(Dim != 0 && Degree != 0)
+    : mNParams{this->template getNParameters<Degree, Dim, InteractionOnly>()}
   {
     construct();
   }
@@ -126,8 +129,8 @@ class MultivariatePolynomial : public FlatObject, public MultivariatePolynomialH
   /// \param y values which will be fitted of length 'nPoints'
   /// \param error error of weigths of the points (if empty no weights are applied)
   /// \param clearPoints perform the fit on new data points
-  template <bool IsEnabled = true, typename std::enable_if<(IsEnabled && (Dim == 0 && Degree == 0)), int32_t>::type = 0>
   void fit(std::vector<double>& x, std::vector<double>& y, std::vector<double>& error, const bool clearPoints)
+    requires(Dim == 0 && Degree == 0)
   {
     const auto vec = MultivariatePolynomialHelper<Dim, Degree, InteractionOnly>::fit(x, y, error, clearPoints);
     if (vec.empty()) {

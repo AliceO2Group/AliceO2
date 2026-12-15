@@ -48,8 +48,9 @@ class InplaceEntropyCoder
   using source_type = source_T;
   using metrics_type = rans::Metrics<source_type>;
   using packer_type = Packer<source_type>;
-  using histogram_type = std::variant<dense_histogram_type, adaptive_histogram_type, sparse_histogram_type>;
-  using encoder_type = std::variant<dense_encoder_type, adaptive_encoder_type, sparse_encoder_type>;
+  static constexpr bool denseOnly = sizeof(source_T) < 4; // 8 and 16 bit sources always use the dense histogram and encoder, do not instantiate the other alternatives for them
+  using histogram_type = std::conditional_t<denseOnly, std::variant<dense_histogram_type>, std::variant<dense_histogram_type, adaptive_histogram_type, sparse_histogram_type>>;
+  using encoder_type = std::conditional_t<denseOnly, std::variant<dense_encoder_type>, std::variant<dense_encoder_type, adaptive_encoder_type, sparse_encoder_type>>;
   using incompressible_buffer_type = std::vector<source_type>;
 
   InplaceEntropyCoder() = default;
@@ -161,22 +162,26 @@ void InplaceEntropyCoder<source_T>::makeEncoder()
   std::visit([this](auto&& histogram) {
     auto renormed = rans::renorm(std::move(histogram), mMetrics);
 
-    if (std::holds_alternative<sparse_histogram_type>(*mHistogram)) {
-      serializeDictionary(renormed);
-    }
-
-    const size_t rangeBits = rans::utils::getRangeBits(*mMetrics.getCoderProperties().min, *mMetrics.getCoderProperties().max);
-    const size_t nUsedAlphabetSymbols = mMetrics.getDatasetProperties().nUsedAlphabetSymbols;
-
-    if (rangeBits <= 18) {
-      // dense symbol tables if they fit into cache, or source data covers the range of the alphabet well
+    if constexpr (denseOnly) { // range is at most 16 bits, i.e. always the dense case below
       mEncoder = encoder_type{std::in_place_type<dense_encoder_type>, renormed};
-    } else if (nUsedAlphabetSymbols < rans::utils::pow2(14)) {
-      // sparse symbol table makes sense if it fits into L3 Cache
-      mEncoder = encoder_type{std::in_place_type<sparse_encoder_type>, renormed};
     } else {
-      // adaptive symbol table otherwise
-      mEncoder = encoder_type{std::in_place_type<adaptive_encoder_type>, renormed};
+      if (std::holds_alternative<sparse_histogram_type>(*mHistogram)) {
+        serializeDictionary(renormed);
+      }
+
+      const size_t rangeBits = rans::utils::getRangeBits(*mMetrics.getCoderProperties().min, *mMetrics.getCoderProperties().max);
+      const size_t nUsedAlphabetSymbols = mMetrics.getDatasetProperties().nUsedAlphabetSymbols;
+
+      if (rangeBits <= 18) {
+        // dense symbol tables if they fit into cache, or source data covers the range of the alphabet well
+        mEncoder = encoder_type{std::in_place_type<dense_encoder_type>, renormed};
+      } else if (nUsedAlphabetSymbols < rans::utils::pow2(14)) {
+        // sparse symbol table makes sense if it fits into L3 Cache
+        mEncoder = encoder_type{std::in_place_type<sparse_encoder_type>, renormed};
+      } else {
+        // adaptive symbol table otherwise
+        mEncoder = encoder_type{std::in_place_type<adaptive_encoder_type>, renormed};
+      }
     }
   },
              *mHistogram);

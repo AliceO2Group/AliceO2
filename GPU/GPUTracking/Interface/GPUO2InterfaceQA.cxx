@@ -17,15 +17,16 @@
 #include "GPUQA.h"
 #include "GPUO2InterfaceConfiguration.h"
 #include "GPUO2InterfaceQA.h"
+#include <vector>
 
 using namespace o2::gpu;
 using namespace o2::tpc;
 
 GPUO2InterfaceQA::GPUO2InterfaceQA(const GPUO2InterfaceConfiguration* config)
 {
-  mParam.reset(new GPUParam);
+  mParam = std::make_unique<GPUParam>();
   mParam->SetDefaults(&config->configGRP, &config->configReconstruction, &config->configProcessing, nullptr);
-  mQA.reset(new GPUQA(nullptr, &config->configQA, mParam.get()));
+  mQA = std::make_unique<GPUQA>(nullptr, &config->configQA, mParam.get());
 }
 
 GPUO2InterfaceQA::~GPUO2InterfaceQA() = default;

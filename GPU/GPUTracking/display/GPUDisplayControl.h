@@ -14,7 +14,6 @@
 
 // No include guard: included multiple times by qconfig with different macro definitions
 
-#include <atomic>
 #include <cstdint>
 #include <string>
 #include "GPUDisplayTypes.h"

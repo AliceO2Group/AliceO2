@@ -55,6 +55,7 @@ std::vector<OutputSpec> makeOutChannels(o2::header::DataOrigin detOrig, int nLay
     outputs.emplace_back(detOrig, "DIGITSROF", iLayer, Lifetime::Timeframe);
     if (mctruth) {
       outputs.emplace_back(detOrig, "DIGITSMCTR", iLayer, Lifetime::Timeframe);
+      outputs.emplace_back(detOrig, "DIGITSMCTS", iLayer, Lifetime::Timeframe);
     }
   }
   outputs.emplace_back(detOrig, "ROMode", 0, Lifetime::Timeframe);
@@ -127,11 +128,13 @@ class TRKFT3DPLDigitizerTask : BaseDPLDigitizer
       if (mWithMCTruth) {
         mLabels[iLayer].clear();
         mLabelsAccum[iLayer].clear();
+        mMCTimestamps[iLayer].clear();
       }
 
       mDigitizer.setDigits(&mDigits[iLayer]);
       mDigitizer.setROFRecords(&mROFRecords[iLayer]);
       mDigitizer.setMCLabels(&mLabels[iLayer]);
+      mDigitizer.setMCTimestamps(mWithMCTruth ? &mMCTimestamps[iLayer] : nullptr);
       mDigitizer.resetROFrameBounds();
 
       // digits are directly put into DPL owned resource
@@ -233,6 +236,13 @@ class TRKFT3DPLDigitizerTask : BaseDPLDigitizer
         mLabelsAccum[iLayer].flatten_to(sharedlabels);
         mLabels[iLayer].clear_andfreememory();
         mLabelsAccum[iLayer].clear_andfreememory();
+        // MC timestamps are not cleared by accumulate(): they stay aligned with digitsAccum for the whole layer
+        if (mMCTimestamps[iLayer].size() != digitsAccum.size()) {
+          LOGP(fatal, "{} layer {}: {} MC timestamps for {} digits", ID.getName(), iLayer, mMCTimestamps[iLayer].size(), digitsAccum.size());
+        }
+        pc.outputs().snapshot(Output{Origin, "DIGITSMCTS", iLayer}, mMCTimestamps[iLayer]);
+        mMCTimestamps[iLayer].clear();
+        mMCTimestamps[iLayer].shrink_to_fit();
       }
     }
     LOG(info) << ID.getName() << ": Sending ROMode= " << mROMode << " to GRPUpdater";
@@ -285,6 +295,7 @@ class TRKFT3DPLDigitizerTask : BaseDPLDigitizer
       mDigits.resize(mLayers);
       mROFRecords.resize(mLayers);
       mROFRecordsAccum.resize(mLayers);
+      mMCTimestamps.resize(mLayers);
       mLabels.resize(mLayers);
       mLabelsAccum.resize(mLayers);
 
@@ -383,6 +394,7 @@ class TRKFT3DPLDigitizerTask : BaseDPLDigitizer
   std::vector<o2::trkft3::Hit>* mHitsP{&mHits};
   std::vector<o2::dataformats::MCTruthContainer<o2::MCCompLabel>> mLabels{};
   std::vector<o2::dataformats::MCTruthContainer<o2::MCCompLabel>> mLabelsAccum{};
+  std::vector<std::vector<uint16_t>> mMCTimestamps{}; // per layer, aligned with the accumulated digits
   std::vector<TChain*> mSimChains{};
   o2::parameters::GRPObject::ROMode mROMode = o2::parameters::GRPObject::PRESENT; // readout mode
 };

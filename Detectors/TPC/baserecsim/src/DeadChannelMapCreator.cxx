@@ -70,7 +70,9 @@ void DeadChannelMapCreator::loadFEEConfig(long timeStamp)
     LOGP(error, "Could not load {} redirected from {} with Redirect={}, createdNotAfter: {}", CDBTypeMap.at(CDBType::ConfigFEE), CDBTypeMap.at(CDBType::ConfigRunInfo), redirect, timeStamp);
     return;
   }
-  LOGP(info, "Using FEE config for Tag {}, ETag {}, Last-Modified {}", meta.at("Valid-From"), meta.at("ETag"), meta.at("Last-Modified"));
+  // the values of the FEE config entry, which follow the prefix "Redirect-" when RunInfo redirected to it
+  auto fee = [&meta](std::string const& key) { return meta.count("Redirect-" + key) ? meta.at("Redirect-" + key) : meta.at(key); };
+  LOGP(info, "Using FEE config for Tag {}, ETag {}, Last-Modified {}", fee("Valid-From"), fee("ETag"), fee("Last-Modified"));
   mDeadChannelMapFEE = mFEEConfig->getDeadChannelMap();
 }
 

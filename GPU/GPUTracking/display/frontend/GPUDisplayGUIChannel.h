@@ -33,6 +33,7 @@
 namespace o2::gpu
 {
 using GPUDisplayGUIValue = std::variant<int64_t, double, std::string, GPUDisplayMultiSliderValue>; // Value of a Qt GUI element
+using GPUDisplayGUIChoices = std::vector<std::pair<std::string, GPUDisplayGUIValue>>;              // Choices of a GUI element: name -> value
 static_assert(sizeof(GPUDisplayGUIValue) == sizeof(std::variant<int64_t, double, std::string>), "GPUDisplayMultiSliderValue must not enlarge GPUDisplayGUIValue");
 
 struct GPUDisplayGUIUpdate { // GUI → display
@@ -84,24 +85,24 @@ struct GPUDisplayGUIChannel {
 
   struct Options { // Dynamic range (slider) or choices (dropdown) of an element, returned by its option lambda
     double min = 0, max = 0;
-    std::vector<std::pair<std::string, GPUDisplayGUIValue>> choices;
+    GPUDisplayGUIChoices choices;
   };
-  struct Element {                                                   // GUI element for one option, from GUI_LAMBDA in GPUDisplayFrontendConfigQtGUI.inc
-    std::string name;                                                // Label
-    std::string description;                                         // Tooltip, from the RTTI description of the option
-    uint32_t rttiIndex;                                              // Option in the display config RTTI, invalid for options without RTTI (GPUDisplayControl)
-    ElementType type;                                                // Widget type
-    uint32_t id;                                                     // Index of the element in Update::values
-    bool isInteger;                                                  // Integer / bool option, otherwise floating point
-    bool isString = false;                                           // String option (text field sends the text)
-    bool horizontal = false;                                         // In a row with the neighbouring horizontal elements, wrapping at the window border, otherwise an own row
-    uint32_t lines = 0;                                              // Text edit: initial number of lines
-    bool hasRange = false;                                           // Text field: value limited to min / max
-    double min = 0, max = 0;                                         // Slider range / text field range (if hasRange), from the min / max of the option
-    double step = 0;                                                 // Slider with range / multi slider: positions are multiples of it (if > 0, required for the multi slider), multi slider handles at least that far apart
-    std::vector<std::pair<std::string, GPUDisplayGUIValue>> choices; // Radio buttons / dropdown / slider with only these values: name -> value
-    std::function<Options()> dynamicOptions;                         // Called by the GUI only while the display waits for it (see optionsRevision), reads display data
-    std::function<GPUDisplayGUIValue(const Settings&)> get;          // Value of the option from a copy of the settings, callable from the GUI thread
+  struct Element {                                          // GUI element for one option, from GUI_LAMBDA in GPUDisplayFrontendConfigQtGUI.inc
+    std::string name;                                       // Label
+    std::string description;                                // Tooltip, from the RTTI description of the option
+    uint32_t rttiIndex;                                     // Option in the display config RTTI, invalid for options without RTTI (GPUDisplayControl)
+    ElementType type;                                       // Widget type
+    uint32_t id;                                            // Index of the element in Update::values
+    bool isInteger;                                         // Integer / bool option, otherwise floating point
+    bool isString = false;                                  // String option (text field sends the text)
+    bool horizontal = false;                                // In a row with the neighbouring horizontal elements, wrapping at the window border, otherwise an own row
+    uint32_t lines = 0;                                     // Text edit: initial number of lines
+    bool hasRange = false;                                  // Text field: value limited to min / max
+    double min = 0, max = 0;                                // Slider range / text field range (if hasRange), from the min / max of the option
+    double step = 0;                                        // Slider with range / multi slider: positions are multiples of it (if > 0, required for the multi slider), multi slider handles at least that far apart
+    GPUDisplayGUIChoices choices;                           // Radio buttons / dropdown / slider with only these values: name -> value
+    std::function<Options()> dynamicOptions;                // Called by the GUI only while the display waits for it (see optionsRevision), reads display data
+    std::function<GPUDisplayGUIValue(const Settings&)> get; // Value of the option from a copy of the settings, callable from the GUI thread
   };
   struct Frame { // One add_gui_binding call
     std::string description;

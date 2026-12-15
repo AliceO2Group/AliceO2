@@ -44,6 +44,7 @@ class SecondaryVertexReader : public o2::framework::Task
   using Decay3BodyIndex = o2::dataformats::Decay3BodyIndex;
   using Decay3Body = o2::dataformats::Decay3Body;
   using PoolRejRecord = o2::dataformats::PoolRejRecord;
+  using V0RejRecord = o2::dataformats::V0RejRecord;
 
  public:
   SecondaryVertexReader() = default;
@@ -67,6 +68,8 @@ class SecondaryVertexReader : public o2::framework::Task
   std::vector<RRef> mPV23BodyRef, *mPV23BodyRefPtr = &mPV23BodyRef;
   std::vector<PoolRejRecord> mPoolRej, *mPoolRejPtr = &mPoolRej; // optional, stays empty if the branch is absent
   bool mHasPoolRej = false;
+  std::vector<V0RejRecord> mV0Rej, *mV0RejPtr = &mV0Rej; // optional, stays empty if the branch is absent
+  bool mHasV0Rej = false;
 
   std::unique_ptr<TFile> mFile;
   std::unique_ptr<TTree> mTree;
@@ -83,6 +86,7 @@ class SecondaryVertexReader : public o2::framework::Task
   std::string m3BodyBranchName = "Decays3Body";
   std::string mPVertex23BodyRefBranchName = "PV23BodyRefs";
   std::string mPoolRejBranchName = "PoolRejections";
+  std::string mV0RejBranchName = "V0Rejections";
 };
 
 void SecondaryVertexReader::init(InitContext& ic)
@@ -119,6 +123,7 @@ void SecondaryVertexReader::run(ProcessingContext& pc)
   pc.outputs().snapshot(Output{"GLO", "DECAYS3BODY", 0}, m3Bodys);
   pc.outputs().snapshot(Output{"GLO", "PVTX_3BODYREFS", 0}, mPV23BodyRef);
   pc.outputs().snapshot(Output{"GLO", "SVREJPOOL", 0}, mPoolRej); // empty if the branch is absent
+  pc.outputs().snapshot(Output{"GLO", "SVREJV0", 0}, mV0Rej);     // empty if the branch is absent
 
   if (noEntry || mTree->GetReadEntry() + pc.services().get<const o2::framework::DeviceSpec>().maxInputTimeslices >= mTree->GetEntries()) {
     pc.services().get<ControlService>().endOfStream();
@@ -158,6 +163,12 @@ void SecondaryVertexReader::connectTree()
   } else {
     LOG(debug) << "Branch " << mPoolRejBranchName << " not found, will publish empty pool rejection records";
   }
+  mHasV0Rej = mTree->GetBranch(mV0RejBranchName.c_str()) != nullptr;
+  if (mHasV0Rej) {
+    mTree->SetBranchAddress(mV0RejBranchName.c_str(), &mV0RejPtr);
+  } else {
+    LOG(debug) << "Branch " << mV0RejBranchName << " not found, will publish empty V0 rejection records";
+  }
 
   LOG(info) << "Loaded " << mSVertexTreeName << " tree from " << mFileName << " with " << mTree->GetEntries() << " entries";
 }
@@ -175,6 +186,7 @@ DataProcessorSpec getSecondaryVertexReaderSpec()
   outputs.emplace_back("GLO", "DECAYS3BODY", 0, Lifetime::Timeframe);   // found 3 body Decays
   outputs.emplace_back("GLO", "PVTX_3BODYREFS", 0, Lifetime::Timeframe); // prim.vertex -> 3 body Decays refs
   outputs.emplace_back("GLO", "SVREJPOOL", 0, Lifetime::Timeframe);      // track pool rejection records
+  outputs.emplace_back("GLO", "SVREJV0", 0, Lifetime::Timeframe);        // V0 pairs rejection records
 
   return DataProcessorSpec{
     "secondary-vertex-reader",

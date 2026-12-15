@@ -44,7 +44,7 @@ void TrackerDPL::init(InitContext& ic)
   mTimer.Stop();
   mTimer.Reset();
   o2::base::GRPGeomHelper::instance().setRequest(mGGCCDBRequest);
-  mChainITS.reset(mRecChain->AddChain<o2::gpu::GPUChainITS>());
+  mChainITS = mRecChain->AddChain<o2::gpu::GPUChainITS>();
   mITSTrackingInterface.setTraitsFromProvider(mChainITS->GetITSVertexerTraits(),
                                               mChainITS->GetITSTrackerTraits(),
                                               mChainITS->GetITSTimeframe());

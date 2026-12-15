@@ -27,14 +27,7 @@ GPUd() void GPUTPCGMSectorTrack::Set(const GPUTPCGMMerger* merger, const GPUTPCT
 {
   const GPUTPCBaseTrackParam& t = sectorTr->Param();
   mOrigTrackId = sectorTr - merger->GetConstantMem()->tpcTrackers[sector].Tracks();
-  mParam.mX = t.GetX();
-  mParam.mY = t.GetY();
-  mParam.mZ = t.GetZ();
-  mParam.mDzDs = t.GetDzDs();
-  mParam.mSinPhi = t.GetSinPhi();
-  mParam.mQPt = t.GetQPt();
-  mParam.mCosPhi = CAMath::Sqrt(1.f - mParam.mSinPhi * mParam.mSinPhi);
-  mParam.mSecPhi = 1.f / mParam.mCosPhi;
+  mParam.SetPar(t);
   mAlpha = alpha;
   mSector = sector;
   mTOffset = merger->Param().par.continuousTracking ? merger->GetConstantMem()->calibObjects.fastTransform->convZOffsetToVertexTime(sector, t.GetZOffset(), merger->Param().continuousMaxTimeBin) : 0;
@@ -44,48 +37,18 @@ GPUd() void GPUTPCGMSectorTrack::Set(const GPUTPCGMMerger* merger, const GPUTPCT
 GPUd() void GPUTPCGMSectorTrack::Set(const GPUTPCGMMerger* merger, const GPUTPCGMTrackParam& trk, const GPUTPCTrack* sectorTr, float alpha, int32_t sector)
 {
   mOrigTrackId = sectorTr - merger->GetConstantMem()->tpcTrackers[sector].Tracks();
-  mParam.mX = trk.GetX();
-  mParam.mY = trk.GetY();
-  mParam.mZ = trk.GetZ();
-  mParam.mDzDs = trk.GetDzDs();
-  mParam.mSinPhi = trk.GetSinPhi();
-  mParam.mQPt = trk.GetQPt();
-  mParam.mCosPhi = CAMath::Sqrt(1.f - mParam.mSinPhi * mParam.mSinPhi);
-  mParam.mSecPhi = 1.f / mParam.mCosPhi;
+  mParam.SetPar(trk);
   mAlpha = alpha;
   mSector = sector;
   mTOffset = trk.GetTOffset();
   mNClusters = sectorTr->NHits();
-  mParam.mC0 = trk.GetCov(0);
-  mParam.mC2 = trk.GetCov(2);
-  mParam.mC3 = trk.GetCov(3);
-  mParam.mC5 = trk.GetCov(5);
-  mParam.mC7 = trk.GetCov(7);
-  mParam.mC9 = trk.GetCov(9);
-  mParam.mC10 = trk.GetCov(10);
-  mParam.mC12 = trk.GetCov(12);
-  mParam.mC14 = trk.GetCov(14);
+  mParam.SetCov(trk.GetCov());
 }
 
 GPUd() void GPUTPCGMSectorTrack::SetParam2(const GPUTPCGMTrackParam& trk)
 {
-  mParam2.mX = trk.GetX();
-  mParam2.mY = trk.GetY();
-  mParam2.mZ = trk.GetZ();
-  mParam2.mDzDs = trk.GetDzDs();
-  mParam2.mSinPhi = trk.GetSinPhi();
-  mParam2.mQPt = trk.GetQPt();
-  mParam2.mCosPhi = CAMath::Sqrt(1.f - mParam2.mSinPhi * mParam2.mSinPhi);
-  mParam2.mSecPhi = 1.f / mParam2.mCosPhi;
-  mParam2.mC0 = trk.GetCov(0);
-  mParam2.mC2 = trk.GetCov(2);
-  mParam2.mC3 = trk.GetCov(3);
-  mParam2.mC5 = trk.GetCov(5);
-  mParam2.mC7 = trk.GetCov(7);
-  mParam2.mC9 = trk.GetCov(9);
-  mParam2.mC10 = trk.GetCov(10);
-  mParam2.mC12 = trk.GetCov(12);
-  mParam2.mC14 = trk.GetCov(14);
+  mParam2.SetPar(trk);
+  mParam2.SetCov(trk.GetCov());
 }
 
 GPUd() bool GPUTPCGMSectorTrack::FilterErrors(const GPUTPCGMMerger* merger, int32_t iSector, float maxSinPhi, float sinPhiMargin)
@@ -143,7 +106,7 @@ GPUd() bool GPUTPCGMSectorTrack::FilterErrors(const GPUTPCGMMerger* merger, int3
       if (CAMath::Abs(ey1) > maxSinPhi) {
         if (ey1 > maxSinPhi && ey1 < maxSinPhi + sinPhiMargin) {
           ey1 = maxSinPhi - 0.01f;
-        } else if (ey1 > -maxSinPhi - sinPhiMargin) {
+        } else if (ey1 < -maxSinPhi && ey1 > -maxSinPhi - sinPhiMargin) {
           ey1 = -maxSinPhi + 0.01f;
         } else {
           return 0;
@@ -270,108 +233,109 @@ GPUd() bool GPUTPCGMSectorTrack::FilterErrors(const GPUTPCGMMerger* merger, int3
   return ok;
 }
 
-template <>
-GPUd() bool GPUTPCGMSectorTrack::TransportToX<2>(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov) const
-{
-  if (CAMath::Abs(x - mParam2.mX) < CAMath::Abs(x - mParam.mX) && mParam2.mX > 0) {
-    return TransportToX<1>(merger, x, Bz, b, maxSinPhi, doCov);
-  } else {
-    return TransportToX<0>(merger, x, Bz, b, maxSinPhi, doCov);
-  }
-}
-
 template <int I>
 GPUd() bool GPUTPCGMSectorTrack::TransportToX(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov) const
 {
-  const auto& param = I ? mParam2 : mParam;
-  Bz = -Bz;
-  float ex = param.mCosPhi;
-  float ey = param.mSinPhi;
-  float k = param.mQPt * Bz;
-  float dx = x - param.mX;
-  float ey1 = k * dx + ey;
-
-  if (CAMath::Abs(ey1) > maxSinPhi) {
-    return 0;
-  }
-
-  float ex1 = CAMath::Sqrt(1.f - ey1 * ey1);
-  float dxBz = dx * Bz;
-
-  float ss = ey + ey1;
-  float cc = ex + ex1;
-  float dxcci = dx / cc;
-  float norm2 = 1.f + ey * ey1 + ex * ex1;
-
-  float dy = dxcci * ss;
-
-  float dS;
-  {
-    float dl = dxcci * CAMath::Sqrt(norm2 + norm2);
-    float dSin = 0.5f * k * dl;
-    float a = dSin * dSin;
-    const float k2 = 1.f / 6.f;
-    const float k4 = 3.f / 40.f;
-    // const float k6 = 5.f/112.f;
-    dS = dl + dl * a * (k2 + a * (k4)); //+ k6*a) );
-  }
-
-  float dz = dS * param.mDzDs;
-
-  b.SetPar(0, param.mY + dy);
-  b.SetPar(1, param.mZ + dz);
-  b.SetPar(2, ey1);
-  b.SetPar(3, param.mDzDs);
-  b.SetPar(4, param.mQPt);
-  b.SetZOffsetLinear(merger->Param().par.continuousTracking ? merger->GetConstantMem()->calibObjects.fastTransform->convVertexTimeToZOffset(mSector, mTOffset, merger->Param().continuousMaxTimeBin) : 0);
-
-  if (!doCov) {
-    return (1);
-  }
-
-  float ex1i = 1.f / ex1;
-  float hh = dxcci * ex1i * norm2;
-  float h2 = hh * param.mSecPhi;
-  float h4 = Bz * dxcci * hh;
-
-  float c20 = param.mC3;
-  float c22 = param.mC5;
-  float c31 = param.mC7;
-  float c33 = param.mC9;
-  float c40 = param.mC10;
-  float c42 = param.mC12;
-  float c44 = param.mC14;
-
-  float c20ph4c42 = c20 + h4 * c42;
-  float h2c22 = h2 * c22;
-  float h4c44 = h4 * c44;
-  float n7 = c31 + dS * c33;
-
-  if (CAMath::Abs(param.mQPt) > 6.66f) // Special treatment for low Pt
-  {
-    b.SetCov(0, CAMath::Max(param.mC0, param.mC0 + h2 * h2c22 + h4 * h4c44 + 2.f * (h2 * c20ph4c42 + h4 * c40))); // Do not decrease Y cov for matching!
-    float C2tmp = dS * 2.f * c31;
-    if (C2tmp < 0) {
-      C2tmp = 0;
+  if constexpr (I == 2) {
+    if (CAMath::Abs(x - mParam2.mX) < CAMath::Abs(x - mParam.mX) && mParam2.mX > 0) {
+      return TransportToX<1>(merger, x, Bz, b, maxSinPhi, doCov);
+    } else {
+      return TransportToX<0>(merger, x, Bz, b, maxSinPhi, doCov);
     }
-    b.SetCov(1, param.mC2 + C2tmp + dS * dS * c33); // Incorrect formula, correct would be "dS * (c31 + n7)", but we need to make sure cov(Z) increases regardless of the direction of the propagation
+  } else if constexpr (I == 0 || I == 1) {
+    const auto& param = I ? mParam2 : mParam;
+    Bz = -Bz;
+    float ex = param.mCosPhi;
+    float ey = param.mSinPhi;
+    float k = param.mQPt * Bz;
+    float dx = x - param.mX;
+    float ey1 = k * dx + ey;
+
+    if (CAMath::Abs(ey1) > maxSinPhi) {
+      return 0;
+    }
+
+    float ex1 = CAMath::Sqrt(1.f - ey1 * ey1);
+    float dxBz = dx * Bz;
+
+    float ss = ey + ey1;
+    float cc = ex + ex1;
+    float dxcci = dx / cc;
+    float norm2 = 1.f + ey * ey1 + ex * ex1;
+
+    float dy = dxcci * ss;
+
+    float dS;
+    {
+      float dl = dxcci * CAMath::Sqrt(norm2 + norm2);
+      float dSin = 0.5f * k * dl;
+      float a = dSin * dSin;
+      const float k2 = 1.f / 6.f;
+      const float k4 = 3.f / 40.f;
+      // const float k6 = 5.f/112.f;
+      dS = dl + dl * a * (k2 + a * (k4)); //+ k6*a) );
+    }
+
+    float dz = dS * param.mDzDs;
+
+    b.SetPar(0, param.mY + dy);
+    b.SetPar(1, param.mZ + dz);
+    b.SetPar(2, ey1);
+    b.SetPar(3, param.mDzDs);
+    b.SetPar(4, param.mQPt);
+    b.SetZOffsetLinear(merger->Param().par.continuousTracking ? merger->GetConstantMem()->calibObjects.fastTransform->convVertexTimeToZOffset(mSector, mTOffset, merger->Param().continuousMaxTimeBin) : 0);
+
+    if (!doCov) {
+      return (1);
+    }
+
+    float ex1i = 1.f / ex1;
+    float hh = dxcci * ex1i * norm2;
+    float h2 = hh * param.mSecPhi;
+    float h4 = Bz * dxcci * hh;
+
+    float c20 = param.mC3;
+    float c22 = param.mC5;
+    float c31 = param.mC7;
+    float c33 = param.mC9;
+    float c40 = param.mC10;
+    float c42 = param.mC12;
+    float c44 = param.mC14;
+
+    float c20ph4c42 = c20 + h4 * c42;
+    float h2c22 = h2 * c22;
+    float h4c44 = h4 * c44;
+    float n7 = c31 + dS * c33;
+
+    if (CAMath::Abs(param.mQPt) > 6.66f) // Special treatment for low Pt
+    {
+      b.SetCov(0, CAMath::Max(param.mC0, param.mC0 + h2 * h2c22 + h4 * h4c44 + 2.f * (h2 * c20ph4c42 + h4 * c40))); // Do not decrease Y cov for matching!
+      float C2tmp = dS * 2.f * c31;
+      if (C2tmp < 0) {
+        C2tmp = 0;
+      }
+      b.SetCov(1, param.mC2 + C2tmp + dS * dS * c33); // Incorrect formula, correct would be "dS * (c31 + n7)", but we need to make sure cov(Z) increases regardless of the direction of the propagation
+    } else {
+      b.SetCov(0, param.mC0 + h2 * h2c22 + h4 * h4c44 + 2.f * (h2 * c20ph4c42 + h4 * c40));
+      b.SetCov(1, param.mC2 + dS * (c31 + n7));
+    }
+    b.SetCov(2, c22 + dxBz * (c42 + c42 + dxBz * c44));
+    b.SetCov(3, c33);
+    b.SetCov(4, c44);
+    b.SetCovD(0, c20ph4c42 + h2c22 + dxBz * (c40 + h2 * c42 + h4c44));
+    b.SetCovD(1, n7);
+
+    b.LimitCov();
+
+    return 1;
   } else {
-    b.SetCov(0, param.mC0 + h2 * h2c22 + h4 * h4c44 + 2.f * (h2 * c20ph4c42 + h4 * c40));
-    b.SetCov(1, param.mC2 + dS * (c31 + n7));
+    static_assert(I == 0 || I == 1 || I == 2, "Invalid I");
   }
-  b.SetCov(2, c22 + dxBz * (c42 + c42 + dxBz * c44));
-  b.SetCov(3, c33);
-  b.SetCov(4, c44);
-  b.SetCovD(0, c20ph4c42 + h2c22 + dxBz * (c40 + h2 * c42 + h4c44));
-  b.SetCovD(1, n7);
-
-  b.LimitCov();
-
-  return 1;
 }
 
 template GPUdni() bool GPUTPCGMSectorTrack::TransportToX<0>(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov) const;
 template GPUdni() bool GPUTPCGMSectorTrack::TransportToX<1>(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov) const;
+template GPUdni() bool GPUTPCGMSectorTrack::TransportToX<2>(GPUTPCGMMerger* merger, float x, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi, bool doCov) const;
 
 GPUd() bool GPUTPCGMSectorTrack::TransportToXAlpha(GPUTPCGMMerger* merger, float newX, float sinAlpha, float cosAlpha, float Bz, GPUTPCGMBorderTrack& b, float maxSinPhi) const
 {
@@ -495,14 +459,5 @@ GPUd() bool GPUTPCGMSectorTrack::TransportToXAlpha(GPUTPCGMMerger* merger, float
 
 GPUd() void GPUTPCGMSectorTrack::CopyBaseTrackCov(const GPUTPCGMMerger* merger)
 {
-  const float* GPUrestrict() cov = OrigTrack(merger)->Param().mC;
-  mParam.mC0 = cov[0];
-  mParam.mC2 = cov[2];
-  mParam.mC3 = cov[3];
-  mParam.mC5 = cov[5];
-  mParam.mC7 = cov[7];
-  mParam.mC9 = cov[9];
-  mParam.mC10 = cov[10];
-  mParam.mC12 = cov[12];
-  mParam.mC14 = cov[14];
+  mParam.SetCov(OrigTrack(merger)->Param().mC);
 }

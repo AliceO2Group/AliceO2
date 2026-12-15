@@ -80,6 +80,7 @@ DataRelayer::DataRelayer(const CompletionPolicy& policy,
     mCompletionPolicy{policy},
     mDistinctRoutesIndex{DataRelayerHelpers::createDistinctRouteIndex(routes)},
     mInputMatchers{DataRelayerHelpers::createInputMatchers(routes)},
+    mInputRouteIndex{DataRelayerHelpers::createInputRouteIndex(routes, mDistinctRoutesIndex)},
     mMaxLanes{InputRouteHelpers::maxLanes(routes)}
 {
   std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
@@ -184,7 +185,8 @@ DataRelayer::ActivityStats DataRelayer::processDanglingInputs(std::vector<Expira
       auto& expirator = expirationHandlers[ei];
       // We check that no data is already there for the given cell
       // it is enough to check the first element
-      auto& part = mCache[ti * mDistinctRoutesIndex.size() + expirator.routeIndex.value];
+      auto const routeIdx = expirator.routeIndex.value;
+      auto part = mArenas[ti].cell(routeIdx);
       if (!part.empty() && (part | get_header{0}) != nullptr) {
         headerPresent++;
         continue;
@@ -203,15 +205,7 @@ DataRelayer::ActivityStats DataRelayer::processDanglingInputs(std::vector<Expira
         continue;
       }
 
-      auto getPartialRecord = [&cache = mCache, numInputTypes = mDistinctRoutesIndex.size()](int li) -> std::span<std::vector<fair::mq::MessagePtr> const> {
-        auto offset = li * numInputTypes;
-        assert(cache.size() >= offset + numInputTypes);
-        auto const start = cache.data() + offset;
-        auto const end = cache.data() + offset + numInputTypes;
-        return {start, end};
-      };
-
-      auto partial = getPartialRecord(ti);
+      auto& partial = mArenas[ti];
       auto nPartsGetter = [&partial](size_t idx) {
         return partial[idx] | count_parts{};
       };
@@ -243,7 +237,7 @@ DataRelayer::ActivityStats DataRelayer::processDanglingInputs(std::vector<Expira
         }
         return msgs[current.payloadIdx].get();
       };
-      InputSpan span{nPartsGetter, refCountGetter, indicesGetter, nextIndicesGetter, payloadGetter, static_cast<size_t>(partial.size())};
+      InputSpan span{nPartsGetter, refCountGetter, indicesGetter, nextIndicesGetter, payloadGetter, partial.numInputs()};
       // Setup the input span
 
       if (expirator.checker(services, timestamp.value, span) == false) {
@@ -251,18 +245,21 @@ DataRelayer::ActivityStats DataRelayer::processDanglingInputs(std::vector<Expira
         continue;
       }
 
-      assert(ti * mDistinctRoutesIndex.size() + expirator.routeIndex.value < mCache.size());
       assert(expirator.handler);
       PartRef newRef;
       expirator.handler(services, newRef, variables);
-      part.clear();
-      part.emplace_back(std::move(newRef.header));
-      part.emplace_back(std::move(newRef.payload));
+      mArenas[ti].clearInput(routeIdx);
+      auto appender = mArenas[ti].prepareAppend(routeIdx);
+      appender.push_back(std::move(newRef.header));
+      appender.push_back(std::move(newRef.payload));
+      appender.finish();
       activity.expiredSlots++;
 
       mTimesliceIndex.markAsDirty(slot, true);
-      assert((part | get_header{0}) != nullptr);
-      assert((part | get_payload{0, 0}) != nullptr);
+      // `part` was taken before the append and still has the old count.
+      auto freshPart = mArenas[ti].cell(routeIdx);
+      assert((freshPart | get_header{0}) != nullptr);
+      assert((freshPart | get_payload{0, 0}) != nullptr);
     }
   }
   LOGP(debug, "DataRelayer::processDanglingInputs headerPresent:{}, payloadPresent:{}, noCheckers:{}, badSlot:{}, checkerDenied:{}",
@@ -273,19 +270,47 @@ DataRelayer::ActivityStats DataRelayer::processDanglingInputs(std::vector<Expira
 /// This does the mapping between a route and a InputSpec. The
 /// reason why these might diffent is that when you have timepipelining
 /// you have one route per timeslice, even if the type is the same.
+///
+/// Same result as trying every route in order, but the concrete routes are
+/// looked up in a map (dpl-lean RoutingCost.fast_eq): a concrete route only
+/// checks the header fields and the start time, so if the first one for the
+/// header fields does not match, no concrete route does.
 size_t matchToContext(void const* data,
                       std::vector<DataDescriptorMatcher> const& matchers,
                       std::vector<size_t> const& index,
+                      InputRouteIndex const& routes,
                       VariableContext& context)
 {
-  for (size_t ri = 0, re = index.size(); ri < re; ++ri) {
-    auto& matcher = matchers[index[ri]];
-
-    if (matcher.match(reinterpret_cast<char const*>(data), context)) {
+  auto tryRoute = [&](size_t ri) {
+    if (matchers[index[ri]].match(reinterpret_cast<char const*>(data), context)) {
       context.commit();
-      return ri;
+      return true;
     }
     context.discard();
+    return false;
+  };
+  // The matchers compare descriptors up to the first NUL.
+  auto canonical = [](auto descriptor) {
+    auto size = strnlen(descriptor.str, descriptor.size);
+    memset(descriptor.str + size, 0, descriptor.size - size);
+    return descriptor;
+  };
+  auto const* dh = o2::header::get<DataHeader*>(data);
+  auto concrete = dh ? routes.concrete.find({canonical(dh->dataOrigin), canonical(dh->dataDescription), dh->subSpecification}) : routes.concrete.end();
+  size_t first = concrete == routes.concrete.end() ? index.size() : concrete->second;
+  auto other = routes.others.begin();
+  for (; other != routes.others.end() && *other < first; ++other) {
+    if (tryRoute(*other)) {
+      return *other;
+    }
+  }
+  if (first != index.size() && tryRoute(first)) {
+    return first;
+  }
+  for (; other != routes.others.end(); ++other) {
+    if (tryRoute(*other)) {
+      return *other;
+    }
   }
   return INVALID_INPUT;
 }
@@ -321,13 +346,15 @@ void sendVariableContextMetrics(VariableContext& context, TimesliceSlot slot, Da
 
 void DataRelayer::setOldestPossibleInput(TimesliceId proposed, ChannelIndex channel)
 {
+  // Called from the loop while a pool thread may be completing a slot.
+  std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
   auto newOldest = mTimesliceIndex.setOldestPossibleInput(proposed, channel);
   LOGP(debug, "DataRelayer::setOldestPossibleInput {} from channel {}", newOldest.timeslice.value, newOldest.channel.value);
   static bool dontDrop = getenv("DPL_DONT_DROP_OLD_TIMESLICE") && atoi(getenv("DPL_DONT_DROP_OLD_TIMESLICE"));
   if (dontDrop) {
     return;
   }
-  for (size_t si = 0; si < mCache.size() / mInputs.size(); ++si) {
+  for (size_t si = 0; si < mArenas.size(); ++si) {
     auto& variables = mTimesliceIndex.getVariablesForSlot({si});
     auto timestamp = VariableContextHelpers::getTimeslice(variables);
     auto valid = mTimesliceIndex.validateSlot({si}, newOldest.timeslice);
@@ -341,8 +368,7 @@ void DataRelayer::setOldestPossibleInput(TimesliceId proposed, ChannelIndex chan
     bool didDrop = false;
     for (size_t mi = 0; mi < mInputs.size(); ++mi) {
       auto& input = mInputs[mi];
-      auto& element = mCache[si * mInputs.size() + mi];
-      if (!element.empty()) {
+      if (!mArenas[si].empty(mi)) {
         if (input.lifetime != Lifetime::Condition && mCompletionPolicy.name != "internal-dpl-injected-dummy-sink") {
           didDrop = true;
           auto& state = mContext.get<DeviceState>();
@@ -367,8 +393,7 @@ void DataRelayer::setOldestPossibleInput(TimesliceId proposed, ChannelIndex chan
         if (input.lifetime == Lifetime::Timer) {
           continue;
         }
-        auto& element = mCache[si * mInputs.size() + mi];
-        if (element.empty()) {
+        if (mArenas[si].empty(mi)) {
           auto& state = mContext.get<DeviceState>();
           if (state.transitionHandling != TransitionHandlingState::NoTransition && DefaultsHelpers::onlineDeploymentMode()) {
             if (state.allowedProcessing == DeviceState::CalibrationOnly) {
@@ -400,6 +425,7 @@ TimesliceIndex::OldestOutputInfo DataRelayer::getOldestPossibleOutput() const
 
 void DataRelayer::prunePending(OnDropCallback onDrop)
 {
+  std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
   for (auto& op : mPruneOps) {
     this->pruneCache(op.slot, onDrop);
   }
@@ -408,47 +434,40 @@ void DataRelayer::prunePending(OnDropCallback onDrop)
 
 void DataRelayer::pruneCache(TimesliceSlot slot, OnDropCallback onDrop)
 {
+  std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
   // We need to prune the cache from the old stuff, if any. Otherwise we
   // simply store the payload in the cache and we mark relevant bit in the
   // hence the first if.
   auto pruneCache = [&onDrop,
-                     &cache = mCache,
+                     &arenas = mArenas,
                      &cachedStateMetrics = mCachedStateMetrics,
                      numInputTypes = mDistinctRoutesIndex.size(),
                      &index = mTimesliceIndex,
                      ref = mContext](TimesliceSlot slot) {
     if (onDrop) {
       auto oldestPossibleTimeslice = index.getOldestPossibleOutput();
-      // State of the computation
-      std::vector<std::vector<fair::mq::MessagePtr>> dropped(numInputTypes);
+      // The arena goes to onDrop as it is: the callback only reads and consumes
+      // in place, and it is cleared below once the callback returns.
+      auto& dropped = arenas[slot.index];
+      bool anyDropped = false;
       for (size_t ai = 0, ae = numInputTypes; ai != ae; ++ai) {
-        auto cacheId = slot.index * numInputTypes + ai;
-        cachedStateMetrics[cacheId] = CacheEntryStatus::RUNNING;
-        // TODO: in the original implementation of the cache, there have been only two messages per entry,
-        // check if the 2 above corresponds to the number of messages.
-        if (!cache[cacheId].empty()) {
-          dropped[ai] = std::move(cache[cacheId]);
-        }
+        cachedStateMetrics[slot.index * numInputTypes + ai] = CacheEntryStatus::RUNNING;
+        anyDropped = anyDropped || !dropped.empty(ai);
       }
-      bool anyDropped = std::any_of(dropped.begin(), dropped.end(), [](auto& m) { return !m.empty(); });
       if (anyDropped) {
         O2_SIGNPOST_ID_GENERATE(aid, data_relayer);
         O2_SIGNPOST_EVENT_EMIT(data_relayer, aid, "pruneCache", "Dropping stuff from slot %zu with timeslice %zu", slot.index, oldestPossibleTimeslice.timeslice.value);
-        std::vector<std::span<fair::mq::MessagePtr>> droppedSpans(dropped.size());
-        for (size_t ai = 0, ae = dropped.size(); ai != ae; ++ai) {
-          droppedSpans[ai] = dropped[ai];
-        }
-        onDrop(slot, droppedSpans, oldestPossibleTimeslice);
+        onDrop(slot, dropped, oldestPossibleTimeslice);
       }
     }
-    assert(cache.empty() == false);
-    assert(index.size() * numInputTypes == cache.size());
+    assert(arenas.empty() == false);
+    assert(index.size() == arenas.size());
     // Prune old stuff from the cache, hopefully deleting it...
     // We set the current slot to the timeslice value, so that old stuff
     // will be ignored.
-    assert(numInputTypes * slot.index < cache.size());
+    assert(slot.index < arenas.size());
+    arenas[slot.index].clear();
     for (size_t ai = slot.index * numInputTypes, ae = ai + numInputTypes; ai != ae; ++ai) {
-      cache[ai].clear();
       cachedStateMetrics[ai] = CacheEntryStatus::EMPTY;
     }
   };
@@ -484,12 +503,13 @@ DataRelayer::RelayChoice
   // become more complicated when we will start supporting ranges.
   auto getInputTimeslice = [&matchers = mInputMatchers,
                             &distinctRoutes = mDistinctRoutesIndex,
+                            &routeIndex = mInputRouteIndex,
                             &rawHeader,
                             &index = mTimesliceIndex](VariableContext& context)
     -> std::tuple<int, TimesliceId> {
     /// FIXME: for the moment we only use the first context and reset
     /// between one invokation and the other.
-    auto input = matchToContext(rawHeader, matchers, distinctRoutes, context);
+    auto input = matchToContext(rawHeader, matchers, distinctRoutes, routeIndex, context);
 
     if (input == INVALID_INPUT) {
       return {
@@ -516,7 +536,7 @@ DataRelayer::RelayChoice
                      &nMessages,
                      &nPayloads,
                      &onInsertion,
-                     &cache = mCache,
+                     &arenas = mArenas,
                      &services = mContext,
                      numInputTypes = mDistinctRoutesIndex.size()](TimesliceId timeslice, int input, TimesliceSlot slot, InputInfo const& info) -> size_t {
     O2_SIGNPOST_ID_GENERATE(aid, data_relayer);
@@ -525,7 +545,7 @@ DataRelayer::RelayChoice
                            timeslice.value, slot.index,
                            info.index.value == ChannelIndex::INVALID ? "invalid" : services.get<FairMQDeviceProxy>().getInputChannel(info.index)->GetName().c_str());
     auto cacheIdx = numInputTypes * slot.index + input;
-    auto& target = cache[cacheIdx];
+    auto& arena = arenas[slot.index];
     cachedStateMetrics[cacheIdx] = CacheEntryStatus::PENDING;
     // TODO: make sure that multiple parts can only be added within the same call of
     // DataRelayer::relay
@@ -555,9 +575,7 @@ DataRelayer::RelayChoice
       auto span = std::span<fair::mq::MessagePtr>(messages + mi, messages + mi + nPayloads + 1);
       // Notice this will split [(header, payload), (header, payload)] multiparts
       // in N different subParts for the message spec.
-      for (size_t i = 0; i < nPayloads + 1; ++i) {
-        target.emplace_back(std::move(span[i]));
-      }
+      arena.appendToInput(input, span);
       mi += nPayloads;
       saved += nPayloads;
     }
@@ -742,21 +760,11 @@ void DataRelayer::getReadyToProcess(std::vector<DataRelayer::RecordAction>& comp
   std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
 
   // THE STATE
-  const auto& cache = mCache;
+  auto& arenas = mArenas;
   const auto numInputTypes = mDistinctRoutesIndex.size();
   //
   // THE IMPLEMENTATION DETAILS
   //
-  // We use this to bail out early from the check as soon as we find something
-  // which we know is not complete.
-  auto getPartialRecord = [&cache, &numInputTypes](int li) -> std::span<std::vector<fair::mq::MessagePtr> const> {
-    auto offset = li * numInputTypes;
-    assert(cache.size() >= offset + numInputTypes);
-    auto const start = cache.data() + offset;
-    auto const end = cache.data() + offset + numInputTypes;
-    return {start, end};
-  };
-
   // These two are trivial, but in principle the whole loop could be parallelised
   // or vectorised so "completed" could be a thread local variable which needs
   // merging at the end.
@@ -784,8 +792,7 @@ void DataRelayer::getReadyToProcess(std::vector<DataRelayer::RecordAction>& comp
     LOGP(debug, "numInputTypes == 0, returning.");
     return;
   }
-  size_t cacheLines = cache.size() / numInputTypes;
-  assert(cacheLines * numInputTypes == cache.size());
+  size_t cacheLines = arenas.size();
   int countConsume = 0;
   int countConsumeExisting = 0;
   int countProcess = 0;
@@ -804,7 +811,7 @@ void DataRelayer::getReadyToProcess(std::vector<DataRelayer::RecordAction>& comp
     if (!mCompletionPolicy.callbackFull) {
       throw runtime_error_f("Completion police %s has no callback set", mCompletionPolicy.name.c_str());
     }
-    auto partial = getPartialRecord(li);
+    auto& partial = arenas[li];
     auto nPartsGetter = [&partial](size_t idx) {
       return partial[idx] | count_parts{};
     };
@@ -836,7 +843,7 @@ void DataRelayer::getReadyToProcess(std::vector<DataRelayer::RecordAction>& comp
       }
       return msgs[current.payloadIdx].get();
     };
-    InputSpan span{nPartsGetter, refCountGetter, indicesGetter, nextIndicesGetter, payloadGetter, static_cast<size_t>(partial.size())};
+    InputSpan span{nPartsGetter, refCountGetter, indicesGetter, nextIndicesGetter, payloadGetter, partial.numInputs()};
     CompletionPolicy::CompletionOp action = mCompletionPolicy.callbackFull(span, mInputs, mContext);
 
     auto& variables = mTimesliceIndex.getVariablesForSlot(slot);
@@ -904,110 +911,72 @@ void DataRelayer::updateCacheStatus(TimesliceSlot slot, CacheEntryStatus oldStat
   }
 }
 
-std::vector<std::vector<fair::mq::MessagePtr>> DataRelayer::consumeAllInputsForTimeslice(TimesliceSlot slot)
+SlotArena DataRelayer::completeSlot(TimesliceSlot slot, CompletionPolicy::CompletionOp op)
 {
-  std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
-
-  const auto numInputTypes = mDistinctRoutesIndex.size();
-  // State of the computation
-  std::vector<std::vector<fair::mq::MessagePtr>> messages(numInputTypes);
-  auto& cache = mCache;
-  auto& index = mTimesliceIndex;
-
-  // Nothing to see here, this is just to make the outer loop more understandable.
-  auto jumpToCacheEntryAssociatedWith = [](TimesliceSlot) {
-    return;
-  };
-
-  // We move ownership so that the cache can be reused once the computation is
-  // finished. We mark the given cache slot invalid, so that it can be reused
-  // This means we can still handle old messages if there is still space in the
-  // cache where to put them.
-  auto moveHeaderPayloadToOutput = [&messages,
-                                    &cachedStateMetrics = mCachedStateMetrics,
-                                    &cache, &index, &numInputTypes](TimesliceSlot s, size_t arg) {
-    auto cacheId = s.index * numInputTypes + arg;
-    cachedStateMetrics[cacheId] = CacheEntryStatus::RUNNING;
-    // TODO: in the original implementation of the cache, there have been only two messages per entry,
-    // check if the 2 above corresponds to the number of messages.
-    if (!cache[cacheId].empty()) {
-      messages[arg] = std::move(cache[cacheId]);
-    }
-    index.markAsInvalid(s);
-  };
-
-  // An invalid set of arguments is a set of arguments associated to an invalid
-  // timeslice, so I can simply do that. I keep the assertion there because in principle
-  // we should have dispatched the timeslice already!
-  // FIXME: what happens when we have enough timeslices to hit the invalid one?
-  auto invalidateCacheFor = [&numInputTypes, &index, &cache](TimesliceSlot s) {
-    for (size_t ai = s.index * numInputTypes, ae = ai + numInputTypes; ai != ae; ++ai) {
-      assert(std::accumulate(cache[ai].begin(), cache[ai].end(), true, [](bool result, auto const& element) { return result && element.get() == nullptr; }));
-      cache[ai].clear();
-    }
-    index.markAsInvalid(s);
-  };
-
-  // Outer loop here.
-  jumpToCacheEntryAssociatedWith(slot);
-  for (size_t ai = 0, ae = numInputTypes; ai != ae; ++ai) {
-    moveHeaderPayloadToOutput(slot, ai);
+  switch (op) {
+    case CompletionPolicy::CompletionOp::Consume:
+    case CompletionPolicy::CompletionOp::Discard:
+      // Nothing more is expected for this timeslice, so the slot goes back to
+      // the pool empty.
+      return consumeAllInputsForTimeslice(slot);
+    default:
+      // Process and friends look again as more data arrives, so the slot keeps
+      // its headers and stays valid.
+      return consumeExistingInputsForTimeslice(slot);
   }
-  invalidateCacheFor(slot);
-
-  return messages;
 }
 
-std::vector<std::vector<fair::mq::MessagePtr>> DataRelayer::consumeExistingInputsForTimeslice(TimesliceSlot slot)
+SlotArena DataRelayer::consumeAllInputsForTimeslice(TimesliceSlot slot)
+{
+  std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
+  const auto numInputTypes = mDistinctRoutesIndex.size();
+  for (size_t ai = 0; ai < numInputTypes; ++ai) {
+    mCachedStateMetrics[slot.index * numInputTypes + ai] = CacheEntryStatus::RUNNING;
+  }
+  // Hand the whole arena to the caller and leave a fresh one behind. The slot
+  // is invalidated so relay() can refill it straight away, and because the
+  // caller owns the storage outright nothing here can invalidate it.
+  SlotArena consumed = std::move(mArenas[slot.index]);
+  mArenas[slot.index].resize(numInputTypes);
+  // The slot's next timeslice most likely brings as many messages: one allocation now, none while relaying.
+  mArenas[slot.index].messages.reserve(consumed.arenaSize());
+  mTimesliceIndex.markAsInvalid(slot);
+  return consumed;
+}
+
+SlotArena DataRelayer::consumeExistingInputsForTimeslice(TimesliceSlot slot)
 {
   std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
 
   const auto numInputTypes = mDistinctRoutesIndex.size();
-  // State of the computation
-  std::vector<std::vector<fair::mq::MessagePtr>> messages(numInputTypes);
-  auto& cache = mCache;
-  auto& index = mTimesliceIndex;
-
-  // Nothing to see here, this is just to make the outer loop more understandable.
-  auto jumpToCacheEntryAssociatedWith = [](TimesliceSlot) {
-    return;
-  };
-
-  // We move ownership so that the cache can be reused once the computation is
-  // finished. We mark the given cache slot invalid, so that it can be reused
-  // This means we can still handle old messages if there is still space in the
-  // cache where to put them.
-  auto copyHeaderPayloadToOutput = [&messages,
-                                    &cachedStateMetrics = mCachedStateMetrics,
-                                    &cache, &index, &numInputTypes](TimesliceSlot s, size_t arg) {
-    auto cacheId = s.index * numInputTypes + arg;
-    cachedStateMetrics[cacheId] = CacheEntryStatus::RUNNING;
-    // TODO: in the original implementation of the cache, there have been only two messages per entry,
-    // check if the 2 above corresponds to the number of messages.
-    for (size_t pi = 0; pi < (cache[cacheId] | count_parts{}); pi++) {
-      auto& header = cache[cacheId] | get_header{pi};
+  // The slot keeps its data, so the headers are copied and only the payloads
+  // are moved out, exactly as before. The caller owns the returned arena.
+  SlotArena copied(numInputTypes);
+  auto& arena = mArenas[slot.index];
+  for (size_t arg = 0; arg < numInputTypes; ++arg) {
+    mCachedStateMetrics[slot.index * numInputTypes + arg] = CacheEntryStatus::RUNNING;
+    auto cell = arena.cell(arg);
+    auto appender = copied.prepareAppend(arg);
+    for (size_t pi = 0; pi < (cell | count_parts{}); pi++) {
+      auto& header = cell | get_header{pi};
       auto&& newHeader = header->GetTransport()->CreateMessage();
       newHeader->Copy(*header);
-      messages[arg].emplace_back(std::move(newHeader));
-      messages[arg].emplace_back(std::move(cache[cacheId] | get_payload{pi, 0}));
+      appender.push_back(std::move(newHeader));
+      for (size_t ppi = 0; ppi < (cell | get_num_payloads{pi}); ++ppi) {
+        appender.push_back(std::move(cell | get_payload{pi, ppi}));
+      }
     }
-  };
-
-  // Outer loop here.
-  jumpToCacheEntryAssociatedWith(slot);
-  for (size_t ai = 0, ae = numInputTypes; ai != ae; ++ai) {
-    copyHeaderPayloadToOutput(slot, ai);
+    appender.finish();
   }
-
-  return std::move(messages);
+  return copied;
 }
 
 void DataRelayer::clear()
 {
   std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
 
-  for (auto& cache : mCache) {
-    cache.clear();
+  for (auto& arena : mArenas) {
+    arena.clear();
   }
   for (size_t s = 0; s < mTimesliceIndex.size(); ++s) {
     mTimesliceIndex.markAsInvalid(TimesliceSlot{s});
@@ -1017,7 +986,7 @@ void DataRelayer::clear()
 size_t
   DataRelayer::getParallelTimeslices() const
 {
-  return mCache.size() / mDistinctRoutesIndex.size();
+  return mArenas.size();
 }
 
 /// Tune the maximum number of in flight timeslices this can handle.
@@ -1041,10 +1010,13 @@ void DataRelayer::publishMetrics()
   // FIXME: many of the DataRelayer function rely on allocated cache, so its
   // maybe misleading to have the allocation in a function primarily for
   // metrics publishing, do better in setPipelineLength?
-  mCache.resize(numInputTypes * mTimesliceIndex.size());
+  mArenas.resize(mTimesliceIndex.size());
+  for (auto& arena : mArenas) {
+    arena.resize(numInputTypes);
+  }
   auto& states = mContext.get<DataProcessingStates>();
 
-  mCachedStateMetrics.resize(mCache.size());
+  mCachedStateMetrics.resize(numInputTypes * mTimesliceIndex.size());
 
   // There is maximum 16 variables available. We keep them row-wise so that
   // that we can take mod 16 of the index to understand which variable we

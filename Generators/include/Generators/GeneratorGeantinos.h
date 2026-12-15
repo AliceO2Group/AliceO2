@@ -57,6 +57,8 @@ class GeneratorGeantinos : public FairGenerator
   Float_t mCoor1Max; // Maximum Coor1
   Float_t mCoor2Min; // Minimum Coor2
   Float_t mCoor2Max; // Maximum Coor2
+
+  ClassDefOverride(GeneratorGeantinos, 0);
 };
 } // namespace eventgen
 } // namespace o2

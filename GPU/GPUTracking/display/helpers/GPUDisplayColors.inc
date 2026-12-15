@@ -14,14 +14,12 @@
 
 #include "GPUDisplay.h"
 
-using namespace o2::gpu;
-
-inline void GPUDisplay::ActivateColor()
+inline void o2::gpu::GPUDisplay::ActivateColor()
 {
   mBackend->ActivateColor(mDrawColor);
 }
 
-inline void GPUDisplay::SetColorClusters()
+inline void o2::gpu::GPUDisplay::SetColorClusters()
 {
   if (mCfgL.colorCollisions) {
     return;
@@ -33,7 +31,7 @@ inline void GPUDisplay::SetColorClusters()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorTRD()
+inline void o2::gpu::GPUDisplay::SetColorTRD()
 {
   if (mCfgL.colorCollisions) {
     return;
@@ -45,7 +43,7 @@ inline void GPUDisplay::SetColorTRD()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorITS()
+inline void o2::gpu::GPUDisplay::SetColorITS()
 {
   if (mCfgL.colorCollisions) {
     return;
@@ -57,7 +55,7 @@ inline void GPUDisplay::SetColorITS()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorTOF()
+inline void o2::gpu::GPUDisplay::SetColorTOF()
 {
   if (mCfgL.colorCollisions) {
     return;
@@ -69,7 +67,7 @@ inline void GPUDisplay::SetColorTOF()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorInitLinks()
+inline void o2::gpu::GPUDisplay::SetColorInitLinks()
 {
   if (mCfgL.invertColors) {
     mDrawColor = {0.42, 0.4, 0.1, 1.f};
@@ -78,7 +76,7 @@ inline void GPUDisplay::SetColorInitLinks()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorLinks()
+inline void o2::gpu::GPUDisplay::SetColorLinks()
 {
   if (mCfgL.invertColors) {
     mDrawColor = {0.6, 0.1, 0.1, 1.f};
@@ -87,7 +85,7 @@ inline void GPUDisplay::SetColorLinks()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorSeeds()
+inline void o2::gpu::GPUDisplay::SetColorSeeds()
 {
   if (mCfgL.invertColors) {
     mDrawColor = {0.6, 0.0, 0.65, 1.f};
@@ -96,7 +94,7 @@ inline void GPUDisplay::SetColorSeeds()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorTracklets()
+inline void o2::gpu::GPUDisplay::SetColorTracklets()
 {
   if (mCfgL.invertColors) {
     mDrawColor = {0, 0, 0, 1.f};
@@ -105,7 +103,7 @@ inline void GPUDisplay::SetColorTracklets()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorTracks()
+inline void o2::gpu::GPUDisplay::SetColorTracks()
 {
   if (mCfgL.invertColors) {
     mDrawColor = {0.6, 0, 0.1, 1.f};
@@ -114,7 +112,7 @@ inline void GPUDisplay::SetColorTracks()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorExtrapolatedTracks()
+inline void o2::gpu::GPUDisplay::SetColorExtrapolatedTracks()
 {
   if (mCfgL.invertColors) {
     mDrawColor = {0.8, 0.2, 0, 1.f};
@@ -123,7 +121,7 @@ inline void GPUDisplay::SetColorExtrapolatedTracks()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorFinal()
+inline void o2::gpu::GPUDisplay::SetColorFinal()
 {
   if (mCfgL.colorCollisions) {
     return;
@@ -135,7 +133,7 @@ inline void GPUDisplay::SetColorFinal()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorGrid()
+inline void o2::gpu::GPUDisplay::SetColorGrid()
 {
   if (mCfgL.invertColors) {
     mDrawColor = {0.5, 0.5, 0.0, 1.f};
@@ -144,7 +142,7 @@ inline void GPUDisplay::SetColorGrid()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorGridTRD()
+inline void o2::gpu::GPUDisplay::SetColorGridTRD()
 {
   if (mCfgL.invertColors) {
     mDrawColor = {0.5, 0.5, 0.5, 1.f};
@@ -153,7 +151,7 @@ inline void GPUDisplay::SetColorGridTRD()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetColorMarked()
+inline void o2::gpu::GPUDisplay::SetColorMarked()
 {
   if (mCfgL.invertColors) {
     mDrawColor = {0.8, 0, 0, 1.f};
@@ -162,12 +160,12 @@ inline void GPUDisplay::SetColorMarked()
   }
   ActivateColor();
 }
-inline void GPUDisplay::SetCollisionColor(int32_t col)
+inline void o2::gpu::GPUDisplay::SetCollisionColor(int32_t col)
 {
   int32_t red = (col * 2) % 5;
   int32_t blue = (2 + col * 3) % 7;
   int32_t green = (4 + col * 5) % 6;
-  if (mCfgL.invertColors && red == 4 && blue == 5 && green == 6) {
+  if (mCfgL.invertColors && red == 4 && blue == 6 && green == 5) {
     red = 0;
   }
   if (!mCfgL.invertColors && red == 0 && blue == 0 && green == 0) {

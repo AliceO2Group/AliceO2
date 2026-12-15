@@ -15,6 +15,8 @@
 #include "GPUCommonLogger.h"
 #include "GPUTPCClusterFilter.h"
 #include "DataFormatsTPC/ClusterNative.h"
+#include <memory>
+#include <vector>
 
 using namespace o2::gpu;
 
@@ -45,7 +47,7 @@ GPUTPCClusterFilter::GPUTPCClusterFilter(const o2::tpc::ClusterNativeAccess& clu
 
           if (clQmax < 12) {
             if (clTime >= static_cast<int>(mClusterStats[globalStack].size())) {
-              mClusterStats[globalStack].resize(mClusterStats[globalStack].size() + 445);
+              mClusterStats[globalStack].resize(clTime + 445);
             }
             ++mClusterStats[globalStack][clTime];
           }
@@ -64,7 +66,8 @@ bool GPUTPCClusterFilter::filter(uint32_t sector, uint32_t row, o2::tpc::Cluster
     const uint32_t globalStack = getGlobalStack(sector, row);
     const int clTime = static_cast<int>(cl.getTime());
     const float clQmax = cl.getQmax();
-    if ((mClusterStats[globalStack][clTime] > 40 && clQmax < 12) || (mClusterStats[globalStack][clTime] > 200)) {
+    const int nClusters = clTime < static_cast<int>(mClusterStats[globalStack].size()) ? mClusterStats[globalStack][clTime] : 0;
+    if ((nClusters > 40 && clQmax < 12) || (nClusters > 200)) {
       return false;
     }
   }

@@ -65,7 +65,6 @@ class GPUTPCCFCheckPadBaseline : public GPUKernelTemplate
     MaxADC = 1023,
 
     NThreads = GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCFCheckPadBaseline),
-    SSClusterPadWidth = 5,
   };
 
   union HipTailRange {
@@ -123,7 +122,7 @@ class GPUTPCCFCheckPadBaseline : public GPUKernelTemplate
     int16_t activeSatEnd = -1;
   };
 
-  typedef GPUTPCClusterFinder processorType;
+  using processorType = GPUTPCClusterFinder;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
     return processors.tpcClusterer;
@@ -155,7 +154,7 @@ class GPUTPCCFHIPTailConnector : public GPUKernelTemplate
   struct GPUSharedMemory {
   };
 
-  typedef GPUTPCClusterFinder processorType;
+  using processorType = GPUTPCClusterFinder;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
     return processors.tpcClusterer;
@@ -181,7 +180,7 @@ class GPUTPCCFHIPClusterizer : public GPUKernelTemplate
   struct GPUSharedMemory {
   };
 
-  typedef GPUTPCClusterFinder processorType;
+  using processorType = GPUTPCClusterFinder;
   GPUhdi() static processorType* Processor(GPUConstantMem& processors)
   {
     return processors.tpcClusterer;

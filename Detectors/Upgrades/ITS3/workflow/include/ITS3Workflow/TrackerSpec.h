@@ -62,7 +62,7 @@ class TrackerDPL : public framework::Task
  private:
   void updateTimeDependentParams(framework::ProcessingContext& pc);
   std::unique_ptr<o2::gpu::GPUReconstruction> mRecChain = nullptr;
-  std::unique_ptr<o2::gpu::GPUChainITS> mChainITS = nullptr;
+  o2::gpu::GPUChainITS* mChainITS = nullptr; // Owned by mRecChain
   std::shared_ptr<o2::base::GRPGeomRequest> mGGCCDBRequest;
   ITS3TrackingInterface mITS3TrackingInterface;
   TStopwatch mTimer;

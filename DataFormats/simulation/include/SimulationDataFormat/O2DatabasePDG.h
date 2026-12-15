@@ -419,7 +419,7 @@ inline void O2DatabasePDG::addALICEParticles(TDatabasePDG* db, double monopoleMa
   // 4-Xi-H
   ionCode = 1120010040;
   if (!db->GetParticle(ionCode)) {
-    db->AddParticle("4XiH", "4XiH", 4.128, kFALSE, 4.04e-15, 3, "Ion", ionCode);
+    db->AddParticle("4XiH", "4XiH", 4.128, kFALSE, 4.04e-15, 0, "Ion", ionCode);
     db->AddAntiParticle("Anti4XiH", -ionCode);
   }
 
@@ -499,13 +499,13 @@ inline void O2DatabasePDG::addALICEParticles(TDatabasePDG* db, double monopoleMa
   ionCode = 1030010020;
   if (!db->GetParticle(ionCode)) {
     db->AddParticle("OmegaNeutron", "OmegaNeutron", 2.472, kFALSE,
-                    0.003, 3, "Special", ionCode);
+                    0.003, -3, "Special", ionCode);
   }
 
   ionCode = -1030010020;
   if (!db->GetParticle(ionCode)) {
     db->AddParticle("AntiOmegaNeutron", "AntiOmegaNeutron", 2.472, kFALSE,
-                    0.003, -3, "Special", ionCode);
+                    0.003, 3, "Special", ionCode);
   }
 
   ionCode = 1060020020;
@@ -547,7 +547,7 @@ inline void O2DatabasePDG::addALICEParticles(TDatabasePDG* db, double monopoleMa
   ionCode = 2010010030;
   if (!db->GetParticle(ionCode)) {
     db->AddParticle("CTriton", "CTriton", 4.162, kFALSE,
-                    3.3e-12, 3, "Ion", ionCode);
+                    3.3e-12, 6, "Ion", ionCode);
     db->AddAntiParticle("AntiCTriton", -ionCode);
   }
 
@@ -641,19 +641,19 @@ inline void O2DatabasePDG::addALICEParticles(TDatabasePDG* db, double monopoleMa
   }
   ionCode = 100323;
   if (!db->GetParticle(ionCode)) {
-    db->AddParticle("K*(1410)+", "K*(1410)+", 1.414, kFALSE, 0.232, +1, "Resonance", ionCode);
+    db->AddParticle("K*(1410)+", "K*(1410)+", 1.414, kFALSE, 0.232, +3, "Resonance", ionCode);
   }
   ionCode = -100323;
   if (!db->GetParticle(ionCode)) {
-    db->AddParticle("K*(1410)-", "K*(1410)-", 1.414, kFALSE, 0.232, -1, "Resonance", ionCode);
+    db->AddParticle("K*(1410)-", "K*(1410)-", 1.414, kFALSE, 0.232, -3, "Resonance", ionCode);
   }
   ionCode = 100211;
   if (!db->GetParticle(ionCode)) {
-    db->AddParticle("pi(1300)+", "pi(1300)+", 1.165, kFALSE, 0.400, +1, "Resonance", ionCode);
+    db->AddParticle("pi(1300)+", "pi(1300)+", 1.165, kFALSE, 0.400, +3, "Resonance", ionCode);
   }
   ionCode = -100211;
   if (!db->GetParticle(ionCode)) {
-    db->AddParticle("pi(1300)-", "pi(1300)-", 1.165, kFALSE, 0.400, -1, "Resonance", ionCode);
+    db->AddParticle("pi(1300)-", "pi(1300)-", 1.165, kFALSE, 0.400, -3, "Resonance", ionCode);
   }
   ionCode = 202112;
   if (!db->GetParticle(ionCode)) {
@@ -661,11 +661,11 @@ inline void O2DatabasePDG::addALICEParticles(TDatabasePDG* db, double monopoleMa
   }
   ionCode = -202212;
   if (!db->GetParticle(ionCode)) {
-    db->AddParticle("p(1440)bar-", "p(1440)bar-", 1.793, kFALSE, 0.350, -1, "Ion", ionCode);
+    db->AddParticle("p(1440)bar-", "p(1440)bar-", 1.793, kFALSE, 0.350, -3, "Ion", ionCode);
   }
   ionCode = 202212;
   if (!db->GetParticle(ionCode)) {
-    db->AddParticle("p(1440)+", "p(1440)+", 1.793, kFALSE, 0.350, 1, "Ion", ionCode);
+    db->AddParticle("p(1440)+", "p(1440)+", 1.793, kFALSE, 0.350, 3, "Ion", ionCode);
   }
 
   // Xi-/+ (1820)
@@ -843,17 +843,17 @@ inline void O2DatabasePDG::addALICEParticles(TDatabasePDG* db, double monopoleMa
   db->AddAntiParticle("Anti-Xi_c_0_3080", -ionCode);
   ionCode = 24124;
   if (!db->GetParticle(ionCode)) {
-    db->AddParticle("Lambda_c_Plus_2860", "Lambda_c_Plus_2860", 2.8561, false, 0.0680, 0, "Resonance", ionCode);
+    db->AddParticle("Lambda_c_Plus_2860", "Lambda_c_Plus_2860", 2.8561, false, 0.0680, 3, "Resonance", ionCode);
   }
   db->AddAntiParticle("Anti-Lambda_c_Minus_2860", -ionCode);
   ionCode = 24126;
   if (!db->GetParticle(ionCode)) {
-    db->AddParticle("Lambda_c_Plus_2880", "Lambda_c_Plus_2880", 2.8816, false, 0.0056, 0, "Resonance", ionCode);
+    db->AddParticle("Lambda_c_Plus_2880", "Lambda_c_Plus_2880", 2.8816, false, 0.0056, 3, "Resonance", ionCode);
   }
   db->AddAntiParticle("Anti-Lambda_c_Minus_2880", -ionCode);
   ionCode = 4125;
   if (!db->GetParticle(ionCode)) {
-    db->AddParticle("Lambda_c_Plus_2940", "Lambda_c_Plus_2940", 2.9396, false, 0.0200, 0, "Resonance", ionCode);
+    db->AddParticle("Lambda_c_Plus_2940", "Lambda_c_Plus_2940", 2.9396, false, 0.0200, 3, "Resonance", ionCode);
   }
   db->AddAntiParticle("Anti-Lambda_c_Minus_2940", -ionCode);
 

@@ -237,25 +237,51 @@ void Clusterer<DetID>::ClustererThread::updateChip(gsl::span<const Digit> digits
       return;
     }
   } else {
+    int nnb = 0, *nbrCol[4], nbrRow[4], nbrIdx[4];
+    if (curr[row - 1] >= 0) {
+      nbrCol[nnb] = curr;
+      nbrRow[nnb] = row - 1;
+      nbrIdx[nnb++] = curr[row - 1];
+    }
+    if (prev[row] >= 0) {
+      nbrCol[nnb] = prev;
+      nbrRow[nnb] = row;
+      nbrIdx[nnb++] = prev[row];
+    }
 #ifdef _ALLOW_DIAGONAL_TRK_CLUSTERS_
-    int neighbours[]{curr[row - 1], prev[row], prev[row + 1], prev[row - 1]};
-#else
-    int neighbours[]{curr[row - 1], prev[row]};
+    for (int i : {-1, 1}) {
+      if (prev[row + i] >= 0) {
+        nbrCol[nnb] = prev;
+        nbrRow[nnb] = row + i;
+        nbrIdx[nnb++] = prev[row + i];
+      }
+    }
 #endif
-    for (auto pci : neighbours) {
-      if (pci < 0) {
-        continue;
+    if (nnb) {
+      orphan = false;
+      bool same = true; // all neighbours refer to the same pre-cluster: nothing to merge, no need to resolve the roots
+      for (int inb = 1; inb < nnb; inb++) {
+        if (nbrIdx[inb] != nbrIdx[0]) {
+          same = false;
+          break;
+        }
       }
-      if (orphan) {
-        expandPreCluster(ip, row, pci);
-        orphan = false;
-        continue;
-      }
-      // merge two pre-clusters: assign the smaller index to both
-      if (preClusterIndices[pci] < preClusterIndices[curr[row]]) {
-        preClusterIndices[curr[row]] = preClusterIndices[pci];
+      if (same) { // covers also the single neighbour case
+        expandPreCluster(ip, row, nbrIdx[0]);
       } else {
-        preClusterIndices[pci] = preClusterIndices[curr[row]];
+        // merge the pre-clusters: the minimum must be taken over the roots of the merge chains and not over the
+        // raw values cached in the column buffers, since the latter may refer to pre-clusters merged to another
+        // one after they were cached. Relinking them directly would destroy the earlier merge and split the cluster
+        int lowestIndex = 0x7fffffff;
+        for (int inb = 0; inb < nnb; inb++) {
+          nbrIdx[inb] = findRoot(nbrIdx[inb]);
+          lowestIndex = std::min(lowestIndex, nbrIdx[inb]);
+        }
+        expandPreCluster(ip, row, lowestIndex);
+        for (int inb = 0; inb < nnb; inb++) { // relink the roots only, replicating updated values to the column caches
+          preClusterIndices[nbrIdx[inb]] = lowestIndex;
+          (nbrCol[inb])[nbrRow[inb]] = lowestIndex;
+        }
       }
     }
   }
@@ -273,9 +299,29 @@ void Clusterer<DetID>::ClustererThread::finishChip(gsl::span<const Digit> digits
 {
   const uint16_t chipID = digits[pixels[0].second].getChipIndex();
 
-  for (size_t i1 = 0; i1 < preClusterHeads.size(); ++i1) {
-    auto ci = preClusterIndices[i1];
-    if (ci < 0) {
+  // account for the eventual reindexing of pre-clusters: Id2 might have been reindexed to Id1, which later was reindexed to Id0
+  for (size_t i = 1; i < preClusterIndices.size(); i++) {
+    if (preClusterIndices[i] != int(i)) { // reindexing is always done towards smallest index
+      preClusterIndices[i] = preClusterIndices[preClusterIndices[i]];
+    }
+  }
+  // chain the pre-clusters merged to the same cluster, otherwise the whole tail of the pre-clusters
+  // would have to be scanned for every cluster built
+  const int nPreClusters = preClusterIndices.size();
+  nextInGroup.clear();
+  nextInGroup.resize(nPreClusters, -1);
+  groupTail.resize(nPreClusters);
+  for (int i = 0; i < nPreClusters; i++) {
+    int root = preClusterIndices[i]; // always <= i, i.e. the root was already accounted for
+    if (root == i) {
+      groupTail[i] = i;
+    } else {
+      nextInGroup[groupTail[root]] = i;
+      groupTail[root] = i;
+    }
+  }
+  for (int i1 = 0; i1 < nPreClusters; ++i1) {
+    if (preClusterIndices[i1] != i1) { // not a root, will be accounted for via the chain of its cluster
       continue;
     }
     BBox bbox(chipID);
@@ -300,15 +346,8 @@ void Clusterer<DetID>::ClustererThread::finishChip(gsl::span<const Digit> digits
       }
     };
 
-    collectPixels(preClusterHeads[i1]);
-    preClusterIndices[i1] = -1;
-
-    for (size_t i2 = i1 + 1; i2 < preClusterHeads.size(); ++i2) {
-      if (preClusterIndices[i2] != ci) {
-        continue;
-      }
-      collectPixels(preClusterHeads[i2]);
-      preClusterIndices[i2] = -1;
+    for (int ipc = i1; ipc >= 0; ipc = nextInGroup[ipc]) { // all pre-clusters of this cluster
+      collectPixels(preClusterHeads[ipc]);
     }
 
     // Determine geometry info
@@ -414,7 +453,9 @@ void Clusterer<DetID>::ClustererThread::streamCluster(const BBox& bbox,
   const uint16_t colSpanW = bbox.colSpan();
 
   // Encode the pixel pattern bitmap (rowSpan, colSpan, bytes...)
-  std::array<unsigned char, o2::itsmft::ClusterPattern::MaxPatternBytes> patt{};
+  std::array<unsigned char, o2::itsmft::ClusterPattern::MaxPatternBytes> patt;
+  const int nBytes = (rowSpanW * colSpanW + 7) / 8; // only this many bytes of the pattern are used
+  std::memset(patt.data(), 0, nBytes);
   for (const auto& [r, c] : pixbuf) {
     uint32_t ir = r - bbox.rowMin, ic = c - bbox.colMin;
     int nbit = ir * colSpanW + ic;
@@ -422,7 +463,6 @@ void Clusterer<DetID>::ClustererThread::streamCluster(const BBox& bbox,
   }
   patterns.emplace_back(static_cast<unsigned char>(rowSpanW));
   patterns.emplace_back(static_cast<unsigned char>(colSpanW));
-  int nBytes = (rowSpanW * colSpanW + 7) / 8;
   patterns.insert(patterns.end(), patt.begin(), patt.begin() + nBytes);
 
   ClusterType cluster;

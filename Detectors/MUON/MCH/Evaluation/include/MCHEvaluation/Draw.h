@@ -14,9 +14,9 @@
 
 #include <array>
 #include <vector>
+#include <TH1.h> // full declaration needed for the std::vector<TH1*> dictionary
 
 class TCanvas;
-class TH1;
 
 namespace o2::mch::eval
 {

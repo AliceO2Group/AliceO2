@@ -22,8 +22,6 @@
 #include "GPUHostDataTypes.h"
 #include "GPUOutputControl.h"
 #include "DataFormatsTPC/Constants.h"
-#include <memory>
-#include <array>
 #include <vector>
 #include <functional>
 

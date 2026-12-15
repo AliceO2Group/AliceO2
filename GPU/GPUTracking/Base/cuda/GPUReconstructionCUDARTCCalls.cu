@@ -20,6 +20,8 @@
 #include "GPUReconstructionCUDAIncludesSystem.h"
 #include "GPUReconstructionCUDADef.h"
 #include "GPUReconstructionCUDA.h"
+#include <string>
+#include <vector>
 
 using namespace o2::gpu;
 

@@ -15,6 +15,7 @@ o2_add_library(CPVReconstruction
                        src/RawDecoder.cxx
                        src/RawReaderMemory.cxx
                        src/CTFCoder.cxx
+                       src/CTFCoderPipeline.cxx
                        src/CTFHelper.cxx
                PUBLIC_LINK_LIBRARIES O2::CPVBase
                                      O2::DataFormatsCPV

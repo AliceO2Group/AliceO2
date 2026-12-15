@@ -192,7 +192,7 @@ TEST_CASE("DataProcessingStatsOutOfOrder")
   };
   auto cpuTime = [](int64_t base, int64_t offset) -> int64_t {
     static int count = 0;
-    int64_t value[] = {0, 1000, 999, 998};
+    int64_t value[] = {0, 1000, 999, 998, 1100, 1050};
     return base + value[count++] - offset;
   };
   DataProcessingStats stats(realtimeTime, cpuTime, {});
@@ -210,6 +210,13 @@ TEST_CASE("DataProcessingStatsOutOfOrder")
   stats.updateStats({DummyMetric, DataProcessingStats::Op::Set, 3});
   stats.processCommandQueue();
   REQUIRE(stats.metrics[DummyMetric] == 2);
+
+  // The Add comes first in the queue, but the Set happened before it, so the
+  // Set must not be dropped as older than the Add.
+  stats.updateStats({DummyMetric, DataProcessingStats::Op::Add, 1});
+  stats.updateStats({DummyMetric, DataProcessingStats::Op::Set, 7});
+  stats.processCommandQueue();
+  REQUIRE(stats.metrics[DummyMetric] == 8);
 }
 
 /// We verify that the running average is correctly computed.

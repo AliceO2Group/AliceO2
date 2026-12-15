@@ -17,7 +17,9 @@
 #include "BandMatrixSolver.h"
 #include "GPUCommonLogger.h"
 #include <random>
-#include <iomanip>
+#include <format>
+#include <iterator>
+#include <string>
 #include <chrono>
 
 using namespace std;
@@ -89,20 +91,20 @@ int32_t BandMatrixSolver<0>::test(bool prn)
     if (prn && iter == nTries - 1) {
       LOG(info) << "Matrix A:";
       for (int32_t i = 0; i < n; i++) {
-        LOG(info) << "";
+        std::string row;
         for (int32_t j = 0; j < n; j++) {
-          LOG(info) << std::fixed << std::setw(5) << std::setprecision(2) << A[i][j] << " ";
+          std::format_to(std::back_inserter(row), "{:5.2f} ", A[i][j]);
         }
+        LOG(info) << row;
       }
-      LOG(info) << "";
       LOG(info) << "\nMatrix A type 1:";
       for (int32_t i = 0; i < n; i++) {
-        LOG(info) << "";
+        std::string row;
         for (int32_t j = 0; j < n; j++) {
-          LOG(info) << std::fixed << std::setw(5) << std::setprecision(2) << Atype1[i][j] << " ";
+          std::format_to(std::back_inserter(row), "{:5.2f} ", Atype1[i][j]);
         }
+        LOG(info) << row;
       }
-      LOG(info) << "";
     }
 
     double B[n][d];

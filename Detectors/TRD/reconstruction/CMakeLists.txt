@@ -12,7 +12,7 @@
 add_subdirectory(macros)
 
 o2_add_library(TRDReconstruction
-               SOURCES src/CTFCoder.cxx
+               SOURCES src/CTFCoder.cxx src/CTFCoderPipeline.cxx
                        src/CTFHelper.cxx
                        src/CruRawReader.cxx
                        src/DataReaderTask.cxx

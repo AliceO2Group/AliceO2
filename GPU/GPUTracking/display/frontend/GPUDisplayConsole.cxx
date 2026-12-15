@@ -20,8 +20,18 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <sstream>
+#include <chrono>
+#include <functional>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <variant>
+#include <vector>
 
 using namespace o2::gpu;
 
@@ -214,7 +224,7 @@ std::tuple<const GPUDisplayConsole::GPUDisplayConsoleCommand&, std::vector<GPUDi
   const bool more = types.size() && types.back() == '+';
   const size_t nFixed = types.size() - more, nArgs = tokens.size() - 1;
   if (nArgs < nFixed || (!more && nArgs > nFixed)) {
-    throw consoleArgumentError(name, std::to_string(nFixed) + (more ? " or more" : "") + " arguments expected, got " + std::to_string(nArgs), types);
+    throw consoleArgumentError(name, std::format("{}{} arguments expected, got {}", nFixed, more ? " or more" : "", nArgs), types);
   }
   auto autoType = [](const std::string& text, bool plain) -> consoleArg { // int64_t for [+-]digits, double for other decimal numbers (also with exponent, as saveSettings writes them), string otherwise or if plain text
     const char *begin = text.c_str() + (text[0] == '+' || text[0] == '-'), *end = text.c_str() + text.size();
@@ -237,12 +247,12 @@ std::tuple<const GPUDisplayConsole::GPUDisplayConsoleCommand&, std::vector<GPUDi
     const char type = i < nFixed ? types[i] : '+';
     consoleArg value = type == 's' ? consoleArg(text) : autoType(text, plain);
     if (type == 'i' && !std::holds_alternative<int64_t>(value)) {
-      throw consoleArgumentError(name, "argument " + std::to_string(i + 1) + " (" + text + ") must be an integer", types);
+      throw consoleArgumentError(name, std::format("argument {} ({}) must be an integer", i + 1, text), types);
     } else if (type == 'd') {
       if (std::holds_alternative<int64_t>(value)) {
         value = (double)std::get<int64_t>(value);
       } else if (!std::holds_alternative<double>(value)) {
-        throw consoleArgumentError(name, "argument " + std::to_string(i + 1) + " (" + text + ") must be a number", types);
+        throw consoleArgumentError(name, std::format("argument {} ({}) must be a number", i + 1, text), types);
       }
     } else if (type != 's' && type != 'i' && type != 'a' && type != '+') {
       throw std::runtime_error(name + ": invalid argument types " + types);

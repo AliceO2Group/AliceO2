@@ -106,7 +106,7 @@ GPUdii() void GPUTPCCFDecodeZS::decode(GPUTPCClusterFinder& clusterer, GPUshared
       const int32_t nRows = (endpoint & 1) ? (s.nRowsRegion - s.nRowsRegion / 2) : (s.nRowsRegion / 2);
 
       for (int32_t l = 0; l < hdr->nTimeBinSpan; l++) {
-        pagePtr += (pagePtr - page) & 1;                // Ensure 16 bit alignment
+        pagePtr += (pagePtr - page) & 1; // Ensure 16 bit alignment
         const TPCZSTBHDR* tbHdr = reinterpret_cast<const TPCZSTBHDR*>(pagePtr);
         if ((tbHdr->rowMask & 0x7FFF) == 0) {
           pagePtr += 2;
@@ -162,7 +162,7 @@ GPUdii() void GPUTPCCFDecodeZS::decode(GPUTPCClusterFinder& clusterer, GPUshared
                   const CfFragment& frag = clusterer.mPmemory->frag;
                   TPCTime globalTime = timeBin + l;
                   bool discardTimeBin = not frag.contains(globalTime);
-                  discardTimeBin |= (tpcTimeBinCut > 0 && globalTime > tpcTimeBinCut);
+                  discardTimeBin |= (tpcTimeBinCut > 0 && globalTime >= tpcTimeBinCut);
 
                   Row row = rowOffset + m;
                   CfChargePos pos(row, Pad(pad), discardTimeBin ? INVALID_TIME_BIN : frag.toLocal(globalTime));
@@ -234,7 +234,7 @@ GPUd() size_t GPUTPCCFDecodeZSLink::DecodePage(GPUSharedMemory& smem, DecodeCtx&
     nDecoded += nAdc;
 
     bool discardTimeBin = not frag.contains(timeBin);
-    discardTimeBin |= (ctx.tpcTimeBinCut > 0 && timeBin > ctx.tpcTimeBinCut);
+    discardTimeBin |= (ctx.tpcTimeBinCut > 0 && timeBin >= ctx.tpcTimeBinCut);
 
     if (discardTimeBin) {
       FillWithInvalid(ctx.clusterer, ctx.iThread, ctx.nThreads, ctx.pageDigitOffset, nAdc);
@@ -254,8 +254,8 @@ GPUd() size_t GPUTPCCFDecodeZSLink::DecodePage(GPUSharedMemory& smem, DecodeCtx&
   } // for (uint32_t t = 0; t < decHdr->nTimebinHeaders; t++)
 
 #ifdef GPUCA_CHECK_TPCZS_CORRUPTION
-  if (iThread == 0 && nDecoded != decHdr->nADCsamples) {
-    clusterer.raiseError(GPUErrors::ERROR_TPCZS_INVALID_NADC, clusterer.mISector * 1000 + decHdr->cruID, decHdr->nADCsamples, nDecoded);
+  if (ctx.iThread == 0 && nDecoded != decHdr->nADCsamples) {
+    ctx.clusterer.raiseError(GPUErrors::ERROR_TPCZS_INVALID_NADC, ctx.clusterer.mISector * 1000 + decHdr->cruID, decHdr->nADCsamples, nDecoded);
     /*#ifndef GPUCA_GPUCODE
             FILE* foo = fopen("dump.bin", "w+b");
             fwrite(pageSrc, 1, o2::raw::RDHUtils::getMemorySize(*rdHdr), foo);
@@ -407,6 +407,7 @@ GPUd() void GPUTPCCFDecodeZSLinkBase::Decode(int32_t nBlocks, int32_t nThreads, 
         .pageDigitOffset = pageDigitOffset,
         .firstHBF = firstHBF,
         .tpcTimeBinCut = tpcTimeBinCut,
+        .hasNextPage = j + 1 < zs.nZSPtr[endpoint][i],
       };
 
       pageDigitOffset = Decoder::DecodePage(smem, ctx);
@@ -546,7 +547,7 @@ GPUd() uint32_t GPUTPCCFDecodeZSDenseLink::DecodePage(GPUSharedMemory& smem, Dec
         break;
       }
 
-      if ((uint16_t)(raw::RDHUtils::getPageCounter(rawDataHeader) + 1) == raw::RDHUtils::getPageCounter(nextPage)) {
+      if (ctx.hasNextPage && (uint16_t)(raw::RDHUtils::getPageCounter(rawDataHeader) + 1) == raw::RDHUtils::getPageCounter(nextPage)) {
         nSamplesWrittenTB = DecodeTB<true>(smem, ctx, rawDataHeader, decHeader->cruID, nSamplesLeftInPage, payloadEnd, nextPage);
       } else {
         err = GPUErrors::ERROR_TPCZS_INCOMPLETE_HBF;
@@ -581,7 +582,7 @@ GPUd() uint32_t GPUTPCCFDecodeZSDenseLink::DecodePage(GPUSharedMemory& smem, Dec
     } else if (err == GPUErrors::ERROR_TPCZS_INVALID_MAGIC_WORD) {
       ctx.clusterer.raiseError(err, decHeader->magicWord);
     } else if (err == GPUErrors::ERROR_TPCZS_INCOMPLETE_HBF) {
-      ctx.clusterer.raiseError(err, ctx.clusterer.mISector * 1000 + decHeader->cruID, raw::RDHUtils::getPageCounter(rawDataHeader), raw::RDHUtils::getPageCounter(nextPage));
+      ctx.clusterer.raiseError(err, ctx.clusterer.mISector * 1000 + decHeader->cruID, raw::RDHUtils::getPageCounter(rawDataHeader), ctx.hasNextPage ? raw::RDHUtils::getPageCounter(nextPage) : 0);
     } else if (err == GPUErrors::ERROR_TPCZS_PAGE_OVERFLOW) {
       ctx.clusterer.raiseError(err, extendsToNextPage);
       dumpPage = true;
@@ -636,7 +637,7 @@ GPUd() int16_t GPUTPCCFDecodeZSDenseLink::DecodeTB(
        ? nextPage + sizeof(header::RAWDataHeader) + ((pagePtr) + (offset) - payloadEnd)     \
        : (pagePtr) + (offset)))
 
-#define TEST_BIT(x, bit) static_cast<bool>((x) & (1 << (bit)))
+  auto testBit = [](uint32_t x, int32_t bit) { return static_cast<bool>((x >> bit) & 1); };
 
   constexpr int32_t NTHREADS = GPUCA_GET_THREAD_COUNT(GPUCA_LB_GPUTPCCFDecodeZSDenseLink);
   static_assert(NTHREADS == GPUCA_WARP_SIZE, "Decoding TB Headers in parallel assumes block size is a single warp.");
@@ -675,11 +676,11 @@ GPUd() int16_t GPUTPCCFDecodeZSDenseLink::DecodeTB(
 
     for (int32_t chan = ctx.iThread; chan < CAMath::nextMultipleOf<NTHREADS>(80); chan += NTHREADS) {
       int32_t chanL2Idx = chan / 8;
-      bool l2 = TEST_BIT(bitmaskL2, chanL2Idx);
+      bool l2 = testBit(bitmaskL2, chanL2Idx);
 
       int32_t chanByteOffset = nBytesBitmask - 1 - CAMath::Popcount(bitmaskL2 >> (chanL2Idx + 1));
 
-      uint8_t myChannelHasData = (chan < 80 && l2 ? TEST_BIT(PEEK_OVERFLOW(ctx.page, chanByteOffset), chan % 8) : 0);
+      uint8_t myChannelHasData = (chan < 80 && l2 ? testBit(PEEK_OVERFLOW(ctx.page, chanByteOffset), chan % 8) : 0);
 
       int32_t nSamplesStep;
       int32_t threadSampleOffset = CfUtils::warpPredicateScan(myChannelHasData, &nSamplesStep);
@@ -712,7 +713,7 @@ GPUd() int16_t GPUTPCCFDecodeZSDenseLink::DecodeTB(
   MAYBE_PAGE_OVERFLOW(ctx.page);
 
   bool discardTimeBin = not frag.contains(timeBin);
-  discardTimeBin |= (ctx.tpcTimeBinCut > 0 && timeBin > ctx.tpcTimeBinCut);
+  discardTimeBin |= (ctx.tpcTimeBinCut > 0 && timeBin >= ctx.tpcTimeBinCut);
 
   if (discardTimeBin) {
     return FillWithInvalid(ctx.clusterer, ctx.iThread, NTHREADS, ctx.pageDigitOffset, nSamplesInTB);
@@ -752,15 +753,6 @@ GPUd() int16_t GPUTPCCFDecodeZSDenseLink::DecodeTB(
 
   return nSamplesInTB;
 
-#undef TEST_BIT
 #undef PEEK_OVERFLOW
 #undef MAYBE_PAGE_OVERFLOW
-}
-
-GPUd() bool GPUTPCCFDecodeZSDenseLink::ChannelIsActive(const uint8_t* chan, uint16_t chanIndex)
-{
-  constexpr uint8_t N_BITS_PER_ENTRY = sizeof(*chan) * CHAR_BIT;
-  const uint8_t entryIndex = chanIndex / N_BITS_PER_ENTRY;
-  const uint8_t bitInEntry = chanIndex % N_BITS_PER_ENTRY;
-  return chan[entryIndex] & (1 << bitInEntry);
 }

@@ -77,54 +77,13 @@ class GPUTPCGMMergedTrack
   GPUd() void SetAlpha(float v) { mAlpha = v; }
   GPUd() void SetPrevSegment(int32_t v) { mPrevSegment = v; }
   GPUd() void SetLeg(uint8_t v) { mLeg = v; }
-  GPUd() void SetOK(bool v)
-  {
-    if (v) {
-      mFlags |= 0x01;
-    } else {
-      mFlags &= 0xFE;
-    }
-  }
-  GPUd() void SetLooper(bool v)
-  {
-    if (v) {
-      mFlags |= 0x02;
-    } else {
-      mFlags &= 0xFD;
-    }
-  }
-  GPUd() void SetCSide(bool v)
-  {
-    if (v) {
-      mFlags |= 0x04;
-    } else {
-      mFlags &= 0xFB;
-    }
-  }
-  GPUd() void SetCCE(bool v)
-  {
-    if (v) {
-      mFlags |= 0x08;
-    } else {
-      mFlags &= 0xF7;
-    }
-  }
-  GPUd() void SetMergedLooperUnconnected(bool v)
-  {
-    if (v) {
-      mFlags |= 0x10;
-    } else {
-      mFlags &= 0xEF;
-    }
-  }
-  GPUd() void SetMergedLooperConnected(bool v)
-  {
-    if (v) {
-      mFlags |= 0x20;
-    } else {
-      mFlags &= 0xDF;
-    }
-  }
+  GPUd() void SetFlag(uint8_t mask, bool v) { mFlags = v ? (mFlags | mask) : (mFlags & ~mask); }
+  GPUd() void SetOK(bool v) { SetFlag(0x01, v); }
+  GPUd() void SetLooper(bool v) { SetFlag(0x02, v); }
+  GPUd() void SetCSide(bool v) { SetFlag(0x04, v); }
+  GPUd() void SetCCE(bool v) { SetFlag(0x08, v); }
+  GPUd() void SetMergedLooperUnconnected(bool v) { SetFlag(0x10, v); }
+  GPUd() void SetMergedLooperConnected(bool v) { SetFlag(0x20, v); }
   GPUd() void SetFlags(uint8_t v) { mFlags = v; }
 
   GPUd() const gputpcgmmergertypes::GPUTPCOuterParam& OuterParam() const { return mOuterParam; }

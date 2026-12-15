@@ -27,12 +27,16 @@ namespace o2::tpc
 
 CompressedClusters::CompressedClusters(const CompressedClustersFlat& c)
 {
-  CompressedClustersCounters& cc = *this;
-  CompressedClustersPtrs& cp = *this;
-  const CompressedClustersOffsets& offsets = c;
-  cc = c;
-  for (unsigned int i = 0; i < sizeof(cp) / sizeof(size_t); i++) {
-    reinterpret_cast<void**>(&cp)[i] = reinterpret_cast<void*>(reinterpret_cast<const size_t*>(&offsets)[i] + reinterpret_cast<size_t>(&c)); // Restore pointers from offsets
+  if (c.ptrForward) {
+    *this = *c.ptrForward;
+  } else {
+    CompressedClustersCounters& cc = *this;
+    CompressedClustersPtrs& cp = *this;
+    const CompressedClustersOffsets& offsets = c;
+    cc = c;
+    for (unsigned int i = 0; i < sizeof(cp) / sizeof(size_t); i++) {
+      reinterpret_cast<void**>(&cp)[i] = reinterpret_cast<void*>(reinterpret_cast<const size_t*>(&offsets)[i] + reinterpret_cast<size_t>(&c)); // Restore pointers from offsets
+    }
   }
 };
 

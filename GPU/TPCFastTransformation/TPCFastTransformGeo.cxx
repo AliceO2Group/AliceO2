@@ -19,7 +19,6 @@
 #include "GPUCommonMath.h"
 #include "GPUCommonLogger.h"
 
-#include <iostream>
 
 using namespace o2::gpu;
 

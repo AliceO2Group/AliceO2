@@ -46,7 +46,7 @@ struct GPUOutputControl {
   }
   void reset()
   {
-    new (this) GPUOutputControl;
+    *this = GPUOutputControl();
   }
   bool useExternal() { return size || allocator; }
   bool useInternal() { return !useExternal(); }

@@ -25,6 +25,8 @@
 #include <chrono>
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+#include <vector>
 
 #include <vulkan/vulkan.h>
 #include <vulkan/vulkan_wayland.h>
@@ -244,7 +246,7 @@ int32_t GPUDisplayFrontendWayland::FrontendMain()
     int32_t symbol = me->GetKey(key, state);
     int32_t keyPress = (symbol >= 'a' && symbol <= 'z') ? symbol + 'A' - 'a' : symbol;
     if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-      me->mKeys[keyPress] = keyPress == KEY_SHIFT || !me->consoleShown(); // Held keys only without console, SHIFT also with it (scrolling)
+      me->keyPressed(key, keyPress);
       me->HandleKey(symbol);
       if (symbol && me->mRepeatRate > 0 && me->mXKBkeymap && xkb_keymap_key_repeats(me->mXKBkeymap, key + 8)) { // Wayland compositors do not repeat keys, the client must do it
         me->mRepeatKeyCode = key;
@@ -252,7 +254,7 @@ int32_t GPUDisplayFrontendWayland::FrontendMain()
         me->mRepeatNext = std::chrono::steady_clock::now() + std::chrono::milliseconds(me->mRepeatDelay);
       }
     } else {
-      me->mKeys[keyPress] = false;
+      me->keyReleased(key, keyPress);
       if ((int64_t)key == me->mRepeatKeyCode) {
         me->mRepeatKeyCode = -1;
       }
@@ -260,7 +262,9 @@ int32_t GPUDisplayFrontendWayland::FrontendMain()
   };
   auto keyboard_modifiers = [](void* data, wl_keyboard* wl_keyboard, uint32_t serial, uint32_t mods_depressed, uint32_t mods_latched, uint32_t mods_locked, uint32_t group) {
     GPUDisplayFrontendWayland* me = (GPUDisplayFrontendWayland*)data;
-    xkb_state_update_mask(me->mXKBstate, mods_depressed, mods_latched, mods_locked, 0, 0, group);
+    if (me->mXKBkeymap) {
+      xkb_state_update_mask(me->mXKBstate, mods_depressed, mods_latched, mods_locked, 0, 0, group);
+    }
   };
   auto keyboard_repeat = [](void* data, wl_keyboard* wl_keyboard, int32_t rate, int32_t delay) {
     GPUDisplayFrontendWayland* me = (GPUDisplayFrontendWayland*)data;

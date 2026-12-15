@@ -35,7 +35,8 @@ namespace internal::rtc
 
 struct GPUParamRTC : public internal::GPUParam_t<internal::rtc::GPUSettingsRec, internal::rtc::GPUSettingsParam> {
   void setFrom(const GPUParam& param);
-  static std::string generateRTCCode(const GPUParam& param, bool useConstexpr, bool gpuConstexprArrayInConstantMem);
+  static constexpr const char* rtcSystemHeaders = "#include <string>\n#include <vector>\n#include <cstdint>\n#include <cstddef>\n";
+  static std::string generateRTCCode(const GPUParam& param, bool useConstexpr, int32_t gpuConstexprArrayInConstantMem, const char* prelude = rtcSystemHeaders);
 };
 
 } // namespace o2::gpu

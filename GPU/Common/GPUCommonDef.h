@@ -12,7 +12,7 @@
 /// \file GPUCommonDef.h
 /// \author David Rohr
 
-// This is the base header to be included by all files that should feature GPU suppurt.
+// This is the base header to be included by all files that should feature GPU support.
 // Incompatible code that cannot compile on GPU must be protected by one of the checks below.
 // The usual approach would be to protect with GPUCA_GPUCODE. This will be sufficient for all functions. If header includes still show errors, use GPUCA_ALIGPUCODE
 

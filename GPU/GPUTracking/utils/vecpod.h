@@ -16,6 +16,8 @@
 #define QONMODULE_VECPOD_H
 
 #include <vector>
+#include <cstddef>
+#include <memory>
 
 template <class T>
 struct vecpod_allocator {

@@ -60,13 +60,15 @@ class GPUTPCTracker : public GPUProcessor
 #endif
 
   struct commonMemoryStruct {
-    GPUAtomic(uint32_t) nStartHits = 0; // number of start hits
-    GPUAtomic(uint32_t) nTracklets = 0; // number of tracklets
-    GPUAtomic(uint32_t) nRowHits = 0;   // number of tracklet hits
-    GPUAtomic(uint32_t) nTracks = 0;    // number of reconstructed tracks
-    int32_t nLocalTracks = 0;           // number of reconstructed tracks before extrapolation tracking
-    GPUAtomic(uint32_t) nTrackHits = 0; // number of track hits
-    int32_t nLocalTrackHits = 0;        // see above
+    GPUAtomic(uint32_t) nStartHits = 0;                    // number of start hits
+    GPUAtomic(uint32_t) nTracklets = 0;                    // number of tracklets
+    GPUAtomic(uint32_t) nRowHits = 0;                      // number of tracklet hits
+    GPUAtomic(uint32_t) nTracks = 0;                       // number of reconstructed tracks
+    int32_t nLocalTracks = 0;                              // number of reconstructed tracks before extrapolation tracking
+    GPUAtomic(uint32_t) nTrackHits = 0;                    // number of track hits
+    int32_t nLocalTrackHits = 0;                           // see above
+    GPUAtomic(uint32_t) nExtrapolationCandidatesLeft = 0;  // number of extrapolation candidates for left sector
+    GPUAtomic(uint32_t) nExtrapolationCandidatesRight = 0; // number of extrapolation candidates for right sector
   };
 
   GPUhdi() const GPUTPCRow& Row(const GPUTPCHitId& HitId) const { return mData.Row(HitId.RowIndex()); }
@@ -191,6 +193,11 @@ class GPUTPCTracker : public GPUProcessor
   GPUhd() GPUglobalref() GPUTPCTrack* Tracks() const { return mTracks; }
   GPUhd() GPUglobalref() GPUAtomic(uint32_t) * NTrackHits() const { return &mCommonMem->nTrackHits; }
   GPUhd() GPUglobalref() GPUTPCHitId* TrackHits() const { return mTrackHits; }
+  GPUhd() GPUglobalref() GPUAtomic(uint32_t) * NExtrapolationCandidatesLeft() const { return &mCommonMem->nExtrapolationCandidatesLeft; }
+  GPUhd() GPUglobalref() GPUAtomic(uint32_t) * NExtrapolationCandidatesRight() const { return &mCommonMem->nExtrapolationCandidatesRight; }
+  GPUhd() GPUglobalref() int32_t* ExtrapolationCandidatesLeft() const { return mExtrapolationCandidatesLeft; }
+  GPUhd() GPUglobalref() int32_t* ExtrapolationCandidatesRight() const { return mExtrapolationCandidatesRight; }
+  GPUhd() GPUglobalref() int32_t* DebugSortedIndex() const { return mDebugSortedIndex; }
 
   GPUhd() GPUglobalref() GPUTPCRow* TrackingDataRows() const { return (mData.Rows()); }
   GPUhd() GPUglobalref() int32_t* RowStartHitCountOffset() const { return (mRowStartHitCountOffset); }
@@ -236,12 +243,15 @@ class GPUTPCTracker : public GPUProcessor
   GPUglobalref() char* mGPUTrackletTemp = nullptr;             // Temp Memory for GPU Tracklet Constructor
 
   // event
-  GPUglobalref() commonMemoryStruct* mCommonMem = nullptr;  // common event memory
-  GPUglobalref() GPUTPCHitId* mTrackletStartHits = nullptr; // start hits for the tracklets
-  GPUglobalref() GPUTPCTracklet* mTracklets = nullptr;      // tracklets
-  GPUglobalref() calink* mTrackletRowHits = nullptr;        // Hits for each Tracklet in each row
-  GPUglobalref() GPUTPCTrack* mTracks = nullptr;            // reconstructed tracks
-  GPUglobalref() GPUTPCHitId* mTrackHits = nullptr;         // array of track hit numbers
+  GPUglobalref() commonMemoryStruct* mCommonMem = nullptr;         // common event memory
+  GPUglobalref() GPUTPCHitId* mTrackletStartHits = nullptr;        // start hits for the tracklets
+  GPUglobalref() GPUTPCTracklet* mTracklets = nullptr;             // tracklets
+  GPUglobalref() calink* mTrackletRowHits = nullptr;               // Hits for each Tracklet in each row
+  GPUglobalref() GPUTPCTrack* mTracks = nullptr;                   // reconstructed tracks
+  GPUglobalref() GPUTPCHitId* mTrackHits = nullptr;                // array of track hit numbers
+  GPUglobalref() int32_t* mExtrapolationCandidatesLeft = nullptr;  // array of extrapolation candidates for left sector
+  GPUglobalref() int32_t* mExtrapolationCandidatesRight = nullptr; // array of extrapolation candidates for right sector
+  GPUglobalref() int32_t* mDebugSortedIndex = nullptr;             // array of the original indices before debugSort
 
   static int32_t StarthitSortComparison(const void* a, const void* b);
 };

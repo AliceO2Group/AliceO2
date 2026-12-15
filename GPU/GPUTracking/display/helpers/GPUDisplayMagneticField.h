@@ -19,6 +19,7 @@
 #include "GPUDisplayMagneticFieldConstants.h" // Shared with the field shader
 #include <memory>
 #include <vector>
+#include <cstddef>
 
 #ifndef GPUCA_STANDALONE
 #include <Field/MagneticField.h>

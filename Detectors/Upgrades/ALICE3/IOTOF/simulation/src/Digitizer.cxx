@@ -21,6 +21,7 @@
 #include "DetectorsRaw/HBFUtils.h"
 #include "CCDB/BasicCCDBManager.h"
 #include "CommonConstants/MathConstants.h"
+#include "CommonConstants/PhysicsConstants.h"
 
 #include <TCollection.h>
 #include <TFile.h>
@@ -159,8 +160,9 @@ void Digitizer::processHit(const o2::itsmft::Hit& hit, int evID, int srcID)
   float** respMatrix = nullptr;
   float** avgHitLocalX = nullptr;
   float** avgHitLocalZ = nullptr;
+  float** avgTime = nullptr;
   int rowStart = 0, colStart = 0, rowSpan = 0, colSpan = 0;
-  stepping(hit, respMatrix, avgHitLocalX, avgHitLocalZ, rowStart, colStart, rowSpan, colSpan);
+  stepping(hit, respMatrix, avgHitLocalX, avgHitLocalZ, avgTime, rowStart, colStart, rowSpan, colSpan);
 
   float xPixelCenter = 0.0f, zPixelCenter = 0.0f;
   for (int irow = rowSpan; irow--;) {
@@ -178,7 +180,8 @@ void Digitizer::processHit(const o2::itsmft::Hit& hit, int evID, int srcID)
         LOG(debug) << "Hit rejected by efficiency cut at pixel (row,col) = (" << rowIS << ", " << colIS << ")";
         continue;
       }
-      double smearedTime = smearTime(hitTimeWrtBC, avgHitLocalX[irow][icol] - xPixelCenter, avgHitLocalZ[irow][icol] - zPixelCenter);
+      double smearedTime = smearTime(hitTimeWrtBC + avgTime[irow][icol], avgHitLocalX[irow][icol] - xPixelCenter, avgHitLocalZ[irow][icol] - zPixelCenter);
+      LOG(debug) << "hitTimeWrtBC = " << hitTimeWrtBC << "\t avgTime = " << avgTime[irow][icol];
 
       const int nElectronsSampled = gRandom->Poisson(electronsPerStep * nEleResp);
       // Noise can be added here if needed
@@ -192,13 +195,15 @@ void Digitizer::processHit(const o2::itsmft::Hit& hit, int evID, int srcID)
     delete[] respMatrix[irow];
     delete[] avgHitLocalX[irow];
     delete[] avgHitLocalZ[irow];
+    delete[] avgTime[irow];
   }
   delete[] respMatrix;
   delete[] avgHitLocalX;
   delete[] avgHitLocalZ;
+  delete[] avgTime;
 }
 
-void Digitizer::stepping(const o2::itsmft::Hit& hit, float**& respMatrix, float**& avgHitLocalX, float**& avgHitLocalZ, int& rowStart, int& colStart, int& rowSpan, int& colSpan)
+void Digitizer::stepping(const o2::itsmft::Hit& hit, float**& respMatrix, float**& avgHitLocalX, float**& avgHitLocalZ, float**& avgTime, int& rowStart, int& colStart, int& rowSpan, int& colSpan)
 {
   const int chipID = hit.GetDetectorID();
   const auto& matrix = mGeometry->getMatrixL2G(chipID);
@@ -211,6 +216,11 @@ void Digitizer::stepping(const o2::itsmft::Hit& hit, float**& respMatrix, float*
   auto stepVector = (xyzPositionEnd - xyzPositionStart) / digitizerParams.nSimSteps;
   xyzPositionStart = xyzPositionStart + stepVector * 0.5f; // center the start position in the middle of the step
 
+  const float mom2 = hit.GetPx() * hit.GetPx() + hit.GetPy() * hit.GetPy() + hit.GetPz() * hit.GetPz();
+  const float step2 = stepVector.Mag2();
+  float dt = std::sqrt(step2 / mom2) * hit.GetE() / o2::constants::physics::LightSpeedCm2NS; // neglect dE/dx TODO: investigate impact
+  LOG(debug) << "dt = " << dt << "\t t_in = " << dt * digitizerParams.nSimSteps;
+
   rowStart = -1;
   colStart = -1;
   int rowEnd = -1, colEnd = -1, nSkip = 0, nSteps = digitizerParams.nSimSteps;
@@ -221,6 +231,7 @@ void Digitizer::stepping(const o2::itsmft::Hit& hit, float**& respMatrix, float*
     }
     xyzPositionStart += stepVector;
   }
+  float tstart = -dt * (nSteps - 1 - nSkip);
 
   // Re-compute end position based on the step vector,
   // to avoid issues due to floating-point arithmetic,
@@ -261,13 +272,15 @@ void Digitizer::stepping(const o2::itsmft::Hit& hit, float**& respMatrix, float*
   respMatrix = new float*[rowSpan];
   avgHitLocalX = new float*[rowSpan];
   avgHitLocalZ = new float*[rowSpan];
+  avgTime = new float*[rowSpan];
   for (int i = 0; i < rowSpan; ++i) {
     respMatrix[i] = new float[colSpan]();
     avgHitLocalX[i] = new float[colSpan]();
     avgHitLocalZ[i] = new float[colSpan]();
+    avgTime[i] = new float[colSpan]();
   }
 
-  if (!respMatrix || !avgHitLocalX || !avgHitLocalZ) {
+  if (!respMatrix || !avgHitLocalX || !avgHitLocalZ || !avgTime) {
     return;
   }
 
@@ -295,6 +308,7 @@ void Digitizer::stepping(const o2::itsmft::Hit& hit, float**& respMatrix, float*
         const int icol = colPrev - colStart;
         avgHitLocalX[irow][icol] = 0.5f * (pixelStartPosLocal.X() + pixelCurrentPosLocal.X() - (nSkipPassive + 1) * stepVector.X());
         avgHitLocalZ[irow][icol] = 0.5f * (pixelStartPosLocal.Z() + pixelCurrentPosLocal.Z() - (nSkipPassive + 1) * stepVector.Z());
+        avgTime[irow][icol] = tstart + 0.5 * (1 + iStep) * dt;
         pixelStartPosLocal = pixelCurrentPosLocal;
         nSkipPassive = 0;
       }
@@ -326,6 +340,8 @@ void Digitizer::stepping(const o2::itsmft::Hit& hit, float**& respMatrix, float*
     // Sizes of avgHitLocalX, avgHitLocalZ
     avgHitLocalX[irow][icol] = 0.5f * (pixelStartPosLocal.X() + pixelCurrentPosLocal.X() - nSkipPassive * stepVector.X());
     avgHitLocalZ[irow][icol] = 0.5f * (pixelStartPosLocal.Z() + pixelCurrentPosLocal.Z() - nSkipPassive * stepVector.Z());
+    avgTime[irow][icol] = tstart + 0.5 * nSteps * dt;
+    LOG(debug) << "avgTime = " << avgTime[irow][icol];
   }
 }
 
@@ -499,7 +515,7 @@ void Digitizer::registerDigits(Chip& chip, uint32_t roFrame, double time, int nR
   int tdc = int((time - nbc * o2::constants::lhc::LHCBunchSpacingNS) / digitizerParams.tdcBin);
   nbc += mEventTime.toLong();
 
-  double absoluteTime = tdc * digitizerParams.tdcBin + nbc * o2::constants::lhc::LHCBunchSpacingNS;
+  double absoluteTime = (tdc + 0.5) * digitizerParams.tdcBin + nbc * o2::constants::lhc::LHCBunchSpacingNS;
 
   auto key = o2::iotof::Digit::getOrderingKey(nbc, tdc, row, col);
   o2::iotof::LabeledDigit* existingDigit = chip.findDigit(key);

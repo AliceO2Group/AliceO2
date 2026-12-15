@@ -153,7 +153,7 @@ static void BM_LinkDecoder(benchmark::State& state)
   state.counters["num"] = benchmark::Counter(num, benchmark::Counter::kIsRate);
 }
 
-static void CustomArguments(benchmark::internal::Benchmark* bench)
+static void CustomArguments(benchmark::Benchmark* bench)
 {
   // One per event
   bench->Args({1, 1, 1});

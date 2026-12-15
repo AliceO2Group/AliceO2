@@ -295,6 +295,8 @@ class CcdbApi //: public DatabaseInterface
    * @param metadata Key-values representing the metadata to filter out objects.
    * @param timestamp Timestamp of the object to retrieve. If omitted, current timestamp is used.
    * @return A map containing the headers. The map is empty if no CCDB entry can be found.
+   * If a snapshot of the path is used for its object and its stored validity covers the timestamp, its stored headers
+   * are returned without asking the server.
    */
   std::map<std::string, std::string> retrieveHeaders(std::string const& path, std::map<std::string, std::string> const& metadata, long timestamp = -1) const;
 
