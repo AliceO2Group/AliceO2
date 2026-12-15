@@ -18,9 +18,13 @@
 #include <fairmq/TransportFactory.h>
 #include <catch_amalgamated.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <type_traits>
+#include <vector>
 
 using namespace o2::framework;
 using DataHeader = o2::header::DataHeader;
@@ -195,4 +199,58 @@ TEST_CASE("CompletedSlots capacity is configurable")
 
   unsetenv("DPL_COMPLETED_SLOTS_CAPACITY");
   CHECK(completedSlotsCapacity() == DEFAULT_COMPLETED_SLOTS_CAPACITY);
+}
+
+TEST_CASE("CompletedSlots loses nothing with several threads pushing and popping")
+{
+  // With the non-spinning x9 write, two pushers or two poppers are enough for
+  // the inbox to wedge: everything pushed after that point is never popped.
+  constexpr int THREADS = 4;
+  constexpr uint64_t ROUNDS = 20000;
+  CompletedSlots completed(8);
+  std::vector<std::atomic<int>> seen(THREADS * ROUNDS);
+  std::atomic<uint64_t> popped = 0;
+  std::atomic<bool> stop = false;
+
+  std::vector<std::thread> threads;
+  for (int t = 0; t < THREADS; ++t) {
+    threads.emplace_back([&, t]() {
+      for (uint64_t i = 0; i < ROUNDS && !stop; ++i) {
+        SlotArena arena;
+        while (!completed.push(arena, {.timeslice = t * ROUNDS + i}) && !stop) {
+        }
+      }
+    });
+    threads.emplace_back([&]() {
+      while (!stop) {
+        CompletedSlot got{};
+        if (completed.pop(got)) {
+          seen[got.timeslice]++;
+          completed.release(got.arena);
+          popped++;
+        }
+      }
+    });
+  }
+
+  uint64_t last = 0;
+  auto lastProgress = std::chrono::steady_clock::now();
+  while (popped < THREADS * ROUNDS && std::chrono::steady_clock::now() - lastProgress < std::chrono::seconds(5)) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (popped != last) {
+      last = popped;
+      lastProgress = std::chrono::steady_clock::now();
+    }
+  }
+  stop = true;
+  for (auto& thread : threads) {
+    thread.join();
+  }
+  REQUIRE(popped == THREADS * ROUNDS);
+  int wrong = 0;
+  for (auto& count : seen) {
+    wrong += count != 1;
+  }
+  CHECK(wrong == 0);
+  CHECK(completed.available() == completed.capacity());
 }
