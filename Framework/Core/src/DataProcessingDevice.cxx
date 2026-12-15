@@ -72,7 +72,6 @@
 #include <vector>
 #include <numeric>
 #include <memory>
-#include <mutex>
 #include <uv.h>
 #include <execinfo.h>
 #include <sstream>
@@ -585,39 +584,6 @@ auto decongestionCallbackLate = [](AsyncTask& task, size_t aid) -> void {
   }
 };
 
-// Held to push to the outbound queue and to drain it. With a thread pool several
-// streams forward at once: only one of them may drain at a time, or two would
-// pop consecutive items and the later could go out first. Recursive because a
-// push which finds the queue full drains it.
-static std::recursive_mutex outboundMutex;
-
-// Hand whatever is queued to the channels, in the order it was queued. Sends
-// block only once FairMQ's own outgoing buffer is full, which is genuine
-// backpressure and is what happens today with the sends written inline.
-static void drainOutbound(ServiceRegistryRef registry, OutboundQueue& outbound)
-{
-  std::scoped_lock lock(outboundMutex);
-  auto& proxy = registry.get<FairMQDeviceProxy>();
-  O2_SIGNPOST_ID_GENERATE(sid, forwarding);
-  OutboundItem item{};
-  while (outbound.pop(item)) {
-    switch (item.kind) {
-      case OutboundItem::Kind::Forward: {
-        ForwardChannelInfo info = proxy.getForwardChannelInfo(item.channel);
-        if (info.policy == nullptr) {
-          O2_SIGNPOST_EVENT_EMIT_ERROR(forwarding, sid, "drainOutbound", "Forwarding to %{public}s %d has no policy.", info.name.c_str(), item.channel.value);
-          break;
-        }
-        O2_SIGNPOST_EVENT_EMIT(forwarding, sid, "drainOutbound", "Forwarding to %{public}s %d", info.name.c_str(), item.channel.value);
-        info.policy->forward(outbound.parts(item.parts), item.channel, registry);
-      } break;
-      default:
-        break;
-    }
-    outbound.release(item.parts);
-  }
-}
-
 // This is how we do the forwarding, i.e. we push
 // the inputs which are shared between this device and others
 // to the next one in the daisy chain.
@@ -631,24 +597,16 @@ static auto forwardInputs = [](ServiceRegistryRef registry, TimesliceSlot slot, 
                     slot.index, oldestTimeslice.timeslice.value, copy ? "with copy" : "", copy && consume ? " and " : "", consume ? "with consume" : "");
   auto forwardedParts = DataProcessingHelpers::routeForwardedMessageSet(proxy, currentSetOfInputs, copy, consume);
 
-  auto& outbound = *registry.get<DeviceContext>().outbound;
   for (int fi = 0; fi < proxy.getNumForwardChannels(); fi++) {
     if (forwardedParts[fi].Size() == 0) {
       continue;
     }
-    OutboundItem item{.kind = OutboundItem::Kind::Forward, .channel = ChannelIndex{fi}, .slot = slot};
-    std::scoped_lock lock(outboundMutex);
-    if (!outbound.push(forwardedParts[fi], item)) {
-      // Draining is what makes room, and we are the thread which drains, so
-      // there is nothing to wait for.
-      drainOutbound(registry, outbound);
-      bool queued = outbound.push(forwardedParts[fi], item);
-      assert(queued);
-    }
+    DataProcessingHelpers::queueOutbound(registry, forwardedParts[fi],
+                                         {.kind = OutboundItem::Kind::Forward, .channel = ChannelIndex{fi}, .slot = slot});
   }
   // Everything queued above goes out here, before the oldest possible timeslice
   // is posted below: that ordering is the reason they share a queue.
-  drainOutbound(registry, outbound);
+  DataProcessingHelpers::drainOutbound(registry);
 
   auto& asyncQueue = registry.get<AsyncQueue>();
   auto& decongestion = registry.get<DecongestionService>();
@@ -1921,22 +1879,15 @@ auto forwardOnInsertion(ServiceRegistryRef& ref, std::span<fair::mq::MessagePtr>
   std::vector<fair::mq::Parts> forwardedParts(proxy.getNumForwardChannels());
   DataProcessingHelpers::routeForwardedMessages(proxy, messages, forwardedParts, true, false);
 
-  auto& outbound = *ref.get<DeviceContext>().outbound;
   for (int fi = 0; fi < proxy.getNumForwardChannels(); fi++) {
     if (forwardedParts[fi].Size() == 0) {
       continue;
     }
     // Through the queue, like every other send: a pool thread may be draining
     // it into this very channel, and two threads in one socket lose messages.
-    OutboundItem item{.kind = OutboundItem::Kind::Forward, .channel = ChannelIndex{fi}};
-    std::scoped_lock lock(outboundMutex);
-    if (!outbound.push(forwardedParts[fi], item)) {
-      drainOutbound(ref, outbound);
-      bool queued = outbound.push(forwardedParts[fi], item);
-      assert(queued);
-    }
+    DataProcessingHelpers::queueOutbound(ref, forwardedParts[fi], {.kind = OutboundItem::Kind::Forward, .channel = ChannelIndex{fi}});
   }
-  drainOutbound(ref, outbound);
+  DataProcessingHelpers::drainOutbound(ref);
   auto& asyncQueue = ref.get<AsyncQueue>();
   auto& decongestion = ref.get<DecongestionService>();
   O2_SIGNPOST_ID_GENERATE(aid, async_queue);
