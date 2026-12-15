@@ -43,6 +43,9 @@ struct OutboundItem {
     OldestPossibleOutput,
     /// The same, out through a forward channel.
     OldestPossibleForward,
+    /// End of stream, straight to the channel: `channel` indexes the
+    /// DeviceSpec's outputChannels. Behind everything sent before it.
+    EndOfStream,
   };
 
   Kind kind = Kind::Send;
