@@ -353,23 +353,23 @@ class Stack : public FairGenericStack
   };
   std::vector<PendingTrackScore> mPendingScores; //! secondaries created but not yet scored
 
-  double mOnnxThreshold = 1.;          //! scores at or above are rejected
-  o2::data::detail::ConeProtection mOnnxCones;       //! tracks flying towards these planes are never rejected
-  o2::data::detail::ThresholdTable mOnnxThresholds;  //! optional threshold per particle type and momentum
-  bool mOnnxApplySigmoid = false;      //!
-  bool mOnnxInvert = false;            //!
-  bool mOnnxSecondaries = false;       //! secondaries are scored
-  bool mOnnxShadow = false;            //! score everything, reject nothing
-  bool mOnnxProtectOptical = false;    //! optical photons are never scored nor rejected (outside of shadow mode)
-  bool mOnnxProtectSecondaries = false; //! transport secondaries are never rejected
+  double mOnnxThreshold = 1.;                       //! scores at or above are rejected
+  o2::data::detail::ConeProtection mOnnxCones;      //! tracks flying towards these planes are never rejected
+  o2::data::detail::ThresholdTable mOnnxThresholds; //! optional threshold per particle type and momentum
+  bool mOnnxApplySigmoid = false;                   //!
+  bool mOnnxInvert = false;                         //!
+  bool mOnnxSecondaries = false;                    //! secondaries are scored
+  bool mOnnxShadow = false;                         //! score everything, reject nothing
+  bool mOnnxProtectOptical = false;                 //! optical photons are never scored nor rejected (outside of shadow mode)
+  bool mOnnxProtectSecondaries = false;             //! transport secondaries are never rejected
 
   // statistics of the track scoring, reported when the stack is destroyed
-  uint64_t mTracksCreated = 0;   //! entries pushed to the stack (primaries are not counted)
-  uint64_t mScoredRoots = 0;     //! roots scored
-  uint64_t mScoredSecondaries = 0; //! secondaries scored
-  uint64_t mScoreBatches = 0;    //! model evaluations
-  uint64_t mProtectedSkipped = 0; //! tracks that were protected and therefore not scored
-  uint64_t mRejectedRoots = 0;   //! roots stopped
+  uint64_t mTracksCreated = 0;       //! entries pushed to the stack (primaries are not counted)
+  uint64_t mScoredRoots = 0;         //! roots scored
+  uint64_t mScoredSecondaries = 0;   //! secondaries scored
+  uint64_t mScoreBatches = 0;        //! model evaluations
+  uint64_t mProtectedSkipped = 0;    //! tracks that were protected and therefore not scored
+  uint64_t mRejectedRoots = 0;       //! roots stopped
   uint64_t mRejectedSecondaries = 0; //! secondaries stopped
 
   /// Track entry by global track ID (primaries live in mTracks, secondaries in mParticles)

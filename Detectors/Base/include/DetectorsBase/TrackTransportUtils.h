@@ -87,7 +87,9 @@ inline bool validTrackTransportFeatures(const std::vector<float>& features)
 
 inline float trackTransportMediumCode(std::string_view medium)
 {
-  return medium == "PIPE_VACUUM" ? 1.f : medium == "TPC_DriftGas2" ? 2.f : medium == "TPC_Air" ? 3.f : 0.f;
+  return medium == "PIPE_VACUUM" ? 1.f : medium == "TPC_DriftGas2" ? 2.f
+                                       : medium == "TPC_Air"       ? 3.f
+                                                                   : 0.f;
 }
 
 inline double trackTransportZAtRadius(const TParticle& p, double radius)
@@ -209,45 +211,112 @@ inline void fillSelectedTrackTransportFeatures(const TParticle& particle, double
   for (size_t i = 0; i < count; ++i) {
     double v = missing;
     switch (columns[i]) {
-      case 0: v = charge; break;
-      case 1: v = mass; break;
-      case 2: v = energy - mass; break;
-      case 3: v = pt; break;
-      case 4: v = momentum > std::abs(pz) ? 0.5 * std::log((momentum + pz) / (momentum - pz)) : missing; break;
-      case 5: v = std::atan2(py, px); break;
-      case 6: v = momentum > 0. ? std::acos(pz / momentum) : missing; break;
-      case 7: v = particle.Vx(); break;
-      case 8: v = particle.Vy(); break;
-      case 9: v = particle.Vz(); break;
-      case 10: v = std::hypot(particle.Vx(), particle.Vy()); break;
-      case 11: v = particle.T() * 1.e9; break;
-      case 12: v = pdgInfo.pdgClass; break;
-      case 13: v = pdgInfo.lifetimeNs; break;
-      case 14: v = charge != 0. ? pt / (0.3 * 0.5) * 100. : 0.; break;
-      case 15: v = trackTransportZAtRadius(particle, 40.); break;
-      case 16: v = trackTransportZAtRadius(particle, 250.); break;
-      case 17: v = mediumCode; break;
-      case 18: v = std::isfinite(motherPdg) ? (motherPdg != 0. ? 1. : 0.) : missing; break;
-      case 19: v = code; break;
-      case 20: v = static_cast<double>(absCode); break;
-      case 21: v = energy; break;
-      case 22: v = px; break;
-      case 23: v = py; break;
-      case 24: v = pz; break;
-      case 25: v = momentum; break;
-      case 26: v = energy > std::abs(pz) ? 0.5 * std::log((energy + pz) / (energy - pz)) : missing; break;
-      case 27: v = particle.Vx() - eventX; break;
-      case 28: v = particle.Vy() - eventY; break;
-      case 29: v = particle.Vz() - eventZ; break;
-      case 30: v = std::hypot(particle.Vx() - eventX, particle.Vy() - eventY); break;
+      case 0:
+        v = charge;
+        break;
+      case 1:
+        v = mass;
+        break;
+      case 2:
+        v = energy - mass;
+        break;
+      case 3:
+        v = pt;
+        break;
+      case 4:
+        v = momentum > std::abs(pz) ? 0.5 * std::log((momentum + pz) / (momentum - pz)) : missing;
+        break;
+      case 5:
+        v = std::atan2(py, px);
+        break;
+      case 6:
+        v = momentum > 0. ? std::acos(pz / momentum) : missing;
+        break;
+      case 7:
+        v = particle.Vx();
+        break;
+      case 8:
+        v = particle.Vy();
+        break;
+      case 9:
+        v = particle.Vz();
+        break;
+      case 10:
+        v = std::hypot(particle.Vx(), particle.Vy());
+        break;
+      case 11:
+        v = particle.T() * 1.e9;
+        break;
+      case 12:
+        v = pdgInfo.pdgClass;
+        break;
+      case 13:
+        v = pdgInfo.lifetimeNs;
+        break;
+      case 14:
+        v = charge != 0. ? pt / (0.3 * 0.5) * 100. : 0.;
+        break;
+      case 15:
+        v = trackTransportZAtRadius(particle, 40.);
+        break;
+      case 16:
+        v = trackTransportZAtRadius(particle, 250.);
+        break;
+      case 17:
+        v = mediumCode;
+        break;
+      case 18:
+        v = std::isfinite(motherPdg) ? (motherPdg != 0. ? 1. : 0.) : missing;
+        break;
+      case 19:
+        v = code;
+        break;
+      case 20:
+        v = static_cast<double>(absCode);
+        break;
+      case 21:
+        v = energy;
+        break;
+      case 22:
+        v = px;
+        break;
+      case 23:
+        v = py;
+        break;
+      case 24:
+        v = pz;
+        break;
+      case 25:
+        v = momentum;
+        break;
+      case 26:
+        v = energy > std::abs(pz) ? 0.5 * std::log((energy + pz) / (energy - pz)) : missing;
+        break;
+      case 27:
+        v = particle.Vx() - eventX;
+        break;
+      case 28:
+        v = particle.Vy() - eventY;
+        break;
+      case 29:
+        v = particle.Vz() - eventZ;
+        break;
+      case 30:
+        v = std::hypot(particle.Vx() - eventX, particle.Vy() - eventY);
+        break;
       case 31: {
         const double dx = particle.Vx() - eventX, dy = particle.Vy() - eventY, dz = particle.Vz() - eventZ;
         v = std::sqrt(dx * dx + dy * dy + dz * dz);
         break;
       }
-      case 32: v = motherPdg; break;
-      case 33: v = std::abs(motherPdg); break;
-      default: break;
+      case 32:
+        v = motherPdg;
+        break;
+      case 33:
+        v = std::abs(motherPdg);
+        break;
+      default:
+        break;
     }
     out[i] = static_cast<float>(v);
   }

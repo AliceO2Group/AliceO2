@@ -155,7 +155,7 @@ class NativeTrees
 
  private:
   struct Node {
-    int feature = -1; // column in the selected row, negative for leaves
+    int feature = -1;  // column in the selected row, negative for leaves
     float value = 0.f; // threshold, or leaf value
     uint32_t trueChild = 0, falseChild = 0;
   };
@@ -385,10 +385,10 @@ class OnnxTrackTransport
  private:
   std::vector<char> mModelBytes; // Must outlive the session (members are destroyed in reverse order).
   o2::ml::OrtModel mModel;
-  std::unique_ptr<NativeTrees> mNative; // optional replacement of the onnxruntime call
+  std::unique_ptr<NativeTrees> mNative;    // optional replacement of the onnxruntime call
   static constexpr size_t MaxBatch = 8192; // bounds the input tensor of one model evaluation
-  std::mutex mMutex;          // the model session and its shape buffers
-  std::mutex mNavigatorMutex; // the navigator map
+  std::mutex mMutex;                       // the model session and its shape buffers
+  std::mutex mNavigatorMutex;              // the navigator map
   std::map<std::thread::id, std::unique_ptr<TGeoNavigator>> mNavigators;
   double mThreshold;
   int mOutputIndex;

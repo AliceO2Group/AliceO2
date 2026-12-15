@@ -386,7 +386,8 @@ BOOST_AUTO_TEST_CASE(Primary_mother_context_survives_event_chunking)
   event[1001] = particle(211, 502);
   std::vector<TParticle> chunk{event[1000], event[1001]};
   std::vector<double> context;
-  for (const auto& p : chunk) context.push_back(trackTransportPrimaryMotherPdg(p, event));
+  for (const auto& p : chunk)
+    context.push_back(trackTransportPrimaryMotherPdg(p, event));
   BOOST_CHECK_EQUAL(context[0], 2212.);
   BOOST_CHECK_EQUAL(context[1], 113.);
   // Old chunk-local lookup silently returns the photon for mother 0 and misses 502.
@@ -537,11 +538,11 @@ BOOST_AUTO_TEST_CASE(Track_transport_rules_cones_and_thresholds)
   using namespace o2::data::detail;
   ConeProtection cones("335:40;-84.5:40");
   BOOST_CHECK_EQUAL(cones.size(), 2u);
-  BOOST_CHECK(cones.protects(0., 0., 0., 0.1, 0., 10.));    // reaches z=335 at R = 3.35
-  BOOST_CHECK(!cones.protects(0., 0., 0., 2., 0., 10.));    // R = 67 at the plane
-  BOOST_CHECK(cones.protects(0., 0., 0., 0., 0.1, -5.));    // towards the C side
-  BOOST_CHECK(!cones.protects(0., 0., 400., 0., 0., 5.));   // already behind the A plane
-  BOOST_CHECK(!cones.protects(0., 0., 0., 1., 0., 0.));     // no longitudinal motion
+  BOOST_CHECK(cones.protects(0., 0., 0., 0.1, 0., 10.));  // reaches z=335 at R = 3.35
+  BOOST_CHECK(!cones.protects(0., 0., 0., 2., 0., 10.));  // R = 67 at the plane
+  BOOST_CHECK(cones.protects(0., 0., 0., 0., 0.1, -5.));  // towards the C side
+  BOOST_CHECK(!cones.protects(0., 0., 400., 0., 0., 5.)); // already behind the A plane
+  BOOST_CHECK(!cones.protects(0., 0., 0., 1., 0., 0.));   // no longitudinal motion
   BOOST_CHECK(!ConeProtection().protects(0., 0., 0., 0., 0., 1.));
   BOOST_CHECK_THROW(ConeProtection("335"), std::runtime_error);
   BOOST_CHECK_THROW(ConeProtection("0:40"), std::runtime_error);
@@ -551,10 +552,10 @@ BOOST_AUTO_TEST_CASE(Track_transport_rules_cones_and_thresholds)
   {
     std::ofstream out(path);
     out << "simnet-thresholds-v1 5 2\n0 0.1 1e9\n"
-        << "0.9 0.8\n"      // gamma
-        << "0.7 0.6\n"      // e+-
-        << "0.5 0.4\n"      // mu
-        << "0.3 0.2\n"      // hadrons
+        << "0.9 0.8\n"                  // gamma
+        << "0.7 0.6\n"                  // e+-
+        << "0.5 0.4\n"                  // mu
+        << "0.3 0.2\n"                  // hadrons
         << "0.15 1.0000000000000002\n"; // other, nothing rejected at high momentum
   }
   const ThresholdTable table(path);
@@ -563,7 +564,7 @@ BOOST_AUTO_TEST_CASE(Track_transport_rules_cones_and_thresholds)
   BOOST_CHECK_EQUAL(table.lookup(-11, 0., 0., 5., -1.), 0.6);
   BOOST_CHECK_EQUAL(table.lookup(211, 0.05, 0., 0., -1.), 0.3);
   BOOST_CHECK_EQUAL(table.lookup(1000020040, 0.1, 0., 0., -1.), 1.0000000000000002); // edge value belongs to the upper bin
-  BOOST_CHECK_EQUAL(table.lookup(22, 0., 0., 0., -1.), 0.9);                          // p = 0 is the first bin
+  BOOST_CHECK_EQUAL(table.lookup(22, 0., 0., 0., -1.), 0.9);                         // p = 0 is the first bin
   BOOST_CHECK_EQUAL(ThresholdTable().lookup(22, 1., 0., 0., 0.42), 0.42);
   {
     std::ofstream out(path);
@@ -599,9 +600,9 @@ BOOST_AUTO_TEST_CASE(Track_transport_rules_cones_and_thresholds)
     stack->setTrackRules("335:40");
     const int toward = push(*stack, 22, 0.1, 0., 10.), away = push(*stack, 22, 5., 0., 1.);
     stack->SetCurrentTrack(away);
-    BOOST_CHECK(!stack->transportTrack(engineOf(22, 5., 0., 1.), 0., 0., 0.));   // rejected: 0.8 >= 0.5
+    BOOST_CHECK(!stack->transportTrack(engineOf(22, 5., 0., 1.), 0., 0., 0.)); // rejected: 0.8 >= 0.5
     stack->SetCurrentTrack(toward);
-    BOOST_CHECK(stack->transportTrack(engineOf(22, 0.1, 0., 10.), 0., 0., 0.));  // flies at FT0: protected
+    BOOST_CHECK(stack->transportTrack(engineOf(22, 0.1, 0., 10.), 0., 0., 0.)); // flies at FT0: protected
     BOOST_CHECK_EQUAL(stack->GetCurrentTrackNumber(), toward);
   }
   {
