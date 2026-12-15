@@ -453,10 +453,10 @@ GPUd() void GPUTPCCFCheckPadBaseline::CheckBaselineCPU(int32_t nBlocks, int32_t 
   std::vector<Short8> localHipTbV(nVecPads, -1);
   std::vector<Short8> broadcastHipTbV(nVecPads, -1);
   std::vector<Short8> broadcastSatEndV(nVecPads, -1); // end of the saturated plateau of the neighboring triggers, only used by pads without a local trigger
-  std::vector<Short8> localSatStartV(nVecPads, -1); // start of the saturated plateau that triggered in the current chunk, only set for pads with a local trigger
-  std::vector<Short8> localSatEndV(nVecPads, -1);   // end of that plateau as far as seen in the current chunk
-  std::vector<Short8> plateauStartV(nVecPads, -1);  // first TB of the current / last saturated plateau on this pad
-  std::vector<Short8> plateauOpenV(nVecPads, 0);    // 1 while the previous TB was saturated
+  std::vector<Short8> localSatStartV(nVecPads, -1);   // start of the saturated plateau that triggered in the current chunk, only set for pads with a local trigger
+  std::vector<Short8> localSatEndV(nVecPads, -1);     // end of that plateau as far as seen in the current chunk
+  std::vector<Short8> plateauStartV(nVecPads, -1);    // first TB of the current / last saturated plateau on this pad
+  std::vector<Short8> plateauOpenV(nVecPads, 0);      // 1 while the previous TB was saturated
   std::vector<Short8> aboveThresholdStartV(nVecPads, -1);
   std::vector<Short8> activeHIPTailStartV(nVecPads, -1);
   std::vector<Short8> activeHIPTailEndV(nVecPads, -1);
