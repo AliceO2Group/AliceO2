@@ -34,10 +34,14 @@ struct OutboundItem {
     Send,
     /// Input being forwarded, to go out through the channel's ForwardingPolicy.
     Forward,
-    /// The oldest possible timeslice moved on. Ordered against the two above:
-    /// it tells whoever is downstream that nothing older is still coming, so if
-    /// it overtakes the data it describes, that data is dropped on arrival.
-    OldestPossible,
+    /// The oldest possible timeslice moved on, out through an output channel.
+    /// Ordered against the two above: it tells whoever is downstream that
+    /// nothing older is still coming, so if it overtakes the data it describes,
+    /// that data is dropped on arrival. Unlike Send it does not go through the
+    /// DataSender: it is not payload, and none of the accounting applies.
+    OldestPossibleOutput,
+    /// The same, out through a forward channel.
+    OldestPossibleForward,
   };
 
   Kind kind = Kind::Send;
@@ -62,9 +66,9 @@ size_t outboundQueueCapacity();
 /// queues, or leaving one of them to go out directly, reintroduces exactly the
 /// race this exists to prevent.
 ///
-/// Every item takes a parts slot, including OldestPossible which has none to
-/// carry. That keeps the inbox and the slots in lockstep, so available() alone
-/// says whether a push can succeed -- which callers who cannot retry depend on.
+/// The inbox and the parts slots are the same size and every item uses one of
+/// each, so available() alone says whether a push will succeed -- which callers
+/// who cannot retry depend on.
 ///
 /// Threading: writes may come from several producers; x9 makes each producer's
 /// own items keep their order relative to each other, which is what the
@@ -81,13 +85,10 @@ class OutboundQueue
   /// Hand over parts to be sent. On success they are moved in and `what.parts`
   /// is filled; on failure nothing is taken and the parts are left untouched.
   bool push(fair::mq::Parts& parts, OutboundItem what);
-  /// Hand over an item which carries nothing, i.e. an OldestPossible.
-  bool push(OutboundItem what);
-
   /// Take the next item, false if there is none.
   bool pop(OutboundItem& what);
 
-  /// The parts belonging to a popped item. Empty for an OldestPossible.
+  /// The parts belonging to a popped item.
   fair::mq::Parts& parts(uint32_t index) { return mParts[index]; }
 
   /// Give an index back once the item has been dealt with.

@@ -76,8 +76,9 @@ TEST_CASE("OutboundQueue keeps an OldestPossible behind the sends it describes")
   auto second = makeParts(transport.get(), 2);
   REQUIRE(queue.push(first, {.kind = OutboundItem::Kind::Send}));
   REQUIRE(queue.push(second, {.kind = OutboundItem::Kind::Forward}));
-  REQUIRE(queue.push({.kind = OutboundItem::Kind::OldestPossible,
-                      .oldestPossibleTimeslice = 42}));
+  auto third = makeParts(transport.get(), 3);
+  REQUIRE(queue.push(third, {.kind = OutboundItem::Kind::OldestPossibleOutput,
+                             .oldestPossibleTimeslice = 42}));
 
   OutboundItem got{};
   REQUIRE(queue.pop(got));
@@ -91,11 +92,9 @@ TEST_CASE("OutboundQueue keeps an OldestPossible behind the sends it describes")
   queue.release(got.parts);
 
   REQUIRE(queue.pop(got));
-  CHECK(got.kind == OutboundItem::Kind::OldestPossible);
+  CHECK(got.kind == OutboundItem::Kind::OldestPossibleOutput);
   CHECK(got.oldestPossibleTimeslice == 42);
-  // It carried nothing, but it still took a slot so that available() means
-  // what it says.
-  CHECK(queue.parts(got.parts).Size() == 0);
+  CHECK(stampOf(queue.parts(got.parts)) == 3);
   queue.release(got.parts);
 
   CHECK(queue.available() == 8);
@@ -117,8 +116,6 @@ TEST_CASE("OutboundQueue leaves the parts alone when it is full")
   REQUIRE_FALSE(queue.push(rejected, {}));
   CHECK(rejected.Size() == 1);
   CHECK(stampOf(rejected) == 3);
-  // An item with nothing to carry is refused on the same terms.
-  CHECK_FALSE(queue.push({.kind = OutboundItem::Kind::OldestPossible}));
 
   OutboundItem got{};
   REQUIRE(queue.pop(got));

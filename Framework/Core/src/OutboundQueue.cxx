@@ -93,16 +93,6 @@ bool OutboundQueue::push(fair::mq::Parts& parts, OutboundItem what)
   return true;
 }
 
-bool OutboundQueue::push(OutboundItem what)
-{
-  if (mFree.empty()) {
-    return false;
-  }
-  // Takes a slot like everything else even though it carries nothing, so that
-  // available() keeps meaning "a push will succeed".
-  return publish(what, mFree.back());
-}
-
 bool OutboundQueue::pop(OutboundItem& what)
 {
   return x9_read_from_shared_inbox(mInbox, sizeof(OutboundItem), &what);
