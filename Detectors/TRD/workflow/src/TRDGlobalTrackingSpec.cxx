@@ -121,7 +121,7 @@ void TRDGlobalTracking::updateTimeDependentParams(ProcessingContext& pc)
     config.configGRP.solenoidBzNominalGPU = GPUO2InterfaceUtils::getNominalGPUBz(*o2::base::GRPGeomHelper::instance().getGRPMagField());
     config.configProcessing.o2PropagatorUseGPUField = false;
     mRecoParam.init(o2::base::Propagator::Instance()->getNominalBz(), &config.configReconstruction);
-    pc.inputs().get<o2::trd::PadStatus*>("padstatus");  // called to trigger finaliseCCDB, pad status constant within a run and added to the mRecoParam object
+    pc.inputs().get<o2::trd::PadStatus*>("padstatus"); // called to trigger finaliseCCDB, pad status constant within a run and added to the mRecoParam object
 
     mRec->SetSettings(&config.configGRP, &config.configReconstruction, &config.configProcessing, &cfgRecoStep);
 
@@ -154,9 +154,8 @@ void TRDGlobalTracking::updateTimeDependentParams(ProcessingContext& pc)
       mBase->init(pc);
       mBase->setLocalGainFactors(pc.inputs().get<o2::trd::LocalGainFactor*>("localgainfactors").get());
     }
-
   }
-  
+
   pc.inputs().get<std::array<int, constants::MAXCHAMBER>*>("chamberstatus"); // called to trigger finaliseCCDB, chamber status can be updated within a run
 
   const auto& trackTune = TrackTuneParams::Instance();

@@ -132,8 +132,8 @@ class GPUTRDTracker_t : public GPUProcessor
     mFT0TriggeredBC = t;
     mNFT0BC = n;
   }
-  GPUd() void SetChamberStatus(int iDet, bool status) { mChamberStatus[iDet/8] |= (status ? uint8_t(1) << (iDet%8) : uint8_t(0)); }
-  GPUd() bool GetIsBadChamber(int iDet) const { return (mChamberStatus[iDet/8] & (uint8_t(1) << (iDet%8))); }
+  GPUd() void SetChamberStatus(int iDet, bool status) { mChamberStatus[iDet / 8] |= (status ? uint8_t(1) << (iDet % 8) : uint8_t(0)); }
+  GPUd() bool GetIsBadChamber(int iDet) const { return (mChamberStatus[iDet / 8] & (uint8_t(1) << (iDet % 8))); }
 
   GPUd() bool GetIsDebugOutputOn() const { return mDebugOutput; }
   GPUd() float GetMaxEta() const { return mMaxEta; }
@@ -181,7 +181,7 @@ class GPUTRDTracker_t : public GPUProcessor
   float mRoadZ = 18.f;                                           // in z, a constant search road is used
   float mTPCVdrift = 2.58f;                                      // TPC drift velocity used for shifting TPC tracks along Z
   GPUTRDTrackerDebug<TRDTRK>* mDebug;                            // debug output
-  uint8_t mChamberStatus[kNChambers/8+1] = {};                   // good (0) or bad (1) chamber from the CCDB, used for determining whether a track is findable
+  uint8_t mChamberStatus[kNChambers / 8 + 1] = {};               // good (0) or bad (1) chamber from the CCDB, used for determining whether a track is findable
 };
 } // namespace o2::gpu
 

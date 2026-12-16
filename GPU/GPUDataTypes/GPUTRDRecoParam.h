@@ -70,7 +70,7 @@ class GPUTRDRecoParam
   /// Get BC intervals for pile-up
   GPUd() int getPileUpRangeBefore() const { return mPileUpRangeBefore; }
   GPUd() int getPileUpRangeAfter() const { return mPileUpRangeAfter; }
-  
+
   // MCM status object
   GPUd() void SetMCMStatus(int iMCMRow, uint8_t status) { mMCMStatus[iMCMRow] = status; }
   GPUd() bool GetIsMCMMasked(int chamber, int row, int col) const { return (mMCMStatus[kNMCMRowsPerChamber * chamber + row] & (uint8_t(1) << col)); }
@@ -132,7 +132,7 @@ class GPUTRDRecoParam
   int mPileUpRangeBefore00{-10}; ///< maximal number of BC for which pile-up from previous collision has an influence
   int mPileUpMaxProb00{22};      ///< number of BC with respect to triggered BC for the event with maximal probability
   int mPileUpRangeAfter00{40};   ///< maximal number of BC for which pile-up from next collision has an influence
-  
+
   // MCM status (whether they are masked in hardware). It is constant within one run, so needs to be initialized only once
   uint8_t mMCMStatus[kNMCMRows]{};
 
