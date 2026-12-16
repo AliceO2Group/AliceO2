@@ -101,7 +101,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const&)
         const auto* header = DataRefUtils::getHeader<DataHeader*>(ref);
 
         bool dataGood = true;
-	auto payloadSize = DataRefUtils::getPayloadSize(ref);
+        auto payloadSize = DataRefUtils::getPayloadSize(ref);
         for (int j = 0; j < payloadSize / sizeof(FakeCluster); ++j) {
           float diff = std::abs(-inputDataTpc[j].x - inputDataTpcProcessed[j].x) +
                        std::abs(2 * inputDataTpc[j].y - inputDataTpcProcessed[j].y) +
