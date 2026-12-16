@@ -606,7 +606,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
         if (Param().rec.trd.skipAfterCrossingSector == 2) {
           // in this case, we skip the candidate and it remains non-findable
           // we insert the no update hypothesis
-          Hypothesis hypoNoUpdate(trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2() + Param().rec.trd.penaltyChi2);
+          Hypothesis hypoNoUpdate{trkWork->getNlayersFindable(), iCandidate, -1, trkWork->getChi2() + Param().rec.trd.penaltyChi2};
           InsertHypothesis(hypoNoUpdate, nCurrHypothesis, hypothesisIdxOffset);
           isOK = true;
           continue;
@@ -764,7 +764,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
             if (mRecoParam->getOverlapScore(tracklets[trkltIdx].GetQ0(), tracklets[trkltIdx].GetQ1(), tracklets[trkltIdx].GetQ2(), 1.f / CAMath::Sqrt(1.f + trkWork->getSnp() * trkWork->getSnp() / (1.f - trkWork->getSnp() * trkWork->getSnp()) + trkWork->getTgl() * trkWork->getTgl()), mTrackAttribs[iTrk].mDEdxTotTPC, nTrackletsChamber) < 0.2) {
               continue;
             }
-            Hypothesis hypo(trkWork->getNlayersFindable(), iCandidate, trkltIdx, trkWork->getChi2() + chi2);
+            Hypothesis hypo{trkWork->getNlayersFindable(), iCandidate, trkltIdx, trkWork->getChi2() + chi2};
             InsertHypothesis(hypo, nCurrHypothesis, hypothesisIdxOffset);
           } // end tracklet in window
         } // tracklet loop
