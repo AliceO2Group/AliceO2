@@ -64,6 +64,10 @@ struct DeviceSpecHelpers {
     OverrideServiceSpecs const& overrideServices = {});
 
   static void validate(WorkflowSpec const& workflow);
+  /// Pairs (earlier, later) of routes of @a device where the later one only
+  /// accepts what the earlier one accepts, so that it never receives anything.
+  /// Only concrete and data type matchers are compared.
+  static std::vector<std::pair<size_t, size_t>> shadowedInputRoutes(DeviceSpec const& device);
   static void dataProcessorSpecs2DeviceSpecs(
     const WorkflowSpec& workflow,
     std::vector<ChannelConfigurationPolicy> const& channelPolicies,
