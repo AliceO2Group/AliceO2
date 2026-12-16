@@ -131,6 +131,10 @@ void CheckClustersIOTOF(std::string clusfile = "tf3clusters.root",
   o2::base::GeometryManager::loadGeometry(inputGeom);
   auto* gman = o2::iotof::GeometryTGeo::Instance();
   gman->fillMatrixCache(o2::math_utils::bit2Mask(o2::math_utils::TransformType::L2G));
+  // chip index ranges from the geometry: ITOF = [0, nChipsITOF), OTOF = [nChipsITOF, nChipsIOTOF)
+  const int nChipsITOF = gman->getITOFNumberOfChips();
+  const int nChipsIOTOF = nChipsITOF + gman->getOTOFNumberOfChips();
+  std::cout << "CheckClustersIOTOF: nChipsITOF=" << nChipsITOF << ", nChipsOTOF=" << nChipsIOTOF - nChipsITOF << std::endl;
 
   // Cluster topologies dictionary
   TFile* clsTopoFile = TFile::Open(topodictfile.data(), "READ");
@@ -301,9 +305,9 @@ void CheckClustersIOTOF(std::string clusfile = "tf3clusters.root",
   auto canvXY = new TCanvas("canvXY", "", 1600, 800);
   canvXY->Divide(2, 1);
   canvXY->cd(1);
-  nt.Draw("cgy:cgx>>h_y_vs_x_IOTOF(1000, -100, 100, 1000, -100, 100)", "chip >= 0 && chip < 55488", "colz");
+  nt.Draw("cgy:cgx>>h_y_vs_x_IOTOF(1000, -100, 100, 1000, -100, 100)", Form("chip >= 0 && chip < %d", nChipsIOTOF), "colz");
   canvXY->cd(2);
-  nt.Draw("cgy:cgz>>h_y_vs_z_IOTOF(1000, -400, 400, 1000, -100, 100)", "chip >= 0 && chip < 55488", "colz");
+  nt.Draw("cgy:cgz>>h_y_vs_z_IOTOF(1000, -400, 400, 1000, -100, 100)", Form("chip >= 0 && chip < %d", nChipsIOTOF), "colz");
   canvXY->SaveAs("tf3clusters_y_vs_x_vs_z.pdf");
   canvXY->SaveAs("tf3clusters_y_vs_x_vs_z.root");
 
@@ -313,13 +317,13 @@ void CheckClustersIOTOF(std::string clusfile = "tf3clusters.root",
   auto canvdXdZ = new TCanvas("canvdXdZ", "", 1600, 800);
   canvdXdZ->Divide(2, 1);
   canvdXdZ->cd(1);
-  nt.Draw(Form("dx:dz>>h_dx_vs_dz_ITOF(600, -%f, %f, 600, -%f, %f)", canvaEdgeRow, canvaEdgeRow, canvaEdgeCol, canvaEdgeCol), "chip >= 0 && chip < 1920", "colz");
+  nt.Draw(Form("dx:dz>>h_dx_vs_dz_ITOF(600, -%f, %f, 600, -%f, %f)", canvaEdgeRow, canvaEdgeRow, canvaEdgeCol, canvaEdgeCol), Form("chip >= 0 && chip < %d", nChipsITOF), "colz");
   addTLines(chipInfo.PitchRow, chipInfo.PitchCol);
   auto h = (TH2F*)gPad->GetPrimitive("h_dx_vs_dz_ITOF");
   Info("ITOF", "RMS(dx)=%.1f mu", h->GetRMS(2) * 1e4);
   Info("ITOF", "RMS(dz)=%.1f mu", h->GetRMS(1) * 1e4);
   canvdXdZ->cd(2);
-  nt.Draw(Form("dx:dz>>h_dx_vs_dz_OTOF(600, -%f, %f, 600, -%f, %f)", canvaEdgeRow, canvaEdgeRow, canvaEdgeCol, canvaEdgeCol), "chip >= 1920 && chip < 55488", "colz");
+  nt.Draw(Form("dx:dz>>h_dx_vs_dz_OTOF(600, -%f, %f, 600, -%f, %f)", canvaEdgeRow, canvaEdgeRow, canvaEdgeCol, canvaEdgeCol), Form("chip >= %d && chip < %d", nChipsITOF, nChipsIOTOF), "colz");
   addTLines(chipInfo.PitchRow, chipInfo.PitchCol);
   h = (TH2F*)gPad->GetPrimitive("h_dx_vs_dz_OTOF");
   Info("OTOF", "RMS(dx)=%.1f mu", h->GetRMS(2) * 1e4);
