@@ -18,6 +18,8 @@
 #include <TGeoMatrix.h>
 #include <cmath>
 #include <limits>
+#include <cstdio>
+#include <string>
 
 #include "DetectorsBase/Stack.h"
 #include "ITSMFTSimulation/Hit.h"
@@ -77,14 +79,18 @@ double solveQuadrantDeltaPhi(int nTilesPhi, double rMin, double totalBoundaryWid
 Detector::Detector()
   : o2::base::DetImpl<Detector>("RCH", true),
     mTrackData(),
-    mHits(o2::utils::createSimVector<o2::itsmft::Hit>())
+    mHits(o2::utils::createSimVector<Hit>()),
+    mAerogelTrackHits(o2::utils::createSimVector<Hit>()),
+    mPhotoPlaneTrackHits(o2::utils::createSimVector<Hit>())
 {
 }
 
 Detector::Detector(bool active)
   : o2::base::DetImpl<Detector>("RCH", true),
     mTrackData(),
-    mHits(o2::utils::createSimVector<o2::itsmft::Hit>())
+    mHits(o2::utils::createSimVector<Hit>()),
+    mAerogelTrackHits(o2::utils::createSimVector<Hit>()),
+    mPhotoPlaneTrackHits(o2::utils::createSimVector<Hit>())
 {
   auto& richPars = RICHBaseParam::Instance();
   mRings.resize(richPars.nRings);
@@ -92,25 +98,124 @@ Detector::Detector(bool active)
   LOGP(info, "Summary of RICH configuration:\n\tNumber of rings: {}\n\tNumber of tiles per ring: {}", mRings.size(), mNTiles);
 }
 
-Detector::~Detector()
+// A Geant4 MT worker must never share mutable hit vectors or per-event sets.
+Detector::Detector(const Detector& rhs)
+  : o2::base::DetImpl<Detector>(rhs),
+    mTrackData(),
+    mGeometryTGeo(rhs.mGeometryTGeo),
+    mHits(o2::utils::createSimVector<Hit>()),
+    mAerogelTrackHits(o2::utils::createSimVector<Hit>()),
+    mPhotoPlaneTrackHits(o2::utils::createSimVector<Hit>()),
+    mRings(rhs.mRings),
+    mNumberOfRings(rhs.mNumberOfRings),
+    mNTiles(rhs.mNTiles),
+    mMaximumHalfLength(rhs.mMaximumHalfLength),
+    mThetaBi(rhs.mThetaBi),
+    mR0Tilt(rhs.mR0Tilt),
+    mZ0Tilt(rhs.mZ0Tilt),
+    mLAerogelZ(rhs.mLAerogelZ),
+    mTRplusG(rhs.mTRplusG),
+    mMinRadialMirror(rhs.mMinRadialMirror),
+    mMaxRadialMirror(rhs.mMaxRadialMirror),
+    mMaxRadialRadiator(rhs.mMaxRadialRadiator),
+    mVMirror1(rhs.mVMirror1),
+    mVMirror2(rhs.mVMirror2),
+    mVTile1(rhs.mVTile1),
+    mVTile2(rhs.mVTile2),
+    mR0Radiator(rhs.mR0Radiator),
+    mR0PhotoDet(rhs.mR0PhotoDet)
+{
+  // Forward/backward geometry objects are only needed to construct geometry.
+  if (RICHBaseParam::Instance().enableFWDRich) {
+    mFWDRich = rhs.mFWDRich;
+  }
+  if (RICHBaseParam::Instance().enableBWDRich) {
+    mBWDRich = rhs.mBWDRich;
+  }
+}
+
+void Detector::releaseOwnedHits()
 {
   if (mHits) {
     o2::utils::freeSimVector(mHits);
+    mHits = nullptr;
+  }
+  if (mAerogelTrackHits) {
+    o2::utils::freeSimVector(mAerogelTrackHits);
+    mAerogelTrackHits = nullptr;
+  }
+  if (mPhotoPlaneTrackHits) {
+    o2::utils::freeSimVector(mPhotoPlaneTrackHits);
+    mPhotoPlaneTrackHits = nullptr;
+  }
+}
+
+Detector::~Detector()
+{
+  // DetImpl owns the cached rotating buffers once initializeLate has created them.
+  if (!mUsesBufferedHits) {
+    releaseOwnedHits();
+  }
+}
+
+void Detector::createHitBuffers()
+{
+  // The base implementation allocates all collections via setHits. Release the
+  // initial serial buffers before replacing their pointers. Base destructor owns
+  // all of the rotating buffers, including the currently selected one.
+  releaseOwnedHits();
+  mUsesBufferedHits = true;
+  o2::base::DetImpl<Detector>::createHitBuffers();
+}
+
+bool Detector::setHits(int iColl, std::vector<Hit>* ptr)
+{
+  // DetImpl expects true when there is another collection after this one.
+  switch (iColl) {
+    case 0:
+      mHits = ptr;
+      return true;
+    case 1:
+      mAerogelTrackHits = ptr;
+      return true;
+    case 2:
+      mPhotoPlaneTrackHits = ptr;
+      return false;
+    default:
+      return false;
+  }
+}
+
+std::string Detector::getHitBranchNames(int probe) const
+{
+  switch (probe) {
+    case 0:
+      return addNameTo("Hit");
+    case 1:
+      return addNameTo("AerogelTrackHit");
+    case 2:
+      return addNameTo("PhotoPlaneTrackHit");
+    default:
+      return {};
   }
 }
 
 void Detector::ConstructGeometry()
 {
+  const auto& cfg = RICHBaseParam::Instance();
+  if (cfg.enableAerogelTrackReference || cfg.enablePhotoPlaneTrackReference) {
+    if (!std::isfinite(cfg.trackReferenceMinMomentum) || cfg.trackReferenceMinMomentum < 0. ||
+        cfg.nRings <= 0 || cfg.nTiles <= 0 ||
+        static_cast<long long>(cfg.nRings) * cfg.nTiles > 65536) {
+      LOGP(fatal, "RICH: invalid auxiliary track-reference momentum threshold or sector count");
+    }
+  }
   createMaterials();
   createGeometry();
 }
 
 void Detector::createMaterials()
 {
-  auto& richPars = RICHBaseParam::Instance();
-  const double nGasEffective = richPars.nGasEffective;
-  const double nAerogelEffective = richPars.nAerogelEffective;
-
   int ifield = 2;      // ?
   float fieldm = 10.0; // ?
   o2::base::Detector::initFieldTrackingParams(ifield, fieldm);
@@ -329,6 +434,13 @@ void Detector::createMaterials()
 
   o2::base::Detector::Mixture(14, "HTCC$", aHTCC, zHTCC, dHTCC, 2, wHTCC);
   o2::base::Detector::Medium(14, "HTCC$", 14, 0, ifield, fieldm, tmaxfdHTCC, stemaxHTCC, deemaxHTCC, epsilHTCC, stminHTCC);
+}
+
+void Detector::ConstructOpGeometry()
+{
+  auto& richPars = RICHBaseParam::Instance();
+  const double nGasEffective = richPars.nGasEffective;
+  const double nAerogelEffective = richPars.nAerogelEffective;
 
   // Optical properties
   auto* mc = TVirtualMC::GetMC();
@@ -707,7 +819,12 @@ void Detector::defineSensitiveVolumes()
   LOGP(info, "Adding RICH Sensitive Volumes");
 
   // The names of the RICH sensitive volumes have the format: Ring(0...mRings.size()-1)
-  for (auto ring : mRings) {
+  const auto& cfg = RICHBaseParam::Instance();
+  for (int i = 0; i < int(mRings.size()); ++i) {
+    if (!cfg.oddGeom && i == cfg.nRings / 2) {
+      continue;
+    }
+    const auto& ring = mRings[i];
     for (int j = 0; j < ring.getNTiles(); j++) {
       volumeName = Form("%s_%d_%d", GeometryTGeo::getRICHSensorPattern(), ring.getPosId(), j);
       LOGP(info, "Trying {}", volumeName.Data());
@@ -719,6 +836,20 @@ void Detector::defineSensitiveVolumes()
       }
       LOGP(info, "Adding RICH Sensitive Volume {}", v->GetName());
       AddSensitiveVolume(v);
+      auto addReference = [&](const char* prefix) {
+        TString name = Form("%s_%d_%d", prefix, ring.getPosId(), j);
+        auto* reference = geoManager->GetVolume(name.Data());
+        if (!reference) {
+          LOGP(fatal, "RICH: missing reference volume {}", name.Data());
+        }
+        AddSensitiveVolume(reference);
+      };
+      if (cfg.enableAerogelTrackReference) {
+        addReference("RCHAerogelTrackRef");
+      }
+      if (cfg.enablePhotoPlaneTrackReference) {
+        addReference("RCHPhotoPlaneTrackRef");
+      }
     }
   }
 }
@@ -732,7 +863,11 @@ void Detector::Register()
   // it will exist only during the simulation
 
   if (FairRootManager::Instance()) {
-    FairRootManager::Instance()->RegisterAny(addNameTo("Hit").data(), mHits, true);
+    // RegisterAny takes the address of the pointer itself (T*&), so pass
+    // the member pointers directly, not a temporary returned by getHits().
+    FairRootManager::Instance()->RegisterAny(getHitBranchNames(0).c_str(), mHits, true);
+    FairRootManager::Instance()->RegisterAny(getHitBranchNames(1).c_str(), mAerogelTrackHits, true);
+    FairRootManager::Instance()->RegisterAny(getHitBranchNames(2).c_str(), mPhotoPlaneTrackHits, true);
   }
 }
 
@@ -740,11 +875,61 @@ void Detector::Reset()
 {
   if (!o2::utils::ShmManager::Instance().isOperational()) {
     mHits->clear();
+    mAerogelTrackHits->clear();
+    mPhotoPlaneTrackHits->clear();
   }
+  mSeenAerogelTracks.clear();
+  mSeenPhotoPlaneTracks.clear();
+}
+
+bool Detector::processTrackReference(int collection, int sector)
+{
+  // Record the actual VMC entrance state, not an extrapolation. For the
+  // 10 um slab its entrance is within 5 um (normal coordinate) of the midpoint.
+  if (!fMC->IsTrackEntering() || fMC->TrackCharge() == 0. || fMC->TrackPid() == 50000050) {
+    return false;
+  }
+  TLorentzVector position, momentum;
+  fMC->TrackMomentum(momentum);
+  if (!std::isfinite(momentum.P()) || momentum.P() <= RICHBaseParam::Instance().trackReferenceMinMomentum) {
+    return false;
+  }
+  auto* stack = static_cast<o2::data::Stack*>(fMC->GetStack());
+  const int track = stack->GetCurrentTrackNumber();
+  auto& seen = collection == 1 ? mSeenAerogelTracks : mSeenPhotoPlaneTracks;
+  if (!seen.insert(track).second) {
+    return false;
+  }
+  fMC->TrackPosition(position);
+  constexpr unsigned char status = Hit::kTrackEntering;
+  getHits(collection)->emplace_back(track, sector, position.Vect(), position.Vect(), momentum.Vect(), momentum.E(), position.T(), 0., status, status);
+  // Required to keep/remap MC tracks that only crossed an auxiliary plane.
+  stack->addHit(GetDetId());
+  return true;
 }
 
 bool Detector::ProcessHits(FairVolume* vol)
 {
+  // Dispatch auxiliary volumes before the silicon response (including charged
+  // hit state and optical processing). Sector encodes ring*nTiles + tile.
+  const char* name = fMC->CurrentVolName();
+  if (name) {
+    int ring = -1, tile = -1;
+    int collection = 0;
+    if (std::sscanf(name, "RCHAerogelTrackRef_%d_%d", &ring, &tile) == 2) {
+      collection = 1;
+    } else if (std::sscanf(name, "RCHPhotoPlaneTrackRef_%d_%d", &ring, &tile) == 2) {
+      collection = 2;
+    }
+    if (collection) {
+      const auto& cfg = RICHBaseParam::Instance();
+      if (ring < 0 || ring >= cfg.nRings || tile < 0 || tile >= cfg.nTiles) {
+        LOGP(fatal, "RICH: invalid auxiliary reference volume {}", name);
+      }
+      return processTrackReference(collection, ring * cfg.nTiles + tile);
+    }
+  }
+
   // This method is called from the MC stepping
 
   constexpr int kOpticalPhotonPDG = 50000050;

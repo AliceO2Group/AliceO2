@@ -1,0 +1,7 @@
+numpy
+pandas
+uproot>=5
+xgboost>=2
+matplotlib
+
+awkward>=2
