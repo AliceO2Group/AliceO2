@@ -69,6 +69,12 @@ If no sampling policies are specified, Dispatcher will not be spawned.
 
 The [o2-datasampling-pod-and-root](https://github.com/AliceO2Group/AliceO2/blob/dev/Utilities/DataSampling/test/dataSamplingPodAndRoot.cxx) workflow can serve as a usage example.
 
+### Shallow copy of sampled data
+
+By default, the Dispatcher sends a deep copy of each sampled payload. Setting the environment variable
+`O2_DATASAMPLING_SHALLOW_COPY=1` in the Dispatcher's environment makes it forward a shallow copy instead. 
+Any value other than `0` or an empty one enables it.
+
 ## Data Sampling Conditions
 
 The following sampling conditions are available. When more than one is used, a positive decision is taken when all the conditions are fulfilled.
