@@ -552,7 +552,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::FollowProlongation(PROP* prop, TRDTRK
   const int32_t nMaxChambersToSearch = 4;
 
   // track is already propagated at the TPC outer radius
-  int sectorTPC = GetSector(trkWork->getAlpha());
+  auto sectorTPC = GetSector(trkWork->getAlpha());
 
   mDebug->SetGeneralInfo(mNEvents, mNTracks, iTrk, t->getPt());
 
