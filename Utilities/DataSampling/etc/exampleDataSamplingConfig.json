@@ -4,7 +4,7 @@
       "id": "simpleQcTask",
       "active": "true",
       "machines": [],
-      "query": "TPC_CLUSTERS_S:TPC/CLUSTERS;TPC_CLUSTERS_P_S/TPC/CLUSTERS_P",
+      "query": "TPC_CLUSTERS_S:TPC/CLUSTERS;TPC_CLUSTERS_P_S:TPC/CLUSTERS_P",
       "samplingConditions": [
         {
           "condition": "random",
@@ -18,7 +18,7 @@
       "id": "rootQcTask",
       "active": "true",
       "machines": [],
-      "query": "TST_HISTOS_S:TST/HISTOS/0;TST_STRING_S/TST/STRING/0",
+      "query": "TST_HISTOS_S:TST/HISTOS/0;TST_STRING_S:TST/STRING/0",
       "samplingConditions": [
         {
           "condition": "random",

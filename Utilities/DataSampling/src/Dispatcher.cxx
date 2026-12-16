@@ -28,6 +28,8 @@
 #include <fairmq/Message.h>
 #include <Configuration/ConfigurationInterface.h>
 #include <Configuration/ConfigurationFactory.h>
+#include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 
 using namespace o2::configuration;
@@ -75,6 +77,10 @@ void Dispatcher::init(InitContext& ctx)
 
   auto& spec = ctx.services().get<const DeviceSpec>();
   mDeviceID.runtimeInit(std::string_view{spec.id.c_str(), DataSamplingHeader::deviceIDTypeSize});
+
+  const char* shallowCopy = getenv("O2_DATASAMPLING_SHALLOW_COPY");
+  mShallowCopy = shallowCopy != nullptr && shallowCopy[0] != '\0' && strcmp(shallowCopy, "0") != 0;
+  LOG(info) << "Sampled payloads are forwarded as " << (mShallowCopy ? "shallow copies (O2_DATASAMPLING_SHALLOW_COPY is set)" : "deep copies");
 }
 
 header::Stack extractAdditionalHeaders(const char* inputHeaderStack)
@@ -197,8 +203,11 @@ DataSamplingHeader Dispatcher::prepareDataSamplingHeader(const DataSamplingPolic
 void Dispatcher::send(DataAllocator& dataAllocator, const DataRef& inputData, fair::mq::Message* inputPayload, const Output& output) const
 {
   const auto* inputHeader = DataRefUtils::getHeader<header::DataHeader*>(inputData);
-  const auto payloadSize = DataRefUtils::getPayloadSize(inputData);
-  // Shallow copy when we have the original message and it is exactly the payload described by the header.
+  if (!mShallowCopy) {
+    dataAllocator.snapshot(output, inputData.payload, DataRefUtils::getPayloadSize(inputData), inputHeader->payloadSerializationMethod);
+    return;
+  }
+  // Shallow copy
   if (inputPayload) {
     dataAllocator.forwardPayload(output, *inputPayload, inputHeader->payloadSerializationMethod);
   } else {

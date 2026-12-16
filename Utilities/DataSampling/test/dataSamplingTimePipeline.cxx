@@ -87,8 +87,8 @@ WorkflowSpec defineDataProcessing(ConfigContext const&)
   DataProcessorSpec simpleQcTask{
     "simpleQcTask",
     Inputs{
-      { "TPC_CLUSTERS_S",   { "DS", "simpleQcTask0" } },
-      { "TPC_CLUSTERS_P_S", { "DS", "simpleQcTask1" } }
+      { "TPC_CLUSTERS_S",   { "DS", "simpleQcTask0" }, Lifetime::Sporadic },
+      { "TPC_CLUSTERS_P_S", { "DS", "simpleQcTask1" }, Lifetime::Sporadic }
     },
     Outputs{},
     AlgorithmSpec{
