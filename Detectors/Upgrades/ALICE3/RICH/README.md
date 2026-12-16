@@ -101,9 +101,6 @@ sh /path/to/O2/Detectors/Upgrades/ALICE3/RICH/macros/SetupRICH.sh
 | `debug_RICH_readout.py` | Inspect and plot digitizer readout diagnostics. |
 | `run_RICH_electronics_scan.sh` | Compile and run the standalone numerical electronics-response scanner (`scanRICHElectronics.cxx`). |
 | `plot_RICH_electronics_scan.py` | Plot the output of the electronics scan. |
-| `debug_RICH_digitization.sh` | Source-tree digitization diagnostic utility; the workflow entry point is the version in `macros/`. |
-
-The CSV files in [`simulation/example_electronics_scan/`](simulation/example_electronics_scan/) are numerical smoke-test examples. See the [example README](simulation/example_electronics_scan/README.txt).
 
 ## Calibration and configuration
 
