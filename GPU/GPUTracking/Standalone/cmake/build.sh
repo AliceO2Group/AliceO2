@@ -1,0 +1,1 @@
+../../../GPUStandalone/cmake/build.sh
