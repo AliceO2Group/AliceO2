@@ -85,6 +85,7 @@
 #include "TPCBase/ParameterElectronics.h"
 #include "GPUTPCGMMergedTrackHit.h"
 #include "TOFBase/Utils.h"
+#include "TOFWorkflowUtils/DataModel.h"
 #include "O2Version.h"
 #include "TMath.h"
 #include "MathUtils/Utils.h"
@@ -2097,6 +2098,34 @@ void AODProducerWorkflowDPL::run(ProcessingContext& pc)
     trdExtraCursor = createTableCursor<o2::aod::TRDsExtra>(pc);
   }
 
+  // TOF tables
+  if (mEnableTOFmult) {
+    auto tofCursor = createTableCursor<o2::aod::TOFMultAndAccept>(pc);
+
+    auto multVec = pc.inputs().get<std::vector<int>>("tofmult");
+    auto effInRow = pc.inputs().get<std::vector<float>>("tofeff");
+
+    std::vector<uint16_t> multQuantized, acceptQuantized;
+    multQuantized.reserve(multVec.size());
+    acceptQuantized.reserve(multVec.size());
+    uint32_t startingOrbit = tinfo.firstTForbit;
+    for (int bc = 0; bc < multVec.size(); bc++) {
+      const auto& v = multVec[bc];
+      int orbit = bc / o2::constants::lhc::LHCMaxBunches;
+      bool keepfullorbit = (orbit % 16 == 8);
+      if (keepfullorbit || v > 2) { // filter low hit multiplicity but one orbit over 16
+        multQuantized.push_back(static_cast<uint16_t>(v));
+      } else {
+        multQuantized.push_back(static_cast<uint16_t>(0));
+      }
+    }
+    for (const float& v : effInRow) {
+      acceptQuantized.push_back(static_cast<uint16_t>(v * 65536));
+    }
+
+    tofCursor(multQuantized, acceptQuantized, startingOrbit);
+  }
+
   // Declare MC cursors type without adding the output for a table
   o2::framework::Produces<o2::aod::McCollisionLabels> mcColLabelsCursor;
   o2::framework::Produces<o2::aod::McCollisions> mcCollisionsCursor;
@@ -3529,7 +3558,7 @@ void AODProducerWorkflowDPL::endOfStream(EndOfStreamContext& /*ec*/)
   mStreamer.reset();
 }
 
-DataProcessorSpec getAODProducerWorkflowSpec(GID::mask_t src, bool enableSV, bool enableStrangenessTracking, bool useMC, bool CTPConfigPerRun, bool enableFITextra, bool enableTRDextra)
+DataProcessorSpec getAODProducerWorkflowSpec(GID::mask_t src, bool enableSV, bool enableStrangenessTracking, bool useMC, bool CTPConfigPerRun, bool enableFITextra, bool enableTRDextra, bool enableTOFmult)
 {
   auto dataRequest = std::make_shared<DataRequest>();
   dataRequest->inputs.emplace_back("ctpconfig", "CTP", "CTPCONFIG", 0, Lifetime::Condition, ccdbParamSpec("CTP/Config/Config", CTPConfigPerRun));
@@ -3620,6 +3649,14 @@ DataProcessorSpec getAODProducerWorkflowSpec(GID::mask_t src, bool enableSV, boo
     OutputSpec{"TFF", "TFFilename"},
     OutputSpec{"AMD", "AODMetadataKeys"},
     OutputSpec{"AMD", "AODMetadataVals"}};
+
+  // TOF tables
+  if (enableTOFmult) {
+    outputs.push_back(OutputForTable<TOFMultAndAccept>::spec());
+    dataRequest->inputs.emplace_back("tofmult", o2::header::gDataOriginTOF, "CLUSTERSMULT", 0);
+    dataRequest->inputs.emplace_back("tofeff", o2::header::gDataOriginTOF, "EFFINROW", 0);
+  }
+
   /// Extra tables
   if (enableTRDextra) {
     outputs.push_back(OutputForTable<TRDsExtra>::spec());
@@ -3650,7 +3687,7 @@ DataProcessorSpec getAODProducerWorkflowSpec(GID::mask_t src, bool enableSV, boo
     "aod-producer-workflow",
     dataRequest->inputs,
     outputs,
-    AlgorithmSpec{adaptFromTask<AODProducerWorkflowDPL>(src, dataRequest, ggRequest, enableSV, useMC, enableFITextra, enableTRDextra)},
+    AlgorithmSpec{adaptFromTask<AODProducerWorkflowDPL>(src, dataRequest, ggRequest, enableSV, useMC, enableFITextra, enableTRDextra, enableTOFmult)},
     Options{
       ConfigParamSpec{"run-number", VariantType::Int64, -1L, {"The run-number. If left default we try to get it from DPL header."}},
       ConfigParamSpec{"aod-timeframe-id", VariantType::Int64, -1L, {"Set timeframe number"}},

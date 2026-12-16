@@ -57,6 +57,7 @@ void ClusterReader::run(ProcessingContext& pc)
 
   pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERS", 0}, mClusters);
   pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERSMULT", 0}, mClustersMult);
+  pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "EFFINROW", 0}, mEffInRow);
   if (mUseMC) {
     pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERSMCTR", 0}, mLabels);
   }
@@ -81,7 +82,11 @@ void ClusterReader::connectTree(const std::string& filename)
   } else {
     mClustersMult.resize(o2::base::GRPGeomHelper::instance().getNHBFPerTF() * o2::constants::lhc::LHCMaxBunches);
   }
-
+  if (mTree->GetBranch("TOFrowEff")) {
+    mTree->SetBranchAddress("TOFrowEff", &mEffInRowPtr);
+  } else {
+    mEffInRow.resize(o2::base::GRPGeomHelper::instance().getNHBFPerTF() * 3);
+  }
   if (mUseMC) {
     mTree->SetBranchAddress("TOFClusterMCTruth", &mLabelsPtr);
   }
@@ -93,6 +98,7 @@ DataProcessorSpec getClusterReaderSpec(bool useMC)
   std::vector<OutputSpec> outputs;
   outputs.emplace_back(o2::header::gDataOriginTOF, "CLUSTERS", 0, Lifetime::Timeframe);
   outputs.emplace_back(o2::header::gDataOriginTOF, "CLUSTERSMULT", 0, Lifetime::Timeframe);
+  outputs.emplace_back(o2::header::gDataOriginTOF, "EFFINROW", 0, Lifetime::Timeframe);
   if (useMC) {
     outputs.emplace_back(o2::header::gDataOriginTOF, "CLUSTERSMCTR", 0, Lifetime::Timeframe);
   }
