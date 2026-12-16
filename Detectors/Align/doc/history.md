@@ -3408,3 +3408,25 @@ chi2/dca^2: <dcaR> -1.0 um (BP: 0.1), per half (dcaX, dcaY) bottom (+11.8, -0.1)
 +10). The B0 offsets at the vertex are those of every B+-anchored fit (<dcaR> -35.7 um; bottom dcaY +50, top -31 um):
 this geometry is for B+, not for the B0 vertex. solA13bV2BPB0NV is taken for B+: it keeps the B+ vertex and internal
 quality of solA13bV1BP, reduces the tangential offset of the bottom half, and fixes the internal shape seen by B0.
+
+## 2026-12-16: B0 adaptation of solA13bV2BPB0NV -- only the halves re-fitted on B0 with vertex, translations only
+
+To use the B+ geometry on B0 data, every parameter is started at solA13bV2BPB0NV (`AlignParams.startFromMilleRes`, all
+7374 labels written to mp2param.txt at its values) and only the halves are freed, no constraint equations, pede
+`inversion` on the 20 `mille_B0Bis` files (with vertex). With half TX,TY,TZ,RX,RY free (`MFT_RB_B0halves.json`,
+solA13bV2BPB0NV_B0H) the halves run antisymmetrically along a rotation about a point near the IP (pivot z = +3 ... +5 cm):
+RX -0.66 / +0.58 mrad, RY +0.72 / -0.77 mrad, TX -328 / +355 um, TY -347 / +300 um at the half origin (z = -46 cm), i.e.
+0.4-0.5 mm at the disks. Straight tracks from the vertex measure such a rotation only through the vertex z spread, and the
+mechanics excludes it, so the rotations are left fixed. Translations only (`MFT_RB_B0halvesT.json`, solA13bV2BPB0NV_B0HT):
+bottom (TX, TY, TZ) -8.7, -50.9, +168 um, top +13.6, +38.0, +89 um (errors 0.1 / 0.1 / 1.2 um), matching the B0 offsets
+at the vertex of the B+ geometry (dcaY +50 / -31 um) and the B0 / B+ longitudinal tension. chi2 340.31M against 339.97M
+with the rotations (351.9M ndf), 15.6 % of the B0 records rejected in both (12.6 % of the B0 records without vertex in solA13bV2BPB0NV).
+
+## 2026-12-16: solA13bV2BPB0NV_B0HT debug residuals -- the B0 vertex offsets are gone, the all-pair <dcaX> profile cannot show it
+
+Internal residuals unchanged. On B0, retained pairs weighted with chi2/dca^2 (|Z_PV| < 12 cm), (dcaX, dcaY, dcaR) bottom
+(-1.0, -3.5, +0.3), top (-0.5, +6.7, +2.4) um against (+6.9, +50.3, -44.2), (-12.6, -31.4, -26.9) for solA13bV2BPB0NV.
+On B+ it moves them away by the same amounts (bottom (+4.0, -59.7, +58.0), top (+10.0, +37.0, +38.9)): it is a B0 geometry.
+The `<dcaX>` vs Z_PV profile of MFTResid.C (dcaSel = 0) stays at ~+17 um in both geometries and in CDBIni: it averages every
+(track, candidate vertex) pair out to 1 cm over both halves, and at |Z_PV| < 5 cm the 38 % of pairs not retained average
++43.5 / +46.2 um, the retained ones -2.4 / -0.2 um; the half corrections, of opposite sign, cancel in the sum besides.
