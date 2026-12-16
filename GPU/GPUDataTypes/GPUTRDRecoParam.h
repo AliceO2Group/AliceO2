@@ -47,6 +47,9 @@ class GPUTRDRecoParam
     recalcTrkltCov(tilt, snp, rowSize, cov.data(), pull, occupancy, overlapScore);
   }
 #endif
+  enum EGPUTRDRecoParam { kNMCMRowsPerChamber = 16,
+                          kNMCMRows = 8640 };
+
   GPUd() void recalcTrkltCov(const float tilt, const float snp, const float rowSize, float* cov, const float pull = 0., const int occupancy = 0, const float overlapScore = 1.) const;
   GPUd() float getRPhiRes(float snp, float pull = 0.f, int occupancy = 0, float overlapScore = 1.) const;
   GPUd() float getDyRes(float snp, int occupancy = 0) const { return mDyA2 + mDyC2 * (snp - mLorentzAngle) * (snp - mLorentzAngle) + mOccDyA * occupancy; } // a^2 + c^2 * (snp - b)^2
@@ -67,6 +70,10 @@ class GPUTRDRecoParam
   /// Get BC intervals for pile-up
   GPUd() int getPileUpRangeBefore() const { return mPileUpRangeBefore; }
   GPUd() int getPileUpRangeAfter() const { return mPileUpRangeAfter; }
+  
+  // MCM status object
+  GPUd() void SetMCMStatus(int iMCMRow, uint8_t status) { mMCMStatus[iMCMRow] = status; }
+  GPUd() bool GetIsMCMMasked(int chamber, int row, int col) const { return (mMCMStatus[kNMCMRowsPerChamber * chamber + row] & (uint8_t(1) << col)); }
 
  private:
   // tracklet error parameterization depends on the magnetic field
@@ -125,8 +132,11 @@ class GPUTRDRecoParam
   int mPileUpRangeBefore00{-10}; ///< maximal number of BC for which pile-up from previous collision has an influence
   int mPileUpMaxProb00{22};      ///< number of BC with respect to triggered BC for the event with maximal probability
   int mPileUpRangeAfter00{40};   ///< maximal number of BC for which pile-up from next collision has an influence
+  
+  // MCM status (whether they are masked in hardware). It is constant within one run, so needs to be initialized only once
+  uint8_t mMCMStatus[kNMCMRows]{};
 
-  ClassDefNV(GPUTRDRecoParam, 4);
+  ClassDefNV(GPUTRDRecoParam, 5);
 };
 
 /// Get tracklet r-phi resolution for given phi angle

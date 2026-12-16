@@ -65,9 +65,7 @@ class GPUTRDTracker_t : public GPUProcessor
   enum EGPUTRDTracker { kNLayers = 6,
                         kNStacks = 5,
                         kNSectors = 18,
-                        kNChambers = 540,
-                        kNMCMRowsPerChamber = 16,
-                        kNMCMRows = 8640 };
+                        kNChambers = 540 };
 
   struct HelperTrackAttributes {
     // additional TRD track attributes which are transient
@@ -134,14 +132,13 @@ class GPUTRDTracker_t : public GPUProcessor
     mFT0TriggeredBC = t;
     mNFT0BC = n;
   }
-  GPUd() void SetChamberStatus(int iDet, bool status) { mChamberStatus[iDet] = status; }
-  GPUd() void SetMCMStatus(int iMCM, uint8_t status) { mMCMStatus[iMCM] = status; }
+  GPUd() void SetChamberStatus(int iDet, bool status) { mChamberStatus[iDet/8] |= (status ? uint8_t(1) << (iDet%8) : uint8_t(0)); }
+  GPUd() bool GetIsBadChamber(int iDet) const { return (mChamberStatus[iDet/8] & (uint8_t(1) << (iDet%8))); }
 
   GPUd() bool GetIsDebugOutputOn() const { return mDebugOutput; }
   GPUd() float GetMaxEta() const { return mMaxEta; }
   GPUd() int32_t GetNCandidates() const { return mNCandidates; }
   GPUd() float GetRoadZ() const { return mRoadZ; }
-  GPUd() bool GetIsMCMMasked(int chamber, int row, int col) const { return (mMCMStatus[kNMCMRowsPerChamber * chamber + row] & (uint8_t(1) << col)); }
 
   // output
   GPUd() int32_t NTracks() const { return mNTracks; }
@@ -184,8 +181,7 @@ class GPUTRDTracker_t : public GPUProcessor
   float mRoadZ = 18.f;                                           // in z, a constant search road is used
   float mTPCVdrift = 2.58f;                                      // TPC drift velocity used for shifting TPC tracks along Z
   GPUTRDTrackerDebug<TRDTRK>* mDebug;                            // debug output
-  bool mChamberStatus[kNChambers] = {};                          // good (0) or bad (1) chamber from the CCDB, used for determining whether a track is findable
-  uint8_t mMCMStatus[kNMCMRows] = {};                            // whether MCM is masked or not in hardware, from the CCDB, used for determining if a track is findable
+  uint8_t mChamberStatus[kNChambers/8+1] = {};                   // good (0) or bad (1) chamber from the CCDB, used for determining whether a track is findable
 };
 } // namespace o2::gpu
 

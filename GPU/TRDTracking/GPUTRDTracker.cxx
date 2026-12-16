@@ -195,7 +195,7 @@ void GPUTRDTracker_t<TRDTRK, PROP>::PrepareTracking(GPUChainTracking* chainTrack
       }
       ++trkltCounter;
     }
-    for (int32_t iDet = currDet; iDet < kNChambers; ++iDet) {
+    for (int32_t iDet = currDet; iDet <= kNChambers; ++iDet) {
       trkltIndexArray[iDet] = trkltCounter;
     }
     if (mGenerateSpacePoints) {
@@ -1201,7 +1201,7 @@ GPUd() int GPUTRDTracker_t<TRDTRK, PROP>::GetNtrackletsChamber(int collisionId, 
   int nTotalMCM = 8 * (mGeo->GetStack(detector) == 2 ? 12 : 16);
   int nMaskedMCM = 0;
   for (int iMCM = 0; iMCM < nTotalMCM; iMCM++) {
-    if (GetIsMCMMasked(detector, iMCM / 8, iMCM % 8)) {
+    if (mRecoParam->GetIsMCMMasked(detector, iMCM / 8, iMCM % 8)) {
       nMaskedMCM++;
     }
   }
@@ -1308,7 +1308,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::IsGeoFindable(const TRDTRK* t, const 
   }
 
   // reject tracks in bad chambers
-  if (mChamberStatus[det]) {
+  if (GetIsBadChamber(det)) {
     return false;
   }
 
@@ -1332,7 +1332,7 @@ GPUd() bool GPUTRDTracker_t<TRDTRK, PROP>::IsGeoFindable(const TRDTRK* t, const 
   // reject tracks if the corresponding pad and neighboring pads (to take into account track uncertainty and charge sharing with neighbours) are masked
   int32_t padrow = pp->GetPadRowNumber(zTrk);
   int32_t padcol = pp->GetPadColNumber(t->getY());
-  if (GetIsMCMMasked(det, padrow, padcol)) {
+  if (mRecoParam->GetIsMCMMasked(det, padrow, padcol)) {
     return false;
   }
 
