@@ -139,11 +139,14 @@ const double flatLaneFpcCopperThickness = copperThickness;
 const double flatLaneFpcKaptonThickness = kaptonThickness;
 const double flatLaneFpcThickness = flatLaneFpcCopperThickness + flatLaneFpcKaptonThickness; // 360 um
 const double flatLaneGlueThickness = epoxyThickness;                                         // between all layers of the stack
-const double flatLaneCarbonBaseThickness = effectiveCarbonThickness_Stave;                   // the plate, for now keep same as OD
-const double flatLaneSheetThickness = effectiveCarbonThickness_Stave;                        // the corrugated sheet, for now keep same as OD
-const double flatLaneOverhang = 0.29;                                                        // plate beyond the FPC, each side (2.9 mm)
-const double flatLaneSheetReach = 0.06;                                                      // the flats of the sheet reach this far under the overhang
-const double flatLaneSheetMinClearance = 0.005;                                              // the sheet must stay 50 um clear of the silicon
+// The plate and the corrugated sheet are given the same layup as the outer-disk staves (see
+// staveMaterialBudget), so their effective carbon thickness is the same, ~187 um (placeholder until
+// the real layup of the plate and sheet is known)
+const double flatLaneCarbonBaseThickness = effectiveCarbonThickness_Stave; // the plate
+const double flatLaneSheetThickness = effectiveCarbonThickness_Stave;      // the corrugated sheet
+const double flatLaneOverhang = 0.29;                                      // plate beyond the FPC, each side (2.9 mm)
+const double flatLaneSheetReach = 0.06;                                    // the flats of the sheet reach this far under the overhang
+const double flatLaneSheetMinClearance = 0.005;                            // the sheet must stay 50 um clear of the silicon
 // distance from the silicon back face to the front face of the plate (towards the sheet side)
 const double flatLaneStackToPlate = 2 * flatLaneGlueThickness + flatLaneFpcThickness;
 // everything behind the silicon mid-plane, up to the back of the plate
@@ -334,13 +337,13 @@ namespace ML_StavePositions
 /*
  * Middle disks: flat corrugated lanes instead of triangular staves.
  * Layout from the sensor table coords_custom.txt: Rin 9, Rout 37 cm (envelope; the
- * nearest corner of an active area is at 9.87 cm and the furthest at 36.35 cm, or 9.72 and
- * 36.49 cm with the inactive rims of the sensors), 20 lanes of Nx2
+ * nearest corner of an active area is at 9.70 cm and the furthest at 36.36 cm), 16 lanes of Nx2
  * modules of 23.5 x 29 mm active sensors, 0.2 mm between all sensors (so the stack gap
- * equals the sensor gap), 644 sensors per disk. Lanes alternate between two z planes
- * 6 mm apart (747 and 753 mm for a disk centred on 750 mm), with a lane pitch of 34.475 mm
- * (overlap in x) except for the two innermost lanes, 37.8 mm apart. The six lanes that
- * the beam pipe cuts (IDs +-1, +-2, +-3) have two fills.
+ * equals the sensor gap), 496 sensors per disk. Lanes alternate between two z planes
+ * 6 mm apart (747 and 753 mm for a disk centred on 750 mm), with a lane pitch of 44.55 mm
+ * (the 54.4 mm wide modules of neighbouring planes overlap by 9.85 mm in x) except for the two
+ * innermost lanes, 46.8 mm apart. The six lanes that the beam pipe cuts (IDs +-1, +-2, +-3)
+ * have two fills.
  *
  * Sensors face the interaction point on both planes; see FT3Module::create_layout_flatLanes.
  */
@@ -353,28 +356,26 @@ const double corrugationDepth = 0.6; // distance between the two sensor planes
  * consistent with the layout for the code that does.
  */
 const std::map<int, std::pair<double, bool>> staveID_to_y_midpoint = {
-  {-3, {20.7895, true}},
-  {-2, {21.291, true}},
-  {-1, {21.6417, true}},
-  {1, {21.6417, true}},
-  {2, {21.291, true}},
-  {3, {20.7895, true}}};
+  {-3, {18.47038, true}},
+  {-2, {20.70461, true}},
+  {-1, {21.67197, true}},
+  {1, {21.67197, true}},
+  {2, {20.70461, true}},
+  {3, {18.47038, true}}};
 // Length of one piece for a cut lane, otherwise the whole lane, in lane order.
 const std::vector<double> y_lengths = {
-  17.5, 32.1, 43.78, 49.62,
-  55.46, 61.3, 64.22, 26.26,
-  23.34, 23.34, 23.34, 23.34,
-  26.26, 64.22, 61.3, 55.46,
-  49.62, 43.78, 32.1, 17.5};
-const unsigned nStaves = 20; // y_lengths, x_midpoints, staveOnFront and exactStaveFills follow this
-const double x_midpoint_spacing = 3.4475;
-// Lane pitch is x_midpoint_spacing except between the two innermost lanes (+-1.89 cm), so the midpoints are tabulated
+  11.66, 35.02, 46.7, 55.46,
+  61.3, 29.18, 23.34, 23.34,
+  23.34, 23.34, 29.18, 61.3,
+  55.46, 46.7, 35.02, 11.66};
+const unsigned nStaves = 16; // y_lengths, x_midpoints, staveOnFront and exactStaveFills follow this
+const double x_midpoint_spacing = 4.455;
+// Lane pitch is x_midpoint_spacing except between the two innermost lanes (+-2.34 cm), so the midpoints are tabulated
 const std::vector<double> x_midpoints = {
-  -32.9175, -29.47, -26.0225, -22.575,
-  -19.1275, -15.68, -12.2325, -8.785,
-  -5.3375, -1.89, 1.89, 5.3375,
-  8.785, 12.2325, 15.68, 19.1275,
-  22.575, 26.0225, 29.47, 32.9175};
+  -33.525, -29.07, -24.615, -20.16,
+  -15.705, -11.25, -6.795, -2.34,
+  2.34, 6.795, 11.25, 15.705,
+  20.16, 24.615, 29.07, 33.525};
 const double maxToleranceInner = 0.; // the sensors stay inside the nominal radii
 const double maxToleranceOuter = 0.;
 /*
@@ -386,7 +387,7 @@ const double maxToleranceOuter = 0.;
 const std::vector<bool> staveOnFront = [] {
   std::vector<bool> onFront(nStaves);
   for (unsigned i = 0; i < nStaves; i++) {
-    onFront[i] = (i % 2 == 0);
+    onFront[i] = (i % 2 == 1);
   }
   return onFront;
 }();
@@ -395,26 +396,22 @@ const std::vector<bool> staveOnFront = [] {
  * lowest sensor; the modules follow upwards, 0.2 mm apart, so every fill is a single stack.
  */
 const std::vector<std::vector<StaveFill>> exactStaveFills = {
-  {{-8.75, {6}}},                   // ID -10 (753 mm)
-  {{-16.05, {11}}},                 // ID -9 (747 mm)
-  {{-21.89, {15}}},                 // ID -8 (753 mm)
-  {{-24.81, {17}}},                 // ID -7 (747 mm)
-  {{-27.73, {19}}},                 // ID -6 (753 mm)
-  {{-30.65, {21}}},                 // ID -5 (747 mm)
-  {{-32.11, {22}}},                 // ID -4 (753 mm)
-  {{-33.9195, {9}}, {7.6595, {9}}}, // ID -3 (747 mm)
-  {{-32.961, {8}}, {9.621, {8}}},   // ID -2 (753 mm)
-  {{-33.3117, {8}}, {9.9717, {8}}}, // ID -1 (747 mm)
-  {{-33.3117, {8}}, {9.9717, {8}}}, // ID +1 (753 mm)
-  {{-32.961, {8}}, {9.621, {8}}},   // ID +2 (747 mm)
-  {{-33.9195, {9}}, {7.6595, {9}}}, // ID +3 (753 mm)
-  {{-32.11, {22}}},                 // ID +4 (747 mm)
-  {{-30.65, {21}}},                 // ID +5 (753 mm)
-  {{-27.73, {19}}},                 // ID +6 (747 mm)
-  {{-24.81, {17}}},                 // ID +7 (753 mm)
-  {{-21.89, {15}}},                 // ID +8 (747 mm)
-  {{-16.05, {11}}},                 // ID +9 (753 mm)
-  {{-8.75, {6}}},                   // ID +10 (747 mm)
+  {{-5.83, {4}}},                       // ID -8 (747 mm)
+  {{-17.51, {12}}},                     // ID -7 (753 mm)
+  {{-23.35, {16}}},                     // ID -6 (747 mm)
+  {{-27.73, {19}}},                     // ID -5 (753 mm)
+  {{-30.65, {21}}},                     // ID -4 (747 mm)
+  {{-33.06038, {10}}, {3.88038, {10}}}, // ID -3 (753 mm)
+  {{-32.37461, {8}}, {9.03461, {8}}},   // ID -2 (747 mm)
+  {{-33.34197, {8}}, {10.00197, {8}}},  // ID -1 (753 mm)
+  {{-33.34197, {8}}, {10.00197, {8}}},  // ID +1 (747 mm)
+  {{-32.37461, {8}}, {9.03461, {8}}},   // ID +2 (753 mm)
+  {{-33.06038, {10}}, {3.88038, {10}}}, // ID +3 (747 mm)
+  {{-30.65, {21}}},                     // ID +4 (753 mm)
+  {{-27.73, {19}}},                     // ID +5 (747 mm)
+  {{-23.35, {16}}},                     // ID +6 (753 mm)
+  {{-17.51, {12}}},                     // ID +7 (747 mm)
+  {{-5.83, {4}}},                       // ID +8 (753 mm)
 };
 } // namespace ML_StavePositions
 
