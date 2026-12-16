@@ -277,6 +277,55 @@ struct get_num_payloads {
   }
 };
 
+// One part of a message span: its header and the nPayloads payloads which
+// follow it from payloadIdx on (1 for a [header, payload] pair).
+struct PartIndices {
+  size_t headerIdx;
+  size_t payloadIdx;
+  size_t nPayloads;
+};
+
+// The parts of a message span, in the order of get_header{pi} / get_payload{pi, k}
+// and get_num_payloads{pi}, reading each header once: looping over a cell with
+// `for (auto part : cell | walk_parts{})` is O(messages), while indexing every
+// part from the start of the span is O(parts^2).
+struct walk_parts {
+  struct iterator {
+    using value_type = PartIndices;
+    using difference_type = std::ptrdiff_t;
+    std::span<fair::mq::MessagePtr const> msgs;
+    PartIndices part;
+
+    static PartIndices at(std::span<fair::mq::MessagePtr const> msgs, size_t mi)
+    {
+      if (mi >= msgs.size()) {
+        return {mi, mi + 1, 0};
+      }
+      auto* header = o2::header::get<o2::header::DataHeader*>(msgs[mi]->GetData());
+      bool block = header && header->splitPayloadParts > 1 && header->splitPayloadIndex == header->splitPayloadParts;
+      return {mi, mi + 1, block ? header->splitPayloadParts : 1};
+    }
+    PartIndices const& operator*() const { return part; }
+    iterator& operator++()
+    {
+      part = at(msgs, part.payloadIdx + part.nPayloads);
+      return *this;
+    }
+    iterator operator++(int)
+    {
+      auto old = *this;
+      ++*this;
+      return old;
+    }
+    bool operator==(std::default_sentinel_t) const { return part.headerIdx >= msgs.size(); }
+  };
+  std::span<fair::mq::MessagePtr const> msgs;
+
+  iterator begin() const { return {msgs, iterator::at(msgs, 0)}; }
+  std::default_sentinel_t end() const { return {}; }
+  friend walk_parts operator|(std::span<fair::mq::MessagePtr const> r, walk_parts) { return {r}; }
+};
+
 struct inputs_for_slot {
   TimesliceSlot slot;
   template <typename R>

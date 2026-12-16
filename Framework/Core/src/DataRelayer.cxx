@@ -957,13 +957,13 @@ SlotArena DataRelayer::consumeExistingInputsForTimeslice(TimesliceSlot slot)
     mCachedStateMetrics[slot.index * numInputTypes + arg] = CacheEntryStatus::RUNNING;
     auto cell = arena.cell(arg);
     auto appender = copied.prepareAppend(arg);
-    for (size_t pi = 0; pi < (cell | count_parts{}); pi++) {
-      auto& header = cell | get_header{pi};
+    for (auto part : cell | walk_parts{}) {
+      auto& header = cell[part.headerIdx];
       auto&& newHeader = header->GetTransport()->CreateMessage();
       newHeader->Copy(*header);
       appender.push_back(std::move(newHeader));
-      for (size_t ppi = 0; ppi < (cell | get_num_payloads{pi}); ++ppi) {
-        appender.push_back(std::move(cell | get_payload{pi, ppi}));
+      for (size_t ppi = 0; ppi < part.nPayloads; ++ppi) {
+        appender.push_back(std::move(cell[part.payloadIdx + ppi]));
       }
     }
     appender.finish();

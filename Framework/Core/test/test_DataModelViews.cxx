@@ -197,3 +197,56 @@ TEST_CASE("MixedLayout")
   idx = msgs | get_next_pair{idx};
   REQUIRE(idx.headerIdx >= msgs.size());
 }
+
+// ---------------------------------------------------------------------------
+// walk_parts visits the parts in one pass, in the order of the indexed
+// accessors. Layout: [h0, p0,  h1, p1_0, p1_1, p1_2,  h2a, p2a, h2b, p2b,  h3, p3_0, p3_1]
+// ---------------------------------------------------------------------------
+TEST_CASE("WalkPartsMatchesIndexedAccessors")
+{
+  auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
+
+  std::vector<fair::mq::MessagePtr> msgs;
+  msgs.emplace_back(makeHeader(*transport, 0, 0)); // single pair
+  msgs.emplace_back(makePayload(*transport));
+  msgs.emplace_back(makeHeader(*transport, 3, 3)); // new-style block of 3
+  for (int i = 0; i < 3; ++i) {
+    msgs.emplace_back(makePayload(*transport));
+  }
+  for (uint32_t i = 0; i < 2; ++i) { // old-style multipart of 2 pairs
+    msgs.emplace_back(makeHeader(*transport, 2, i));
+    msgs.emplace_back(makePayload(*transport));
+  }
+  msgs.emplace_back(makeHeader(*transport, 2, 2)); // new-style block of 2
+  msgs.emplace_back(makePayload(*transport));
+  msgs.emplace_back(makePayload(*transport));
+
+  std::vector<PartIndices> parts;
+  for (auto part : msgs | walk_parts{}) {
+    parts.push_back(part);
+  }
+  REQUIRE(parts.size() == (msgs | count_parts{}));
+  REQUIRE(parts.size() == 5);
+  size_t payloads = 0;
+  for (size_t pi = 0; pi < parts.size(); ++pi) {
+    REQUIRE(&msgs[parts[pi].headerIdx] == &(msgs | get_header{pi}));
+    REQUIRE(parts[pi].nPayloads == (msgs | get_num_payloads{pi}));
+    for (size_t k = 0; k < parts[pi].nPayloads; ++k) {
+      REQUIRE(&msgs[parts[pi].payloadIdx + k] == &(msgs | get_payload{pi, k}));
+      REQUIRE((msgs | get_pair{payloads + k}).payloadIdx == parts[pi].payloadIdx + k);
+    }
+    payloads += parts[pi].nPayloads;
+  }
+  REQUIRE(payloads == (msgs | count_payloads{}));
+  REQUIRE(parts[1].nPayloads == 3);
+  REQUIRE(parts[4].headerIdx == 10);
+
+  // A span of the same messages, and an empty one.
+  std::span<fair::mq::MessagePtr> span{msgs.data() + 2, 4};
+  auto it = (span | walk_parts{}).begin();
+  REQUIRE((*it).headerIdx == 0);
+  REQUIRE((*it).nPayloads == 3);
+  REQUIRE(++it == std::default_sentinel);
+  std::vector<fair::mq::MessagePtr> empty;
+  REQUIRE((empty | walk_parts{}).begin() == std::default_sentinel);
+}
