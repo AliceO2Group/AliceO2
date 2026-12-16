@@ -824,3 +824,39 @@ TEST_CASE("TestTiedInputsDeclarationOrder")
   REQUIRE(b->inputs[1].inputSpecIndex == 2);
   REQUIRE(b->inputs[2].inputSpecIndex == 0);
 }
+
+// B's input b only accepts what a accepts: the relayer gives TST/A/1 to a, so
+// b never receives anything.
+TEST_CASE("TestShadowedInput")
+{
+  WorkflowSpec workflow{
+    {"A", {}, {OutputSpec{"TST", "A", 1}}},
+    {"B", {InputSpec{"a", ConcreteDataTypeMatcher{"TST", "A"}}, InputSpec{"b", "TST", "A", 1}}}};
+  std::vector<ComputingResource> resources{ComputingResourceHelpers::getLocalhostResource()};
+  SimpleResourceManager rm(resources);
+  auto configContext = makeEmptyConfigContext();
+  auto channelPolicies = ChannelConfigurationPolicy::createDefaultPolicies(*configContext);
+  auto completionPolicies = CompletionPolicy::createDefaultPolicies();
+  auto callbacksPolicies = CallbacksPolicy::createDefaultPolicies();
+  std::vector<DeviceSpec> devices;
+  REQUIRE_THROWS_AS(DeviceSpecHelpers::dataProcessorSpecs2DeviceSpecs(workflow, channelPolicies, completionPolicies, callbacksPolicies, devices, rm, "workflow-id", *configContext), RuntimeErrorRef);
+  // a: TST/A/1 declared before b: TST/A, both fed by A: the edges tie and the
+  // routes keep the declaration order, so the check passes (with 32 outputs
+  // and an input from C before them, TestTiedInputsDeclarationOrder).
+  WorkflowSpec tied{
+    {"A", {}, {OutputSpec{"TST", "A", 1}, OutputSpec{"TST", "A", 2}}},
+    {"B", {InputSpec{"a", "TST", "A", 1}, InputSpec{"b", ConcreteDataTypeMatcher{"TST", "A"}}}}};
+  SimpleResourceManager rm2(resources);
+  devices.clear();
+  REQUIRE_NOTHROW(DeviceSpecHelpers::dataProcessorSpecs2DeviceSpecs(tied, channelPolicies, completionPolicies, callbacksPolicies, devices, rm2, "workflow-id", *configContext));
+
+  DeviceSpec device;
+  device.inputs = {InputRoute{InputSpec{"a", ConcreteDataTypeMatcher{"TST", "A"}}, 0, "from_A_to_B", 0},
+                   InputRoute{InputSpec{"b", "TST", "A", 1}, 1, "from_A_to_B", 0},
+                   InputRoute{InputSpec{"c", DataSpecUtils::dataDescriptorMatcherFrom(ConcreteDataMatcher{"TST", "A", 1})}, 2, "from_A_to_B", 0},
+                   InputRoute{InputSpec{"d", "TST", "B", 1}, 3, "from_A_to_B", 0}};
+  REQUIRE(DeviceSpecHelpers::shadowedInputRoutes(device) == std::vector<std::pair<size_t, size_t>>{{0, 1}, {0, 2}});
+  // In the other order, a still gets everything but TST/A/1.
+  std::swap(device.inputs[0], device.inputs[2]);
+  REQUIRE(DeviceSpecHelpers::shadowedInputRoutes(device) == std::vector<std::pair<size_t, size_t>>{{0, 1}});
+}

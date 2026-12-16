@@ -486,6 +486,50 @@ void DeviceSpecHelpers::validate(std::vector<DataProcessorSpec> const& workflow)
   }
 }
 
+namespace
+{
+/// The data type and, for a concrete matcher, the subspec an input accepts, for
+/// matchers which check nothing else but the start time (concrete and data type
+/// ones), so that what they accept does not depend on the slot.
+using AcceptedData = std::pair<ConcreteDataTypeMatcher, std::optional<header::DataHeader::SubSpecificationType>>;
+std::optional<AcceptedData> acceptedData(InputSpec const& input)
+{
+  if (auto concrete = std::get_if<ConcreteDataMatcher>(&input.matcher)) {
+    return AcceptedData{{concrete->origin, concrete->description}, concrete->subSpec};
+  }
+  auto const& matcher = std::get<data_matcher::DataDescriptorMatcher>(input.matcher);
+  if (auto concrete = DataSpecUtils::optionalConcreteDataMatcherFrom(matcher); concrete && matcher == DataSpecUtils::dataDescriptorMatcherFrom(*concrete)) {
+    return AcceptedData{{concrete->origin, concrete->description}, concrete->subSpec};
+  }
+  try {
+    auto dataType = DataSpecUtils::asConcreteDataTypeMatcher(input);
+    if (matcher == DataSpecUtils::dataDescriptorMatcherFrom(dataType)) {
+      return AcceptedData{dataType, std::nullopt};
+    }
+  } catch (...) {
+  }
+  return std::nullopt;
+}
+} // namespace
+
+std::vector<std::pair<size_t, size_t>> DeviceSpecHelpers::shadowedInputRoutes(DeviceSpec const& device)
+{
+  std::vector<std::optional<AcceptedData>> accepted;
+  for (auto& route : device.inputs) {
+    accepted.push_back(route.timeslice == 0 ? acceptedData(route.matcher) : std::nullopt);
+  }
+  std::vector<std::pair<size_t, size_t>> shadowed;
+  for (size_t ri = 0; ri < accepted.size(); ++ri) {
+    for (size_t pi = 0; accepted[ri] && pi < ri; ++pi) {
+      if (accepted[pi] && accepted[pi]->first == accepted[ri]->first && (!accepted[pi]->second || accepted[pi]->second == accepted[ri]->second)) {
+        shadowed.emplace_back(pi, ri);
+        break;
+      }
+    }
+  }
+  return shadowed;
+}
+
 void DeviceSpecHelpers::processOutEdgeActions(ConfigContext const& configContext,
                                               std::vector<DeviceSpec>& devices,
                                               std::vector<DeviceId>& deviceIndex,
@@ -1181,6 +1225,14 @@ void DeviceSpecHelpers::dataProcessorSpecs2DeviceSpecs(const WorkflowSpec& workf
 
   processInEdgeActions(devices, deviceIndex, connections, resourceManager, inEdgeIndex, logicalEdges,
                        inActions, workflow, availableForwardsInfo, channelPolicies, channelPrefix, defaultOffer, overrideServices);
+  // The relayer gives a message to the first route which matches it (dpl-lean Routing.shadowed_never).
+  for (auto& device : devices) {
+    for (auto [earlier, later] : shadowedInputRoutes(device)) {
+      throw runtime_error_f("Input %s of %s never receives data: everything it matches goes to the earlier input %s.",
+                            DataSpecUtils::describe(device.inputs[later].matcher).c_str(), device.name.c_str(),
+                            DataSpecUtils::describe(device.inputs[earlier].matcher).c_str());
+    }
+  }
   // We apply the completion policies here since this is where we have all the
   // devices resolved.
   std::map<std::string, DataProcessorPoliciesInfo> policies;
