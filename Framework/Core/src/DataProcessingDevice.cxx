@@ -1829,11 +1829,9 @@ void DataProcessingDevice::doHousekeeping(ServiceRegistryRef ref)
           oldest = std::min(oldest, (int64_t)VariableContextHelpers::getTimeslice(index.getVariablesForSlot(TimesliceSlot{si})).value);
         }
       }
-      if (oldest == std::numeric_limits<int64_t>::max() || oldest <= decongestion.nextTimeslice) {
+      if (oldest == std::numeric_limits<int64_t>::max() || !DecongestionService::advanceNextTimeslice(ref, oldest)) {
         break;
       }
-      DataProcessingHelpers::skipTimeslices(ref, std::exchange(decongestion.nextTimeslice, oldest), oldest);
-      index.rescan();
     }
 
     auto& timingInfo = ref.get<TimingInfo>();
