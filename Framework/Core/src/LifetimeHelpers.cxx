@@ -444,8 +444,8 @@ ExpirationHandler::Handler LifetimeHelpers::enumerate(ConcreteDataMatcher const&
     variables.put({data_matcher::CREATIONTIME_POS, dph.creation});
 
     auto&& transport = deviceProxy.getInputChannel(channelIndex)->Transport();
-    auto channelAlloc = o2::pmr::getTransportAllocator(transport);
-    auto header = o2::pmr::getMessage(o2::header::Stack{channelAlloc, dh, dph});
+    fair::mq::ChannelResource resource{transport};
+    auto header = o2::pmr::getMessage(o2::header::Stack{&resource, dh, dph});
     O2_SIGNPOST_ID_FROM_POINTER(hid, parts, header->GetData());
     O2_SIGNPOST_START(parts, hid, "parts", "Enumerating part %p with timestamp %zu", header->GetData(), timestamp);
     ref.header = std::move(header);
@@ -498,8 +498,8 @@ ExpirationHandler::Handler LifetimeHelpers::dummy(ConcreteDataMatcher const& mat
     DataProcessingHeader dph{timestamp, 1};
 
     auto&& transport = deviceProxy.getInputChannel(channelIndex)->Transport();
-    auto channelAlloc = o2::pmr::getTransportAllocator(transport);
-    auto header = o2::pmr::getMessage(o2::header::Stack{channelAlloc, dh, dph});
+    fair::mq::ChannelResource resource{transport};
+    auto header = o2::pmr::getMessage(o2::header::Stack{&resource, dh, dph});
     ref.header = std::move(header);
     O2_SIGNPOST_ID_FROM_POINTER(hid, parts, header->GetData());
     O2_SIGNPOST_START(parts, hid, "parts", "Enumerating part %p with timestamp %zu", header->GetData(), timestamp);

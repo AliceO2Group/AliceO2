@@ -59,8 +59,8 @@ void DataProcessingHelpers::sendEndOfStream(ServiceRegistryRef const& ref, Outpu
   fair::mq::MessagePtr payload(device->NewMessage());
   SourceInfoHeader sih;
   sih.state = InputChannelState::Completed;
-  auto channelAlloc = o2::pmr::getTransportAllocator(device->GetChannel(channel.name, 0).Transport());
-  auto header = o2::pmr::getMessage(o2::header::Stack{channelAlloc, sih});
+  fair::mq::ChannelResource resource{device->GetChannel(channel.name, 0).Transport()};
+  auto header = o2::pmr::getMessage(o2::header::Stack{&resource, sih});
   // sigh... See if we can avoid having it const by not
   // exposing it to the user in the first place.
   parts.AddPart(std::move(header));
@@ -160,8 +160,8 @@ void doSendOldestPossibleTimeframe(ServiceRegistryRef ref, fair::mq::TransportFa
   fair::mq::MessagePtr payload(transport->CreateMessage());
   o2::framework::DomainInfoHeader dih;
   dih.oldestPossibleTimeslice = timeslice;
-  auto channelAlloc = o2::pmr::getTransportAllocator(transport);
-  auto header = o2::pmr::getMessage(o2::header::Stack{channelAlloc, dih});
+  fair::mq::ChannelResource resource{transport};
+  auto header = o2::pmr::getMessage(o2::header::Stack{&resource, dih});
   // sigh... See if we can avoid having it const by not
   // exposing it to the user in the first place.
   parts.AddPart(std::move(header));

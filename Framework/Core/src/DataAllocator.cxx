@@ -130,8 +130,10 @@ fair::mq::MessagePtr DataAllocator::headerMessageFromOutput(Output const& spec, 
   static_cast<o2::header::BaseHeader&>(dph).flagsDerivedHeader |= (lifetime == Lifetime::Sporadic) ? DataProcessingHeader::KEEP_AT_EOS_FLAG : 0;
   auto* transport = proxy.getOutputTransport(routeIndex);
 
-  auto channelAlloc = o2::pmr::getTransportAllocator(transport);
-  return o2::pmr::getMessage(o2::header::Stack{channelAlloc, dh, dph, spec.metaHeader});
+  // A resource of our own, not the transport's: that one is shared by every thread
+  // of the device, and the map in which it keeps its messages is not thread-safe.
+  fair::mq::ChannelResource resource{transport};
+  return o2::pmr::getMessage(o2::header::Stack{&resource, dh, dph, spec.metaHeader});
 }
 
 void DataAllocator::addPartToContext(RouteIndex routeIndex, fair::mq::MessagePtr&& payloadMessage, const Output& spec,
