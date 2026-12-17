@@ -89,6 +89,10 @@ class TimesliceIndex
   [[nodiscard]] inline bool isValid(TimesliceSlot const& slot) const;
   [[nodiscard]] inline bool isDirty(TimesliceSlot const& slot) const;
   inline void markAsDirty(TimesliceSlot slot, bool value);
+  /// A slot handed out by getReadyToProcess() and not completed yet holds data a
+  /// dispatch is about to take: a new oldest possible input must not drop it.
+  [[nodiscard]] inline bool isPicked(TimesliceSlot const& slot) const;
+  inline void markAsPicked(TimesliceSlot slot, bool value);
   /// The timeslice a dispatch has taken out of its slot and not yet sent the
   /// outputs of, in place of the previous one it had, INVALID for none: the oldest
   /// possible output must not pass the oldest of all dispatches in flight.
@@ -156,6 +160,8 @@ class TimesliceIndex
   /// This keeps track whether or not something was relayed
   /// since last time we called getReadyToProcess()
   std::vector<bool> mDirty;
+  /// Which slots were handed out for dispatch and not completed yet.
+  std::vector<bool> mPicked;
   /// Set by the threads which dispatch, read by the loop.
   std::multiset<uint64_t> mDispatching;
   std::mutex mDispatchingMutex;

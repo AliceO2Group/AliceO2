@@ -779,10 +779,11 @@ void DataRelayer::getReadyToProcess(std::vector<DataRelayer::RecordAction>& comp
   // These two are trivial, but in principle the whole loop could be parallelised
   // or vectorised so "completed" could be a thread local variable which needs
   // merging at the end.
-  auto updateCompletionResults = [&completed](TimesliceSlot li, uint64_t const* timeslice, CompletionPolicy::CompletionOp op) {
+  auto updateCompletionResults = [&completed, this](TimesliceSlot li, uint64_t const* timeslice, CompletionPolicy::CompletionOp op) {
     if (timeslice) {
       LOGP(debug, "Doing action {} for slot {} (timeslice: {})", (int)op, li.index, *timeslice);
       completed.emplace_back(RecordAction{li, {*timeslice}, op});
+      mTimesliceIndex.markAsPicked(li, true);
     } else {
       LOGP(debug, "No timeslice associated with slot ", li.index);
     }
@@ -952,12 +953,14 @@ SlotArena DataRelayer::consumeAllInputsForTimeslice(TimesliceSlot slot)
   // The slot's next timeslice most likely brings as many messages: one allocation now, none while relaying.
   mArenas[slot.index].messages.reserve(consumed.arenaSize());
   mTimesliceIndex.markAsInvalid(slot);
+  mTimesliceIndex.markAsPicked(slot, false);
   return consumed;
 }
 
 SlotArena DataRelayer::consumeExistingInputsForTimeslice(TimesliceSlot slot)
 {
   std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
+  mTimesliceIndex.markAsPicked(slot, false);
 
   const auto numInputTypes = mDistinctRoutesIndex.size();
   // The slot keeps its data, so the headers are copied and only the payloads
@@ -991,6 +994,7 @@ void DataRelayer::clear()
   }
   for (size_t s = 0; s < mTimesliceIndex.size(); ++s) {
     mTimesliceIndex.markAsInvalid(TimesliceSlot{s});
+    mTimesliceIndex.markAsPicked(TimesliceSlot{s}, false);
   }
 }
 
