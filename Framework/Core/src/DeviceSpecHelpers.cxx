@@ -75,11 +75,13 @@ void timer_callback(uv_timer_t* handle)
   }
 }
 
+// Consumes the fire: it stays recorded until the expiration handler of this
+// timer sees it, whichever iteration of the loop runs the housekeeping.
 auto timer_fired(uv_timer_t* timer)
 {
   return [timer]() -> bool {
     auto* state = (DeviceState*)timer->data;
-    return std::find(state->firedTimers.begin(), state->firedTimers.end(), timer) != state->firedTimers.end();
+    return std::erase(state->firedTimers, timer) != 0;
   };
 }
 

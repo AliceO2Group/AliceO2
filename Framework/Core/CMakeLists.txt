@@ -416,6 +416,7 @@ foreach(w
         SingleDataSource
         Task
         TimerForwardingEndOfStream
+        TimerWithDataLoad
         ExternalFairMQDeviceWorkflow
         VariablePayloadSequenceWorkflow
         DataDescriptorMatcherWorkflow
@@ -454,6 +455,10 @@ foreach(missing direct relayed)
   set_tests_properties(test_Framework_test_PipelinedSourceEndOfStream_${missing} PROPERTIES LABELS "framework;workflow" TIMEOUT 30
                        PASS_REGULAR_EXPRESSION "ordered-${missing}\\]: [^ ]*CRITICAL\\] Some Lifetime::Timeframe data got dropped starting at 20[^0-9]")
 endforeach()
+# The timer ticks must also reach a device under data load whose computation runs on a thread pool.
+add_test(NAME test_Framework_test_TimerWithDataLoad_pool
+         COMMAND O2test-framework-TimerWithDataLoad ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_TimerWithDataLoad_pool PROPERTIES LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT DPL_THREADPOOL_SIZE=4)
 
 endif()
 
