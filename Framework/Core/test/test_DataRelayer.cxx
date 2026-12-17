@@ -443,8 +443,9 @@ TEST_CASE("DataRelayer")
     std::vector<RecordAction> ready;
     relayer.getReadyToProcess(ready);
     REQUIRE(ready.size() == 2);
-    REQUIRE(ready[0].slot.index == 1);
-    REQUIRE(ready[1].slot.index == 0);
+    // Oldest timeslice first, which here is also the lower slot.
+    REQUIRE(ready[0].slot.index == 0);
+    REQUIRE(ready[1].slot.index == 1);
     REQUIRE(ready[0].op == CompletionPolicy::CompletionOp::Consume);
     REQUIRE(ready[1].op == CompletionPolicy::CompletionOp::Consume);
     for (size_t i = 0; i < ready.size(); ++i) {
