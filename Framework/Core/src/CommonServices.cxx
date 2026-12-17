@@ -677,6 +677,8 @@ o2::framework::ServiceSpec
           break;
         }
       }
+      // Before any data, so that what upstream announces past a leading gap moves the next timeslice on.
+      decongestion->orderedCompletionPolicyActive = services.get<DeviceSpec const>().completionPolicy.ordered;
       decongestion->pendingGaps.assign(services.get<DeviceSpec const>().upstreamSourceLanes, -1);
       auto& queue = services.get<AsyncQueue>();
       decongestion->oldestPossibleTimesliceTask = AsyncQueueHelpers::create(queue, {.name = "oldest-possible-timeslice", .score = 100});

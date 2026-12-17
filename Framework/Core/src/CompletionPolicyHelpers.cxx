@@ -204,7 +204,9 @@ CompletionPolicy CompletionPolicyHelpers::consumeWhenAllOrdered(const char* name
     DataProcessingHelpers::consumeTimeslice(ref, decongestionService.nextTimeslice++);
     return CompletionPolicy::CompletionOp::ConsumeAndRescan;
   };
-  return CompletionPolicy{name, matcher, callbackFull};
+  CompletionPolicy policy{name, matcher, callbackFull};
+  policy.ordered = true;
+  return policy;
 }
 
 CompletionPolicy CompletionPolicyHelpers::consumeWhenAllOrdered(std::string matchName)
