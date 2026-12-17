@@ -166,6 +166,9 @@ class DataRelayer
 
   /// @returns the actions ready to be performed.
   void getReadyToProcess(std::vector<RecordAction>& completed);
+  /// Whether getReadyToProcess() would look at any slot at all, i.e. whether
+  /// something arrived since it last did. Leaves the slots as they are.
+  bool hasDirtySlots();
 
   /// The single way a completed slot leaves the relayer: hands the arena over by
   /// value and leaves the slot in whatever state the op implies. Consume and
