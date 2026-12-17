@@ -99,6 +99,8 @@ struct CompletionPolicy {
   bool balanceChannels = true;
 
   CompletionOrder order = CompletionOrder::Any;
+  /// Whether the policy consumes the timeslices one after the other, as consumeWhenAllOrdered.
+  bool ordered = false;
 
   /// Helper to create the default configuration.
   static std::vector<CompletionPolicy> createDefaultPolicies();

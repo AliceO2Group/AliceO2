@@ -345,6 +345,15 @@ add_test(NAME test_Framework_test_ConsumeWhenAllOrderedGapAtTailPool
          COMMAND $<TARGET_FILE:${consumeWhenAllOrderedGap}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --producer-sleep-ms 0 --gap 19 --run --shm-segment-size 20000000)
 set_tests_properties(test_Framework_test_ConsumeWhenAllOrderedGapAtTailPool PROPERTIES
                      LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_THREADPOOL_SIZE=4" FAIL_REGULAR_EXPRESSION "never processed")
+# No data at all for the first timeslices, behind a relay which announces past them before its data, with fewer slots than timeslices.
+add_test(NAME test_Framework_test_ConsumeWhenAllOrderedGapAtHead
+         COMMAND $<TARGET_FILE:${consumeWhenAllOrderedGap}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --producer-sleep-ms 0 --relay-ms 20 --leading-gap 2 --gap 100 --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_ConsumeWhenAllOrderedGapAtHead PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_DEFAULT_PIPELINE_LENGTH=8" FAIL_REGULAR_EXPRESSION "never processed")
+add_test(NAME test_Framework_test_ConsumeWhenAllOrderedGapAtHeadPool
+         COMMAND $<TARGET_FILE:${consumeWhenAllOrderedGap}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --producer-sleep-ms 0 --relay-ms 20 --leading-gap 2 --gap 100 --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_ConsumeWhenAllOrderedGapAtHeadPool PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_THREADPOOL_SIZE=4;DPL_DEFAULT_PIPELINE_LENGTH=8" FAIL_REGULAR_EXPRESSION "never processed")
 
 o2_add_test(SuppressionGenerator NAME test_Framework_test_SuppressionGenerator
             SOURCES test/test_SuppressionGenerator.cxx
