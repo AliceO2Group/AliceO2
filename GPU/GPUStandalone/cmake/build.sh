@@ -5,7 +5,6 @@ if [[ -z $1 ]]; then
 fi
 set -e
 SRCPATH=$(realpath $1)
-rm -Rf standalone/build
 mkdir -p standalone/build
 pushd standalone/build
 cp $SRCPATH/GPU/GPUStandalone/cmake/config.cmake .
