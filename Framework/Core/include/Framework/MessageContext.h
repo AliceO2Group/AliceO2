@@ -267,7 +267,8 @@ class MessageContext
         // the transport factory
         mFactory{context->proxy().getOutputTransport(routeIndex)},
         // the memory resource takes ownership of the message
-        mResource{mFactory ? AlignedMemoryResource(mFactory->GetMemoryResource()) : AlignedMemoryResource(nullptr)},
+        mChannelResource{mFactory},
+        mResource{mFactory ? AlignedMemoryResource(&mChannelResource) : AlignedMemoryResource(nullptr)},
         // create the vector with apropriate underlying memory resource for the message
         mData{std::forward<Args>(args)..., pmr::polymorphic_allocator<value_type>(&mResource)}
     {
@@ -312,6 +313,7 @@ class MessageContext
 
    private:
     fair::mq::TransportFactory* mFactory = nullptr; /// pointer to transport factory
+    fair::mq::ChannelResource mChannelResource;     /// our own, the transport's is not thread-safe
     AlignedMemoryResource mResource;                /// message resource
     buffer_type mData;                              /// the data buffer
   };
