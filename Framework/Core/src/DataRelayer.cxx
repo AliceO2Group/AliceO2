@@ -899,6 +899,12 @@ void DataRelayer::getReadyToProcess(std::vector<DataRelayer::RecordAction>& comp
         break;
     }
   }
+  // The slots were visited in index order, which says nothing about time. When
+  // more than one is ready at once -- with a thread pool, whatever arrived while
+  // a task ran -- hand them out oldest first, as they would have come one by one.
+  std::stable_sort(completed.begin(), completed.end(), [](RecordAction const& a, RecordAction const& b) {
+    return a.timeslice.value < b.timeslice.value;
+  });
   mTimesliceIndex.updateOldestPossibleOutput(false);
   LOGP(debug, "DataRelayer::getReadyToProcess results notDirty:{}, consume:{}, consumeExisting:{}, process:{}, discard:{}, wait:{}",
        notDirty, countConsume, countConsumeExisting, countProcess,

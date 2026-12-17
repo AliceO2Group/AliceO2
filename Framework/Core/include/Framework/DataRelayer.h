@@ -164,7 +164,7 @@ class DataRelayer
   /// possibly have in output.
   [[nodiscard]] TimesliceIndex::OldestOutputInfo getOldestPossibleOutput() const;
 
-  /// @returns the actions ready to be performed.
+  /// @returns the actions ready to be performed, oldest timeslice first.
   void getReadyToProcess(std::vector<RecordAction>& completed);
   /// Whether getReadyToProcess() would look at any slot at all, i.e. whether
   /// something arrived since it last did. Leaves the slots as they are.
