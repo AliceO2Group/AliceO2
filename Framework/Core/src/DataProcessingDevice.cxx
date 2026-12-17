@@ -2442,6 +2442,10 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
     }
   };
 
+  // With a thread pool the loop and several pool threads can all get here for the
+  // same processor, and user code expects its callbacks one at a time and in
+  // order. So one dispatch at a time, from picking what is ready to the end.
+  std::scoped_lock dispatch(context.dispatchMutex);
   // Only what is ready now: the end-of-stream drain calls this in a loop with the
   // same vector, and whatever the last call dispatched has been consumed since.
   completed.clear();
