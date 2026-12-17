@@ -592,12 +592,13 @@ auto decongestionCallback = [](AsyncTask& task, size_t id) -> void {
   decongestion.lastTimeslice = oldestPossibleOutput.timeslice.value;
 };
 
-void DecongestionService::advanceNextTimeslice(ServiceRegistryRef ref, int64_t timeslice)
+bool DecongestionService::advanceNextTimeslice(ServiceRegistryRef ref, int64_t timeslice)
 {
   auto& decongestion = ref.get<DecongestionService>();
   if (!decongestion.orderedCompletionPolicyActive) {
-    return;
+    return false;
   }
+  std::scoped_lock lock(decongestion.nextTimesliceMutex);
   auto& timesliceIndex = ref.get<TimesliceIndex>();
   int64_t oldNextTimeslice = decongestion.nextTimeslice;
   decongestion.nextTimeslice = std::max(decongestion.nextTimeslice, timeslice);
@@ -605,6 +606,7 @@ void DecongestionService::advanceNextTimeslice(ServiceRegistryRef ref, int64_t t
     DataProcessingHelpers::skipTimeslices(ref, oldNextTimeslice, decongestion.nextTimeslice);
     timesliceIndex.rescan();
   }
+  return oldNextTimeslice != decongestion.nextTimeslice;
 }
 
 auto decongestionCallbackOrdered = [](AsyncTask& task, size_t id) -> void {
