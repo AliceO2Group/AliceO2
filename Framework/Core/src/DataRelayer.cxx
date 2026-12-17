@@ -53,6 +53,7 @@
 #include <fairmq/Device.h>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
+#include <fmt/ranges.h>
 #include <span>
 #include <string>
 
@@ -995,6 +996,38 @@ void DataRelayer::clear()
 {
   std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
 
+  // What is still here was never processed: say so rather than lose it silently,
+  // once per slot. Payloads a Process already handed out do not count. Online a
+  // run only ends with a stop, which may cut data in flight.
+  auto oldest = mTimesliceIndex.getOldestPossibleInput();
+  auto* oldestChannel = oldest.channel.value != ChannelIndex::INVALID ? mTimesliceIndex.getChannelInfo(oldest.channel).channel : nullptr;
+  for (size_t si = 0; mCompletionPolicy.name != "internal-dpl-injected-dummy-sink" && si < mArenas.size(); ++si) {
+    std::vector<std::string> present, missing;
+    bool unprocessed = false;
+    for (size_t mi = 0; mTimesliceIndex.isValid({si}) && mi < mInputs.size(); ++mi) {
+      auto cell = mArenas[si].cell(mi);
+      if (mInputs[mi].lifetime == Lifetime::Timer || (mInputs[mi].lifetime == Lifetime::Condition && !cell.empty())) {
+        continue;
+      } else if (cell.empty()) {
+        missing.push_back(fmt::format("{} ({})", DataSpecUtils::describe(mInputs[mi]), mInputs[mi].lifetime));
+        continue;
+      }
+      present.push_back(DataSpecUtils::describe(mInputs[mi]));
+      for (size_t pi = 0; pi < (cell | count_parts{}); ++pi) {
+        unprocessed |= (cell | get_payload{pi, 0}) != nullptr;
+      }
+    }
+    if (unprocessed) {
+      auto msg = fmt::format("Dropping timeslice {} in slot {}: it was never processed. Missing: {}. Present: {}. Oldest possible input: {} (channel {}).",
+                             VariableContextHelpers::getTimeslice(mTimesliceIndex.getVariablesForSlot({si})).value, si, fmt::join(missing, ", "), fmt::join(present, ", "),
+                             oldest.timeslice.value, oldestChannel ? oldestChannel->GetName() : "none");
+      if (DefaultsHelpers::onlineDeploymentMode()) {
+        LOGP(info, "Stop transition requested. {}", msg);
+      } else {
+        LOGP(warning, "{}", msg);
+      }
+    }
+  }
   for (auto& arena : mArenas) {
     arena.clear();
   }
