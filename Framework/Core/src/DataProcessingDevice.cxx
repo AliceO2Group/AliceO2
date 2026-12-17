@@ -1442,7 +1442,11 @@ void DataProcessingDevice::Run()
         }
         schedulingStats.numberOfUnscheduledSinceLastScheduled = 0;
         O2_SIGNPOST_EVENT_EMIT(scheduling, sid, "Run", "Enough resources to schedule computation on stream %d", streamRef.index);
-        if (dplEnableMultithreding) [[unlikely]] {
+        // Only hand the dispatch to the pool when there is something to
+        // dispatch. Otherwise there is just the housekeeping, which runs here
+        // anyway, and queueing an empty dispatch would wake this loop again on
+        // completion, so that it never sleeps.
+        if (dplEnableMultithreding && ref.get<DataRelayer>().hasDirtySlots()) [[unlikely]] {
           stream.task = &handle;
           uv_queue_work(state.loop, stream.task, run_callback, run_completion);
         } else {

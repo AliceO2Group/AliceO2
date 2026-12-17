@@ -754,6 +754,17 @@ DataRelayer::RelayChoice
   O2_BUILTIN_UNREACHABLE();
 }
 
+bool DataRelayer::hasDirtySlots()
+{
+  std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
+  for (size_t si = 0; si < mTimesliceIndex.size(); ++si) {
+    if (mTimesliceIndex.isDirty(TimesliceSlot{si})) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void DataRelayer::getReadyToProcess(std::vector<DataRelayer::RecordAction>& completed)
 {
   LOGP(debug, "DataRelayer::getReadyToProcess");
