@@ -17,7 +17,11 @@
 #include "Headers/NameHeader.h"
 #include "Framework/CompletionPolicy.h"
 #include "Framework/InputSpan.h"
+#include "Framework/DataProcessingHeader.h"
+#include "Framework/ServiceRegistryHelpers.h"
+#include "../src/DecongestionService.h"
 #include "Headers/Stack.h"
+#include <array>
 
 using namespace o2::framework;
 
@@ -67,4 +71,46 @@ TEST_CASE("TestCompletionPolicy_callback")
   for (auto& policy : policies) {
     policy.callbackFull(inputs, specs, servicesRef);
   }
+}
+
+TEST_CASE("TestConsumeWhenAllOrdered")
+{
+  ServiceRegistry services;
+  ServiceRegistryRef ref{services};
+  DecongestionService decongestion;
+  ref.registerService(ServiceRegistryHelpers::handleForService<DecongestionService>(&decongestion));
+  auto policy = CompletionPolicyHelpers::consumeWhenAllOrdered();
+  std::vector<InputSpec> specs;
+  // Two inputs for timeslice ts, each present or not.
+  auto op = [&](uint64_t ts, bool first, bool second) {
+    o2::header::Stack stack{o2::header::DataHeader{"SOMEDATA", "TST", 0, 0}, DataProcessingHeader{ts}};
+    std::array<bool, 2> present{first, second};
+    InputSpan const inputs{
+      [&present](size_t i) -> size_t { return present[i] ? 1 : 0; },
+      nullptr,
+      [&](size_t i, DataRefIndices) -> DataRef { return present[i] ? DataRef{nullptr, reinterpret_cast<const char*>(stack.data()), nullptr} : DataRef{}; },
+      [](size_t, DataRefIndices) -> DataRefIndices { return {size_t(-1), size_t(-1)}; },
+      nullptr,
+      2};
+    return policy.callbackFull(inputs, specs, ref);
+  };
+  using Op = CompletionPolicy::CompletionOp;
+  REQUIRE(op(0, true, true) == Op::ConsumeAndRescan);
+  REQUIRE(decongestion.nextTimeslice == 1);
+  // Ahead of the next one: a complete slot is retried, an incomplete one waits, so that it can be dropped.
+  REQUIRE(op(2, true, true) == Op::Retry);
+  REQUIRE(op(2, true, false) == Op::Wait);
+  REQUIRE(op(2, false, true) == Op::Wait);
+  REQUIRE(decongestion.nextTimeslice == 1);
+  REQUIRE(op(1, true, true) == Op::ConsumeAndRescan);
+  REQUIRE(decongestion.nextTimeslice == 2);
+  // The oldest possible timeslice moved the next one past 3: never consumed, released.
+  decongestion.nextTimeslice = 5;
+  REQUIRE(op(3, true, true) == Op::Discard);
+  REQUIRE(op(3, true, false) == Op::Discard);
+  // Incomplete, unless seen first: Wait leaves it to the oldest possible input to drop.
+  REQUIRE(op(4, false, true) == Op::Wait);
+  REQUIRE(decongestion.nextTimeslice == 5);
+  REQUIRE(op(5, true, true) == Op::ConsumeAndRescan);
+  REQUIRE(decongestion.nextTimeslice == 6);
 }

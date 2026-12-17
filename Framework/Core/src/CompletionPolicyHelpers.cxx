@@ -180,6 +180,8 @@ CompletionPolicy CompletionPolicyHelpers::consumeWhenAllOrdered(const char* name
     auto& decongestionService = ref.get<DecongestionService>();
     decongestionService.orderedCompletionPolicyActive = true;
     std::scoped_lock lock(decongestionService.nextTimesliceMutex);
+    // Retry only complete slots: Retry keeps a slot dirty, and the oldest possible input never drops a dirty one.
+    bool retry = false;
     for (auto& input : inputs) {
       if (input.header == nullptr) {
         return CompletionPolicy::CompletionOp::Wait;
@@ -189,9 +191,15 @@ CompletionPolicy CompletionPolicyHelpers::consumeWhenAllOrdered(const char* name
         LOGP(debug, "startTime is 0, which means we have the first message, so we can process it.");
         decongestionService.nextTimeslice = 0;
       }
-      if (framework::DataRefUtils::isValid(input) && startTime != decongestionService.nextTimeslice) {
-        return CompletionPolicy::CompletionOp::Retry;
+      // Behind the next one to consume, it can never be consumed in order: release it.
+      if (framework::DataRefUtils::isValid(input) && startTime < decongestionService.nextTimeslice) {
+        LOGP(error, "Discarding timeslice {} as it can never be consumed in order: the next one is {}.", startTime, decongestionService.nextTimeslice);
+        return CompletionPolicy::CompletionOp::Discard;
       }
+      retry = retry || (framework::DataRefUtils::isValid(input) && startTime != decongestionService.nextTimeslice);
+    }
+    if (retry) {
+      return CompletionPolicy::CompletionOp::Retry;
     }
     DataProcessingHelpers::consumeTimeslice(ref, decongestionService.nextTimeslice++);
     return CompletionPolicy::CompletionOp::ConsumeAndRescan;
