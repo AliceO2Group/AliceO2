@@ -169,7 +169,12 @@ void RootFile::listAhead(std::string const& df)
       requests.push_back({offset, len, bytes.data()});
     }
     if (!requests.empty()) {
-      mSource->readvInto(requests);
+      try {
+        mSource->readvInto(requests);
+      } catch (...) {
+        mAhead.clear(); // the zero-filled buffers would later be parsed as empty directories
+        throw;
+      }
     }
   };
   // The directory records of this DF and of the next ones, in read order.
