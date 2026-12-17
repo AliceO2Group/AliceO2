@@ -16,6 +16,8 @@
 
 namespace o2::framework
 {
+class ServiceRegistryRef;
+
 struct DecongestionService {
   /// Wether we are a source in the processing chain
   bool isFirstInTopology = true;
@@ -42,6 +44,9 @@ struct DecongestionService {
   // Task to enqueue the oldest possible timeslice propagation
   // at the end of any processing chain.
   o2::framework::AsyncTaskId oldestPossibleTimesliceTask = {0};
+
+  /// With an ordered completion policy, consume from @a timeslice on, as nothing older can come any more.
+  static void advanceNextTimeslice(ServiceRegistryRef ref, int64_t timeslice);
 };
 } // namespace o2::framework
 #endif

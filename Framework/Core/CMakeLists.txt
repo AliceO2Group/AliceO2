@@ -316,6 +316,36 @@ o2_add_executable(test-framework-ConsumeWhenAllOrdered
             SOURCES test/test_ConsumeWhenAllOrdered.cxx
             PUBLIC_LINK_LIBRARIES O2::Framework)
 
+o2_add_test(ConsumeWhenAllOrderedGap NAME test_Framework_test_ConsumeWhenAllOrderedGap
+            SOURCES test/test_ConsumeWhenAllOrderedGap.cxx
+            COMPONENT_NAME Framework
+            LABELS framework workflow
+            PUBLIC_LINK_LIBRARIES O2::Framework
+            TIMEOUT 30
+            NO_BOOST_TEST
+            TARGETVARNAME consumeWhenAllOrderedGap
+            COMMAND_LINE_ARGS ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000)
+add_test(NAME test_Framework_test_ConsumeWhenAllOrderedGapPool
+         COMMAND $<TARGET_FILE:${consumeWhenAllOrderedGap}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_ConsumeWhenAllOrderedGapPool PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_THREADPOOL_SIZE=4")
+# The gap still there when the end of stream arrives.
+add_test(NAME test_Framework_test_ConsumeWhenAllOrderedGapAtEoS
+         COMMAND $<TARGET_FILE:${consumeWhenAllOrderedGap}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --producer-sleep-ms 0 --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_ConsumeWhenAllOrderedGapAtEoS PROPERTIES LABELS "framework;workflow" TIMEOUT 30)
+add_test(NAME test_Framework_test_ConsumeWhenAllOrderedGapAtEoSPool
+         COMMAND $<TARGET_FILE:${consumeWhenAllOrderedGap}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --producer-sleep-ms 0 --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_ConsumeWhenAllOrderedGapAtEoSPool PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_THREADPOOL_SIZE=4")
+# The gap in the last data from upstream, with the end of stream.
+add_test(NAME test_Framework_test_ConsumeWhenAllOrderedGapAtTail
+         COMMAND $<TARGET_FILE:${consumeWhenAllOrderedGap}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --producer-sleep-ms 0 --gap 19 --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_ConsumeWhenAllOrderedGapAtTail PROPERTIES LABELS "framework;workflow" TIMEOUT 30 FAIL_REGULAR_EXPRESSION "never processed")
+add_test(NAME test_Framework_test_ConsumeWhenAllOrderedGapAtTailPool
+         COMMAND $<TARGET_FILE:${consumeWhenAllOrderedGap}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --producer-sleep-ms 0 --gap 19 --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_ConsumeWhenAllOrderedGapAtTailPool PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_THREADPOOL_SIZE=4" FAIL_REGULAR_EXPRESSION "never processed")
+
 o2_add_test(SuppressionGenerator NAME test_Framework_test_SuppressionGenerator
             SOURCES test/test_SuppressionGenerator.cxx
             COMPONENT_NAME Framework

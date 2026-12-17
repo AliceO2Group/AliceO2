@@ -592,18 +592,23 @@ auto decongestionCallback = [](AsyncTask& task, size_t id) -> void {
   decongestion.lastTimeslice = oldestPossibleOutput.timeslice.value;
 };
 
-auto decongestionCallbackOrdered = [](AsyncTask& task, size_t id) -> void {
-  auto& oldestPossibleOutput = task.user<DecongestionContext>().oldestPossibleOutput;
-  auto& ref = task.user<DecongestionContext>().ref;
-
+void DecongestionService::advanceNextTimeslice(ServiceRegistryRef ref, int64_t timeslice)
+{
   auto& decongestion = ref.get<DecongestionService>();
+  if (!decongestion.orderedCompletionPolicyActive) {
+    return;
+  }
   auto& timesliceIndex = ref.get<TimesliceIndex>();
   int64_t oldNextTimeslice = decongestion.nextTimeslice;
-  decongestion.nextTimeslice = std::max(decongestion.nextTimeslice, (int64_t)oldestPossibleOutput.timeslice.value);
+  decongestion.nextTimeslice = std::max(decongestion.nextTimeslice, timeslice);
   if (oldNextTimeslice != decongestion.nextTimeslice) {
     DataProcessingHelpers::skipTimeslices(ref, oldNextTimeslice, decongestion.nextTimeslice);
     timesliceIndex.rescan();
   }
+}
+
+auto decongestionCallbackOrdered = [](AsyncTask& task, size_t id) -> void {
+  DecongestionService::advanceNextTimeslice(task.user<DecongestionContext>().ref, task.user<DecongestionContext>().oldestPossibleOutput.timeslice.value);
 };
 
 // Callback for consumeWhenPastOldestPossibleTimeframe.

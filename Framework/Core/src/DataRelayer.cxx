@@ -1028,6 +1028,7 @@ void DataRelayer::clear()
       }
     }
   }
+  mPruneOps.clear();
   for (auto& arena : mArenas) {
     arena.clear();
   }
