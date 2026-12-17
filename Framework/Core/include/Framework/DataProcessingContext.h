@@ -55,6 +55,10 @@ struct DataProcessorContext {
   /// stream of this processor dispatches into the same queue, so without it one
   /// stream could pop the arena another has just pushed and run it as its own.
   std::mutex completedSlotsMutex;
+  /// Held by tryDispatchComputation from picking what is ready to the end of the
+  /// callbacks, so that a processor never runs its callbacks on two threads at
+  /// once, and runs them in the order they were picked.
+  std::mutex dispatchMutex;
   std::vector<ExpirationHandler> expirationHandlers;
   AlgorithmSpec::InitCallback init;
   AlgorithmSpec::ProcessCallback statefulProcess;
