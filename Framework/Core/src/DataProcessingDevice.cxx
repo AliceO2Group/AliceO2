@@ -1207,6 +1207,7 @@ void DataProcessingDevice::Run()
   ServiceRegistryRef ref{mServiceRegistry};
   auto& state = ref.get<DeviceState>();
   state.loopReason = DeviceState::LoopReason::FIRST_LOOP;
+  state.firedTimers.clear();
   bool firstLoop = true;
   O2_SIGNPOST_ID_FROM_POINTER(lid, device, state.loop);
   O2_SIGNPOST_START(device, lid, "device_state", "First iteration of the device loop");
@@ -1278,7 +1279,6 @@ void DataProcessingDevice::Run()
       //   shouldNotWait |= info.readPolled;
       // }
       state.loopReason = DeviceState::NO_REASON;
-      state.firedTimers.clear();
       if ((state.tracingFlags & DeviceState::LoopReason::TRACE_CALLBACKS) != 0) {
         state.severityStack.push_back((int)fair::Logger::GetConsoleSeverity());
         fair::Logger::SetConsoleSeverity(fair::Severity::trace);
