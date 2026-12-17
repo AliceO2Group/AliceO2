@@ -408,7 +408,7 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
   // load ITS-TPC matched tracks
   for (unsigned int iTrk = 0; iTrk < mChainTracking->mIOPtrs.nTracksTPCITSO2; ++iTrk) {
     const auto& trkITSTPC = mChainTracking->mIOPtrs.tracksTPCITSO2[iTrk];
-    const auto& trkTPC = mChainTracking->mIOPtrs.outputTracksTPCO2[trkITSTPC.getRefTPC()];
+    const auto& trkTPC = mTPCTracksArray[trkITSTPC.getRefTPC()];
     GPUTRDTracker::HelperTrackAttributes trkAttribs;
     trkAttribs.mDEdxTotTPC = trkTPC.getdEdx().dEdxTotTPC;
     trkAttribs.mTime = trkITSTPC.getTimeMUS().getTimeStamp();
