@@ -98,6 +98,8 @@ AlgorithmSpec AODWriterHelpers::getOutputTTreeWriter(ConfigContext const& ctx)
 
     auto& callbacks = ic.services().get<CallbackService>();
     callbacks.set<CallbackService::Id::EndOfStream>(endofdatacb);
+    // close the files also when stopped without EndOfStream (e.g. aborted workflow)
+    callbacks.set<CallbackService::Id::Stop>([dod]() { dod->closeDataFiles(); });
 
     // prepare map<uint64_t, uint64_t>(startTime, tfNumber)
     std::map<uint64_t, uint64_t> tfNumbers;
@@ -273,6 +275,14 @@ AlgorithmSpec AODWriterHelpers::getOutputObjHistWriter(ConfigContext const& /*ct
     };
 
     callbacks.set<CallbackService::Id::EndOfStream>(endofdatacb);
+    // close what was written also when stopped without EndOfStream (e.g. aborted workflow)
+    callbacks.set<CallbackService::Id::Stop>([]() {
+      for (auto* file : f) {
+        if (file != nullptr) {
+          file->Close();
+        }
+      }
+    });
     return [inputObjects, objmap, tskmap](ProcessingContext& pc) mutable -> void {
       auto mergePart = [&inputObjects, &objmap, &tskmap](DataRef const& ref) {
         O2_SIGNPOST_ID_GENERATE(hid, histogram_registry);
