@@ -75,7 +75,6 @@ class DumpTracksSpec final : public Task
   float mITSROFrameLengthMUS = 0; ///< ITS RO frame in mus
   float mMFTROFrameLengthMUS = 0; ///< MFT RO frame in mus
   float mMaxTPCDriftTimeMUS = 0;
-  float mTPCTDriftOffset = 0.f;
   float mTPCBin2MUS = 0;
 };
 
@@ -132,7 +131,6 @@ void DumpTracksSpec::updateTimeDependentParams(ProcessingContext& pc)
     mTPCBin2MUS = elParam.ZbinWidth;
     auto& vd = mTPCVDriftHelper.getVDriftObject();
     mMaxTPCDriftTimeMUS = detParam.TPClength / (vd.refVDrift * vd.corrFact);
-    mTPCTDriftOffset = vd.getTimeOffset();
   }
 }
 
@@ -172,7 +170,6 @@ void DumpTracksSpec::process(o2::globaltracking::RecoContainer& recoData)
     if constexpr (isTPCTrack<decltype(_tr)>()) {
       // unconstrained TPC track, with t0 = TrackTPC.getTime0+0.5*(DeltaFwd-DeltaBwd) and terr = 0.5*(DeltaFwd+DeltaBwd) in TimeBins
       t0 *= this->mTPCBin2MUS;
-      t0 -= this->mTPCTDriftOffset;
       terr *= this->mTPCBin2MUS;
     } else if constexpr (isITSTrack<decltype(_tr)>()) {
       t0 += itsBias;

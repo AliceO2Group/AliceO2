@@ -113,7 +113,6 @@ class TPCRefitterSpec final : public Task
   o2::steer::MCKinematicsReader mcReader; ///< reader of MC information
   std::mt19937 mGenerator;                ///< random generator for sampling
   float mVdriftTB;                        ///< VDrift expressed in cm/TimeBin
-  float mTPCTBBias;                       ///< Time bin bias
   uint32_t mTimeBinsPerTF{};              ///< number of time bins in TF
   uint32_t mOccupancyBinsPerTF{};         ///< number of time bins in TF
   uint32_t mTimeBinsPerDrift{500};        ///< number of time bins assumed in one drift
@@ -321,7 +320,6 @@ void TPCRefitterSpec::process(o2::globaltracking::RecoContainer& recoData)
   mTPCRefitter = std::make_unique<o2::gpu::GPUO2InterfaceRefit>(mTPCClusterIdxStruct, mTPCCorrMaps, prop->getNominalBz(), mTPCTrackClusIdx.data(), 0, mTPCRefitterShMap.data(), mTPCRefitterOccMap.data(), mTPCRefitterOccMap.size(), nullptr, prop);
 
   mVdriftTB = mTPCVDriftHelper.getVDriftObject().getVDrift() * o2::tpc::ParameterElectronics::Instance().ZbinWidth; // VDrift expressed in cm/TimeBin
-  mTPCTBBias = mTPCVDriftHelper.getVDriftObject().getTimeOffset() / (8 * o2::constants::lhc::LHCBunchSpacingMUS);
 
   auto dumpClusters = [this] {
     static int tf = 0;
@@ -635,7 +633,7 @@ bool TPCRefitterSpec::processTPCTrack(o2::tpc::TrackTPC tr, o2::MCCompLabel lbl,
       return false;
     }
     long bc = mIntRecs[lbl.getEventID()].toLong(); // bunch crossing of the interaction
-    float bcTB = bc / 8. + mTPCTBBias;             // the same in TPC timebins, accounting for the TPC time bias
+    float bcTB = bc / 8.;                          // the same in TPC timebins (drift time offset is in the fast transform T0)
                                                    // create MC truth track in O2 format
     std::array<float, 3> xyz{(float)mcTrack->GetStartVertexCoordinatesX(), (float)mcTrack->GetStartVertexCoordinatesY(), (float)mcTrack->GetStartVertexCoordinatesZ()},
       pxyz{(float)mcTrack->GetStartVertexMomentumX(), (float)mcTrack->GetStartVertexMomentumY(), (float)mcTrack->GetStartVertexMomentumZ()};

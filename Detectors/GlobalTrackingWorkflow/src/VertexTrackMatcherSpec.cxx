@@ -110,7 +110,6 @@ void VertexTrackMatcherSpec::updateTimeDependentParams(ProcessingContext& pc)
     mMatcher.setTPCBin2MUS(elParam.ZbinWidth);
     auto& vd = mTPCVDriftHelper.getVDriftObject();
     mMatcher.setMaxTPCDriftTimeMUS(detParam.TPClength / (vd.refVDrift * vd.corrFact));
-    mMatcher.setTPCTDriftOffset(vd.getTimeOffset());
     LOGP(info, "Updating TPC fast transform map with new VDrift factor of {} wrt reference {} and DriftTimeOffset correction {} wrt {} from source {}",
          vd.corrFact, vd.refVDrift, vd.timeOffsetCorr, vd.refTimeOffset, mTPCVDriftHelper.getSourceName());
     mTPCVDriftHelper.acknowledgeUpdate();
