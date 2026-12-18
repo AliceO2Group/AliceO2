@@ -458,7 +458,6 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
   }
   LOGF(info, "%i tracks are loaded into the TRD tracker. Out of those %i ITS-TPC tracks and %i TPC tracks", nTracksLoadedITSTPC + nTracksLoadedTPC, nTracksLoadedITSTPC, nTracksLoadedTPC);
 
-
   // Load the FT0 triggered BCs if this is requested
 
   if (mTrkMask[GTrackID::FT0]) { // pile-up tagging was requested
