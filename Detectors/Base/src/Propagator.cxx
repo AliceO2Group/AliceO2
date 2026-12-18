@@ -614,11 +614,11 @@ GPUd() bool PropagatorImpl<value_T>::propagateToR(track_T& track, value_type r, 
     // the float precision of CrossInfo.
     int sel = 0;
     if (cross.nDCA > 1) {
-      constexpr double TiePath = 1.; // cm
-      const double adphi0 = math_utils::detail::abs<double>(dphi[0]), adphi1 = math_utils::detail::abs<double>(dphi[1]);
+      constexpr value_type TiePath = 1; // cm
+      const value_type adphi0 = math_utils::detail::abs<value_type>(dphi[0]), adphi1 = math_utils::detail::abs<value_type>(dphi[1]);
       sel = adphi0 <= adphi1 ? 0 : 1;
-      const bool ahead0 = clockwise ? dphi[0] < 0. : dphi[0] >= 0., ahead1 = clockwise ? dphi[1] < 0. : dphi[1] >= 0.;
-      if (dr > 0 && ahead0 != ahead1 && math_utils::detail::abs<double>(adphi0 - adphi1) <= TiePath * math_utils::detail::abs<double>(curv)) {
+      const bool ahead0 = clockwise ? dphi[0] < 0 : dphi[0] >= 0, ahead1 = clockwise ? dphi[1] < 0 : dphi[1] >= 0;
+      if (dr > 0 && ahead0 != ahead1 && math_utils::detail::abs<value_type>(adphi0 - adphi1) <= TiePath * math_utils::detail::abs<value_type>(curv)) {
         sel = ahead0 ? 0 : 1;
       }
     }
