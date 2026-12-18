@@ -121,6 +121,7 @@ void TRDGlobalTracking::updateTimeDependentParams(ProcessingContext& pc)
     config.configGRP.solenoidBzNominalGPU = GPUO2InterfaceUtils::getNominalGPUBz(*o2::base::GRPGeomHelper::instance().getGRPMagField());
     config.configProcessing.o2PropagatorUseGPUField = false;
     mRecoParam.init(o2::base::Propagator::Instance()->getNominalBz(), &config.configReconstruction);
+    pc.inputs().get<o2::trd::PadStatus*>("padstatus"); // called to trigger finaliseCCDB, pad status constant within a run and added to the mRecoParam object
 
     mRec->SetSettings(&config.configGRP, &config.configReconstruction, &config.configProcessing, &cfgRecoStep);
 
@@ -153,10 +154,9 @@ void TRDGlobalTracking::updateTimeDependentParams(ProcessingContext& pc)
       mBase->init(pc);
       mBase->setLocalGainFactors(pc.inputs().get<o2::trd::LocalGainFactor*>("localgainfactors").get());
     }
-
-    pc.inputs().get<std::array<int, constants::MAXCHAMBER>*>("chamberstatus"); // called to trigger finaliseCCDB
-    // pc.inputs().get<o2::trd::PadStatus*>("padstatus");                         // called to trigger finaliseCCDB
   }
+
+  pc.inputs().get<std::array<int, constants::MAXCHAMBER>*>("chamberstatus"); // called to trigger finaliseCCDB, chamber status can be updated within a run
 
   const auto& trackTune = TrackTuneParams::Instance();
   float scale = lumiCTP;
@@ -212,22 +212,31 @@ void TRDGlobalTracking::finaliseCCDB(ConcreteDataMatcher& matcher, void* obj)
     }
     return;
   }
-  /*if (matcher == ConcreteDataMatcher("TRD", "PADSTATUS", 0)) {
+  if (matcher == ConcreteDataMatcher("TRD", "PADSTATUS", 0)) {
     LOG(info) << "pad status object updated";
+    // Info is used at the MCM level in the matching code to determine if a tracklet is findable or not
     const o2::trd::PadStatus* padStatus = (const o2::trd::PadStatus*)obj;
     for (int iDet = 0; iDet < constants::MAXCHAMBER; iDet++) {
-      for (int iCol = 0; iCol < constants::NCOLUMN; iCol++) {
-        for (int iRow = 0; iRow < ((iDet % 30) / 6 == 2 ? constants::NROWC0 : constants::NROWC1); iRow++) {
-          if (padStatus->isMasked(iDet, iCol, iRow) || padStatus->isNotConnected(iDet, iCol, iRow)) {
-            mTracker->SetPadStatus(iDet * constants::NCOLUMN * constants::NROWC1 + iCol * constants::NROWC1 + iRow, true); // pad is masked
-          } else {
-            mTracker->SetPadStatus(iDet * constants::NCOLUMN * constants::NROWC1 + iCol * constants::NROWC1 + iRow, false); // pad is not masked
+      for (int iRow = 0; iRow < ((iDet % 30) / 6 == 2 ? constants::NROWC0 : constants::NROWC1); iRow++) {
+        int iMCMRow = iDet * constants::NROWC1 + iRow;
+        uint8_t mcmStatus = 0;
+        for (int iCol = 0; iCol < constants::NCOLUMN / constants::NCOLMCM; iCol++) {
+          bool isFullyMasked = true;
+          for (int iPad = 0; iPad < constants::NCOLMCM; iPad++) {
+            if (!padStatus->isMasked(iDet, iCol, iRow) && !padStatus->isNotConnected(iDet, iCol, iRow)) {
+              isFullyMasked = false;
+              break;
+            }
+          }
+          if (isFullyMasked) {
+            mcmStatus |= (uint8_t(1) << iCol);
           }
         }
+        mRecoParam.SetMCMStatus(iMCMRow, mcmStatus);
       }
     }
     return;
-  }*/
+  }
 }
 
 void TRDGlobalTracking::fillMCTruthInfo(const TrackTRD& trk, o2::MCCompLabel lblSeed, std::vector<o2::MCCompLabel>& lblContainerTrd, std::vector<o2::MCCompLabel>& lblContainerMatch, const o2::dataformats::MCTruthContainer<o2::MCCompLabel>* trkltLabels) const
@@ -310,6 +319,7 @@ void TRDGlobalTracking::fillTrackTriggerRecord(const std::vector<TrackTRD>& trac
 
 void TRDGlobalTracking::run(ProcessingContext& pc)
 {
+  auto start_time = std::chrono::high_resolution_clock::now();
   mTimer.Start(false);
   o2::globaltracking::RecoContainer inputTracks;
   inputTracks.collectData(pc, *mDataRequest);
@@ -398,7 +408,9 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
   // load ITS-TPC matched tracks
   for (unsigned int iTrk = 0; iTrk < mChainTracking->mIOPtrs.nTracksTPCITSO2; ++iTrk) {
     const auto& trkITSTPC = mChainTracking->mIOPtrs.tracksTPCITSO2[iTrk];
+    const auto& trkTPC = mTPCTracksArray[trkITSTPC.getRefTPC()];
     GPUTRDTracker::HelperTrackAttributes trkAttribs;
+    trkAttribs.mDEdxTotTPC = trkTPC.getdEdx().dEdxTotTPC;
     trkAttribs.mTime = trkITSTPC.getTimeMUS().getTimeStamp();
     trkAttribs.mTimeAddMax = trkITSTPC.getTimeMUS().getTimeStampError() * mRec->GetParam().rec.trd.nSigmaTerrITSTPC + mRec->GetParam().rec.trd.addTimeRoadITSTPC;
     trkAttribs.mTimeSubMax = trkITSTPC.getTimeMUS().getTimeStampError() * mRec->GetParam().rec.trd.nSigmaTerrITSTPC + mRec->GetParam().rec.trd.addTimeRoadITSTPC;
@@ -419,6 +431,7 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
     }
     const auto& trkTpc = mChainTracking->mIOPtrs.outputTracksTPCO2[iTrk];
     GPUTRDTracker::HelperTrackAttributes trkAttribs;
+    trkAttribs.mDEdxTotTPC = trkTpc.getdEdx().dEdxTotTPC;
     trkAttribs.mTime = trkTpc.getTime0() * mTPCTBinMUS - mTPCTDriftOffset; // account for the eventual time bias for TPC tracks time
     trkAttribs.mTimeAddMax = trkTpc.getDeltaTFwd() * mTPCTBinMUS;
     trkAttribs.mTimeSubMax = trkTpc.getDeltaTBwd() * mTPCTBinMUS;
@@ -463,11 +476,12 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
   }
 
   mTracker->SetFT0TriggeredBC(mTriggeredBCFT0.data(), mTriggeredBCFT0.size());
-
+  auto start_matching_time = std::chrono::high_resolution_clock::now();
   // start the tracking
   // mTracker->DumpTracks();
   mChainTracking->DoTRDGPUTracking<GPUTRDTrackerKernels::o2Version>(mTracker);
   // mTracker->DumpTracks();
+  auto end_matching_time = std::chrono::high_resolution_clock::now();
 
   // finished tracking, now collect the output
   std::vector<TrackTRD> tracksOutITSTPC;
@@ -516,30 +530,22 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
     }
   }
 
+  auto start_refit_time = std::chrono::high_resolution_clock::now();
+  int ITSTPC_refit_time = 0;
+  int TPC_refit_time = 0;
+
   int nTrackletsAttached = 0; // only used for debug information
   int nTracksFailedTPCTRDRefit = 0;
   int nTracksFailedITSTPCTRDRefit = 0;
   for (int iTrk = 0; iTrk < mTracker->NTracks(); ++iTrk) {
     const auto& trdTrack = mTracker->Tracks()[trackIdxArray[iTrk]];
-    if (trdTrack.getCollisionId() < 0) {
-      // skip tracks without TRD tracklets (the collision ID for the TRD tracks is initialized to -1 and only changed if a tracklet is attached to the track)
-      continue;
-    }
-    if (mStrict && (trdTrack.getIsAmbiguous() || trdTrack.getReducedChi2() > mTracker->Param().rec.trd.chi2StrictCut)) {
-      // skip tracks which have another hypothesis close to the best one or which do are above strict chi2 threshold
-      continue;
-    }
-    if (trdTrack.getNtracklets() < mTracker->Param().rec.trd.nTrackletsMin) {
-      continue;
-    }
-    if (trdTrack.getChi2() / trdTrack.getNtracklets() > mTracker->Param().rec.trd.maxChi2Red) {
+    if (!isTrackSelected(trdTrack)) {
       continue;
     }
 
     // Find most probable BCs and RMS for pile-up correction and error. Same BC is assumed for all tracklets
     float maxProb = 0.f;
     // The uncertainty is the RMS wrt the default correction of all possible corrections weighted by their probability
-    float sumCorr = 0.f;
     float sumCorr2 = 0.f;
     float sumProb = 0.f;
     mTCorrPileUp_weightedMean = 0.f;
@@ -563,7 +569,6 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
       }
       // get pile-up probability
       float probBC = mRecoParam.getPileUpProbTrack(deltaBC, q0, q1);
-      sumCorr += probBC * deltaBC;
       sumCorr2 += probBC * deltaBC * deltaBC;
       sumProb += probBC;
       mTCorrPileUp_weightedMean -= deltaBC * probBC;
@@ -573,10 +578,11 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
       }
     }
     if (sumProb > 1e-6) {
-      mTErrPileUp2 = sumCorr2 / sumProb - 2 * mTCorrPileUp * sumCorr / sumProb + mTCorrPileUp * mTCorrPileUp;
       mTCorrPileUp_weightedMean /= sumProb;
+      mTErrPileUp2 = sumCorr2 / sumProb - mTCorrPileUp_weightedMean * mTCorrPileUp_weightedMean;
     }
 
+    auto start_track_refit_time = std::chrono::high_resolution_clock::now();
     nTrackletsAttached += trdTrack.getNtracklets();
     auto trackGID = trdTrack.getRefGlobalTrackId();
     if (trackGID.includesDet(GTrackID::Source::ITS)) {
@@ -598,6 +604,8 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
       if (mWithPID) {
         tracksOutITSTPC.back().setSignal(mBase->process(trdTrack, inputTracks, false));
       }
+      auto end_track_refit_time = std::chrono::high_resolution_clock::now();
+      ITSTPC_refit_time += std::chrono::duration_cast<std::chrono::microseconds>(end_track_refit_time - start_track_refit_time).count();
     } else {
       // this track is from a TPC-only seed
       tracksOutTPC.push_back(trdTrack);
@@ -617,8 +625,12 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
       if (mWithPID) {
         tracksOutTPC.back().setSignal(mBase->process(trdTrack, inputTracks, true));
       }
+      auto end_track_refit_time = std::chrono::high_resolution_clock::now();
+      TPC_refit_time += std::chrono::duration_cast<std::chrono::microseconds>(end_track_refit_time - start_track_refit_time).count();
     }
   }
+
+  auto end_refit_time = std::chrono::high_resolution_clock::now();
 
   fillTrackTriggerRecord(tracksOutITSTPC, trackTrigRecITSTPC, tmpInputContainer->mTriggerRecords);
   fillTrackTriggerRecord(tracksOutTPC, trackTrigRecTPC, tmpInputContainer->mTriggerRecords);
@@ -645,6 +657,7 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
     }
   }
 
+  LOGF(info, "Report on TRD global tracking running time: preparation took %.1f ms, matching took %.1f ms, refitting took %.1f ms (among which %.1f ms for ITS-TPC tracks and %.1f ms for TPC tracks)", std::chrono::duration_cast<std::chrono::microseconds>(start_matching_time - start_time).count() * 1e-3, std::chrono::duration_cast<std::chrono::microseconds>(end_matching_time - start_matching_time).count() * 1e-3, std::chrono::duration_cast<std::chrono::microseconds>(end_refit_time - start_refit_time).count() * 1e-3, ITSTPC_refit_time * 1e-3, TPC_refit_time * 1e-3);
   mTimer.Stop();
 }
 
@@ -661,6 +674,25 @@ void TRDGlobalTracking::storeConfigs(ProcessingContext& pc)
       pc.outputs().snapshot(Output{"META", "TRDTRACKER", 0}, md);
     }
   }
+}
+
+bool TRDGlobalTracking::isTrackSelected(const TrackTRD& trdTrack)
+{
+  if (trdTrack.getCollisionId() < 0) {
+    // skip tracks without TRD tracklets (the collision ID for the TRD tracks is initialized to -1 and only changed if a tracklet is attached to the track)
+    return false;
+  }
+  if (mStrict && (trdTrack.getIsAmbiguous() || trdTrack.getReducedChi2() > mTracker->Param().rec.trd.chi2StrictCut)) {
+    // skip tracks which have another hypothesis close to the best one or which do are above strict chi2 threshold
+    return false;
+  }
+  if (trdTrack.getNtracklets() < mTracker->Param().rec.trd.nTrackletsMin && (trdTrack.getNtracklets() != trdTrack.getNlayersFindable() || trdTrack.getNtracklets() < mTracker->Param().rec.trd.nTrackletsMinIfAllFindable)) {
+    return false;
+  }
+  if (trdTrack.getChi2() / trdTrack.getNtracklets() > mTracker->Param().rec.trd.maxChi2Red) {
+    return false;
+  }
+  return true;
 }
 
 bool TRDGlobalTracking::refitITSTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globaltracking::RecoContainer* recoCont)
@@ -717,19 +749,23 @@ bool TRDGlobalTracking::refitITSTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::gl
     return false;
   }
   int retVal = mTPCRefitter->RefitTrackAsTrackParCov(outerParam, mTPCTracksArray[detRefs[GTrackID::TPC]].getClusterRef(), timeTRD * mTPCTBinMUSInv, &chi2Out, true, false); // outward refit
+
+  int sectorTPC = o2::math_utils::angle2Sector(outerParam.getAlpha());
+  float dEdxTotTPC = mTPCTracksArray[detRefs[GTrackID::TPC]].getdEdx().dEdxTotTPC;
+
   if (retVal < 0) {
     LOG(debug) << "TPC refit outwards failed";
     return false;
   }
 
-  if (!refitTRDTrack(trk, chi2Out, false, false)) {
+  if (!refitTRDTrack(trk, chi2Out, false, false, sectorTPC, dEdxTotTPC)) {
     LOG(debug) << "TRD refit outwards failed";
     return false;
   }
   // refit ITS-TPC-TRD track inwards to innermost ITS cluster
   // here we also calculate the LT integral for matching to TOF
   float chi2In = 0.f;
-  if (!refitTRDTrack(trk, chi2In, true, false)) {
+  if (!refitTRDTrack(trk, chi2In, true, false, sectorTPC, dEdxTotTPC)) {
     LOG(debug) << "TRD refit inwards failed";
     return false;
   }
@@ -806,6 +842,10 @@ bool TRDGlobalTracking::refitTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globa
   float chi2Out = 0, timeZErr = 0.;
   bool pileUpOn = trk.hasPileUpInfo();                                                                                                                                      // distance to farthest collision within the pileup integration time is set
   int retVal = mTPCRefitter->RefitTrackAsTrackParCov(outerParam, mTPCTracksArray[detRefs[GTrackID::TPC]].getClusterRef(), timeTRD * mTPCTBinMUSInv, &chi2Out, true, false); // outward refit
+  int sectorTPC = o2::math_utils::angle2Sector(outerParam.getAlpha());
+
+  float dEdxTotTPC = mTPCTracksArray[detRefs[GTrackID::TPC]].getdEdx().dEdxTotTPC;
+
   if (retVal < 0) {
     LOG(debug) << "TPC refit outwards failed";
     return false;
@@ -815,14 +855,14 @@ bool TRDGlobalTracking::refitTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globa
     timeZErr = mTPCVdrift * mTPCVdrift * mTErrPileUp2;
     outerParam.updateCov(timeZErr, o2::track::CovLabels::kSigZ2);
   }
-  if (!refitTRDTrack(trk, chi2Out, false, true)) {
+  if (!refitTRDTrack(trk, chi2Out, false, true, sectorTPC, dEdxTotTPC)) {
     LOG(debug) << "TRD refit outwards failed";
     return false;
   }
 
   // refit TPC-TRD track inwards toward inner TPC radius
   float chi2In = 0.f;
-  if (!refitTRDTrack(trk, chi2In, true, true)) {
+  if (!refitTRDTrack(trk, chi2In, true, true, sectorTPC, dEdxTotTPC)) {
     LOG(debug) << "TRD refit inwards failed";
     return false;
   }
@@ -862,7 +902,7 @@ bool TRDGlobalTracking::refitTPCTRDTrack(TrackTRD& trk, float timeTRD, o2::globa
   return true;
 }
 
-bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, bool tpcSA)
+bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, bool tpcSA, int sectorTPC, float dEdxTotTPC)
 {
   auto propagator = o2::base::Propagator::Instance();
 
@@ -907,6 +947,10 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
     }
     int trkltDet = mTrackletsRaw[trkltId].getDetector();
     int trkltSec = trkltDet / (NLAYER * NSTACK);
+    if (inwards && mTracker->Param().rec.trd.skipAfterCrossingSector == 1 && trkltSec != sectorTPC) {
+      // skip tracklets after sector crossing
+      continue;
+    }
     if (trkltSec != o2::math_utils::angle2Sector(trkParam->getAlpha())) {
       if (!trkParam->rotate(o2::math_utils::sector2Angle(trkltSec))) {
         LOGF(debug, "Track at alpha=%.2f could not be rotated in tracklet coordinate system with alpha=%.2f", trkParam->getAlpha(), o2::math_utils::sector2Angle(trkltSec));
@@ -935,17 +979,20 @@ bool TRDGlobalTracking::refitTRDTrack(TrackTRD& trk, float& chi2, bool inwards, 
     float yPosCorrUp = mTrackletsCalib[trkltId].getY() - tiltCorrUp + yCorrPileUp;
 
     int nTrackletsChamber = mTracker->GetNtrackletsChamber(trk.getCollisionId(), trkltDet);
-    float angularPull = (mTrackletsCalib[trkltId].getDy() + dyTiltCorr - mRecoParam.convertAngleToDy(trkParam->getSnp())) / std::sqrt(mRecoParam.getDyRes(trkParam->getSnp(), nTrackletsChamber));
+    float angularPull = (mTrackletsCalib[trkltId].getDy() + dyTiltCorr - mRecoParam.convertAngleToDy(trkParam->getSnp())) / std::sqrt(mRecoParam.getDyRes(trkParam->getSnp()));
 
     // Correction of y position based on angular pull
     if (mRec->GetParam().rec.trd.useAngularPull == 3 || mRec->GetParam().rec.trd.useAngularPull == 4) {
-      float corrPull = -angularPull * mRecoParam.getCorrYDy(trkParam->getSnp());
+      float corrPull = -std::min(std::max(angularPull, -5.f), 5.f) * mRecoParam.getCorrYDy(trkParam->getSnp());
       yPosCorrUp += corrPull;
     }
 
+    float overlapScore = mRecoParam.getOverlapScore(mTrackletsRaw[trkltId].getQ0(), mTrackletsRaw[trkltId].getQ1(), mTrackletsRaw[trkltId].getQ2(), 1.f / CAMath::Sqrt(1.f + trkParam->getSnp() * trkParam->getSnp() / (1.f - trkParam->getSnp() * trkParam->getSnp()) + trkParam->getTgl() * trkParam->getTgl()), dEdxTotTPC, nTrackletsChamber);
+
     std::array<float, 2> trkltPosUp{yPosCorrUp, zPosCorrUp};
     std::array<float, 3> trkltCovUp;
-    mRecoParam.recalcTrkltCov(tilt, trkParam->getSnp(), pad->getRowSize(mTrackletsRaw[trkltId].getPadRow()), trkltCovUp, (mRec->GetParam().rec.trd.useAngularPull != 0 ? angularPull : 0.), nTrackletsChamber);
+    // no direct dependence on TRD occupancy since this is already included in the overlapScore
+    mRecoParam.recalcTrkltCov(tilt, trkParam->getSnp(), pad->getRowSize(mTrackletsRaw[trkltId].getPadRow()), trkltCovUp, (mRec->GetParam().rec.trd.useAngularPull != 0 ? angularPull : 0.), 0, overlapScore);
     trkltCovUp[0] += yAddErrPileUp2;
 
     chi2 += trkParam->getPredictedChi2(trkltPosUp, trkltCovUp);
@@ -1056,7 +1103,7 @@ DataProcessorSpec getTRDGlobalTrackingSpec(bool useMC, GTrackID::mask_t src, boo
 
   // request list of bad chambers and masked pads to estimate better the number of findable tracklets
   inputs.emplace_back("chamberstatus", "TRD", "CHAMBERSTATUS", 0, Lifetime::Condition, ccdbParamSpec("TRD/Calib/DCSDPsFedChamberStatus"));
-  // inputs.emplace_back("padstatus", "TRD", "PADSTATUS", 0, Lifetime::Condition, ccdbParamSpec("TRD/Calib/PadStatus"));
+  inputs.emplace_back("padstatus", "TRD", "PADSTATUS", 0, Lifetime::Condition, ccdbParamSpec("TRD/Calib/PadStatus"));
 
   if (GTrackID::includesSource(GTrackID::Source::ITSTPC, src)) {
     outputs.emplace_back(o2::header::gDataOriginTRD, "MATCH_ITSTPC", 0, Lifetime::Timeframe);

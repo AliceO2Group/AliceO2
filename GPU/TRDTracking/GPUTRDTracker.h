@@ -65,10 +65,7 @@ class GPUTRDTracker_t : public GPUProcessor
   enum EGPUTRDTracker { kNLayers = 6,
                         kNStacks = 5,
                         kNSectors = 18,
-                        kNChambers = 540,
-                        kNPadRows = 16,
-                        kNPadColumns = 144,
-                        kNPads = 1244160 };
+                        kNChambers = 540 };
 
   struct HelperTrackAttributes {
     // additional TRD track attributes which are transient
@@ -76,6 +73,7 @@ class GPUTRDTracker_t : public GPUProcessor
     float mTimeAddMax = 0.f; // max. time that can be added to this track seed in us
     float mTimeSubMax = 0.f; // max. time that can be subtracted to this track seed in us
     int16_t mSide = 0;       // -1 : A-side, +1 : C-side (relevant only for TPC-only tracks)
+    float mDEdxTotTPC = 0.f; // dEdx tot from TPC
     GPUd() float GetTimeMin() const { return mTime - mTimeSubMax; }
     GPUd() float GetTimeMax() const { return mTime + mTimeAddMax; }
   };
@@ -85,7 +83,6 @@ class GPUTRDTracker_t : public GPUProcessor
     int32_t mCandidateId = -1; // to which track candidate the hypothesis belongs
     int32_t mTrackletId = -1;  // tracklet index to be used for update (global index within tracklet array)
     float mChi2 = 9999.f;      // predicted chi2 for given space point
-
     GPUd() float GetReducedChi2() { return mLayers > 0 ? mChi2 / mLayers : mChi2; }
   };
 
@@ -135,8 +132,8 @@ class GPUTRDTracker_t : public GPUProcessor
     mFT0TriggeredBC = t;
     mNFT0BC = n;
   }
-  GPUd() void SetChamberStatus(int iDet, bool status) { mChamberStatus[iDet] = status; }
-  // GPUd() void SetPadStatus(int iPad, bool status) { mPadStatus[iPad] = status; }
+  GPUd() void SetChamberStatus(int iDet, bool status) { mChamberStatus[iDet / 8] |= (status ? uint8_t(1) << (iDet % 8) : uint8_t(0)); }
+  GPUd() bool GetIsBadChamber(int iDet) const { return (mChamberStatus[iDet / 8] & (uint8_t(1) << (iDet % 8))); }
 
   GPUd() bool GetIsDebugOutputOn() const { return mDebugOutput; }
   GPUd() float GetMaxEta() const { return mMaxEta; }
@@ -184,8 +181,7 @@ class GPUTRDTracker_t : public GPUProcessor
   float mRoadZ = 18.f;                                           // in z, a constant search road is used
   float mTPCVdrift = 2.58f;                                      // TPC drift velocity used for shifting TPC tracks along Z
   GPUTRDTrackerDebug<TRDTRK>* mDebug;                            // debug output
-  bool mChamberStatus[kNChambers] = {};                          // good (0) or bad (1) chamber from the CCDB, used for determining whether a track is findable
-  // bool mPadStatus[kNPads] = {};                               // whether pad is masked or not in hardware, from the CCDB, used for determining if a track is findable
+  uint8_t mChamberStatus[kNChambers / 8 + 1] = {};               // good (0) or bad (1) chamber from the CCDB, used for determining whether a track is findable
 };
 } // namespace o2::gpu
 
