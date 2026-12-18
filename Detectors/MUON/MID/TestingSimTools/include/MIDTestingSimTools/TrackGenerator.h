@@ -52,10 +52,10 @@ class TrackGenerator
  private:
   std::array<float, 4> getLimitsForAcceptance(std::array<float, 3> pos);
 
-  int mMeanTracksPerEvent = 1;                                         ///< Mean tracks per event
-  std::array<float, 4> mSlopeLimits{{-0.2, 0.2, -0.5, 0.5}};           ///< Limits for track slope
-  std::array<float, 6> mPositionLimits{{-2., 2, -2., 2., -5., 5.}};    ///< x,y,z position limits
-  std::default_random_engine mGenerator{std::default_random_engine()}; ///< Random numbers generator
+  int mMeanTracksPerEvent = 1;                                      ///< Mean tracks per event
+  std::array<float, 4> mSlopeLimits{{-0.2, 0.2, -0.5, 0.5}};        ///< Limits for track slope
+  std::array<float, 6> mPositionLimits{{-2., 2, -2., 2., -5., 5.}}; ///< x,y,z position limits
+  std::mt19937 mGenerator{};                                        ///< Random numbers generator
 };
 } // namespace mid
 } // namespace o2
