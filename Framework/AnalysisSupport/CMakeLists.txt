@@ -63,6 +63,15 @@ o2_add_test(DataInputDirector NAME test_Framework_test_DataInputDirector
                LABELS framework
                PUBLIC_LINK_LIBRARIES O2::FrameworkAnalysisSupport)
 
+o2_add_test(AODWriterStop NAME test_Framework_test_AODWriterStop
+               SOURCES test/test_AODWriterStop.cxx
+               COMPONENT_NAME Framework
+               LABELS framework workflow
+               PUBLIC_LINK_LIBRARIES O2::FrameworkAnalysisSupport
+               TIMEOUT 30
+               NO_BOOST_TEST
+               COMMAND_LINE_ARGS ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --aod-writer-keep AOD/TESTTAB/0 --aod-writer-resfile AODWriterStop)
+
 add_executable(o2-test-framework-analysis-support
                test/test_NavigateToLevel.cxx)
 target_link_libraries(o2-test-framework-analysis-support PRIVATE O2::FrameworkAnalysisSupport O2::Catch2)
