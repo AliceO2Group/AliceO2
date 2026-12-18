@@ -118,8 +118,7 @@ struct GenTrack {
 std::vector<Hit> generateHits(size_t nHits, int deId, const Mapping& mapping, const GeometryTransformer geoTrans)
 {
   std::vector<Hit> hits;
-  std::random_device rd;
-  std::mt19937 mt(rd());
+  static std::mt19937 mt(1); // Fixed seed for reproducible results, static to get different hits per call
   std::uniform_real_distribution<double> distX(-127.5, 127.5);
   std::uniform_real_distribution<double> distY(-40., 40.);
   while (hits.size() < nHits) {
