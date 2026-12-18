@@ -38,13 +38,13 @@ The macro uses the header next to it (`../include/TrackTools/TrackGeometry.h`, e
 - crossings of full local states (`tpcCrossingsLocal`) against the primary track they were made from;
 - the compressed row masks: bit layout, fixed test vectors, random masks and intervals.
 
-Result with this version: about 2.5 million checks, 0 failed (Linux aarch64; the same code passed on Linux x86). These are **consistency and regression checks** of the implementation, not an independent physical validation. The macro also prints and times `boundaryCross`, but its numerical comparison with an independent oracle is done in the development tree, not here. The macro is not yet registered in CTest.
+Result with this version: about 2.5 million checks, 0 failed (Linux aarch64; the same code passed on Linux x86). These are **consistency and regression checks** of the implementation, not an independent physical validation. The macro also prints and times `boundaryCross`, but its numerical comparison with an independent oracle is done in the development tree, not here. CTest only loads the macro (`ctest -R testTrackGeometry`); its checks run when it is executed as above.
 
 ## Outstanding—not certified by these tests
 
 - Extended full-5D **TPC H/L/K** row/sector-edge tests for displaced secondary tracks are not present in this portable O2 test subset. Add and validate the separate full-state tests before claiming complete coverage.
 - K field-map / high-curvature regressions (six previous red cases): `Propagator::propagateToR` was corrected together with this version (Boost test `Detectors/Base/test/testPropagateToR.cxx`); re-check these cases with the K reference before removing this item. Do not widen tolerances or convert them to PASS.
 - `boundaryCross` with dead-zone bands that change with radius (not supported; no guard yet) and deep secondaries in the crossing functions.
-- Full 152-row Mapper pad-centre oracle, native C++ unit test, CTest registration of the macro, real-data parity.
+- Full 152-row Mapper pad-centre oracle, native C++ unit test, real-data parity.
 
 **Never claim that these tests alone validate production secondary-track TPC geometry or all K propagation.** Record the current header SHA256, O2 commit, ROOT/O2 environment and full test transcripts for the PR.

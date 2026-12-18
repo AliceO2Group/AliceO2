@@ -403,7 +403,7 @@ cd O2/Common/TrackTools/test             # replace with your actual checkout pat
 root -l -b -q testTrackGeometry.C
 ```
 
-The macro uses the header next to it (`../include/TrackTools/TrackGeometry.h`) and exits with status 1 if any check fails. It checks the short crossing functions, the batch functions and the full-state crossings against the crossing list and against each other, the rows below a radius, and the row masks (layout, test vectors, random masks): about 2.5 million checks, 0 failed, in this version. These are consistency and regression checks of the implementation; the independent numerical comparison of `boundaryCross` is done in the development tree, not in O2. The macro is not yet registered in CTest.
+The macro uses the header next to it (`../include/TrackTools/TrackGeometry.h`) and exits with status 1 if any check fails. It checks the short crossing functions, the batch functions and the full-state crossings against the crossing list and against each other, the rows below a radius, and the row masks (layout, test vectors, random masks): about 2.5 million checks, 0 failed, in this version. These are consistency and regression checks of the implementation; the independent numerical comparison of `boundaryCross` is done in the development tree, not in O2. CTest only loads the macro (`ctest -R testTrackGeometry`); its checks run when it is executed as above.
 
 Test counts belong to the exact source revision. The row-centre finding is an expected failure, not a passing geometry oracle.
 
