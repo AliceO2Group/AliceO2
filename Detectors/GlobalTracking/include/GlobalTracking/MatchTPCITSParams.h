@@ -71,7 +71,6 @@ struct MatchTPCITSParams : public o2::conf::ConfigurableParamHelper<MatchTPCITSP
   float maxVDriftTrackQ2Pt = 1.0;    ///< use only tracks below this q/pt (with field only)
   float maxVDritTimeOffset = 5.;     ///< max possible TDrift offset to calibrate
 
-  float globalTimeBiasMUS = 0.; ///< global time shift to apply to assigned time, brute force way to eliminate bias wrt FIT
   float globalTimeExtraErrorMUS = 0.; ///< extra error to add to global time estimate
 
   //___________________ AfterBurner params

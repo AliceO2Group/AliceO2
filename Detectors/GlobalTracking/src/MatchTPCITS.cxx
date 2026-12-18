@@ -620,14 +620,14 @@ bool MatchTPCITS::prepareTPCData()
       return (trcA.tBracket.getMax() - trcB.tBracket.getMax()) < 0.;
     });
 
-    // build array of 1st entries with tmax corresponding to each ITS ROF (or trigger),
+    // build array of 1st entries with tmax corresponding to each ITS ROF,
     // TPC tracks below this entry cannot match to ITS tracks of this and higher ROFs
 
     float tmax = mTPCWork[indexCache.back()].tBracket.getMax();
     if (maxTime < tmax) {
       maxTime = tmax;
     }
-    int nbins = 1 + (mITSTriggered ? time2ITSROFrameTrig(tmax, 0) : time2ITSROFrameCont(tmax));
+    int nbins = 1 + time2ITSROFrameCont(tmax);
     auto& timeStart = mTPCTimeStart[sec];
     timeStart.resize(nbins, -1);
     int itsROF = 0;
@@ -793,13 +793,11 @@ bool MatchTPCITS::prepareITSData()
     }
     auto tBracket = getITSROFTimeBracket(nBC, mITSClockLayer);
     float tMin = tBracket.getMin(), tMax = tBracket.getMax();
-    if (!mITSTriggered) {
-      size_t irofCont = nBC / mITSROFrameLengthInBC[mITSClockLayer];
-      if (mITSTrackROFContMapping.size() <= irofCont) { // there might be gaps in the non-empty rofs, this will map continuous ROFs index to non empty ones
-        mITSTrackROFContMapping.resize((1 + irofCont / 128) * 128, 0);
-      }
-      mITSTrackROFContMapping[irofCont] = irof;
+    size_t irofCont = nBC / mITSROFrameLengthInBC[mITSClockLayer];
+    if (mITSTrackROFContMapping.size() <= irofCont) { // there might be gaps in the non-empty rofs, this will map continuous ROFs index to non empty ones
+      mITSTrackROFContMapping.resize((1 + irofCont / 128) * 128, 0);
     }
+    mITSTrackROFContMapping[irofCont] = irof;
 
     mITSROFTimes.emplace_back(tMin, tMax); // nominal ITS ROF min/max time, to be extended to the envelope of the per-track time brackets
 
@@ -830,7 +828,7 @@ bool MatchTPCITS::prepareITSData()
         float errBC = tstamp.getTimeStampError() + trackTimeMarginBC;
         tMinTrc = (tstamp.getTimeStamp() - errBC) * o2::constants::lhc::LHCBunchSpacingMUS;
         tMaxTrc = (tstamp.getTimeStamp() + errBC) * o2::constants::lhc::LHCBunchSpacingMUS;
-        auto& rofEnv = mITSROFTimes.back(); // extend the ROF envelope used by the TPC-side and triggered-mode entry caches
+        auto& rofEnv = mITSROFTimes.back(); // extend the ROF envelope used by the TPC-side entry cache
         if (tMinTrc < rofEnv.getMin()) {
           rofEnv.setMin(tMinTrc);
         }
@@ -884,7 +882,7 @@ bool MatchTPCITS::prepareITSData()
     }
   }
 
-  if (!mITSTriggered) { // fill the gaps;
+  { // fill the gaps;
     int nr = mITSTrackROFContMapping.size();
     for (int i = 1; i < nr; i++) {
       if (mITSTrackROFContMapping[i] < mITSTrackROFContMapping[i - 1]) {
@@ -972,9 +970,9 @@ void MatchTPCITS::doMatching(int sec)
     // estimate ITS 1st ROframe bin this track may match to: TPC track are sorted according to their
     // timeMax, hence the timeMax - MaxmNTPCBinsFullDrift are non-decreasing
     auto tmn = trefTPC.tBracket.getMax() - maxTDriftSafe;
-    // in continuous mode the lookup time is decreased by the max excess of the ITS track brackets over their
-    // ROF end, since the mITSTimeStart binning is in ROF units while the brackets may extend beyond the ROF
-    itsROBin = mITSTriggered ? time2ITSROFrameTrig(tmn, itsROBin) : time2ITSROFrameCont(tmn - mITSMaxROFOverhangMUS);
+    // the lookup time is decreased by the max excess of the ITS track brackets over their ROF end,
+    // since the mITSTimeStart binning is in ROF units while the brackets may extend beyond the ROF
+    itsROBin = time2ITSROFrameCont(tmn - mITSMaxROFOverhangMUS);
 
     if (itsROBin >= int(timeStartITS.size())) { // time of TPC track exceeds the max time of ITS in the cache
       break;
@@ -1671,7 +1669,7 @@ bool MatchTPCITS::refitTrackTPCITS(int slot, int iTPC, int& iITS, pmr::vector<o2
     deltaT = tTPC.constraint == TrackLocTPC::ASide ? tITS.tBracket.mean() - tTPC.time0 : tTPC.time0 - tITS.tBracket.mean();
   }
   timeErr += mParams->globalTimeExtraErrorMUS;
-  float timeC = tTPC.getCorrectedTime(deltaT) + mParams->globalTimeBiasMUS; /// precise time estimate, optionally corrected for bias
+  float timeC = tTPC.getCorrectedTime(deltaT); /// precise time estimate
   o2::math_utils::Bracketf_t::Relation relITS;
   if (mParams->ITSTimeOutliersPolicy != MatchTPCITSParams::TimeOutliersPolicy::Tolerate && (relITS = tITS.tBracket.isOutside(timeC))) { /// track time is outside of the nominal ITS time
     if (mParams->ITSTimeOutliersPolicy == MatchTPCITSParams::TimeOutliersPolicy::Adjust) {
@@ -1682,7 +1680,7 @@ bool MatchTPCITS::refitTrackTPCITS(int slot, int iTPC, int& iITS, pmr::vector<o2
     }
   }
   if (timeC < 0) { // RS TODO similar check is needed for other edge of TF
-    if (timeC + std::min(timeErr, mParams->tfEdgeTimeToleranceMUS * mTPCTBinMUSInv) < 0) {
+    if (timeC + std::min(timeErr, mParams->tfEdgeTimeToleranceMUS) < 0) {
       trfit.invalidate(); // destroy failed track
       return false;
     }
@@ -2717,9 +2715,8 @@ float MatchTPCITS::correctTPCTrack(o2::track::TrackParCov& trc, const TrackLocTP
   if (tTPC.constraint == TrackLocTPC::Constrained) {
     return 0.f;
   }
-  auto tpcTrOrig = mTPCTracksArray[tTPC.sourceID];
-  float timeIC = cand.tBracket.mean();
-  float driftErr = cand.tBracket.delta() * mTPCBin2Z;
+  float timeIC = cand.tBracket.mean();                                   // \mus
+  float driftErr = cand.tBracket.delta() / std::sqrt(12.f) * mTPCVDrift; // sigma of uniform IC time distribution, in cm
 
   // we use this for refit, at the moment it is not done ...
   /*
@@ -2740,7 +2737,7 @@ float MatchTPCITS::correctTPCTrack(o2::track::TrackParCov& trc, const TrackLocTP
   */
   // if interaction time precedes the initial assumption on t0 (i.e. timeIC < timeTrc),
   // the track actually was drifting longer, i.e. tracks should be shifted closer to the CE
-  float dDrift = (timeIC - tTPC.time0) * mTPCBin2Z;
+  float dDrift = tTPC.getSignedDT(timeIC - tTPC.time0) * mTPCVDrift; // signed Z shift, as in prepareABSeeds
 
   // float zz = tTPC.getZ() + (tpcTrOrig.hasASideClustersOnly() ? dDrift : -dDrift);                                 // tmp
   // LOG(info) << "CorrTrack Z=" << trc.getZ() << " (zold= " << zz << ") at TIC= " << timeIC << " Ttr= " << tTPC.time0; // tmp
@@ -2748,7 +2745,7 @@ float MatchTPCITS::correctTPCTrack(o2::track::TrackParCov& trc, const TrackLocTP
   // we use this w/o refit
   //
   {
-    trc.setZ(tTPC.getZ() + (tTPC.constraint == TrackLocTPC::ASide ? dDrift : -dDrift));
+    trc.setZ(tTPC.getZ() + dDrift);
   }
   //
   trc.setCov(trc.getSigmaZ2() + driftErr * driftErr, o2::track::kSigZ2);
@@ -2769,13 +2766,8 @@ void MatchTPCITS::setAlpideParam(const AlpParamITS* p)
   unsigned int maxNROFsPerOrbit = 0;
   mITSClockLayer = 0;
   for (int lr = 0; lr < NITSLayers; lr++) {
-    if (mITSTriggered) { // in the triggered mode all layers are read out together
-      mITSROFrameLengthMUS[lr] = p->roFrameLengthTrig * 1e-3;
-      mITSROFrameLengthInBC[lr] = std::max(1, int(mITSROFrameLengthMUS[lr] / BCLenMUS));
-    } else {
-      mITSROFrameLengthInBC[lr] = p->getROFLengthInBC(lr);
-      mITSROFrameLengthMUS[lr] = mITSROFrameLengthInBC[lr] * BCLenMUS;
-    }
+    mITSROFrameLengthInBC[lr] = p->getROFLengthInBC(lr);
+    mITSROFrameLengthMUS[lr] = mITSROFrameLengthInBC[lr] * BCLenMUS;
     mITSROFrameLengthMUSInv[lr] = 1.f / mITSROFrameLengthMUS[lr];
     mITSTimeResMUS[lr] = mITSROFrameLengthMUS[lr] / std::sqrt(12.f);
     mITSTimeBiasInBC[lr] = p->getROFBiasInBC(lr);
@@ -2793,8 +2785,7 @@ void MatchTPCITS::setAlpideParam(const AlpParamITS* p)
   for (int lr = 0; lr < NITSLayers; lr++) {
     rep += fmt::format(" L{}:{}/{}", lr, mITSROFrameLengthInBC[lr], mITSTimeBiasInBC[lr]);
   }
-  LOGP(info, "ITS {} readout, per-layer ROFLength/Bias in BC:{} | clock layer {}",
-       mITSTriggered ? "triggered" : "continuous", rep, mITSClockLayer);
+  LOGP(info, "ITS continuous readout, per-layer ROFLength/Bias in BC:{} | clock layer {}", rep, mITSClockLayer);
 }
 
 //___________________________________________________________________

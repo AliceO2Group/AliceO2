@@ -421,16 +421,6 @@ class MatchTPCITS
 
   void setNHBPerTF(int n) { mNHBPerTF = n; }
 
-  ///< ITS readout mode
-  void setITSTriggered(bool v)
-  {
-    mITSTriggered = v;
-    if (mAlpParams) { // the ROF length depends on the readout mode
-      setAlpideParam(mAlpParams);
-    }
-  }
-  bool isITSTriggered() const { return mITSTriggered; }
-
   void setUseFT0(bool v) { mUseFT0 = v; }
   bool getUseFT0() const { return mUseFT0; }
 
@@ -438,8 +428,7 @@ class MatchTPCITS
   bool getUseBCFilling() const { return mUseBCFilling; }
 
   ///< set ITS Alpide parameters: all per-layer ITS ROF lengths, biases and the clock layer
-  ///< are derived from them, no other ITS timing setter is needed. Can be called in any order
-  ///< wrt setITSTriggered().
+  ///< are derived from them, no other ITS timing setter is needed. Only continuous ITS readout is supported.
   void setAlpideParam(const AlpParamITS* p);
   const AlpParamITS* getAlpideParam() const { return mAlpParams; }
 
@@ -589,19 +578,6 @@ class MatchTPCITS
     return rof < int(mITSTrackROFContMapping.size()) ? mITSTrackROFContMapping[rof] : mITSTrackROFContMapping.back();
   }
 
-  ///< convert time to ITS ROFrame units in case of triggered ITS readout
-  int time2ITSROFrameTrig(float t, int start) const
-  {
-    t -= mITSTimeBiasMUS[mITSClockLayer];
-    while (start < int(mITSROFTimes.size())) {
-      if (mITSROFTimes[start].getMax() > t) {
-        return start;
-      }
-      start++;
-    }
-    return --start;
-  }
-
   ///< convert TPC time bin to microseconds
   float tpcTimeBin2Z(float tbn) const { return tbn * mTPCBin2Z; }
 
@@ -660,7 +636,6 @@ class MatchTPCITS
   MatCorrType mUseMatCorrFlag = MatCorrType::USEMatCorrTGeo;
   bool mUseBCFilling = false; ///< use BC filling for candidates validation
   bool mSkipTPCOnly = false;  ///< for test only: don't use TPC only tracks, use only external ones
-  bool mITSTriggered = false; ///< ITS readout is triggered
   bool mUseFT0 = false;       ///< FT0 information is available
 
   ///< do we use track Z difference to reject fake matches? makes sense for triggered mode only
