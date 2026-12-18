@@ -212,7 +212,9 @@ void TPCITSMatchingDPL::updateTimeDependentParams(ProcessingContext& pc)
 
     //  Note: ITS/CLUSDICT and ITS/ALPIDEPARAM are requested/loaded by the recocontainer
     // all per-layer ITS ROF lengths and biases are derived in MatchTPCITS::setAlpideParam()
-    mMatching.setITSTriggered(!o2::base::GRPGeomHelper::instance().getGRPECS()->isDetContinuousReadOut(o2::detectors::DetID::ITS));
+    if (!o2::base::GRPGeomHelper::instance().getGRPECS()->isDetContinuousReadOut(o2::detectors::DetID::ITS)) {
+      LOG(fatal) << "ITS-TPC matching supports only continuous ITS readout";
+    }
     mMatching.setAlpideParam(&o2::itsmft::DPLAlpideParam<o2::detectors::DetID::ITS>::Instance());
     mMatching.setSkipTPCOnly(mSkipTPCOnly);
     mMatching.setNHBPerTF(o2::base::GRPGeomHelper::instance().getGRPECS()->getNHBFPerTF());
