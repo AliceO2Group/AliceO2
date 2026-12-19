@@ -213,47 +213,26 @@ void Clusterer::ClustererThread::finishChip(ChipPixelData* curChipData, CompClus
                                             PatternCont* patternsPtr, const ConstMCTruth* labelsDigPtr, MCTruth* labelsClusPtr)
 {
   const auto& pixData = curChipData->getData();
-  int nPreclusters = preClusters.size();
-  // account for the eventual reindexing of preClusters: Id2 might have been reindexed to Id1, which later was reindexed to Id0
-  for (int i = 1; i < nPreclusters; i++) {
-    if (preClusters[i].index != i) { // reindexing is always done towards smallest index
-      preClusters[i].index = preClusters[preClusters[i].index].index;
-    }
-  }
-  // chain the preclusters merged to the same cluster, otherwise the whole tail of the preclusters
-  // would have to be scanned for every cluster built
-  nextInGroup.clear();
-  nextInGroup.resize(nPreclusters, -1);
-  groupTail.resize(nPreclusters);
-  for (int i = 0; i < nPreclusters; i++) {
-    int root = preClusters[i].index; // always <= i, i.e. the root was already accounted for
-    if (root == i) {
-      groupTail[i] = i;
-    } else {
-      nextInGroup[groupTail[root]] = i;
-      groupTail[root] = i;
-    }
-  }
-  for (int i1 = 0; i1 < nPreclusters; ++i1) {
-    if (preClusters[i1].index != i1) { // not a root, will be accounted for via the chain of its cluster
+  int nGroups = groups.size();
+  for (int i1 = 0; i1 < nGroups; ++i1) {
+    if (groups[i1].parent != i1) { // not a root, its pixel is accounted for in the circular list of its root
       continue;
     }
     BBox bbox(curChipData->getChipID());
     int nlab = 0;
     pixArrBuff.clear();
-    for (int ipc = i1; ipc >= 0; ipc = nextInGroup[ipc]) { // all preclusters of this cluster
-      int next = preClusters[ipc].head;
-      while (next >= 0) {
-        const auto& pixEntry = pixels[next];
-        const auto pix = pixData[pixEntry.second];
-        pixArrBuff.push_back(pix); // needed for cluster topology
-        bbox.adjust(pix.getRowDirect(), pix.getCol());
-        if (labelsClusPtr) {
-          fetchMCLabels(curChipData->getDigitID(pixEntry.second), labelsDigPtr, nlab);
-        }
-        next = pixEntry.first;
+    int ig = i1;
+    do { // all pixels of this cluster
+      const auto& group = groups[ig];
+      const auto pix = pixData[group.pixelIndex];
+      pixArrBuff.push_back(pix); // needed for cluster topology
+      bbox.adjust(pix.getRowDirect(), pix.getCol());
+      cache.invalidate(pix.getRowDirect()); // every pixel is visited once: leave the cache clean for the next chip
+      if (labelsClusPtr) {
+        fetchMCLabels(curChipData->getDigitID(group.pixelIndex), labelsDigPtr, nlab);
       }
-    }
+      ig = group.next;
+    } while (ig != i1);
     if (bbox.isAcceptableSize()) {
       parent->streamCluster(pixArrBuff, &labelsBuff, bbox, parent->mPattIdConverter, compClusPtr, patternsPtr, labelsClusPtr, nlab);
     } else {
@@ -337,99 +316,67 @@ Clusterer::Clusterer() : mPattIdConverter()
 void Clusterer::ClustererThread::initChip(const ChipPixelData* curChipData, uint32_t first)
 {
   // init chip with the 1st unmasked pixel (entry "from" in the mChipData)
-  prev = column1 + 1;
-  curr = column2 + 1;
-  resetColumn(curr);
-  pixels.clear();
-  preClusters.clear();
+  // the cache was cleaned by the finishChip of the previous chip
+  groups.clear();
   auto pix = curChipData->getData()[first];
-  currCol = pix.getCol();
-  curr[pix.getRowDirect()] = 0; // can use getRowDirect since the pixel is not masked
-  // start the first pre-cluster
-  preClusters.emplace_back();
-  pixels.emplace_back(-1, first); // id of current pixel
-  noLeftCol = true;
+  cache.update(pix.getRowDirect(), pix.getCol(), makeGroup(first)); // can use getRowDirect since the pixel is not masked
 }
 
 //__________________________________________________
 void Clusterer::ClustererThread::updateChip(const ChipPixelData* curChipData, uint32_t ip)
 {
   const auto pix = curChipData->getData()[ip];
-  uint16_t row = pix.getRowDirect(); // can use getRowDirect since the pixel is not masked
-  if (currCol != pix.getCol()) {     // switch the buffers
-    swapColumnBuffers();
-    resetColumn(curr);
-    noLeftCol = false;
-    if (pix.getCol() > currCol + 1) {
-      // no connection with previous column, this pixel cannot belong to any of the
-      // existing preclusters, create a new precluster and flag to check only the row above for next pixels of this column
-      currCol = pix.getCol();
-      addNewPrecluster(ip, row);
-      noLeftCol = true;
-      return;
+  int row = pix.getRowDirect(), col = pix.getCol(); // can use getRowDirect since the pixel is not masked
+  int groupID = makeGroup(ip);
+  // neighbours already processed: the row above in the same column and the previous column.
+  // An entry refers to the previous column only if the pixel at the same row in the current one was not fired yet.
+  int nnb = 0, nbrRow[3], nbrCol[3], nbrIdx[3];
+  auto addNeighbour = [&](int r, int c) {
+    if (int g = cache.lookup(r, c); g >= 0) {
+      nbrRow[nnb] = r;
+      nbrCol[nnb] = c;
+      nbrIdx[nnb++] = g;
+      return true;
     }
-    currCol = pix.getCol();
-  }
-
-  if (noLeftCol) { // check only the row above
-    if (curr[row - 1] >= 0) {
-      expandPreCluster(ip, row, curr[row - 1]); // attach to the precluster of the previous row
-    } else {
-      addNewPrecluster(ip, row); // start new precluster
-    }
-  } else {
-    // row above should be always checked
-    int nnb = 0, *nbrCol[4], nbrRow[4], nbrIdx[4];
-    if (curr[row - 1] >= 0) {
-      nbrCol[nnb] = curr;
-      nbrRow[nnb] = row - 1;
-      nbrIdx[nnb++] = curr[row - 1];
-    }
+    return false;
+  };
 #ifdef _ALLOW_DIAGONAL_ALPIDE_CLUSTERS_
-    for (int i : {-1, 0, 1}) {
-      auto v = prev[row + i];
-      if (v >= 0) {
-        nbrCol[nnb] = prev;
-        nbrRow[nnb] = row + i;
-        nbrIdx[nnb++] = v;
-      }
-    }
+  // (row-1, col-1) matters only if (row-1, col) is not fired, otherwise they are already connected and share the entry
+  if (!addNeighbour(row - 1, col)) {
+    addNeighbour(row - 1, col - 1);
+  }
+  addNeighbour(row, col - 1);
+  addNeighbour(row + 1, col - 1);
 #else
-    if (prev[row] >= 0) {
-      nbrCol[nnb] = prev;
-      nbrRow[nnb] = row;
-      nbrIdx[nnb++] = prev[row];
-    }
+  addNeighbour(row - 1, col);
+  addNeighbour(row, col - 1);
 #endif
-    if (!nnb) {                  // no neighbours, create new precluster
-      addNewPrecluster(ip, row); // start new precluster
-      return;
-    }
-    bool same = true; // all neighbours refer to the same precluster: nothing to merge, no need to resolve the roots
-    for (int inb = 1; inb < nnb; inb++) {
-      if (nbrIdx[inb] != nbrIdx[0]) {
-        same = false;
-        break;
-      }
-    }
-    if (same) { // covers also the single neighbour case
-      expandPreCluster(ip, row, nbrIdx[0]);
-      return;
-    }
-    // the minimum must be taken over the roots of the merge chains and not over the raw values cached in the
-    // column buffers: the latter may refer to preclusters merged to another one after they were cached, in which
-    // case relinking them directly would destroy the earlier merge and split the cluster in two
-    int lowestIndex = 0x7fffffff;
-    for (int inb = 0; inb < nnb; inb++) {
-      nbrIdx[inb] = findRoot(nbrIdx[inb]);
-      lowestIndex = std::min(lowestIndex, nbrIdx[inb]);
-    }
-    expandPreCluster(ip, row, lowestIndex); // attach to the adjascent precluster with smallest index
-    for (int inb = 0; inb < nnb; inb++) {   // reassign precluster index to smallest one, replicating updated values to columns caches
-      preClusters[nbrIdx[inb]].index = lowestIndex;
-      (nbrCol[inb])[nbrRow[inb]] = lowestIndex;
+  if (!nnb) { // no neighbours, the new group starts a new cluster
+    cache.update(row, col, groupID);
+    return;
+  }
+  bool same = true; // all neighbours refer to the same group: nothing to merge, no need to resolve the roots
+  for (int inb = 1; inb < nnb; inb++) {
+    if (nbrIdx[inb] != nbrIdx[0]) {
+      same = false;
+      break;
     }
   }
+  if (same) { // covers also the single neighbour case
+    addToGroup(groupID, nbrIdx[0]);
+    cache.update(row, col, nbrIdx[0]);
+    return;
+  }
+  // the neighbours may refer to groups merged after they were cached: merge resolves the roots
+  int lowestIndex = nbrIdx[0];
+  for (int inb = 1; inb < nnb; inb++) {
+    lowestIndex = merge(lowestIndex, nbrIdx[inb]);
+  }
+  addToGroup(groupID, lowestIndex);
+  for (int inb = 0; inb < nnb; inb++) { // replicate the new root to the neighbours entries
+    cache.update(nbrRow[inb], nbrCol[inb], lowestIndex);
+  }
+  cache.update(row, col, lowestIndex); // must be the last: the left neighbour shares the entry of this pixel
 }
 
 //__________________________________________________
