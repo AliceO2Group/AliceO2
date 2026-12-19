@@ -484,3 +484,41 @@ TEST_CASE("TestExpressionSerialization")
   auto restoredSchema1 = ArrowJSONHelpers::read(ism);
   REQUIRE(realisticSchema1->ToString() == restoredSchema1->ToString());
 }
+
+TEST_CASE("TestDivisionType")
+{
+  static BindingNode a{"a", 7, atype::INT32};
+  static BindingNode b{"b", 8, atype::INT32};
+  static BindingNode c{"c", 9, atype::FLOAT};
+  static BindingNode d{"d", 10, atype::DOUBLE};
+  auto schema = arrow::schema({arrow::field("a", arrow::int32()), arrow::field("b", arrow::int32()), arrow::field("c", arrow::float32()), arrow::field("d", arrow::float64())});
+  arrow::Int32Builder ab, bb;
+  arrow::FloatBuilder cb;
+  arrow::DoubleBuilder db;
+  REQUIRE(ab.AppendValues({7, 8}).ok());
+  REQUIRE(bb.AppendValues({2, 2}).ok());
+  REQUIRE(cb.AppendValues({7.f, 8.f}).ok());
+  REQUIRE(db.AppendValues({7., 8.}).ok());
+  auto batch = arrow::RecordBatch::Make(schema, 2, {ab.Finish().ValueOrDie(), bb.Finish().ValueOrDie(), cb.Finish().ValueOrDie(), db.Finish().ValueOrDie()});
+
+  // the division type is inferred from the operands: int / int is an integer division, as in C++
+  auto evaluate = [&](Projector&& p, std::shared_ptr<arrow::DataType> type) {
+    auto specs = createOperations(p);
+    REQUIRE(specs[0].type == type->id());
+    auto projector = createProjector(schema, std::move(specs), arrow::field("out", type));
+    arrow::ArrayVector out;
+    REQUIRE(projector->Evaluate(*batch, arrow::default_memory_pool(), &out).ok());
+    return out[0];
+  };
+  auto ii = std::static_pointer_cast<arrow::Int32Array>(evaluate(a / b, arrow::int32()));
+  REQUIRE(ii->Value(0) == 3);
+  REQUIRE(ii->Value(1) == 4);
+  auto fi = std::static_pointer_cast<arrow::FloatArray>(evaluate(c / b, arrow::float32()));
+  REQUIRE(fi->Value(0) == 3.5f);
+  auto di = std::static_pointer_cast<arrow::DoubleArray>(evaluate(d / b, arrow::float64()));
+  REQUIRE(di->Value(0) == 3.5);
+
+  Filter f = (a / b) > 3;
+  auto selection = createSelection(arrow::Table::FromRecordBatches({batch}).ValueOrDie(), f);
+  REQUIRE(selection->GetNumSlots() == 1);
+}
