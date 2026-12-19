@@ -12,6 +12,7 @@
 /// @author Sandro Wenzel
 
 #include "O2SimDevice.h"
+#include <stdexcept>
 #include "Steer/O2MCApplication.h"
 #include "../macro/o2sim.C"
 #include "TVirtualMC.h"
@@ -163,7 +164,10 @@ bool O2SimDevice::Kernel(int workerID, fair::mq::Channel& requestchannel, fair::
 
   // for debugging, O2SIM_RESTRICT_EVENTPART="event:part" transports only that sub-event
   if (o2::steer::O2MCApplication::isSelectedSubEvent(info.eventID, info.part)) {
-    mVMCApp->setPrimaries(chunk->mParticles);
+    if (chunk->mPrimaryMotherPdgs.size() != chunk->mParticles.size()) {
+      throw std::runtime_error("Primary chunk lacks full-event mother context; rebuild primary server and worker together");
+    }
+    mVMCApp->setPrimaries(chunk->mParticles, chunk->mPrimaryMotherPdgs);
   } else {
     // nothing to transport here
     mVMCApp->setPrimaries(std::vector<TParticle>{});

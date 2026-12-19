@@ -174,6 +174,10 @@ Bool_t Detector::ProcessHits(FairVolume* v)
     stack->modifiesHit(GetDetId());
   }
 
+  if (lostenergy >= DBL_EPSILON) {
+    stack->addDetectorContribution(GetDetId());
+  }
+
   Int_t moduleNumber;
   fMC->CurrentVolOffID(
     11, moduleNumber); // 11: number of geom. levels between PXTL and PHOS module: get the PHOS module number ;

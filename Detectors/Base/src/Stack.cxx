@@ -25,18 +25,37 @@
 #include "SimulationDataFormat/BaseHits.h"
 #include "SimulationDataFormat/StackParam.h"
 #include "CommonUtils/ConfigurationMacroHelper.h"
+#include "CCDB/BasicCCDBManager.h"
+#include "ML/OrtInterface.h"
+#include "DetectorsBase/TrackTransportUtils.h"
 
 #include "TLorentzVector.h" // for TLorentzVector
 #include "TParticle.h"      // for TParticle
 #include "TRefArray.h"      // for TRefArray
 #include "TVirtualMC.h"     // for VMC
 #include "TMCProcess.h"     // for VMC Particle Production Process
+#include "TParticlePDG.h"
+#include "TGeoManager.h"
+#include "TGeoNavigator.h"
+#include "TGeoCache.h"
+#include "TGeoMedium.h"
+#include "TGeoVolume.h"
 
 #include <algorithm>
 #include <cassert>
 #include <cstddef> // for NULL
+#include <array>
 #include <cmath>
+#include <map>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <limits>
+#include <mutex>
+#include <thread>
+#include <stdexcept>
 #include <unordered_map>
+#include <sstream>
 #include "DetectorsBase/SimRandom.h"
 
 using std::cout;
@@ -46,6 +65,337 @@ using namespace o2::data;
 
 namespace
 {
+// Versioned raw birth-feature superset; selection and preprocessing live in ONNX.
+constexpr size_t OnnxFeatureCount = o2::data::detail::TrackTransportFeatureCount;
+
+// Gradient-boosted trees of a simnet.birth.v1 model, flattened from the ONNX TreeEnsembleClassifier by
+// pruning_chain/lib/onnx_trees.py (format documented there). Evaluating a few dozen small trees natively takes about a
+// microsecond, whereas every onnxruntime call has a fixed cost of ~20 us that dominates when the batches hold only a few
+// sibling tracks.
+// -confKey splits on ';', so several planes are given as "z:rmax,z:rmax" there; the class itself splits on ';'.
+o2::data::detail::ConeProtection makeCones(std::string text)
+{
+  std::replace(text.begin(), text.end(), ',', ';');
+  return o2::data::detail::ConeProtection(text);
+}
+
+class NativeTrees
+{
+ public:
+  explicit NativeTrees(const std::string& text)
+  {
+    std::istringstream in(text);
+    std::string magic;
+    size_t nSelected = 0, nTrees = 0, nNodes = 0;
+    in >> magic >> nSelected >> nTrees >> nNodes >> mBase;
+    if (!in || magic != "simnet-trees-v1" || nSelected == 0 || nSelected > MaxSelected || nTrees == 0 || nNodes == 0) {
+      throw std::runtime_error("Cannot read the native trees embedded in the ONNX model");
+    }
+    mSelected.resize(nSelected);
+    for (auto& column : mSelected) {
+      in >> column;
+      if (column >= OnnxFeatureCount) {
+        throw std::runtime_error("Native trees select a column outside the birth features");
+      }
+    }
+    mRoots.resize(nTrees);
+    for (auto& root : mRoots) {
+      in >> root;
+    }
+    mNodes.resize(nNodes);
+    for (auto& node : mNodes) {
+      in >> node.feature >> node.value >> node.trueChild >> node.falseChild;
+    }
+    if (!in) {
+      throw std::runtime_error("Truncated native trees in the ONNX model");
+    }
+    for (const auto root : mRoots) {
+      if (root >= nNodes) {
+        throw std::runtime_error("Native trees in the ONNX model have an invalid root");
+      }
+    }
+    for (const auto& node : mNodes) {
+      const bool leaf = node.feature < 0;
+      if (!leaf && (static_cast<size_t>(node.feature) >= nSelected || node.trueChild >= nNodes || node.falseChild >= nNodes)) {
+        throw std::runtime_error("Native trees in the ONNX model have an invalid node");
+      }
+    }
+  }
+
+  // row: the 34 raw birth features. NaN when a selected feature is not finite (the track is kept).
+  float evaluate(const float* row) const
+  {
+    std::array<float, MaxSelected> x;
+    for (size_t i = 0; i < mSelected.size(); ++i) {
+      x[i] = row[mSelected[i]];
+    }
+    return evaluateSelected(x.data());
+  }
+
+  const std::vector<uint32_t>& selected() const { return mSelected; }
+
+  // x holds the selected columns only, in the order of selected(). NaN when one of them is not finite.
+  float evaluateSelected(const float* x) const
+  {
+    for (size_t i = 0; i < mSelected.size(); ++i) {
+      if (!std::isfinite(x[i])) {
+        return std::numeric_limits<float>::quiet_NaN();
+      }
+    }
+    float sum = static_cast<float>(mBase);
+    for (const auto root : mRoots) {
+      auto n = root;
+      while (mNodes[n].feature >= 0) {
+        n = x[mNodes[n].feature] <= mNodes[n].value ? mNodes[n].trueChild : mNodes[n].falseChild;
+      }
+      sum += mNodes[n].value;
+    }
+    return 1.f / (1.f + std::exp(-sum));
+  }
+
+ private:
+  struct Node {
+    int feature = -1;  // column in the selected row, negative for leaves
+    float value = 0.f; // threshold, or leaf value
+    uint32_t trueChild = 0, falseChild = 0;
+  };
+  static constexpr size_t MaxSelected = 64;
+  double mBase = 0.;
+  std::vector<uint32_t> mSelected;
+  std::vector<uint32_t> mRoots;
+  std::vector<Node> mNodes;
+};
+
+class OnnxTrackTransport
+{
+ public:
+  explicit OnnxTrackTransport(const o2::sim::StackParam& param)
+    : mThreshold(param.transportPrimaryOnnxThreshold),
+      mOutputIndex(param.transportPrimaryOnnxOutputIndex),
+      mApplySigmoid(param.transportPrimaryOnnxApplySigmoid)
+  {
+    if (!param.transportPrimaryOnnxShadow && (!std::isfinite(mThreshold) || mThreshold < 0. || mThreshold > std::nextafter(1., std::numeric_limits<double>::infinity()))) {
+      throw std::runtime_error("ONNX pruning requires an explicit probability threshold (or nextafter(1,+inf) to keep all)");
+    }
+    if (param.transportPrimaryOnnxShadow && !param.transportPrimaryOnnxCsv.empty() && !param.recordDetectorContributions) {
+      throw std::runtime_error("Shadow CSV v2 requires Stack.recordDetectorContributions=true");
+    }
+    if (mApplySigmoid || mOutputIndex != 0) {
+      throw std::runtime_error("simnet.birth.v1 outputs one probability: set OnnxApplySigmoid=false and OnnxOutputIndex=0");
+    }
+    if (param.transportPrimaryOnnxShadow && (param.pruneKine || !param.storeSecondaries)) {
+      throw std::runtime_error("ONNX shadow mode requires Stack.pruneKine=false and Stack.storeSecondaries=true to retain scored tracks and ancestry");
+    }
+    // A local file wins; otherwise the model is a raw object of the CCDB (default path in StackParam).
+    const auto modelLocation = param.transportPrimaryOnnxModelFile.empty() ? param.transportPrimaryOnnxCCDBPath : param.transportPrimaryOnnxModelFile;
+    if (!param.transportPrimaryOnnxModelFile.empty()) {
+      std::ifstream file(modelLocation, std::ios::binary);
+      mModelBytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    } else {
+      auto& ccdbManager = o2::ccdb::BasicCCDBManager::instance();
+      std::map<std::string, std::string> headers;
+      const auto createdNotAfter = ccdbManager.getCreatedNotAfter();
+      const auto createdNotBefore = ccdbManager.getCreatedNotBefore();
+      ccdbManager.getCCDBAccessor().loadFileToMemory(mModelBytes, modelLocation, {}, ccdbManager.getTimestamp(), &headers, {},
+                                                     createdNotAfter ? std::to_string(createdNotAfter) : "",
+                                                     createdNotBefore ? std::to_string(createdNotBefore) : "");
+    }
+    if (mModelBytes.empty()) {
+      throw std::runtime_error("Cannot read the ONNX model " + modelLocation);
+    }
+
+    std::unordered_map<std::string, std::string> options{{"model-path", modelLocation},
+                                                         {"device-type", "CPU"},
+                                                         {"intra-op-num-threads", "1"},
+                                                         {"inter-op-num-threads", "1"},
+                                                         {"enable-optimizations", "99"},
+                                                         {"logging-level", "2"},
+                                                         {"onnx-environment-name", "primary-transport-pruning"}};
+    mModel.init(options);
+    mModel.initSessionFromBuffer(mModelBytes.data(), mModelBytes.size());
+    if (!param.transportPrimaryOnnxShadow &&
+        mModel.getModelMetadata("simnet.label_schema") != "detector-contribution.v1") {
+      throw std::runtime_error("Hard pruning requires detector-contribution.v1 training truth; legacy models are shadow-only");
+    }
+
+    const auto inputShapes = mModel.getNumInputNodes();
+    if (inputShapes.size() != 1 || inputShapes[0].size() != 2 ||
+        (inputShapes[0][0] != 1 && inputShapes[0][0] != -1) ||
+        inputShapes[0][1] != OnnxFeatureCount ||
+        mModel.getInputNames() != std::vector<std::string>{"birth_features_v1"}) {
+      throw std::runtime_error("track transport ONNX model must have one birth_features_v1 float input with 34 features");
+    }
+    const auto outputShapes = mModel.getNumOutputNodes();
+    if (!o2::data::detail::validTrackTransportOutput(outputShapes, mOutputIndex) ||
+        outputShapes[0].size() != 2 || outputShapes[0][1] != 1 ||
+        mModel.getOutputNames() != std::vector<std::string>{"probability_hit_free_subtree"}) {
+      throw std::runtime_error("track transport ONNX model must output probability_hit_free_subtree as [batch,1]");
+    }
+    // A tree-ensemble model carries its flattened trees (pruning_chain/lib/onnx_trees.py) in the metadata: they replace the
+    // onnxruntime call after they were compared with it.
+    if (const auto trees = mModel.getModelMetadata("simnet.native_trees"); !trees.empty()) {
+      mNative = std::make_unique<NativeTrees>(trees);
+      crossCheckNativeTrees();
+      LOG(info) << "Track scoring uses the native trees of the model (verified against onnxruntime)";
+    }
+  }
+
+  // The flattened trees must reproduce the ONNX model: compare them on deterministic pseudo-random rows (and one row with a
+  // non-finite input) before the model is allowed to reject any track.
+  void crossCheckNativeTrees()
+  {
+    constexpr size_t Rows = 512;
+    std::vector<float> matrix(Rows * OnnxFeatureCount);
+    uint64_t state = 0x9e3779b97f4a7c15ull;
+    auto uniform = [&state]() {
+      state = state * 6364136223846793005ull + 1442695040888963407ull;
+      return static_cast<float>((state >> 40) & 0xffffff) / 16777216.f;
+    };
+    for (size_t r = 0; r < Rows; ++r) {
+      for (size_t f = 0; f < OnnxFeatureCount; ++f) {
+        // a wide mixture of scales and signs so that most leaves are reached
+        const float scale = std::pow(10.f, 6.f * uniform() - 3.f);
+        matrix[r * OnnxFeatureCount + f] = (uniform() < 0.3f ? -1.f : 1.f) * scale * (uniform() < 0.2f ? 1.f : uniform() * 10.f);
+      }
+    }
+    matrix[3 * OnnxFeatureCount + 2] = std::numeric_limits<float>::quiet_NaN();
+    std::vector<std::vector<float>> inputs(1, matrix);
+    const auto expected = mModel.inference<float, float>(inputs);
+    if (expected.size() < Rows) {
+      throw std::runtime_error("native tree cross-check: unexpected ONNX output size");
+    }
+    for (size_t r = 0; r < Rows; ++r) {
+      const float native = mNative->evaluate(&matrix[r * OnnxFeatureCount]);
+      const float onnx = expected[r];
+      const bool bothNaN = std::isnan(native) && std::isnan(onnx);
+      if (!bothNaN && !(std::abs(native - onnx) <= 1e-5f)) {
+        throw std::runtime_error("native trees disagree with the ONNX model on cross-check row " + std::to_string(r) +
+                                 ": native " + std::to_string(native) + " onnx " + std::to_string(onnx));
+      }
+    }
+  }
+
+  // Scores a batch of birth states with a single model evaluation. The decision of every track is a pure function of its
+  // own features, so it does not depend on which tracks it is batched with.
+  void score(const std::vector<TParticle>& particles, const std::vector<double>& motherPdgs,
+             double eventX, double eventY, double eventZ, std::vector<float>& scores)
+  {
+    const size_t n = particles.size();
+    scores.assign(n, std::numeric_limits<float>::quiet_NaN());
+    if (n == 0) {
+      return;
+    }
+    TGeoNavigator* navigator = nullptr;
+    if (gGeoManager && gGeoManager->IsClosed()) {
+      // Private per-thread navigators preserve the engine's geometry state.
+      std::lock_guard<std::mutex> lock(mNavigatorMutex);
+      auto& entry = mNavigators[std::this_thread::get_id()];
+      if (!entry) {
+        entry = std::make_unique<TGeoNavigator>(gGeoManager);
+        entry->BuildCache();
+        entry->GetCache()->BuildInfoBranch();
+      }
+      navigator = entry.get();
+    }
+    if (mNative) {
+      // Native trees: no feature matrix and no onnxruntime call; only the columns the trees read are computed (the geometry
+      // lookup for the medium only if one of them is the medium); the same validity rule as for the ONNX output applies.
+      const auto& columns = mNative->selected();
+      const bool needMedium = std::find(columns.begin(), columns.end(), 17u) != columns.end();
+      std::array<float, 64> row;
+      for (size_t i = 0; i < n; ++i) {
+        const auto& particle = particles[i];
+        float medium = std::numeric_limits<float>::quiet_NaN();
+        if (needMedium && navigator && std::isfinite(particle.Vx()) && std::isfinite(particle.Vy()) && std::isfinite(particle.Vz())) {
+          navigator->CdTop();
+          auto* node = navigator->FindNode(particle.Vx(), particle.Vy(), particle.Vz());
+          if (node && node->GetVolume() && node->GetVolume()->GetMedium()) {
+            medium = o2::data::detail::trackTransportMediumCode(node->GetVolume()->GetMedium()->GetName());
+          }
+        }
+        o2::data::detail::fillSelectedTrackTransportFeatures(particle, motherPdgs[i], medium, eventX, eventY, eventZ,
+                                                             columns.data(), columns.size(), row.data());
+        const float value = mNative->evaluateSelected(row.data());
+        if (std::isfinite(value) && value >= 0.f && value <= 1.f) {
+          scores[i] = value;
+        }
+      }
+      return;
+    }
+    // Features of all tracks as one row-major [n, OnnxFeatureCount] matrix; rows with an invalid feature vector are skipped
+    // and keep a NaN score (the track is kept).
+    std::vector<float> matrix;
+    matrix.reserve(n * OnnxFeatureCount);
+    std::vector<size_t> rowOf;
+    rowOf.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+      const auto& particle = particles[i];
+      // Missing medium stays NaN: only graphs that select it must keep the track.
+      float medium = std::numeric_limits<float>::quiet_NaN();
+      if (navigator && std::isfinite(particle.Vx()) && std::isfinite(particle.Vy()) && std::isfinite(particle.Vz())) {
+        navigator->CdTop();
+        auto* node = navigator->FindNode(particle.Vx(), particle.Vy(), particle.Vz());
+        if (node && node->GetVolume() && node->GetVolume()->GetMedium()) {
+          medium = o2::data::detail::trackTransportMediumCode(node->GetVolume()->GetMedium()->GetName());
+        }
+      }
+      auto features = o2::data::detail::makeTrackTransportFeatures(particle, motherPdgs[i], medium, eventX, eventY, eventZ);
+      if (!o2::data::detail::validTrackTransportFeatures(features)) {
+        continue;
+      }
+      matrix.insert(matrix.end(), features.begin(), features.end());
+      rowOf.push_back(i);
+    }
+    const size_t rows = rowOf.size();
+    for (size_t first = 0; first < rows; first += MaxBatch) {
+      const size_t count = std::min(MaxBatch, rows - first);
+      std::vector<std::vector<float>> inputs(1);
+      inputs[0].assign(matrix.begin() + first * OnnxFeatureCount, matrix.begin() + (first + count) * OnnxFeatureCount);
+      // OrtModel mutates its shape buffers during inference. Stack clones share
+      // this classifier, so protect the session and those buffers together.
+      std::lock_guard<std::mutex> lock(mMutex);
+      auto output = mModel.inference<float, float>(inputs);
+      if (output.size() < count || static_cast<size_t>(mOutputIndex) != 0) {
+        throw std::runtime_error("Stack.transportPrimaryOnnxOutputIndex is outside the model output");
+      }
+      for (size_t k = 0; k < count; ++k) {
+        const float value = output[k];
+        const size_t i = rowOf[first + k];
+        if (std::isfinite(value) && value >= 0.f && value <= 1.f) {
+          scores[i] = value;
+          continue;
+        }
+        ++mInvalidScores;
+        if (mInvalidScores <= 5 || mInvalidScores % 100000 == 0) {
+          std::ostringstream missing;
+          const float* row = &inputs[0][k * OnnxFeatureCount];
+          for (size_t f = 0; f < OnnxFeatureCount; ++f) {
+            if (!std::isfinite(row[f])) {
+              missing << o2::data::detail::TrackTransportFeatureNames[f] << ' ';
+            }
+          }
+          LOG(warning) << "ONNX invalid score #" << mInvalidScores << " pdg=" << particles[i].GetPdgCode()
+                       << " motherPdg=" << motherPdgs[i] << " raw_nonfinite_features=[" << missing.str()
+                       << "] (may include unused inputs); track kept";
+        }
+      }
+    }
+  }
+
+ private:
+  std::vector<char> mModelBytes; // Must outlive the session (members are destroyed in reverse order).
+  o2::ml::OrtModel mModel;
+  std::unique_ptr<NativeTrees> mNative;    // optional replacement of the onnxruntime call
+  static constexpr size_t MaxBatch = 8192; // bounds the input tensor of one model evaluation
+  std::mutex mMutex;                       // the model session and its shape buffers
+  std::mutex mNavigatorMutex;              // the navigator map
+  std::map<std::thread::id, std::unique_ptr<TGeoNavigator>> mNavigators;
+  double mThreshold;
+  int mOutputIndex;
+  bool mApplySigmoid;
+  uint64_t mInvalidScores = 0;
+};
+
 // a TParticle copied from a per-thread prototype per PDG code, avoiding the ROOT-locked PDG lookup
 TParticle makeParticle(int pdg, int status, int mother1, int mother2, int daughter1, int daughter2,
                        double px, double py, double pz, double e, double vx, double vy, double vz, double t)
@@ -112,6 +462,11 @@ Stack::Stack(Int_t size)
   }
 
   auto& param = o2::sim::StackParam::Instance();
+  if (param.recordDetectorContributions &&
+      (param.pruneKine || !param.storeSecondaries ||
+       (param.transportPrimary != "all" && !(param.transportPrimary == "onnx" && param.transportPrimaryOnnxShadow)))) {
+    throw std::runtime_error("Contribution truth requires complete unpruned transport: pruneKine=false, storeSecondaries=true, transportPrimary=all or ONNX shadow");
+  }
   TransportFcn transportPrimary;
   if (param.transportPrimary.compare("none") == 0) {
     transportPrimary = [](const TParticle& p, const std::vector<TParticle>& particles) {
@@ -133,11 +488,44 @@ Stack::Stack(Int_t size)
       LOG(fatal) << "Failed to retrieve external \'transportPrimary\' function: problem with configuration ";
     }
     LOG(info) << "Successfully retrieve external \'transportPrimary\' frunction: " << param.transportPrimaryFileName;
+  } else if (param.transportPrimary.compare("onnx") == 0) {
+    try {
+      auto classifier = std::make_shared<OnnxTrackTransport>(param);
+      mTransportTrack = [classifier](const std::vector<TParticle>& particles, const std::vector<double>& motherPdgs,
+                                     double eventX, double eventY, double eventZ, std::vector<float>& scores) {
+        classifier->score(particles, motherPdgs, eventX, eventY, eventZ, scores);
+      };
+      mOnnxThreshold = param.transportPrimaryOnnxThreshold;
+      mOnnxApplySigmoid = param.transportPrimaryOnnxApplySigmoid;
+      mOnnxInvert = param.transportPrimaryInvert;
+      mOnnxSecondaries = param.transportPrimaryOnnxSecondaries;
+      mOnnxShadow = param.transportPrimaryOnnxShadow;
+      mOnnxProtectOptical = param.transportPrimaryOnnxProtectOpticalPhotons;
+      mOnnxProtectSecondaries = param.transportPrimaryOnnxProtectSecondaries;
+      mOnnxCones = makeCones(param.transportPrimaryOnnxProtectCones);
+      if (!param.transportPrimaryOnnxThresholdTable.empty()) {
+        mOnnxThresholds = o2::data::detail::ThresholdTable(param.transportPrimaryOnnxThresholdTable);
+        LOG(info) << "Track rejection thresholds per particle type and momentum from " << param.transportPrimaryOnnxThresholdTable;
+      }
+      if (!mOnnxCones.empty()) {
+        LOG(info) << "Tracks flying towards " << mOnnxCones.size() << " protected planes (" << param.transportPrimaryOnnxProtectCones
+                  << ") are never rejected";
+      }
+      // ONNX runs at PreTrack, where geometry and the birth state are available,
+      // also in parallel simulation. Secondaries require an explicit opt-in.
+      transportPrimary = [](const TParticle&, const std::vector<TParticle>&) { return true; };
+      LOG(info) << "Successfully configured ONNX track transport model "
+                << (param.transportPrimaryOnnxModelFile.empty() ? param.transportPrimaryOnnxCCDBPath : param.transportPrimaryOnnxModelFile)
+                << "; score secondaries=" << param.transportPrimaryOnnxSecondaries
+                << "; shadow (keep all)=" << param.transportPrimaryOnnxShadow;
+    } catch (const std::exception& error) {
+      LOG(fatal) << "Failed to configure ONNX track transport pruning: " << error.what();
+    }
   } else {
     LOG(fatal) << "unsupported \'trasportPrimary\' mode: " << param.transportPrimary;
   }
 
-  if (param.transportPrimaryInvert) {
+  if (param.transportPrimaryInvert && param.transportPrimary != "onnx") {
     mTransportPrimary = [transportPrimary](const TParticle& p, const std::vector<TParticle>& particles) { return !transportPrimary(p, particles); };
   } else {
     mTransportPrimary = transportPrimary;
@@ -168,14 +556,33 @@ Stack::Stack(const Stack& rhs)
     mIsExternalMode(rhs.mIsExternalMode),
     mDoTrackSeeding(rhs.mDoTrackSeeding),
     mTransportPrimary(rhs.mTransportPrimary),
+    mTransportTrack(rhs.mTransportTrack),
     mTrackRefs(new std::vector<o2::TrackReference>)
 {
   LOG(debug) << "copy constructor called";
   mTracks = new std::vector<MCTrack>();
+  mOnnxThreshold = rhs.mOnnxThreshold;
+  mOnnxApplySigmoid = rhs.mOnnxApplySigmoid;
+  mOnnxInvert = rhs.mOnnxInvert;
+  mOnnxSecondaries = rhs.mOnnxSecondaries;
+  mOnnxShadow = rhs.mOnnxShadow;
+  mOnnxProtectOptical = rhs.mOnnxProtectOptical;
+  mOnnxProtectSecondaries = rhs.mOnnxProtectSecondaries;
+  mOnnxCones = rhs.mOnnxCones;
+  mOnnxThresholds = rhs.mOnnxThresholds;
 }
 
 Stack::~Stack()
 {
+  if (mTransportTrack && (mScoredRoots + mScoredSecondaries) > 0) {
+    if (mNumberOfEntriesInParticles > mNumberOfPrimaryParticles) {
+      mTracksCreated += mNumberOfEntriesInParticles - mNumberOfPrimaryParticles;
+    }
+    LOG(info) << "ONNX track scoring: " << mTracksCreated << " secondaries created, " << mScoredRoots << " roots and "
+              << mScoredSecondaries << " secondaries scored in " << mScoreBatches << " model evaluations, "
+              << mProtectedSkipped << " protected tracks not scored, rejected " << mRejectedRoots << " roots and "
+              << mRejectedSecondaries << " secondaries";
+  }
   if (mTracks) {
     delete mTracks;
   }
@@ -204,6 +611,17 @@ Stack& Stack::operator=(const Stack& rhs)
   mMinHits = rhs.mMinHits;
   mEnergyCut = rhs.mEnergyCut;
   mIsG4Like = rhs.mIsG4Like;
+  mTransportPrimary = rhs.mTransportPrimary;
+  mTransportTrack = rhs.mTransportTrack;
+  mOnnxThreshold = rhs.mOnnxThreshold;
+  mOnnxApplySigmoid = rhs.mOnnxApplySigmoid;
+  mOnnxInvert = rhs.mOnnxInvert;
+  mOnnxSecondaries = rhs.mOnnxSecondaries;
+  mOnnxShadow = rhs.mOnnxShadow;
+  mOnnxProtectOptical = rhs.mOnnxProtectOptical;
+  mOnnxProtectSecondaries = rhs.mOnnxProtectSecondaries;
+  mOnnxCones = rhs.mOnnxCones;
+  mOnnxThresholds = rhs.mOnnxThresholds;
 
   return *this;
 }
@@ -282,9 +700,22 @@ void Stack::PushTrack(Int_t toBeDone, Int_t parentId, Int_t pdgCode, Double_t px
     mNumberOfPrimaryParticles++;
     mPrimaryParticles.push_back(p);
     mTracks->emplace_back(p);
+    if (o2::sim::StackParam::Instance().recordDetectorContributions) {
+      mTracks->back().initializeDetectorContributions();
+    }
   } else {
     mParticles.emplace_back(p);
+    if (o2::sim::StackParam::Instance().recordDetectorContributions) {
+      mParticles.back().initializeDetectorContributions();
+    }
     mCurrentParticle0 = p;
+    if (mTransportTrack && mOnnxSecondaries) {
+      // Queue the birth state; a protected track is never scored (outside of shadow mode), so it is not queued.
+      if (mOnnxShadow || (o2::data::detail::trackTransportProtection(pdgCode, false, mOnnxProtectOptical, mOnnxProtectSecondaries) == 0 &&
+                          !mOnnxCones.protects(vx, vy, vz, px, py, pz))) {
+        mPendingScores.push_back({trackId, parentId, pdgCode, px, py, pz, e, vx, vy, vz, time});
+      }
+    }
   }
   mStack.push(p);
 }
@@ -302,6 +733,162 @@ void Stack::handleTransportPrimary(TParticle& p)
     p.SetBit(ParticleStatus::kToBeDone, 0);
     p.SetBit(ParticleStatus::kInhibited, 1);
   }
+}
+
+double Stack::getPrimaryMotherPdg(int trackID) const
+{
+  const auto& particle = mPrimaryParticles.at(trackID);
+  // Parallel workers receive context from the full event. Serial transport keeps
+  // the complete primary array, so a local lookup is correct only in that case.
+  return mPrimaryMotherPdgs.empty() ? o2::data::detail::trackTransportPrimaryMotherPdg(particle, mPrimaryParticles) : mPrimaryMotherPdgs.at(trackID);
+}
+
+void Stack::setTrackRules(const std::string& cones, o2::data::detail::ThresholdTable thresholds)
+{
+  mOnnxCones = makeCones(cones);
+  mOnnxThresholds = std::move(thresholds);
+}
+
+void Stack::setTrackScorer(TrackScoreFcn scorer, double threshold, bool scoreSecondaries, bool shadow, bool protectOptical, bool protectSecondaries)
+{
+  mTransportTrack = std::move(scorer);
+  mOnnxThreshold = threshold;
+  mOnnxSecondaries = scoreSecondaries;
+  mOnnxShadow = shadow;
+  mOnnxProtectOptical = protectOptical;
+  mOnnxProtectSecondaries = protectSecondaries;
+}
+
+o2::MCTrack* Stack::trackForScoring(int trackId)
+{
+  // Read ancestry from the indexed MCTrack, never mCurrentParticle0: Geant4
+  // owns its secondary queue and that cache can describe a different sibling.
+  if (trackId < 0) {
+    return nullptr;
+  }
+  if (trackId < static_cast<int>(mPrimaryParticles.size())) {
+    return trackId < static_cast<int>(mTracks->size()) ? &(*mTracks)[trackId] : nullptr;
+  }
+  if (trackId < static_cast<int>(mTrackIDtoParticlesEntry.size())) {
+    const int entry = mTrackIDtoParticlesEntry[trackId];
+    if (entry >= 0 && entry < static_cast<int>(mParticles.size())) {
+      return &mParticles[entry];
+    }
+  }
+  return nullptr;
+}
+
+double Stack::motherPdgForScoring(int parentId)
+{
+  if (parentId < 0) {
+    return 0.;
+  }
+  const auto* mother = trackForScoring(parentId);
+  return mother ? mother->GetPdgCode() : std::numeric_limits<double>::quiet_NaN();
+}
+
+void Stack::scorePendingTracks(double eventX, double eventY, double eventZ)
+{
+  // Every secondary that was created since the last evaluation and still has no score is scored now, in one model call.
+  std::vector<TParticle> particles;
+  std::vector<double> motherPdgs;
+  std::vector<MCTrack*> tracks;
+  particles.reserve(mPendingScores.size());
+  motherPdgs.reserve(mPendingScores.size());
+  tracks.reserve(mPendingScores.size());
+  for (const auto& pending : mPendingScores) {
+    auto* track = trackForScoring(pending.trackId);
+    if (!track || track->getTransportModelScore() != -1.f) {
+      continue;
+    }
+    particles.push_back(makeParticle(pending.pdg, pending.trackId, pending.parentId, -1, -1, -1, pending.px, pending.py,
+                                     pending.pz, pending.e, pending.vx, pending.vy, pending.vz, pending.t));
+    motherPdgs.push_back(motherPdgForScoring(pending.parentId));
+    tracks.push_back(track);
+  }
+  mPendingScores.clear();
+  if (particles.empty()) {
+    return;
+  }
+  std::vector<float> scores;
+  mTransportTrack(particles, motherPdgs, eventX, eventY, eventZ, scores);
+  ++mScoreBatches;
+  mScoredSecondaries += particles.size();
+  for (size_t i = 0; i < tracks.size(); ++i) {
+    // Shadow scores are saved on the MCTrack itself, surviving secondary reordering
+    // and parallel event merging. Full transport supplies the truth afterwards.
+    tracks[i]->setTransportModelScore(scores[i], mOnnxShadow);
+  }
+}
+
+bool Stack::transportTrack(const TParticle& particle, double eventX, double eventY, double eventZ)
+{
+  if (!mTransportTrack) {
+    return true;
+  }
+  const int id = mIndexOfCurrentTrack;
+  const bool isRoot = id >= 0 && id < static_cast<int>(mPrimaryParticles.size());
+  if (!isRoot && !mOnnxSecondaries) {
+    return true;
+  }
+  auto* current = trackForScoring(id);
+  if (!current) {
+    return true;
+  }
+  // Protected tracks can never be rejected: decide that before paying for a score. Shadow mode scores them anyway,
+  // its scores are the truth tables of the threshold scans.
+  const uint8_t protection = o2::data::detail::trackTransportProtection(
+                               particle.GetPdgCode(), isRoot, mOnnxProtectOptical, mOnnxProtectSecondaries) |
+                             (mOnnxCones.protects(particle.Vx(), particle.Vy(), particle.Vz(), particle.Px(), particle.Py(), particle.Pz()) ? 4 : 0);
+  current->setTransportModelProtection(protection);
+  if (protection != 0 && !mOnnxShadow) {
+    ++mProtectedSkipped;
+    return true;
+  }
+  if (current->getTransportModelScore() == -1.f) {
+    // Not scored together with its siblings yet: score the whole queue of created secondaries now.
+    scorePendingTracks(eventX, eventY, eventZ);
+  }
+  if (current->getTransportModelScore() == -1.f) {
+    // A root, or a track that was not queued: score it alone from the engine's birth state.
+    const std::vector<TParticle> particles{particle};
+    const std::vector<double> motherPdgs{isRoot ? getPrimaryMotherPdg(id) : motherPdgForScoring(current->getMotherTrackId())};
+    std::vector<float> scores;
+    mTransportTrack(particles, motherPdgs, eventX, eventY, eventZ, scores);
+    ++mScoreBatches;
+    ++(isRoot ? mScoredRoots : mScoredSecondaries);
+    current->setTransportModelScore(scores[0], mOnnxShadow);
+  } else if (isRoot) {
+    ++mScoredRoots;
+  }
+  const float score = current->getTransportModelScore();
+  const double threshold = mOnnxThresholds.empty() ? mOnnxThreshold
+                                                   : mOnnxThresholds.lookup(particle.GetPdgCode(), particle.Px(), particle.Py(), particle.Pz(), mOnnxThreshold);
+  if (mOnnxShadow ||
+      o2::data::detail::transportFromOnnxScore(score, threshold, mOnnxApplySigmoid, mOnnxInvert)) {
+    return true;
+  }
+  ++(isRoot ? mRejectedRoots : mRejectedSecondaries);
+  // Keep bookkeeping and ancestry, but mark the birth track as inhibited.
+  // Do not alter the primary completion count: its PreTrack/FinishPrimary
+  // lifecycle has already started and will still be completed by the engine.
+  auto inhibit = [](TParticle& p) {
+    p.SetBit(ParticleStatus::kToBeDone, 0);
+    p.SetBit(ParticleStatus::kInhibited, 1);
+  };
+  inhibit(mCurrentParticle);
+  if (id >= 0 && id < static_cast<int>(mPrimaryParticles.size())) {
+    inhibit(mPrimaryParticles[id]);
+    (*mTracks)[id].setToBeDone(false);
+    (*mTracks)[id].setInhibited(true);
+  } else if (id >= 0 && id < static_cast<int>(mTrackIDtoParticlesEntry.size())) {
+    const int entry = mTrackIDtoParticlesEntry[id];
+    if (entry >= 0 && entry < static_cast<int>(mParticles.size())) {
+      mParticles[entry].setToBeDone(false);
+      mParticles[entry].setInhibited(true);
+    }
+  }
+  return false;
 }
 
 void Stack::PushTrack(int toBeDone, TParticle& p)
@@ -322,6 +909,9 @@ void Stack::PushTrack(int toBeDone, TParticle& p)
     }
     mStack.push(p);
     mTracks->emplace_back(p);
+    if (o2::sim::StackParam::Instance().recordDetectorContributions) {
+      mTracks->back().initializeDetectorContributions();
+    }
   }
 }
 
@@ -439,6 +1029,12 @@ void Stack::updateEventStats()
     mMCEventStats->setNHits(mHitCounter);
     mMCEventStats->setNTransportedTracks(mNumberOfEntriesInParticles);
     mMCEventStats->setNKeptTracks(mTracks->size());
+  }
+  if (mTransportTrack && (mScoredRoots + mScoredSecondaries) > 0) {
+    // Running totals of this worker: the last line of its log holds the sums over all its events (the destructor does not run).
+    LOG(info) << "ONNX track scoring so far: " << mScoredRoots << " roots and " << mScoredSecondaries << " secondaries scored in "
+              << mScoreBatches << " model evaluations, " << mProtectedSkipped << " protected not scored, rejected " << mRejectedRoots
+              << " roots and " << mRejectedSecondaries << " secondaries";
   }
 }
 
@@ -623,12 +1219,16 @@ void Stack::UpdateTrackIndex(TRefArray* detList)
 void Stack::Reset()
 {
 
+  if (mNumberOfEntriesInParticles > mNumberOfPrimaryParticles) {
+    mTracksCreated += mNumberOfEntriesInParticles - mNumberOfPrimaryParticles;
+  }
   mIndexOfCurrentTrack = -1;
   mNumberOfPrimaryParticles = mNumberOfEntriesInParticles = mNumberOfEntriesInTracks = 0;
   while (!mStack.empty()) {
     mStack.pop();
   }
   mParticles.clear();
+  mPendingScores.clear();
   mTracks->clear();
   if (!mIsExternalMode && (mPrimariesDone != mNumberOfPrimariesforTracking)) {
     LOG(fatal) << "Inconsistency in primary particles treated " << mPrimariesDone << " vs expected "
@@ -638,6 +1238,7 @@ void Stack::Reset()
   mNumberOfPrimariesforTracking = 0;
   mNumberOfPrimariesPopped = 0;
   mPrimaryParticles.clear();
+  mPrimaryMotherPdgs.clear();
   mTrackRefs->clear();
   mTrackIDtoParticlesEntry.clear();
   mIndexMap.clear();
@@ -671,8 +1272,27 @@ void Stack::Print(Option_t* option) const
   Print(verbose);
 }
 
+void Stack::addDetectorContribution(int iDet)
+{
+  const auto& hitBits = o2::base::Detector::getDetId2HitBitIndex();
+  const int bit = iDet >= 0 && iDet < static_cast<int>(hitBits.size()) ? hitBits[iDet] : -1;
+  if (bit < 0 || bit >= MCTrack::NHITBITS || mIndexOfCurrentTrack < 0) {
+    if (!o2::sim::StackParam::Instance().recordDetectorContributions) {
+      return; // no contribution truth requested; a stack without registered detectors has no hit bits to account on
+    }
+    throw std::runtime_error("Invalid detector/current track for contribution accounting");
+  }
+  if (mIndexOfCurrentTrack < mNumberOfPrimaryParticles) {
+    mTracks->at(mIndexOfCurrentTrack).setDetectorContribution(bit);
+  } else {
+    const int entry = mTrackIDtoParticlesEntry.at(mIndexOfCurrentTrack);
+    mParticles.at(entry).setDetectorContribution(bit);
+  }
+}
+
 void Stack::addHit(int iDet)
 {
+  addDetectorContribution(iDet);
   // translate detector ID to bit id
   const auto bitID = o2::base::Detector::getDetId2HitBitIndex()[iDet];
 
@@ -701,6 +1321,8 @@ void Stack::addHitFromPrimary(int iDet, int iPrimary)
 }
 void Stack::modifiesHit(int iDet)
 {
+  // Preserve detector-resolved truth alongside the upstream aggregate flag.
+  addDetectorContribution(iDet);
   // flag only; hit mask, kHasHits and hit counter stay untouched
   if (mIndexOfCurrentTrack < mNumberOfPrimaryParticles) {
     mTracks->at(mIndexOfCurrentTrack).setContributesToAHit();
@@ -716,6 +1338,7 @@ void Stack::addHit(int iDet, Int_t iTrack)
   // fetch the bit encoding for hits
   const auto bitID = o2::base::Detector::getDetId2HitBitIndex()[iDet];
   part.setHit(bitID);
+  part.setDetectorContribution(bitID);
   mCurrentParticle.SetBit(ParticleStatus::kHasHits, 1);
 }
 
