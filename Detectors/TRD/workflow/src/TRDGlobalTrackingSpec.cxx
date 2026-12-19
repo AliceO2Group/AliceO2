@@ -172,7 +172,6 @@ void TRDGlobalTracking::updateTimeDependentParams(ProcessingContext& pc)
     mTPCTBinMUSInv = 1. / mTPCTBinMUS;
     auto& vd = mTPCVDriftHelper.getVDriftObject();
     mTPCVdrift = vd.getVDrift();
-    mTPCTDriftOffset = vd.getTimeOffset();
     LOGP(info, "Updating TPC VDrift factor of {} wrt reference {} and DriftTimeOffset correction {} wrt {} from source {}",
          vd.corrFact, vd.refVDrift, vd.timeOffsetCorr, vd.refTimeOffset, mTPCVDriftHelper.getSourceName());
     mTracker->SetTPCVdrift(mTPCVdrift);
@@ -419,7 +418,7 @@ void TRDGlobalTracking::run(ProcessingContext& pc)
     }
     const auto& trkTpc = mChainTracking->mIOPtrs.outputTracksTPCO2[iTrk];
     GPUTRDTracker::HelperTrackAttributes trkAttribs;
-    trkAttribs.mTime = trkTpc.getTime0() * mTPCTBinMUS - mTPCTDriftOffset; // account for the eventual time bias for TPC tracks time
+    trkAttribs.mTime = trkTpc.getTime0() * mTPCTBinMUS; // TPC drift time offset is already accounted in time0 via the fast transform T0
     trkAttribs.mTimeAddMax = trkTpc.getDeltaTFwd() * mTPCTBinMUS;
     trkAttribs.mTimeSubMax = trkTpc.getDeltaTBwd() * mTPCTBinMUS;
     if (trkTpc.hasASideClustersOnly()) {
