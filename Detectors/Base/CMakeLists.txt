@@ -126,6 +126,14 @@ o2_add_test(
   PUBLIC_LINK_LIBRARIES O2::DetectorsBase
   LABELS detectorsbase)
 
+o2_add_test(
+  PropagateToR
+  SOURCES test/testPropagateToR.cxx
+  COMPONENT_NAME DetectorsBase
+  PUBLIC_LINK_LIBRARIES O2::DetectorsBase
+  LABELS detectorsbase
+  ENVIRONMENT O2_ROOT=${CMAKE_BINARY_DIR}/stage)
+
 if(BUILD_SIMULATION)
   if (NOT APPLE)
     o2_add_test(

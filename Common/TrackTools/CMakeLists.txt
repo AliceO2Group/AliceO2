@@ -19,6 +19,16 @@ o2_add_header_only_library(
     O2::TPCBase
     O2::DetectorsBase)
 
+# O2 requires every ROOT macro to be tested: load test of the TrackGeometry self-test macro.
+o2_add_test_root_macro(test/testTrackGeometry.C
+                       PUBLIC_LINK_LIBRARIES O2::TrackTools
+                                             O2::CommonConstants
+                                             O2::MathUtils
+                                             O2::ReconstructionDataFormats
+                                             O2::TPCBase
+                                             O2::DetectorsBase
+                       LABELS tracktools)
+
 # Keep the portable PyROOT/pytest validation available from the installed O2 module.
 set(TRACKTOOLS_TEST_INSTALL_DIR share/test/TrackTools)
 install(FILES

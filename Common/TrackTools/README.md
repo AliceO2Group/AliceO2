@@ -2,7 +2,7 @@
 
 **TrackTools** is a home for reusable C++ track utilities in ALICE O2. Its purpose is to make common, physics-motivated track calculations available consistently to reconstruction, O2Physics analyses and calibration. More utilities can be added without changing the role of the package.
 
-**TrackGeometry** is the first component. It evaluates reconstructed tracks at requested detector radii and, for the TPC, estimates geometrically crossed, dead, edge-excluded and available pad rows and corresponding track lengths. This README documents **TrackGeometry**, not the scope of all future TrackTools components.
+**TrackGeometry** is the first component. It evaluates reconstructed tracks at requested detector radii and, for the TPC, estimates geometrically crossed, dead, edge-excluded and available pad rows and corresponding track lengths. It also finds where a track crosses the TPC sector boundaries and how long it runs in the dead zone there, which is the basis of the **geometrical selection at the sector boundaries** (section [Sector-boundary crossings and the geometrical selection](#sector-boundary-crossings-and-the-geometrical-selection)). This README documents **TrackGeometry**, not the scope of all future TrackTools components.
 
 ## TrackGeometry: physics motivation
 
@@ -45,6 +45,12 @@ Include the single component header in a configured O2 environment:
 | Same: helix reference H | `o2::tpc::recohelpers::sectorEdgeHelixRows(track, signedBzKG, cfg)` |
 | Same: initialized O2 Propagator K | `o2::tpc::recohelpers::sectorEdgeO2PropagatorRows(track, signedBzKG, cfg)` |
 | Multiple full local states | `localTrackParametersAtRadiusHBatch`, `localTrackParametersAtRadiusK0Batch`, and `localSectorEdge{HelixRows,StackLinear,O2PropagatorRows}Batch` |
+| Sector-boundary crossings of one track, with their passage through the dead zone | `o2::tpc::recohelpers::tpcCrossingsPrimary(phi, tgl, qpt, bzKG, vzCm, zMaxCm, maxSnp)`; full local state: `tpcCrossingsLocal(x, alpha, y, z, snp, tgl, qpt, bzKG, zMaxCm, maxSnp)` |
+| Short crossing functions (one number per call, for `TTree::Draw`) | `tpcCrossingN`, `tpcCrossingRadius`, `tpcCrossingAngle` (by index), `...InRange` (by radius range), the same with suffix `Local`; `tpcRowsBelowRadius` |
+| Crossings of many tracks in one call (Python, numpy arrays) | `tpcCrossingsPrimaryBatch`, `tpcCrossingsLocalBatch` → `TPCCrossingsBatchResult` |
+| Dead-zone stretches at the boundaries (constant bands only) | `boundaryCross(track, bzKG, cfg)` with `BoundaryCrossConfig` → `BoundaryCrossResult` |
+| Rows with a cluster from the compressed 16/32/64-bit row masks | `nrowsCrossed16/32/64(mask, rowMin, rowMax)`, `nrowsCrossedR16/32/64(mask, rMinCm, rMaxCm)` (to be renamed `nrowsMask...`) |
+| Short row and sector functions of the primary seed | `tpcNcl{H,L,K}`, `tpcDead{H,L,K}`, `tpcCrossed{H,L,K}`, `tpcMaxRadius{H,L,K}`, `tpcStatus{H,L,K}`, `tpcDSectorAtR` |
 
 The current candidate exposes the full-`TrackPar` H/L/K TPC row functions. It also retains primary-compatible overloads; the latter are **input adapters**, not separate geometry models. L is a TPC stack approximation, **not** a generic TRD/TOF straight-line propagator.
 
@@ -243,6 +249,137 @@ at300.valid()
 
 The 300-cm point is an example cylinder, **not** a claim that TRD/TOF-specific acceptance is implemented. A user can next vary `y`, signed `q/pT`, `tgl`, `guardLowerCm`, `guardUpperCm`, or the requested radius interactively and inspect the resulting quantities. Because these are ordinary C++ calls, they transfer to compiled O2 or O2Physics code without a second geometry implementation.
 
+## Sector-boundary crossings and the geometrical selection
+
+### What is computed
+
+In Run 3 the TPC is tracked sector by sector, so a track that crosses a sector boundary is continued by an extrapolation. Near the boundary there is a dead zone without pads. In the TPC time series, tracks that cross a boundary at a small angle often lose the connection to the next sector or to the ITS, and the loss grows with the occupancy. TrackGeometry provides the geometry of these crossings for every track, from its parameters and the signed field only.
+
+- **Crossing:** a point where the outward arc of the track crosses a nominal sector boundary, the half-plane φ = k·20°. The arc starts at the vertex (primary seed) or at the helix point closest to the beam axis (full state, `...Local`), and ends at |z| = `zMaxCm`, at |radial snp| = `maxSnp` (or the turning point), or at R = 300 cm.
+- **Passage:** the radial range [`rPassInCm`, `rPassOutCm`] around a crossing where the track stays within ±1 cm of the boundary line.
+- **Counted crossing:** a crossing whose passage reaches the TPC range 80–250 cm. The short functions and the batch result count and index only these. A low-pT track that crosses a boundary near the vertex and has left the band before 80 cm is not counted.
+- **Angle α:** the signed angle between the track and the boundary at the crossing, in (−π/2, π/2). The radial length spent in a band of full width W is about ΔR ≈ W / |tan α|, so **1/|tan α| measures how long the track runs along the boundary.** For a primary track sin α = R / (2 R_curv), so small angles are normal at high pT.
+- **Rows before / in the passage / after** (batch result): the pad rows below the crossing radius, the rows passed within ±1 cm of the boundary, and the rows passed after the passage until the track stops. They are geometric row counts, not clusters.
+
+### The geometrical selection
+
+The immediate mitigation for physics analyses: **keep a track if it crosses no sector boundary, or crosses it steeply.**
+
+```text
+keep  if  nCross == 0  or  1/|tan α| < maxInvTanAlpha   (for every counted crossing)
+```
+
+- **It removes the region where tracks break,** the shallow crossings with a long path along the dead zone.
+- **It uses only the track parameters and the field,** so the same selection can be applied to MC and to data.
+- **`maxInvTanAlpha` is an analysis parameter.** The value 5 was used for the first look at the TPC time series. Vary it for systematic studies, and measure the fraction of tracks it removes as a function of pT in your own sample.
+- **For one counted crossing,** "every counted crossing" is the single crossing. The first studies looked at the first counted crossing only (`tpcCrossingAngle(0, ...)`); tracks with two counted crossings are kept here only if both are steep.
+
+### C++ and O2Physics
+
+One crossing search per track, then a loop over its counted crossings:
+
+<!-- tracktools-example: selection-cpp -->
+```cpp
+#include "TrackTools/TrackGeometry.h"
+#include <cmath>
+
+// Geometrical selection at the TPC sector boundaries: true if the track crosses no sector boundary with a passage in
+// the TPC (80-250 cm), or crosses every such boundary steeply, 1/|tan(alpha)| < maxInvTanAlpha.
+// Input: the primary seed (momentum azimuth phi at the vertex, tan(lambda), signed q/pT, vertex z [cm]) and the signed
+// field of the run [kG]. Invalid input, or more crossings than stored, gives false: count these tracks separately.
+inline bool passTPCSectorBoundarySelection(float phi, float tgl, float qpt, float vzCm, float bzKG, float maxInvTanAlpha,
+                                           float zMaxCm = 250.f, float maxSnp = 0.9f)
+{
+  namespace tpc = o2::tpc::recohelpers;
+  const auto list = tpc::tpcCrossingsPrimary(phi, tgl, qpt, bzKG, vzCm, zMaxCm, maxSnp);
+  if (list.status != 0 || list.n > tpc::kBoundaryCrossCapacity) {
+    return false;
+  }
+  for (int i = 0; i < list.n; ++i) {
+    const auto& c = list.crossing[i];
+    if (!tpc::crossingReachesRange(c, tpc::kTPCCrossingRMinCm, tpc::kTPCCrossingRMaxCm)) {
+      continue; // passage outside the TPC: not counted
+    }
+    if (!(1.f / std::abs(c.tanAlpha) < maxInvTanAlpha)) {
+      return false; // shallow crossing
+    }
+  }
+  return true;
+}
+```
+
+In an O2Physics task the seed comes from the tracks propagated to the primary vertex and the field from the run conditions (illustration):
+
+```cpp
+// bzKG: signed nominal field of the run [kG], e.g. GRPMagField::getNominalL3Field() from GLO/Config/GRPMagField (CCDB)
+for (const auto& track : tracks) { // aod::Tracks, parameters at the primary vertex
+  const auto& collision = track.collision();
+  const bool keep = passTPCSectorBoundarySelection(track.phi(), track.tgl(), track.signed1Pt(), collision.posZ(),
+                                                   bzKG, maxInvTanAlpha);
+  // ... fill the analysis with and without the selection, for the systematic comparison
+}
+```
+
+The primary seed is for tracks from the primary vertex. For secondaries and TPC-only tracks use the full local state with `tpcCrossingsLocal(x, alpha, y, z, snp, tgl, qpt, bzKG, zMaxCm, maxSnp)`, in the same loop.
+
+### ROOT `TTree::Draw`
+
+Every short function takes all its parameters explicitly: signed field [kG], vertex z [cm], `zMaxCm`, `maxSnp`. On the TPC time series (primary seed of ITS–TPC tracks; this run has −5 kG), the selection on the first counted crossing is:
+
+```cpp
+treeTimeSeries->Draw("ncl", "phiITSTPCAtVertex>-900 && "
+  "(o2::tpc::recohelpers::tpcCrossingN(phiITSTPCAtVertex,tgl,qpt_ITSTPC,-5,vertex_z,250,0.9)==0 || "
+  "1/abs(tan(o2::tpc::recohelpers::tpcCrossingAngle(0,phiITSTPCAtVertex,tgl,qpt_ITSTPC,-5,vertex_z,250,0.9)))<5)");
+```
+
+On an AO2D track table at the innermost update point, with the full state:
+
+```cpp
+O2track_iu->Draw("o2::tpc::recohelpers::tpcCrossingNLocal(fX,fAlpha,fY,fZ,fSnp,fTgl,fSigned1Pt,-5,250,0.9)");
+```
+
+Each short function repeats the crossing search of its track. For many quantities of the same tracks use the batch functions below or the C++ loop above.
+
+### Python (PyROOT), many tracks in one call
+
+<!-- tracktools-example: selection-python -->
+```python
+import numpy as np
+import ROOT
+
+ROOT.gInterpreter.Declare('#include "TrackTools/TrackGeometry.h"')
+tpc = ROOT.o2.tpc.recohelpers
+
+
+def geometric_selection(phi, tgl, qpt, vz, bzKG, maxInvTanAlpha, zMaxCm=250., maxSnp=0.9):
+    """True for tracks that cross no TPC sector boundary (passage in 80-250 cm), or cross every one steeply,
+    1/|tan(alpha)| < maxInvTanAlpha. Arrays of the primary seed; bzKG: signed field of the run [kG]."""
+    phi, tgl, qpt, vz = (np.ascontiguousarray(a, dtype=np.float32) for a in (phi, tgl, qpt, vz))
+    n, nSlots = len(phi), 8  # 8 = kBoundaryCrossCapacity: all stored crossings; for very large arrays work in chunks
+    r = tpc.tpcCrossingsPrimaryBatch(phi, tgl, qpt, vz, n, bzKG, zMaxCm, maxSnp, 80., 250., 300., 1., nSlots)
+    nCross = np.asarray(r.nCrossings)
+    tanAlpha = np.asarray(r.tanAlpha).reshape(nSlots, n)  # crossing j of track i at [j*n + i]; NaN: no crossing
+    steep = np.all(np.isnan(tanAlpha) | (1. / np.abs(tanAlpha) < maxInvTanAlpha), axis=0)
+    return (np.asarray(r.status) == 0) & ((nCross == 0) | steep)
+```
+
+The same batch result also gives, per counted crossing, the radius, z, angle, passage radii, boundary, direction and the rows before, in the passage and after (`TPCCrossingsBatchResult`). `tpcCrossingsLocalBatch` does the same for full local states. In the dEdxAI development code the same functions are registered as AliasDataFrame aliases (`addBoundaryCrossAliases`, aliases `tpcCrossN`, `tpcCrossTanAlpha0`, ...).
+
+### Compressed row masks
+
+The TPC time series stores which of the 152 pad rows have a cluster in compressed masks of 16, 32 and 64 bits. `nrowsCrossed16/32/64(mask, rowMin, rowMax)` count the rows with a cluster in a row interval, and `nrowsCrossedR16/32/64(mask, rMinCm, rMaxCm)` in a radial interval, with the same projection as the crossing rows. Compared with the geometric rows before, in and after a crossing, they show whether the track was continued, ended at the crossing, or started after it. **In `TTree::Draw` use only the 16- and 32-bit masks:** Draw passes a 64-bit mask as a double, so rows 126–151 are lost, and the result depends on the platform.
+
+### Distinctions and known limitations
+
+- **No crossing does not mean no dead-zone exposure.** A track that enters the ±1 cm band without crossing the boundary line is not a crossing. Use `boundaryCross` for the dead-zone exposure, with constant bands only: `BoundaryCrossConfig::kDeadCm` and `y0Cm` must have c1 = c2 = 0. Bands that change with radius can give a wrong stretch with status 0, and this is not yet checked.
+- **Geometric rows are not clusters.** Rows before, in the passage and after are predictions; the clusters of the track are a separate observable.
+- **The three row counts overlap.** Rows before include the passage rows below the crossing, and rows after include the rows of later passages; they are not a partition of the track.
+- **Radial, not 3D, lengths.** The lengths of `boundaryCross` (`dRExactCm`, ...) are radial intervals, not path lengths.
+- **Primary seed and full state.** The primary seed assumes a track from the vertex at x = y = 0. For a full state the search starts at the helix point closest to the beam axis, so a secondary is extended back beyond its production point; crossings of that extension below 80 cm are not counted.
+- **Invalid input.** Only non-finite values and q/pT ≈ 0 are flagged as invalid. A placeholder such as φ = −999 for a missing seed is used as an angle: select valid seeds first (on the TPC time series, `phiITSTPCAtVertex > -900`).
+- **Rows** are sampled at the inner-row reference radius; the next version moves them to the pad-row centre (counts at interval ends can change by one row).
+- **Names:** `nrowsCrossed...` will be renamed `nrowsMask...` in the next version; do not adopt these names yet.
+
 ## Tests included with TrackGeometry
 
 The portable O2/PyROOT tests call the same C++ header. They are intended to be runnable without AliasDataFrame or dfdraw. In the O2 checkout, after loading the matching O2/ROOT environment:
@@ -257,19 +394,20 @@ The portable test sources supplied with TrackTools include:
 - `test/python/conftest.py`: load the same ROOT environment and `TrackGeometry.h` used by C++.
 - `test/python/test_full_state_radius.py`: full 5D H/K0 radius evaluation, independent straight-line truth for displaced tracks, field/charge-sign and invalid-input checks.
 - `test/python/test_sector_rows_primary_baseline.py`: TPC Mapper's 152-row accounting, mask partitions, guard monotonicity and the recorded row-centre expected failure.
-- `test/python/test_full_state_tpc_rows.py` **in the extended full-5D test set**: full-state H/L, reduced-primary adapter equivalence, displaced tracks, first-outward start radius, scalar/batch parity and field-initialized K smoke checks. Run this file in O2 only once its exact committed version is present in that checkout.
+- `test/python/test_full_state_tpc_rows.py` **in the extended full-5D test set**: full-state H/L, reduced-primary adapter equivalence, displaced tracks, first-outward start radius, scalar/batch parity and field-initialized K smoke checks. It is not part of this O2 checkout; it stays in the development tree.
 
-The historical focused full-state portable run was reported as **26 passed, 1 expected failure** in dEdxAI; this is not a statement that the entire O2 test suite or O2 CTest has passed. Test counts belong to the exact source revision and should be updated from the PR's attached log. The row-centre finding is an expected failure, not a passing geometry oracle.
-
-For developers in the canonical **dEdxAI** source tree, the focused tests (including the extended full-state tests) run from the repository root:
+With the header of this version: **12 passed, 1 expected failure** (Linux aarch64, ROOT 6.36.10). These tests cover the functions of the first version; the new crossing and row-mask functions are tested by the ROOT macro:
 
 ```sh
-O2RECO_GRP="$dEdxAI_CODE/o2sim_grp.root" \
-TRACKTOOLS_INCLUDE="$dEdxAI_CODE/o2reco/cpp" \
-python -m pytest -v -ra tests/o2reco/portable_o2/
+cd O2/Common/TrackTools/test             # replace with your actual checkout path
+root -l -b -q testTrackGeometry.C
 ```
 
-Run the project's canonical `run_tests.sh` and attach its actual output, O2 build status and source revision to the PR/CRR when available. An expected failure for the Mapper row-centre condition is **not** a passing physical validation. The detailed K and row-centre investigations belong in technical review evidence; use method K only with initialized O2 field conditions and appropriate validation.
+The macro uses the header next to it (`../include/TrackTools/TrackGeometry.h`) and exits with status 1 if any check fails. It checks the short crossing functions, the batch functions and the full-state crossings against the crossing list and against each other, the rows below a radius, and the row masks (layout, test vectors, random masks): about 2.5 million checks, 0 failed, in this version. These are consistency and regression checks of the implementation; the independent numerical comparison of `boundaryCross` is done in the development tree, not in O2. CTest only loads the macro (`ctest -R testTrackGeometry`); its checks run when it is executed as above.
+
+Test counts belong to the exact source revision. The row-centre finding is an expected failure, not a passing geometry oracle.
+
+For developers in the canonical **dEdxAI** source tree (`AI/dEdxAI` of the TPC notes), the TrackGeometry tests are `tests/o2reco/test_track_geometry.py` and the same macro in `o2reco/cpp/test/`; the canonical runner `run_tests.sh` runs them and writes the reviewer evidence. Attach its actual output, O2 build status and source revision to the PR/CRR when available. An expected failure for the Mapper row-centre condition is **not** a passing physical validation. The detailed K and row-centre investigations belong in technical review evidence; use method K only with initialized O2 field conditions and appropriate validation.
 
 ## Python and AliasDataFrame example
 
@@ -303,4 +441,4 @@ To investigate those comparisons in Python, keep the same `adfSynthetic` sample 
 
 ---
 
-**Component status.** `TrackGeometry.h` is the implemented component covered above. Some field/curvature and physical pad-row-centre validation remains under technical review, while O2 build/CI validation remains under technical review. For the exact current revision, test logs and identified follow-up work, consult the associated PR/CRR rather than treating this user manual as a debugging report.
+**Component status.** `TrackGeometry.h` is the implemented component covered above. The K evaluator depends on `Propagator::propagateToR`, whose final step and choice of crossing were corrected together with this version (Boost test `Detectors/Base/test/testPropagateToR.cxx`). The physical pad-row-centre convention and the guard against dead-zone bands that change with radius are planned for the next version. For the exact current revision, test logs and identified follow-up work, consult the associated PR/CRR rather than treating this user manual as a debugging report.

@@ -605,7 +605,23 @@ GPUd() bool PropagatorImpl<value_T>::propagateToR(track_T& track, value_type r, 
         dphi[i] += o2::constants::math::TwoPI;
       }
     }
-    int sel = cross.nDCA == 1 ? 0 : (clockwise ? (dphi[0] < dphi[1] ? 0 : 1) : (dphi[1] < dphi[0] ? 0 : 1));
+    // Take the nearer crossing, i.e. the one with the smaller |dphi| (dphi is wrapped to [-pi, pi]). Stepping inward
+    // (dr < 0) the start is outside the circle rTmp and both crossings lie on the same side of it along the track: the
+    // nearer one is right. Stepping outward (dr > 0) the start is inside, one crossing lies ahead and one behind; if both
+    // are about equally far (within TiePath of path), as for a track at its point of smallest radius (e.g. at the vertex
+    // or at its DCA), take the one ahead along the momentum (dphi < 0 ahead when moving clockwise). dr, not the sign of
+    // dphi, tells whether the crossings can lie on opposite sides: for a crossing close to the start that sign is within
+    // the float precision of CrossInfo.
+    int sel = 0;
+    if (cross.nDCA > 1) {
+      constexpr value_type TiePath = 1; // cm
+      const value_type adphi0 = math_utils::detail::abs<value_type>(dphi[0]), adphi1 = math_utils::detail::abs<value_type>(dphi[1]);
+      sel = adphi0 <= adphi1 ? 0 : 1;
+      const bool ahead0 = clockwise ? dphi[0] < 0 : dphi[0] >= 0, ahead1 = clockwise ? dphi[1] < 0 : dphi[1] >= 0;
+      if (dr > 0 && ahead0 != ahead1 && math_utils::detail::abs<value_type>(adphi0 - adphi1) <= TiePath * math_utils::detail::abs<value_type>(curv)) {
+        sel = ahead0 ? 0 : 1;
+      }
+    }
     auto deltaPhi = dphi[sel];
 
     while (1) {
@@ -650,7 +666,7 @@ GPUd() bool PropagatorImpl<value_T>::propagateToR(track_T& track, value_type r, 
   if (!track.getXatLabR(r, xfin, bz)) {
     return false;
   }
-  return propagateToX(track, xfin, bzOnly, maxSnp, maxStep, matCorr, tofInfo, signCorr);
+  return propagateTo(track, xfin, bzOnly, maxSnp, maxStep, matCorr, tofInfo, signCorr);
 }
 
 template <typename value_T>
