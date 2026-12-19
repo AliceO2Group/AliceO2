@@ -177,35 +177,17 @@ void Clusterer<DetID>::ClustererThread::initChip(gsl::span<const Digit> digits, 
   const uint16_t chipID = digits[first].getChipIndex();
 
   // Determine the number of rows for this chip's sensor type
-  size = constants::moduleMLOT::chip::nRows + 2; // default for ML/OT
+  int nRows = constants::moduleMLOT::chip::nRows; // default for ML/OT
   if (geom) {
     if (geom->getSubDetID(chipID) == 0) { // VD
       const int layer = geom->getLayer(chipID);
-      size = SegmentationChip::getNRowsVD(layer) + 2;
+      nRows = SegmentationChip::getNRowsVD(layer);
     }
   }
-
-  delete[] column1;
-  delete[] column2;
-  column1 = new int[size];
-  column2 = new int[size];
-  column1[0] = column1[size - 1] = -1;
-  column2[0] = column2[size - 1] = -1;
-  prev = column1 + 1;
-  curr = column2 + 1;
-  resetColumn(curr);
-
-  pixels.clear();
-  preClusterHeads.clear();
-  preClusterIndices.clear();
-
+  cache.reserveRows(nRows); // the cache was cleaned by the finishChip of the previous chip
+  groups.clear();
   const auto& pix = digits[first];
-  currCol = pix.getColumn();
-  curr[pix.getRow()] = 0;
-  preClusterHeads.push_back(0);
-  preClusterIndices.push_back(0);
-  pixels.emplace_back(-1, first);
-  noLeftCol = true;
+  cache.update(pix.getRow(), pix.getColumn(), makeGroup(first));
 }
 
 //__________________________________________________
@@ -213,81 +195,57 @@ template <int DetID>
 void Clusterer<DetID>::ClustererThread::updateChip(gsl::span<const Digit> digits, uint32_t ip)
 {
   const auto& pix = digits[ip];
-  uint16_t row = pix.getRow();
-
-  if (currCol != pix.getColumn()) {
-    swapColumnBuffers();
-    resetColumn(curr);
-    noLeftCol = false;
-    if (pix.getColumn() > currCol + 1) {
-      // gap: no connection with previous column
-      currCol = pix.getColumn();
-      addNewPreCluster(ip, row);
-      noLeftCol = true;
-      return;
+  int row = pix.getRow(), col = pix.getColumn();
+  int groupID = makeGroup(ip);
+  // neighbours already processed: the row above in the same column and the previous column.
+  // An entry refers to the previous column only if the pixel at the same row in the current one was not fired yet.
+  int nnb = 0, nbrRow[3], nbrCol[3], nbrIdx[3];
+  auto addNeighbour = [&](int r, int c) {
+    if (int g = cache.lookup(r, c); g >= 0) {
+      nbrRow[nnb] = r;
+      nbrCol[nnb] = c;
+      nbrIdx[nnb++] = g;
+      return true;
     }
-    currCol = pix.getColumn();
-  }
-
-  bool orphan = true;
-
-  if (noLeftCol) {
-    if (curr[row - 1] >= 0) {
-      expandPreCluster(ip, row, curr[row - 1]);
-      return;
-    }
-  } else {
-    int nnb = 0, *nbrCol[4], nbrRow[4], nbrIdx[4];
-    if (curr[row - 1] >= 0) {
-      nbrCol[nnb] = curr;
-      nbrRow[nnb] = row - 1;
-      nbrIdx[nnb++] = curr[row - 1];
-    }
-    if (prev[row] >= 0) {
-      nbrCol[nnb] = prev;
-      nbrRow[nnb] = row;
-      nbrIdx[nnb++] = prev[row];
-    }
+    return false;
+  };
 #ifdef _ALLOW_DIAGONAL_TRK_CLUSTERS_
-    for (int i : {-1, 1}) {
-      if (prev[row + i] >= 0) {
-        nbrCol[nnb] = prev;
-        nbrRow[nnb] = row + i;
-        nbrIdx[nnb++] = prev[row + i];
-      }
-    }
+  // (row-1, col-1) matters only if (row-1, col) is not fired, otherwise they are already connected and share the entry
+  if (!addNeighbour(row - 1, col)) {
+    addNeighbour(row - 1, col - 1);
+  }
+  addNeighbour(row, col - 1);
+  addNeighbour(row + 1, col - 1);
+#else
+  addNeighbour(row - 1, col);
+  addNeighbour(row, col - 1);
 #endif
-    if (nnb) {
-      orphan = false;
-      bool same = true; // all neighbours refer to the same pre-cluster: nothing to merge, no need to resolve the roots
-      for (int inb = 1; inb < nnb; inb++) {
-        if (nbrIdx[inb] != nbrIdx[0]) {
-          same = false;
-          break;
-        }
-      }
-      if (same) { // covers also the single neighbour case
-        expandPreCluster(ip, row, nbrIdx[0]);
-      } else {
-        // merge the pre-clusters: the minimum must be taken over the roots of the merge chains and not over the
-        // raw values cached in the column buffers, since the latter may refer to pre-clusters merged to another
-        // one after they were cached. Relinking them directly would destroy the earlier merge and split the cluster
-        int lowestIndex = 0x7fffffff;
-        for (int inb = 0; inb < nnb; inb++) {
-          nbrIdx[inb] = findRoot(nbrIdx[inb]);
-          lowestIndex = std::min(lowestIndex, nbrIdx[inb]);
-        }
-        expandPreCluster(ip, row, lowestIndex);
-        for (int inb = 0; inb < nnb; inb++) { // relink the roots only, replicating updated values to the column caches
-          preClusterIndices[nbrIdx[inb]] = lowestIndex;
-          (nbrCol[inb])[nbrRow[inb]] = lowestIndex;
-        }
-      }
+  if (!nnb) { // no neighbours, the new group starts a new cluster
+    cache.update(row, col, groupID);
+    return;
+  }
+  bool same = true; // all neighbours refer to the same group: nothing to merge, no need to resolve the roots
+  for (int inb = 1; inb < nnb; inb++) {
+    if (nbrIdx[inb] != nbrIdx[0]) {
+      same = false;
+      break;
     }
   }
-  if (orphan) {
-    addNewPreCluster(ip, row);
+  if (same) { // covers also the single neighbour case
+    addToGroup(groupID, nbrIdx[0]);
+    cache.update(row, col, nbrIdx[0]);
+    return;
   }
+  // the neighbours may refer to groups merged after they were cached: merge resolves the roots
+  int lowestIndex = nbrIdx[0];
+  for (int inb = 1; inb < nnb; inb++) {
+    lowestIndex = merge(lowestIndex, nbrIdx[inb]);
+  }
+  addToGroup(groupID, lowestIndex);
+  for (int inb = 0; inb < nnb; inb++) { // replicate the new root to the neighbours entries
+    cache.update(nbrRow[inb], nbrCol[inb], lowestIndex);
+  }
+  cache.update(row, col, lowestIndex); // must be the last: the left neighbour shares the entry of this pixel
 }
 
 //__________________________________________________
@@ -297,58 +255,30 @@ void Clusterer<DetID>::ClustererThread::finishChip(gsl::span<const Digit> digits
                                                    ClusterTruth* labelsClusPtr,
                                                    GeometryTGeo* geom)
 {
-  const uint16_t chipID = digits[pixels[0].second].getChipIndex();
-
-  // account for the eventual reindexing of pre-clusters: Id2 might have been reindexed to Id1, which later was reindexed to Id0
-  for (size_t i = 1; i < preClusterIndices.size(); i++) {
-    if (preClusterIndices[i] != int(i)) { // reindexing is always done towards smallest index
-      preClusterIndices[i] = preClusterIndices[preClusterIndices[i]];
-    }
-  }
-  // chain the pre-clusters merged to the same cluster, otherwise the whole tail of the pre-clusters
-  // would have to be scanned for every cluster built
-  const int nPreClusters = preClusterIndices.size();
-  nextInGroup.clear();
-  nextInGroup.resize(nPreClusters, -1);
-  groupTail.resize(nPreClusters);
-  for (int i = 0; i < nPreClusters; i++) {
-    int root = preClusterIndices[i]; // always <= i, i.e. the root was already accounted for
-    if (root == i) {
-      groupTail[i] = i;
-    } else {
-      nextInGroup[groupTail[root]] = i;
-      groupTail[root] = i;
-    }
-  }
-  for (int i1 = 0; i1 < nPreClusters; ++i1) {
-    if (preClusterIndices[i1] != i1) { // not a root, will be accounted for via the chain of its cluster
+  const uint16_t chipID = digits[groups[0].pixelIndex].getChipIndex();
+  const int nGroups = groups.size();
+  for (int i1 = 0; i1 < nGroups; ++i1) {
+    if (groups[i1].parent != i1) { // not a root, its pixel is accounted for in the circular list of its root
       continue;
     }
     BBox bbox(chipID);
     int nlab = 0;
     uint32_t totalCharge = 0;
     pixArrBuff.clear();
-
-    // Walk the linked list for this pre-cluster head
-    auto collectPixels = [&](int head) {
-      int next = head;
-      while (next >= 0) {
-        const auto& pixEntry = pixels[next];
-        const auto& d = digits[pixEntry.second];
-        uint16_t r = d.getRow(), c = d.getColumn();
-        pixArrBuff.emplace_back(r, c);
-        bbox.adjust(r, c);
-        totalCharge += d.getCharge();
-        if (labelsClusPtr) {
-          fetchMCLabels(pixEntry.second, labelsDigPtr, nlab);
-        }
-        next = pixEntry.first;
+    int ig = i1;
+    do { // all pixels of this cluster
+      const auto& group = groups[ig];
+      const auto& d = digits[group.pixelIndex];
+      uint16_t r = d.getRow(), c = d.getColumn();
+      pixArrBuff.emplace_back(r, c);
+      bbox.adjust(r, c);
+      cache.invalidate(r); // every pixel is visited once: leave the cache clean for the next chip
+      totalCharge += d.getCharge();
+      if (labelsClusPtr) {
+        fetchMCLabels(group.pixelIndex, labelsDigPtr, nlab);
       }
-    };
-
-    for (int ipc = i1; ipc >= 0; ipc = nextInGroup[ipc]) { // all pre-clusters of this cluster
-      collectPixels(preClusterHeads[ipc]);
-    }
+      ig = group.next;
+    } while (ig != i1);
 
     // Determine geometry info
     int subDetID = -1, layer = -1;

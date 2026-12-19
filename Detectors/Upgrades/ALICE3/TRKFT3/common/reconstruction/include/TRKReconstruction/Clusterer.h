@@ -99,21 +99,40 @@ class Clusterer
   //----------------------------------------------
   struct ClustererThread {
     Clusterer<DetID>* parent = nullptr;
-    // column buffers (pre-cluster state); extra sentinel entries at [0] and [size-1]
-    int* column1 = nullptr;
-    int* column2 = nullptr;
-    int* curr = nullptr;                               ///< current column pre-cluster indices
-    int* prev = nullptr;                               ///< previous column pre-cluster indices
-    int size = constants::moduleMLOT::chip::nRows + 2; ///< reallocated per chip in initChip
+    /// every processed pixel is a node of the union-find structure of the chip clusters, the pixels of the same
+    /// cluster being also linked in a circular list, so that 2 clusters are merged by swapping the "next" of their roots
+    struct Group {
+      uint32_t pixelIndex = 0; ///< global index of the digit
+      int parent = 0;          ///< union-find link, always to a smaller index, == own index for the root (the 1st pixel of the cluster)
+      int next = 0;            ///< next pixel of the same cluster in the circular list
+    };
 
-    // pixels[i] = {next_in_chain, global_digit_index}
-    std::vector<std::pair<int, uint32_t>> pixels;
-    std::vector<int> preClusterHeads;
-    std::vector<int> preClusterIndices;
-    std::vector<int> nextInGroup; ///< next pre-cluster of the same cluster, filled at the clusters building
-    std::vector<int> groupTail;   ///< last pre-cluster so far of the cluster rooted at this pre-cluster
-    uint16_t currCol = 0xffff;
-    bool noLeftCol = true;
+    /// single column cache of the groups of the last fired pixel seen in every row. The entries are tagged by the
+    /// pixel column, hence they don't need to be reset when passing to a new column: the entry of a row refers either
+    /// to the current column (the row was already processed) or to the previous one (or it is obsolete).
+    /// Entry row+1 refers to the pixel row, i.e. there is a guard entry on each side to avoid boundary checks.
+    struct Cache {
+      struct Entry {
+        uint16_t col = 0xffff; ///< column of the cached pixel, 0xffff for invalid entry
+        int groupID = -1;
+      };
+      std::vector<Entry> entries;
+
+      ///< make sure there are entries for nRows rows (+ guards), the new entries are invalid
+      void reserveRows(int nRows)
+      {
+        if (int(entries.size()) < nRows + 2) {
+          entries.resize(nRows + 2);
+        }
+      }
+      ///< group of the pixel at (row, col) or -1 if no fired pixel there
+      int lookup(int row, int col) const { return entries[row + 1].col == col ? entries[row + 1].groupID : -1; }
+      void update(int row, int col, int groupID) { entries[row + 1] = {uint16_t(col), groupID}; }
+      void invalidate(int row) { entries[row + 1].col = 0xffff; }
+    };
+
+    Cache cache;               ///< groups of the pixels in the current and previous columns
+    std::vector<Group> groups; ///< one group per processed pixel of the chip
 
     std::array<Label, MaxLabels> labelsBuff;               ///< MC label buffer for one cluster
     std::vector<std::pair<uint16_t, uint16_t>> pixArrBuff; ///< (row,col) pixel buffer for pattern
@@ -123,44 +142,52 @@ class Clusterer
     std::vector<unsigned char> patterns;
     ClusterTruth labels;
 
-    ///< reset column buffer
-    void resetColumn(int* buff) const { std::memset(buff, -1, sizeof(int) * (size - 2)); }
-    ///< swap current and previous column buffers
-    void swapColumnBuffers() { std::swap(prev, curr); }
-
-    ///< pre-cluster the given one was eventually merged to: the column buffers may still refer to a
-    ///< pre-cluster which was merged to another one after its index was stored there
-    int findRoot(int preClusterIndex)
+    ///< create a singleton group for the pixel with index ip
+    int makeGroup(uint32_t ip)
     {
-      int root = preClusterIndex;
-      while (preClusterIndices[root] != root) {
-        root = preClusterIndices[root];
-      }
-      while (preClusterIndices[preClusterIndex] != preClusterIndex) { // path compression: links always point to a smaller index
-        int next = preClusterIndices[preClusterIndex];
-        preClusterIndices[preClusterIndex] = root;
-        preClusterIndex = next;
-      }
-      return root;
+      int groupID = groups.size();
+      groups.emplace_back(ip, groupID, groupID);
+      return groupID;
     }
 
-    ///< append pixel ip to the pre-cluster headed at preClusterIndex
-    void expandPreCluster(uint32_t ip, uint16_t row, int preClusterIndex)
+    ///< root of the group the given one was eventually merged to: the cache may still refer to a
+    ///< group which was merged to another one after its index was stored there
+    int root(int groupID)
     {
-      auto& firstIndex = preClusterHeads[preClusterIndices[preClusterIndex]];
-      pixels.emplace_back(firstIndex, ip);
-      firstIndex = pixels.size() - 1;
-      curr[row] = preClusterIndex;
+      int r = groupID;
+      while (groups[r].parent != r) {
+        r = groups[r].parent;
+      }
+      while (groups[groupID].parent != groupID) { // path compression: links always point to a smaller index
+        int next = groups[groupID].parent;
+        groups[groupID].parent = r;
+        groupID = next;
+      }
+      return r;
     }
 
-    ///< start a new pre-cluster with pixel ip at given row
-    void addNewPreCluster(uint32_t ip, uint16_t row)
+    ///< merge the clusters of 2 groups, return the new root, i.e. the smallest of the 2 roots.
+    ///< Only distinct roots are relinked: swapping the "next" of 2 nodes of the same circular list would split it!
+    int merge(int g1, int g2)
     {
-      preClusterHeads.push_back(pixels.size());
-      pixels.emplace_back(-1, ip);
-      int lastIndex = preClusterIndices.size();
-      preClusterIndices.push_back(lastIndex);
-      curr[row] = lastIndex;
+      g1 = root(g1);
+      g2 = root(g2);
+      if (g1 == g2) {
+        return g1;
+      }
+      if (g1 > g2) {
+        std::swap(g1, g2);
+      }
+      std::swap(groups[g1].next, groups[g2].next); // concatenate the pixel lists
+      groups[g2].parent = g1;
+      return g1;
+    }
+
+    ///< add the singleton (just created) group g to the cluster of the group member, no root resolution needed
+    void addToGroup(int g, int member)
+    {
+      groups[g].parent = member;
+      std::swap(groups[g].next, groups[member].next);
     }
 
     void fetchMCLabels(uint32_t digID, const ConstDigitTruth* labelsDig, int& nfilled);
@@ -180,11 +207,6 @@ class Clusterer
                        uint32_t totalCharge, bool doLabels, int nlab,
                        uint16_t chipID, int subDetID, int layer);
 
-    ~ClustererThread()
-    {
-      delete[] column1;
-      delete[] column2;
-    }
     explicit ClustererThread(Clusterer<DetID>* par = nullptr) : parent(par) {}
     ClustererThread(const ClustererThread&) = delete;
     ClustererThread& operator=(const ClustererThread&) = delete;
