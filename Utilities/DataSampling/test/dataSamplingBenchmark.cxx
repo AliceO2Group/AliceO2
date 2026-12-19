@@ -112,7 +112,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& config)
 
   DataProcessorSpec podDataSink{
     "dataSink",
-    Inputs{{"test-data", {DataSamplingPolicy::createPolicyDataOrigin(), DataSamplingPolicy::createPolicyDataDescription("benchmark", 0)}}},
+    Inputs{{"test-data", {DataSamplingPolicy::createPolicyDataOrigin(), DataSamplingPolicy::createPolicyDataDescription("benchmark", 0)}, Lifetime::Sporadic}},
     Outputs{},
     AlgorithmSpec{
       (AlgorithmSpec::ProcessCallback)[](ProcessingContext & ctx){}}};
