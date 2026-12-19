@@ -20,6 +20,7 @@
 //                                                          | *|
 #define _ALLOW_DIAGONAL_ALPIDE_CLUSTERS_
 
+#include <array>
 #include <utility>
 #include <vector>
 #include <cstring>
@@ -121,28 +122,37 @@ class Clusterer
   };
 
   struct ClustererThread {
-    struct PreCluster {
-      int head = 0; // index of precluster head in the pixels
-      int index = 0;
+    /// every processed pixel is a node of the union-find structure of the chip clusters, the pixels of the same
+    /// cluster being also linked in a circular list, so that 2 clusters are merged by swapping the "next" of their roots
+    struct Group {
+      uint32_t pixelIndex = 0; ///< entry of the pixel in the ChipPixelData
+      int parent = 0;          ///< union-find link, always to a smaller index, == own index for the root (the 1st pixel of the cluster)
+      int next = 0;            ///< next pixel of the same cluster in the circular list
     };
+
+    /// single column cache of the groups of the last fired pixel seen in every row. The entries are tagged by the
+    /// pixel column, hence they don't need to be reset when passing to a new column: the entry of a row refers either
+    /// to the current column (the row was already processed) or to the previous one (or it is obsolete).
+    /// Entry row+1 refers to the pixel row, i.e. there is a guard entry on each side to avoid boundary checks.
+    struct Cache {
+      struct Entry {
+        uint16_t col = 0xffff; ///< column of the cached pixel, 0xffff for invalid entry
+        int groupID = -1;
+      };
+      std::array<Entry, SegmentationAlpide::NRows + 2> entries{};
+
+      ///< group of the pixel at (row, col) or -1 if no fired pixel there
+      int lookup(int row, int col) const { return entries[row + 1].col == col ? entries[row + 1].groupID : -1; }
+      void update(int row, int col, int groupID) { entries[row + 1] = {uint16_t(col), groupID}; }
+      void invalidate(int row) { entries[row + 1].col = 0xffff; }
+    };
+
     int id = -1;
-    Clusterer* parent = nullptr; // parent clusterer
-    // buffers for entries in preClusterIndices in 2 columns, to avoid boundary checks, we reserve
-    // extra elements in the beginning and the end
-    int column1[SegmentationAlpide::NRows + 2];
-    int column2[SegmentationAlpide::NRows + 2];
-    int* curr = nullptr; // pointer on the 1st row of currently processed columnsX
-    int* prev = nullptr; // pointer on the 1st row of previously processed columnsX
-    // pixels[].first is the index of the next pixel of the same precluster in the pixels
-    // pixels[].second is the index of the referred pixel in the ChipPixelData (element of mChips)
-    std::vector<std::pair<int, uint32_t>> pixels;
-    uint16_t currCol = 0xffff;               ///< Column being processed
-    bool noLeftCol = true;                   ///< flag that there is no column on the left to check
+    Clusterer* parent = nullptr;             // parent clusterer
+    Cache cache;                             //! groups of the pixels in the current and previous columns
+    std::vector<Group> groups;               //! one group per processed pixel of the chip
     std::array<Label, MaxLabels> labelsBuff; //! temporary buffer for building cluster labels
     std::vector<PixelData> pixArrBuff;       //! temporary buffer for pattern calc.
-    std::vector<PreCluster> preClusters;     //! preclusters info
-    std::vector<int> nextInGroup;            //! next precluster of the same cluster, filled at the clusters building
-    std::vector<int> groupTail;              //! last precluster so far of the cluster rooted at this precluster
     //
     /// temporary storage for the thread output
     CompClusCont compClusters;
@@ -150,45 +160,52 @@ class Clusterer
     MCTruth labels;
     std::vector<ThreadStat> stats; // statistics for each thread results, used at merging
     ///
-    ///< reset column buffer, for the performance reasons we use memset
-    void resetColumn(int* buff) { std::memset(buff, -1, sizeof(int) * SegmentationAlpide::NRows); }
-
-    ///< swap current and previous column buffers
-    void swapColumnBuffers() { std::swap(prev, curr); }
-
-    ///< precluster the given one was eventually merged to: the column buffers may still refer to a
-    ///< precluster which was merged to another one after its index was stored there
-    int findRoot(int preClusIndex)
+    ///< create a singleton group for the pixel with index ip in the ChipPixelData
+    int makeGroup(uint32_t ip)
     {
-      int root = preClusIndex;
-      while (preClusters[root].index != root) {
-        root = preClusters[root].index;
-      }
-      while (preClusters[preClusIndex].index != preClusIndex) { // path compression: links always point to a smaller index
-        int next = preClusters[preClusIndex].index;
-        preClusters[preClusIndex].index = root;
-        preClusIndex = next;
-      }
-      return root;
+      int groupID = groups.size();
+      groups.emplace_back(ip, groupID, groupID);
+      return groupID;
     }
 
-    ///< add cluster at row (entry ip in the ChipPixeData) to the precluster with given index
-    void expandPreCluster(uint32_t ip, uint16_t row, int preClusIndex)
+    ///< root of the group the given one was eventually merged to: the cache may still refer to a
+    ///< group which was merged to another one after its index was stored there
+    int root(int groupID)
     {
-      auto& firstIndex = preClusters[preClusters[preClusIndex].index].head;
-      pixels.emplace_back(firstIndex, ip);
-      firstIndex = pixels.size() - 1;
-      curr[row] = preClusIndex;
+      int r = groupID;
+      while (groups[r].parent != r) {
+        r = groups[r].parent;
+      }
+      while (groups[groupID].parent != groupID) { // path compression: links always point to a smaller index
+        int next = groups[groupID].parent;
+        groups[groupID].parent = r;
+        groupID = next;
+      }
+      return r;
     }
 
-    ///< add new precluster at given row of current column for the fired pixel with index ip in the ChipPixelData
-    void addNewPrecluster(uint32_t ip, uint16_t row)
+    ///< merge the clusters of 2 groups, return the new root, i.e. the smallest of the 2 roots.
+    ///< Only distinct roots are relinked: swapping the "next" of 2 nodes of the same circular list would split it!
+    int merge(int g1, int g2)
     {
-      int lastIndex = preClusters.size();
-      preClusters.emplace_back(pixels.size(), lastIndex);
-      // new head does not point yet (-1) on other pixels, store just the entry of the pixel in the ChipPixelData
-      pixels.emplace_back(-1, ip);
-      curr[row] = lastIndex; // store index of the new precluster in the current column buffer
+      g1 = root(g1);
+      g2 = root(g2);
+      if (g1 == g2) {
+        return g1;
+      }
+      if (g1 > g2) {
+        std::swap(g1, g2);
+      }
+      std::swap(groups[g1].next, groups[g2].next); // concatenate the pixel lists
+      groups[g2].parent = g1;
+      return g1;
+    }
+
+    ///< add the singleton (just created) group g to the cluster of the group member, no root resolution needed
+    void addToGroup(int g, int member)
+    {
+      groups[g].parent = member;
+      std::swap(groups[g].next, groups[member].next);
     }
 
     void fetchMCLabels(int digID, const ConstMCTruth* labelsDig, int& nfilled);
@@ -201,11 +218,7 @@ class Clusterer
     void process(uint16_t chip, uint16_t nChips, CompClusCont* compClusPtr, PatternCont* patternsPtr,
                  const ConstMCTruth* labelsDigPtr, MCTruth* labelsClPtr, const ROFRecord& rofPtr);
 
-    ClustererThread(Clusterer* par = nullptr, int _id = -1) : parent(par), id(_id), curr(column2 + 1), prev(column1 + 1)
-    {
-      std::fill(std::begin(column1), std::end(column1), -1);
-      std::fill(std::begin(column2), std::end(column2), -1);
-    }
+    ClustererThread(Clusterer* par = nullptr, int _id = -1) : parent(par), id(_id) {}
   };
   //=========================================================
 

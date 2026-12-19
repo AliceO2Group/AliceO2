@@ -12,12 +12,14 @@
 /// \file testClusterer.cxx
 /// \brief Check that the ITS/MFT clusterer groups exactly the connected pixels
 ///
-/// The clusterer merges preclusters via the index links of ClustererThread::preClusters, while the
-/// column buffers cache precluster indices which may become obsolete once the referred precluster is
-/// merged to another one. Resolving those links incorrectly splits a connected cluster in two (such
-/// patterns need >= 6 pixels spanning >= 5 rows, so they are rare in ITS/MFT but common in FOCAL
-/// showers). Here the clusterer output is compared with a plain flood fill for every pattern of a
-/// small grid and for random patterns of a larger one.
+/// The clusterer merges the pixels via the union-find links of ClustererThread::groups, while the column
+/// cache stores group indices which may become obsolete once the referred group is merged to another one.
+/// Resolving those links incorrectly splits a connected cluster in two (such patterns need >= 6 pixels
+/// spanning >= 5 rows, so they are rare in ITS/MFT but common in FOCAL showers), while merging two groups
+/// of the same circular pixel list, or a stale cache entry (e.g. left over by the previous chip), would
+/// corrupt the clusters. Here the clusterer output is compared with a plain flood fill for every pattern
+/// of a small grid and for random patterns of a larger one, also placed at the chip edges. The same
+/// ClustererThread is reused for all patterns, as for the consecutive chips in the real processing.
 
 #define BOOST_TEST_MODULE Test ITSMFT Clusterer
 #define BOOST_TEST_MAIN
@@ -33,6 +35,7 @@
 
 #include "DataFormatsITSMFT/CompCluster.h"
 #include "DataFormatsITSMFT/ClusterPattern.h"
+#include "ITSMFTBase/SegmentationAlpide.h"
 #include "ITSMFTReconstruction/Clusterer.h"
 #include "ITSMFTReconstruction/PixelData.h"
 
@@ -92,6 +95,14 @@ std::vector<PixelSet> clusterize(const std::vector<Pixel>& pattern)
     clusters.push_back(std::move(clus));
   }
   BOOST_REQUIRE_EQUAL(pattPos, patterns.size());
+  // the clusters must be streamed in the order of their 1st pixel in the column-major order of the chip data
+  auto firstPixel = [](const PixelSet& clus) {
+    return *std::min_element(clus.begin(), clus.end(), [](const Pixel& a, const Pixel& b) { return std::make_pair(a.second, a.first) < std::make_pair(b.second, b.first); });
+  };
+  for (size_t i = 1; i < clusters.size(); i++) {
+    auto prev = firstPixel(clusters[i - 1]), curr = firstPixel(clusters[i]);
+    BOOST_REQUIRE(std::make_pair(prev.second, prev.first) < std::make_pair(curr.second, curr.first));
+  }
   std::sort(clusters.begin(), clusters.end());
   return clusters;
 }
@@ -172,14 +183,13 @@ BOOST_AUTO_TEST_CASE(ClustererExhaustiveSmallGrid)
   BOOST_CHECK_EQUAL(nFailed, 0);
 }
 
-/// random patterns on a larger grid, including large connected blobs
-BOOST_AUTO_TEST_CASE(ClustererRandomLargeGrid)
+/// random patterns on a grid of NRows x NCols placed at (Row0, Col0), including large connected blobs
+static int checkRandomGrid(int NRows, int NCols, int Row0, int Col0, int nPatterns, uint32_t seed)
 {
-  constexpr int NCols = 12, NRows = 40, Row0 = 3, Col0 = 11;
-  std::mt19937 rnd(0xc1057e8);
+  std::mt19937 rnd(seed);
   std::uniform_real_distribution<float> uni(0.f, 1.f);
   int nFailed = 0;
-  for (int it = 0; it < 2000; it++) {
+  for (int it = 0; it < nPatterns; it++) {
     float occupancy = 0.15f + 0.7f * uni(rnd);
     std::vector<Pixel> pattern;
     for (int ic = 0; ic < NCols; ic++) {
@@ -196,5 +206,21 @@ BOOST_AUTO_TEST_CASE(ClustererRandomLargeGrid)
       BOOST_ERROR("clusterer disagrees with flood fill for " + toString(pattern));
     }
   }
-  BOOST_CHECK_EQUAL(nFailed, 0);
+  return nFailed;
+}
+
+/// random patterns on a larger grid, including large connected blobs
+BOOST_AUTO_TEST_CASE(ClustererRandomLargeGrid)
+{
+  BOOST_CHECK_EQUAL(checkRandomGrid(40, 12, 3, 11, 2000, 0xc1057e8), 0);
+}
+
+/// random patterns touching the chip edges: 1st/last row and column
+BOOST_AUTO_TEST_CASE(ClustererRandomChipEdges)
+{
+  constexpr int NRows = 40, NCols = 12;
+  constexpr int LastRow0 = o2::itsmft::SegmentationAlpide::NRows - NRows, LastCol0 = o2::itsmft::SegmentationAlpide::NCols - NCols;
+  for (auto [row0, col0] : {std::pair{0, 0}, std::pair{0, LastCol0}, std::pair{LastRow0, 0}, std::pair{LastRow0, LastCol0}}) {
+    BOOST_CHECK_EQUAL(checkRandomGrid(NRows, NCols, row0, col0, 500, 0xed9e + row0 + col0), 0);
+  }
 }
