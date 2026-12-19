@@ -31,4 +31,5 @@
 * \subpage refrunSimExamplesCustom_EventInfo
 * \subpage refrunSimExamplesMCTrackToDPL
 * \subpage refrunSimExamplesTParticle
+* \subpage refrunSimExamplesHybridreuse
 /doxy -->
