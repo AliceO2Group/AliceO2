@@ -209,6 +209,11 @@ int32_t GPURecoWorkflowSpec::runMain(o2::framework::ProcessingContext* pc, GPUTr
       retVal = runITSTracking(*pc);
     }
   }
+  if (!mGenericTracking.empty()) {
+    // After the TPC (and O2's ITS), before the pool is cleared; its products empty if the TPC failed.
+    runGenericTracking(*pc, mConfParam->dump < 2 && retVal == 0);
+  }
+
   mGPUReco->Clear(false, threadIndex); // clean non-output memory used by GPU Reconstruction
   return retVal;
 }

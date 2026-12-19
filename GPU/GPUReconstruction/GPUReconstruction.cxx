@@ -136,6 +136,8 @@ void GPUReconstruction::GetITSTraits(std::unique_ptr<o2::its::TrackerTraits<7>>*
   }
 }
 
+void GPUReconstruction::GetGenericTrackingRuntime(std::unique_ptr<o2::gtrk::DeviceBackend>* /*runtime*/, int32_t /*device*/) {}
+
 int32_t GPUReconstruction::getHostThreadIndex()
 {
   return std::max<int32_t>(0, tbb::this_task_arena::current_thread_index());
@@ -1409,6 +1411,13 @@ void GPUReconstruction::SetOutputControl(void* ptr, size_t size)
 
 void GPUReconstruction::SetInputControl(void* ptr, size_t size) { mInputControl.set(ptr, size); }
 GPUReconstruction::DeviceType GPUReconstruction::GetDeviceType() const { return (DeviceType)GetDeviceBackendSettings().deviceType; }
+
+size_t GPUReconstruction::DeviceMemoryGap() const
+{
+  const size_t low = GPUProcessor::nextMultipleOf<constants::GPU_MEMALIGN>((size_t)mDeviceMemoryPool);
+  const size_t high = (size_t)mDeviceMemoryPoolEnd - GPUProcessor::getAlignmentMod<constants::GPU_MEMALIGN>((size_t)mDeviceMemoryPoolEnd);
+  return mDeviceMemoryPool == nullptr || high <= low ? 0 : high - low;
+}
 const GPUParam& GPUReconstruction::GetParam() const { return mHostConstantMem->param; }
 void GPUReconstruction::SetResetTimers(bool reset) { mProcessingSettings->resetTimers = reset; }
 GPUParam& GPUReconstruction::param() { return mHostConstantMem->param; }
