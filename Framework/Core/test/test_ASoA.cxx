@@ -867,7 +867,9 @@ TEST_CASE("TestAdvancedIndices")
 
   using Flt = o2::soa::Filtered<o2::aod::Points3Ds>;
   expressions::Filter fltx = (o2::aod::test::x <= -6);
-  Flt f{{tpts1}, expressions::createSelection(tpts1, fltx)};
+  // a Filtered table only views a gandiva::Selection: keep it alive while the table is used
+  auto selectionx = expressions::createSelection(tpts1, fltx);
+  Flt f{{tpts1}, selectionx};
   prt.bindExternalIndices(&f);
 
   auto it2 = prt.begin();

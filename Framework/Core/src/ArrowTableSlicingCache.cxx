@@ -111,6 +111,8 @@ void ArrowTableSlicingCache::setCaches(Cache&& bsks, Cache&& bsksUnsorted)
   valuesUnsorted.resize(bindingsKeysUnsorted.size());
   groups.clear();
   groups.resize(bindingsKeysUnsorted.size());
+  mKnownPositions.clear();
+  mKnownPositionsUnsorted.clear();
 }
 
 arrow::Status ArrowTableSlicingCache::updateCacheEntry(int pos, std::shared_ptr<arrow::Table> const& table)
@@ -235,7 +237,7 @@ int ArrowTableSlicingCache::getCachePosUnsortedFor(Entry const& bindingKey) cons
   }
   return -1;
 }
-SliceInfoPtr ArrowTableSlicingCache::getCacheFor(Entry const& bindingKey) const
+int ArrowTableSlicingCache::locateSorted(Entry const& bindingKey) const
 {
   auto [p, s] = getCachePos(bindingKey);
   if (!s) {
@@ -244,11 +246,10 @@ SliceInfoPtr ArrowTableSlicingCache::getCacheFor(Entry const& bindingKey) const
   if (!bindingsKeys[p].enabled) {
     throw runtime_error_f("Disabled cache %s/%s is requested", bindingKey.binding.c_str(), bindingKey.key.c_str());
   }
-
-  return getCacheForPos(p);
+  return p;
 }
 
-SliceInfoUnsortedPtr ArrowTableSlicingCache::getCacheUnsortedFor(const Entry& bindingKey) const
+int ArrowTableSlicingCache::locateUnsorted(Entry const& bindingKey) const
 {
   auto [p, s] = getCachePos(bindingKey);
   if (s) {
@@ -257,8 +258,50 @@ SliceInfoUnsortedPtr ArrowTableSlicingCache::getCacheUnsortedFor(const Entry& bi
   if (!bindingsKeysUnsorted[p].enabled) {
     throw runtime_error_f("Disabled unsorted cache (%s) %s/%s is requested", DataSpecUtils::describe(bindingKey.matcher).c_str(), bindingKey.binding.c_str(), bindingKey.key.c_str());
   }
+  return p;
+}
 
-  return getCacheUnsortedForPos(p);
+namespace
+{
+int findKnown(std::vector<std::pair<uint64_t, int>> const& known, uint64_t key)
+{
+  for (auto const& [k, p] : known) {
+    if (k == key) {
+      return p;
+    }
+  }
+  return -1;
+}
+} // namespace
+
+int ArrowTableSlicingCache::knownPosition(uint64_t key) const
+{
+  return findKnown(mKnownPositions, key);
+}
+
+int ArrowTableSlicingCache::knownPositionUnsorted(uint64_t key) const
+{
+  return findKnown(mKnownPositionsUnsorted, key);
+}
+
+void ArrowTableSlicingCache::rememberPosition(uint64_t key, int pos) const
+{
+  mKnownPositions.emplace_back(key, pos);
+}
+
+void ArrowTableSlicingCache::rememberPositionUnsorted(uint64_t key, int pos) const
+{
+  mKnownPositionsUnsorted.emplace_back(key, pos);
+}
+
+SliceInfoPtr ArrowTableSlicingCache::getCacheFor(Entry const& bindingKey) const
+{
+  return getCacheForPos(locateSorted(bindingKey));
+}
+
+SliceInfoUnsortedPtr ArrowTableSlicingCache::getCacheUnsortedFor(const Entry& bindingKey) const
+{
+  return getCacheUnsortedForPos(locateUnsorted(bindingKey));
 }
 
 SliceInfoPtr ArrowTableSlicingCache::getCacheForPos(int pos) const
