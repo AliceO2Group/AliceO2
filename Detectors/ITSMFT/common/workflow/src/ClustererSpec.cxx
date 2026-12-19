@@ -18,6 +18,7 @@
 #include "Framework/ControlService.h"
 #include "Framework/ConfigParamRegistry.h"
 #include "Framework/CCDBParamSpec.h"
+#include "Framework/DeviceSpec.h"
 #include "DataFormatsITSMFT/Digit.h"
 #include "Framework/InputRecordWalker.h"
 #include "ITSMFTReconstruction/ChipMappingMFT.h"
@@ -245,6 +246,15 @@ void ClustererDPL<N>::updateTimeDependentParams(ProcessingContext& pc)
     mClusterer->print(false);
   }
   // we may have other params which need to be queried regularly
+}
+
+///_______________________________________
+template <int N>
+void ClustererDPL<N>::endOfStream(EndOfStreamContext& ec)
+{
+  if (mClusterer && ec.services().get<const DeviceSpec>().inputTimesliceId == 0) {
+    mClusterer->print(true);
+  }
 }
 
 ///_______________________________________
