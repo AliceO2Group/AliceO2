@@ -230,6 +230,43 @@ void run_callback(uv_work_t* handle)
   O2_SIGNPOST_END(device, sid, "run_callback", "Done processing data for stream %d", task->id.index);
 }
 
+// With a thread pool what upstream announces is taken in long before the slots
+// it makes old are looked at, and while a dispatch holds the oldest possible
+// output: it then drops nothing and announces nothing, and may be the last word.
+// So drop again what it makes old, once looked at, and announce the output once
+// it moves, before the end of stream as well, which would otherwise come first.
+static bool pool = getenv("DPL_THREADPOOL_SIZE") && std::atoi(getenv("DPL_THREADPOOL_SIZE")) > 0;
+
+static void dropWhatTheOldestPossibleInputMadeOld(ServiceRegistryRef ref)
+{
+  auto oldestInput = ref.get<TimesliceIndex>().getOldestPossibleInput();
+  if (pool && oldestInput.channel.value != ChannelIndex::INVALID && oldestInput.timeslice.value > ref.get<TimesliceIndex>().getOldestPossibleOutput().timeslice.value) {
+    ref.get<DataRelayer>().setOldestPossibleInput(oldestInput.timeslice, oldestInput.channel);
+  }
+}
+
+static bool announceOldestPossibleOutput(ServiceRegistryRef ref)
+{
+  auto& decongestion = ref.get<DecongestionService>();
+  if (!pool || decongestion.isFirstInTopology) {
+    return false;
+  }
+  auto oldest = ref.get<TimesliceIndex>().updateOldestPossibleOutput(decongestion.nextEnumerationTimesliceRewinded).timeslice.value;
+  if (oldest <= decongestion.lastTimeslice) {
+    return false;
+  }
+  DataProcessingHelpers::broadcastOldestPossibleTimeslice(ref, oldest);
+  auto& proxy = ref.get<FairMQDeviceProxy>();
+  for (int fi = 0; fi < proxy.getNumForwardChannels(); fi++) {
+    if (proxy.getForwardChannelInfo(ChannelIndex{fi}).channelType == ChannelAccountingType::DPL) {
+      DataProcessingHelpers::sendOldestPossibleTimeframe(ref, proxy.getForwardChannelInfo(ChannelIndex{fi}), proxy.getForwardChannelState(ChannelIndex{fi}), oldest);
+    }
+  }
+  decongestion.lastTimeslice = oldest;
+  DecongestionService::advanceNextTimeslice(ref, oldest);
+  return true;
+}
+
 // Once the processing in a thread is done, this is executed on the main thread.
 void run_completion(uv_work_t* handle, int status)
 {
@@ -616,6 +653,17 @@ static auto forwardInputs = [](ServiceRegistryRef registry, TimesliceSlot slot, 
                                         .user<DecongestionContext>({.ref = registry, .oldestTimeslice = oldestTimeslice}));
   O2_SIGNPOST_END(forwarding, sid, "forwardInputs", "Forwarding done");
 };
+
+// Before the end of stream nothing else drops what the oldest possible input
+// made old, forwards it and announces past it, in this order.
+static bool dropAndAnnounceBeforeEndOfStream(ServiceRegistryRef ref)
+{
+  dropWhatTheOldestPossibleInputMadeOld(ref);
+  ref.get<DataRelayer>().prunePending([ref](TimesliceSlot slot, SlotArena& dropped, TimesliceIndex::OldestOutputInfo oldest) {
+    forwardInputs(ref, slot, dropped, oldest, false, true);
+  });
+  return announceOldestPossibleOutput(ref);
+}
 
 static auto cleanEarlyForward = [](ServiceRegistryRef registry, TimesliceSlot slot, SlotArena& currentSetOfInputs,
                                    TimesliceIndex::OldestOutputInfo oldestTimeslice, bool copy, bool consume = true) {
@@ -1207,6 +1255,7 @@ void DataProcessingDevice::Run()
   ServiceRegistryRef ref{mServiceRegistry};
   auto& state = ref.get<DeviceState>();
   state.loopReason = DeviceState::LoopReason::FIRST_LOOP;
+  state.firedTimers.clear();
   bool firstLoop = true;
   O2_SIGNPOST_ID_FROM_POINTER(lid, device, state.loop);
   O2_SIGNPOST_START(device, lid, "device_state", "First iteration of the device loop");
@@ -1278,7 +1327,6 @@ void DataProcessingDevice::Run()
       //   shouldNotWait |= info.readPolled;
       // }
       state.loopReason = DeviceState::NO_REASON;
-      state.firedTimers.clear();
       if ((state.tracingFlags & DeviceState::LoopReason::TRACE_CALLBACKS) != 0) {
         state.severityStack.push_back((int)fair::Logger::GetConsoleSeverity());
         fair::Logger::SetConsoleSeverity(fair::Severity::trace);
@@ -1299,7 +1347,9 @@ void DataProcessingDevice::Run()
         forwardInputs(ref, slot, dropped, oldestOutputInfo, false, true);
       };
       auto& relayer = ref.get<DataRelayer>();
+      dropWhatTheOldestPossibleInputMadeOld(ref);
       relayer.prunePending(onDrop);
+      announceOldestPossibleOutput(ref);
       auto& queue = ref.get<AsyncQueue>();
       auto oldestPossibleTimeslice = relayer.getOldestPossibleOutput();
       AsyncQueueHelpers::run(queue, {oldestPossibleTimeslice.timeslice.value});
@@ -1442,7 +1492,11 @@ void DataProcessingDevice::Run()
         }
         schedulingStats.numberOfUnscheduledSinceLastScheduled = 0;
         O2_SIGNPOST_EVENT_EMIT(scheduling, sid, "Run", "Enough resources to schedule computation on stream %d", streamRef.index);
-        if (dplEnableMultithreding) [[unlikely]] {
+        // Only hand the dispatch to the pool when there is something to
+        // dispatch. Otherwise there is just the housekeeping, which runs here
+        // anyway, and queueing an empty dispatch would wake this loop again on
+        // completion, so that it never sleeps.
+        if (dplEnableMultithreding && ref.get<DataRelayer>().hasDirtySlots()) [[unlikely]] {
           stream.task = &handle;
           uv_queue_work(state.loop, stream.task, run_callback, run_completion);
         } else {
@@ -1760,7 +1814,8 @@ void DataProcessingDevice::doHousekeeping(ServiceRegistryRef ref)
 
     auto& decongestion = ref.get<DecongestionService>();
     while (true) {
-      while (DataProcessingDevice::tryDispatchComputation(ref, streamContext.completed, true) && shouldProcess) {
+      // Once nothing is ready, what upstream made old may be what holds the rest.
+      while ((DataProcessingDevice::tryDispatchComputation(ref, streamContext.completed, true) || dropAndAnnounceBeforeEndOfStream(ref)) && shouldProcess) {
         relayer.processDanglingInputs(context.expirationHandlers, ref, false);
       }
       // No input can arrive anymore, so an ordered consumer must not wait for the timeslices it misses.
@@ -1774,11 +1829,9 @@ void DataProcessingDevice::doHousekeeping(ServiceRegistryRef ref)
           oldest = std::min(oldest, (int64_t)VariableContextHelpers::getTimeslice(index.getVariablesForSlot(TimesliceSlot{si})).value);
         }
       }
-      if (oldest == std::numeric_limits<int64_t>::max() || oldest <= decongestion.nextTimeslice) {
+      if (oldest == std::numeric_limits<int64_t>::max() || !DecongestionService::advanceNextTimeslice(ref, oldest)) {
         break;
       }
-      DataProcessingHelpers::skipTimeslices(ref, std::exchange(decongestion.nextTimeslice, oldest), oldest);
-      index.rescan();
     }
 
     auto& timingInfo = ref.get<TimingInfo>();
@@ -1801,6 +1854,7 @@ void DataProcessingDevice::doHousekeeping(ServiceRegistryRef ref)
     streamContext.postEOSCallbacks(eosContext);
     context.postEOSCallbacks(eosContext);
 
+    dropAndAnnounceBeforeEndOfStream(ref);
     for (auto& channel : spec.outputChannels) {
       O2_SIGNPOST_EVENT_EMIT(device, dpid, "state", "Sending end of stream to %{public}s.", channel.name.c_str());
       DataProcessingHelpers::sendEndOfStream(ref, channel);
@@ -2438,6 +2492,10 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
     }
   };
 
+  // With a thread pool the loop and several pool threads can all get here for the
+  // same processor, and user code expects its callbacks one at a time and in
+  // order. So one dispatch at a time, from picking what is ready to the end.
+  std::scoped_lock dispatch(context.dispatchMutex);
   // Only what is ready now: the end-of-stream drain calls this in a loop with the
   // same vector, and whatever the last call dispatched has been consumed since.
   completed.clear();
@@ -2714,6 +2772,7 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
   // We now broadcast the end of stream if it was requested
   if (state.streaming == StreamingState::EndOfStreaming && !drainingAtEndOfStream) {
     LOGP(detail, "Broadcasting end of stream");
+    dropAndAnnounceBeforeEndOfStream(ref);
     for (auto& channel : spec.outputChannels) {
       DataProcessingHelpers::sendEndOfStream(ref, channel);
     }

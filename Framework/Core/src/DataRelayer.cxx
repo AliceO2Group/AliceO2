@@ -53,6 +53,7 @@
 #include <fairmq/Device.h>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
+#include <fmt/ranges.h>
 #include <span>
 #include <string>
 
@@ -754,6 +755,17 @@ DataRelayer::RelayChoice
   O2_BUILTIN_UNREACHABLE();
 }
 
+bool DataRelayer::hasDirtySlots()
+{
+  std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
+  for (size_t si = 0; si < mTimesliceIndex.size(); ++si) {
+    if (mTimesliceIndex.isDirty(TimesliceSlot{si})) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void DataRelayer::getReadyToProcess(std::vector<DataRelayer::RecordAction>& completed)
 {
   LOGP(debug, "DataRelayer::getReadyToProcess");
@@ -768,10 +780,11 @@ void DataRelayer::getReadyToProcess(std::vector<DataRelayer::RecordAction>& comp
   // These two are trivial, but in principle the whole loop could be parallelised
   // or vectorised so "completed" could be a thread local variable which needs
   // merging at the end.
-  auto updateCompletionResults = [&completed](TimesliceSlot li, uint64_t const* timeslice, CompletionPolicy::CompletionOp op) {
+  auto updateCompletionResults = [&completed, this](TimesliceSlot li, uint64_t const* timeslice, CompletionPolicy::CompletionOp op) {
     if (timeslice) {
       LOGP(debug, "Doing action {} for slot {} (timeslice: {})", (int)op, li.index, *timeslice);
       completed.emplace_back(RecordAction{li, {*timeslice}, op});
+      mTimesliceIndex.markAsPicked(li, true);
     } else {
       LOGP(debug, "No timeslice associated with slot ", li.index);
     }
@@ -887,6 +900,12 @@ void DataRelayer::getReadyToProcess(std::vector<DataRelayer::RecordAction>& comp
         break;
     }
   }
+  // The slots were visited in index order, which says nothing about time. When
+  // more than one is ready at once -- with a thread pool, whatever arrived while
+  // a task ran -- hand them out oldest first, as they would have come one by one.
+  std::stable_sort(completed.begin(), completed.end(), [](RecordAction const& a, RecordAction const& b) {
+    return a.timeslice.value < b.timeslice.value;
+  });
   mTimesliceIndex.updateOldestPossibleOutput(false);
   LOGP(debug, "DataRelayer::getReadyToProcess results notDirty:{}, consume:{}, consumeExisting:{}, process:{}, discard:{}, wait:{}",
        notDirty, countConsume, countConsumeExisting, countProcess,
@@ -941,12 +960,14 @@ SlotArena DataRelayer::consumeAllInputsForTimeslice(TimesliceSlot slot)
   // The slot's next timeslice most likely brings as many messages: one allocation now, none while relaying.
   mArenas[slot.index].messages.reserve(consumed.arenaSize());
   mTimesliceIndex.markAsInvalid(slot);
+  mTimesliceIndex.markAsPicked(slot, false);
   return consumed;
 }
 
 SlotArena DataRelayer::consumeExistingInputsForTimeslice(TimesliceSlot slot)
 {
   std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
+  mTimesliceIndex.markAsPicked(slot, false);
 
   const auto numInputTypes = mDistinctRoutesIndex.size();
   // The slot keeps its data, so the headers are copied and only the payloads
@@ -975,11 +996,45 @@ void DataRelayer::clear()
 {
   std::scoped_lock<O2_LOCKABLE(std::recursive_mutex)> lock(mMutex);
 
+  // What is still here was never processed: say so rather than lose it silently,
+  // once per slot. Payloads a Process already handed out do not count. Online a
+  // run only ends with a stop, which may cut data in flight.
+  auto oldest = mTimesliceIndex.getOldestPossibleInput();
+  auto* oldestChannel = oldest.channel.value != ChannelIndex::INVALID ? mTimesliceIndex.getChannelInfo(oldest.channel).channel : nullptr;
+  for (size_t si = 0; mCompletionPolicy.name != "internal-dpl-injected-dummy-sink" && si < mArenas.size(); ++si) {
+    std::vector<std::string> present, missing;
+    bool unprocessed = false;
+    for (size_t mi = 0; mTimesliceIndex.isValid({si}) && mi < mInputs.size(); ++mi) {
+      auto cell = mArenas[si].cell(mi);
+      if (mInputs[mi].lifetime == Lifetime::Timer || (mInputs[mi].lifetime == Lifetime::Condition && !cell.empty())) {
+        continue;
+      } else if (cell.empty()) {
+        missing.push_back(fmt::format("{} ({})", DataSpecUtils::describe(mInputs[mi]), mInputs[mi].lifetime));
+        continue;
+      }
+      present.push_back(DataSpecUtils::describe(mInputs[mi]));
+      for (size_t pi = 0; pi < (cell | count_parts{}); ++pi) {
+        unprocessed |= (cell | get_payload{pi, 0}) != nullptr;
+      }
+    }
+    if (unprocessed) {
+      auto msg = fmt::format("Dropping timeslice {} in slot {}: it was never processed. Missing: {}. Present: {}. Oldest possible input: {} (channel {}).",
+                             VariableContextHelpers::getTimeslice(mTimesliceIndex.getVariablesForSlot({si})).value, si, fmt::join(missing, ", "), fmt::join(present, ", "),
+                             oldest.timeslice.value, oldestChannel ? oldestChannel->GetName() : "none");
+      if (DefaultsHelpers::onlineDeploymentMode()) {
+        LOGP(info, "Stop transition requested. {}", msg);
+      } else {
+        LOGP(warning, "{}", msg);
+      }
+    }
+  }
+  mPruneOps.clear();
   for (auto& arena : mArenas) {
     arena.clear();
   }
   for (size_t s = 0; s < mTimesliceIndex.size(); ++s) {
     mTimesliceIndex.markAsInvalid(TimesliceSlot{s});
+    mTimesliceIndex.markAsPicked(TimesliceSlot{s}, false);
   }
 }
 

@@ -40,6 +40,18 @@ inline void TimesliceIndex::markAsDirty(TimesliceSlot slot, bool value)
   mDirty[slot.index] = value;
 }
 
+inline bool TimesliceIndex::isPicked(TimesliceSlot const& slot) const
+{
+  assert(mPicked.size() > slot.index);
+  return mPicked[slot.index];
+}
+
+inline void TimesliceIndex::markAsPicked(TimesliceSlot slot, bool value)
+{
+  assert(mPicked.size() > slot.index);
+  mPicked[slot.index] = value;
+}
+
 inline void TimesliceIndex::rescan()
 {
   for (size_t i = 0; i < mDirty.size(); i++) {

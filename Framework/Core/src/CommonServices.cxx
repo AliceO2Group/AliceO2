@@ -592,18 +592,25 @@ auto decongestionCallback = [](AsyncTask& task, size_t id) -> void {
   decongestion.lastTimeslice = oldestPossibleOutput.timeslice.value;
 };
 
-auto decongestionCallbackOrdered = [](AsyncTask& task, size_t id) -> void {
-  auto& oldestPossibleOutput = task.user<DecongestionContext>().oldestPossibleOutput;
-  auto& ref = task.user<DecongestionContext>().ref;
-
+bool DecongestionService::advanceNextTimeslice(ServiceRegistryRef ref, int64_t timeslice)
+{
   auto& decongestion = ref.get<DecongestionService>();
+  if (!decongestion.orderedCompletionPolicyActive) {
+    return false;
+  }
+  std::scoped_lock lock(decongestion.nextTimesliceMutex);
   auto& timesliceIndex = ref.get<TimesliceIndex>();
   int64_t oldNextTimeslice = decongestion.nextTimeslice;
-  decongestion.nextTimeslice = std::max(decongestion.nextTimeslice, (int64_t)oldestPossibleOutput.timeslice.value);
+  decongestion.nextTimeslice = std::max(decongestion.nextTimeslice, timeslice);
   if (oldNextTimeslice != decongestion.nextTimeslice) {
     DataProcessingHelpers::skipTimeslices(ref, oldNextTimeslice, decongestion.nextTimeslice);
     timesliceIndex.rescan();
   }
+  return oldNextTimeslice != decongestion.nextTimeslice;
+}
+
+auto decongestionCallbackOrdered = [](AsyncTask& task, size_t id) -> void {
+  DecongestionService::advanceNextTimeslice(task.user<DecongestionContext>().ref, task.user<DecongestionContext>().oldestPossibleOutput.timeslice.value);
 };
 
 // Callback for consumeWhenPastOldestPossibleTimeframe.
@@ -670,6 +677,8 @@ o2::framework::ServiceSpec
           break;
         }
       }
+      // Before any data, so that what upstream announces past a leading gap moves the next timeslice on.
+      decongestion->orderedCompletionPolicyActive = services.get<DeviceSpec const>().completionPolicy.ordered;
       decongestion->pendingGaps.assign(services.get<DeviceSpec const>().upstreamSourceLanes, -1);
       auto& queue = services.get<AsyncQueue>();
       decongestion->oldestPossibleTimesliceTask = AsyncQueueHelpers::create(queue, {.name = "oldest-possible-timeslice", .score = 100});

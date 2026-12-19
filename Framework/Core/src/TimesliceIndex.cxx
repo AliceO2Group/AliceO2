@@ -28,6 +28,7 @@ void TimesliceIndex::resize(size_t s)
   mVariables.resize(s);
   mPublishedVariables.resize(s);
   mDirty.resize(s, false);
+  mPicked.resize(s, false);
 }
 
 void TimesliceIndex::associate(TimesliceId timestamp, TimesliceSlot slot)
@@ -190,7 +191,10 @@ TimesliceIndex::OldestInputInfo TimesliceIndex::setOldestPossibleInput(Timeslice
 
 bool TimesliceIndex::validateSlot(TimesliceSlot slot, TimesliceId currentOldest)
 {
-  if (mDirty[slot.index] == true) {
+  // Not yet looked at by getReadyToProcess(), or handed out by it and about to
+  // be dispatched: either way not something to drop. With a thread pool the
+  // dispatch can be a whole batch behind the relaying.
+  if (mDirty[slot.index] == true || mPicked[slot.index] == true) {
     return true;
   }
 

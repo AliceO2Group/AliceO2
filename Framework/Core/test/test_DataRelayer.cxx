@@ -443,8 +443,9 @@ TEST_CASE("DataRelayer")
     std::vector<RecordAction> ready;
     relayer.getReadyToProcess(ready);
     REQUIRE(ready.size() == 2);
-    REQUIRE(ready[0].slot.index == 1);
-    REQUIRE(ready[1].slot.index == 0);
+    // Oldest timeslice first, which here is also the lower slot.
+    REQUIRE(ready[0].slot.index == 0);
+    REQUIRE(ready[1].slot.index == 1);
     REQUIRE(ready[0].op == CompletionPolicy::CompletionOp::Consume);
     REQUIRE(ready[1].op == CompletionPolicy::CompletionOp::Consume);
     for (size_t i = 0; i < ready.size(); ++i) {
@@ -468,6 +469,51 @@ TEST_CASE("DataRelayer")
 
   // This the any policy. Even when there are two inputs, given the any policy
   // it will run immediately.
+  SECTION("OldestPossibleInputKeepsPickedSlots")
+  {
+    // With a thread pool, a slot getReadyToProcess() handed out may still be
+    // waiting for its dispatch when the loop learns a newer oldest possible
+    // input. It is complete, so it must still be there when it is consumed.
+    InputSpec spec{"clusters", "TPC", "CLUSTERS"};
+    std::vector<InputRoute> inputs = {
+      InputRoute{spec, 0, "Fake", 0}};
+    auto policy = CompletionPolicyHelpers::consumeWhenAll();
+    std::vector<InputChannelInfo> infos{1};
+    TimesliceIndex index{1, infos};
+    ref.registerService(ServiceRegistryHelpers::handleForService<TimesliceIndex>(&index));
+    DataRelayer relayer(policy, inputs, index, ServiceRegistryRef{registry}, -1);
+    relayer.setPipelineLength(4);
+
+    DataHeader dh;
+    dh.dataDescription = "CLUSTERS";
+    dh.dataOrigin = "TPC";
+    dh.subSpecification = 0;
+    dh.splitPayloadIndex = 0;
+    dh.splitPayloadParts = 1;
+    auto transport = fair::mq::TransportFactory::CreateTransportFactory("zeromq");
+    auto channelAlloc = o2::pmr::getTransportAllocator(transport.get());
+    std::array<fair::mq::MessagePtr, 2> messages;
+    messages[0] = o2::pmr::getMessage(Stack{channelAlloc, dh, DataProcessingHeader{0, 1}});
+    messages[1] = transport->CreateMessage(1000);
+    DataRelayer::InputInfo fakeInfo{0, messages.size(), DataRelayer::InputType::Data, {ChannelIndex::INVALID}};
+    auto res = relayer.relay(messages[0]->GetData(), messages.data(), fakeInfo, messages.size());
+    REQUIRE(res.type == DataRelayer::RelayChoice::Type::WillRelay);
+
+    std::vector<RecordAction> ready;
+    relayer.getReadyToProcess(ready);
+    REQUIRE(ready.size() == 1);
+    REQUIRE(ready[0].op == CompletionPolicy::CompletionOp::Consume);
+
+    // The loop moves the oldest possible input past it before the dispatch
+    // gets to consume it.
+    relayer.setOldestPossibleInput({1}, ChannelIndex{0});
+    int dropped = 0;
+    relayer.prunePending([&dropped](TimesliceSlot, SlotArena&, TimesliceIndex::OldestOutputInfo) { dropped++; });
+    CHECK(dropped == 0);
+    auto consumed = relayer.consumeAllInputsForTimeslice(ready[0].slot);
+    CHECK(consumed.totalMessages() == 2);
+  }
+
   SECTION("TestPolicies")
   {
     Monitoring metrics;
