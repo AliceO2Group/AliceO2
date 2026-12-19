@@ -254,8 +254,9 @@ void Detector::buildFT3ScopingV3()
 {
   // Build the FT3 detector according to v3 layout
   // https://indico.cern.ch/event/1596309/contributions/6728167/attachments/3190117/5677220/2025-12-10-AW-ALICE3planning.pdf
-  // Middle disks inner radius 10 cm
-  // Outer  disks inner radius 20 cm
+  // Middle disks (layers 0-2): flat corrugated lanes: Rin 9 cm, Rout 37 cm
+  //   (ML_StavePositions in FT3ModuleConstants.h)
+  // Outer  disks (layers 3-5) inner radius 20 cm
 
   LOG(info) << "Building FT3 Detector: v3 scoping version";
 
@@ -263,16 +264,16 @@ void Detector::buildFT3ScopingV3()
   const float sensorThickness = 30.e-4;
   const float layersx2X0 = 1.e-2;
   using LayerConfig = std::array<float, 4>; // {z_layer, r_in, r_out, Layerx2X0}
-  const std::array<LayerConfig, numberOfLayers> layersConfigCSide{LayerConfig{77., 10.0, 35., layersx2X0},
-                                                                  LayerConfig{100., 10.0, 35., layersx2X0},
-                                                                  LayerConfig{122., 10.0, 35., layersx2X0},
+  const std::array<LayerConfig, numberOfLayers> layersConfigCSide{LayerConfig{77., 9.0, 37., layersx2X0},
+                                                                  LayerConfig{100., 9.0, 37., layersx2X0},
+                                                                  LayerConfig{122., 9.0, 37., layersx2X0},
                                                                   LayerConfig{150., 20.0, 68.f, layersx2X0},
                                                                   LayerConfig{180., 20.0, 68.f, layersx2X0},
                                                                   LayerConfig{220., 20.0, 68.f, layersx2X0}};
 
-  const std::array<LayerConfig, numberOfLayers> layersConfigASide{LayerConfig{77., 10.0, 35., layersx2X0},
-                                                                  LayerConfig{100., 10.0, 35., layersx2X0},
-                                                                  LayerConfig{122., 10.0, 35., layersx2X0},
+  const std::array<LayerConfig, numberOfLayers> layersConfigASide{LayerConfig{77., 9.0, 37., layersx2X0},
+                                                                  LayerConfig{100., 9.0, 37., layersx2X0},
+                                                                  LayerConfig{122., 9.0, 37., layersx2X0},
                                                                   LayerConfig{150., 20.0, 68.f, layersx2X0},
                                                                   LayerConfig{180., 20.0, 68.f, layersx2X0},
                                                                   LayerConfig{220., 20.0, 68.f, layersx2X0}};
