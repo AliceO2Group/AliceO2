@@ -12,6 +12,7 @@
 o2_add_library(TRKSimulation
                SOURCES src/TRKLayer.cxx
                        src/Detector.cxx
+                       src/TRKMLCADBuilder.cxx
                        src/TRKServices.cxx
                        src/VDLayer.cxx
                        src/VDGeometryBuilder.cxx
@@ -20,7 +21,8 @@ o2_add_library(TRKSimulation
                                      O2::DataFormatsTRKFT3
                                      O2::ITSMFTSimulation
                                      O2::DetectorsRaw
-                                     O2::SimulationDataFormat)
+                                     O2::SimulationDataFormat
+               PRIVATE_LINK_LIBRARIES O2::CADSupport)
 
 o2_target_root_dictionary(TRKSimulation
                           HEADERS include/TRKSimulation/Detector.h
@@ -29,3 +31,6 @@ o2_target_root_dictionary(TRKSimulation
                                   include/TRKSimulation/VDLayer.h
                                   include/TRKSimulation/VDGeometryBuilder.h
                                   include/TRKSimulation/VDSensorRegistry.h)
+
+# configurations of the CAD middle layers (TRKBase.layoutML=kCAD), for o2-sim --configFile
+o2_data_file(COPY data DESTINATION Detectors/TRK/simulation)

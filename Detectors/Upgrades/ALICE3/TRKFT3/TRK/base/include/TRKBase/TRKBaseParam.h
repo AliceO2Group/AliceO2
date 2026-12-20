@@ -40,6 +40,11 @@ enum eSrvLayout {
   kLOISymm,
 };
 
+enum eMLLayout {
+  kNative = 0, // ML layers built by TRKMLLayer (layoutMLOT)
+  kCAD,        // ML layers built from a CAD package, configured by TRKMLCADParam
+};
+
 struct TRKBaseParam : public o2::conf::ConfigurableParamHelper<TRKBaseParam> {
   std::string configFile = "";
   float serviceTubeX0 = 0.02f;                                          // X0 Al2O3
@@ -68,10 +73,12 @@ struct TRKBaseParam : public o2::conf::ConfigurableParamHelper<TRKBaseParam> {
   eVDLayout layoutVD = kIRIS4;         // VD detector layout design
   eMLOTLayout layoutMLOT = kSegmented; // ML and OT detector layout design
   eSrvLayout layoutSRV = kPeacockv1;   // Layout of services
+  eMLLayout layoutML = kNative;        // ML from TRKMLLayer (kNative) or from a CAD package (kCAD, see TRKMLCADParam)
 
   eVDLayout getLayoutVD() const { return layoutVD; }
   eMLOTLayout getLayoutMLOT() const { return layoutMLOT; }
   eSrvLayout getLayoutSRV() const { return layoutSRV; }
+  eMLLayout getLayoutML() const { return layoutML; }
 
   O2ParamDef(TRKBaseParam, "TRKBase");
 };

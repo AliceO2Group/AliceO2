@@ -82,6 +82,11 @@ class TRKSegmentedLayer : public TRKCylindricalLayer
   void createLayer(TGeoVolume* motherVolume) override = 0;
 
  protected:
+  // Below this thickness createMetalStack() returns nullptr and the chip is the sensor alone: a
+  // zero-thickness box is not a valid TGeo shape. Used by the CAD middle layers (TRKBase.layoutML=kCAD),
+  // whose chips are as thick as the sensor because the material around it is part of the CAD model.
+  static constexpr double sMinMetalStackThickness = 1e-6; // cm
+
   float mTiltAngle;
   int mNumberOfModules;
   int mNumberOfStaves;
