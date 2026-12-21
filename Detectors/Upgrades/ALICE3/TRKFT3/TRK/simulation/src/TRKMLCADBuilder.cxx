@@ -511,6 +511,23 @@ TGeoVolume* createTrkModule(int layerIndex, const CadLayer& cad, int nModules)
   return o2layer.createModule();
 }
 
+// Swap the numbers of the two chips of each row of the module: 0 <-> 1, 2 <-> 3, ... A native module has
+// its chip front (+y) towards the beam and its chips 0, 2, 4, 6 on its -x side. Where the chip front faces
+// away from the beam, the module is turned so that its +y points outwards while its +z still points to +z
+// (placeModules), so its -x side lies where the +x side of a native module is: with the swap each chip
+// gets the number of the native chip at its place. The chip number is the copy number of the chip node
+// (read by Detector for the hits) and the end of its name (used by GeometryTGeo for the chip paths).
+void swapChipColumns(TGeoVolume* module)
+{
+  for (int i = 0; i < module->GetNdaughters(); ++i) {
+    TGeoNode* chip = module->GetNode(i);
+    const int number = chip->GetNumber();
+    const int swappedNumber = (number % 2 == 0) ? number + 1 : number - 1;
+    chip->SetNumber(swappedNumber);
+    chip->SetName(Form("%s_%d", chip->GetVolume()->GetName(), swappedNumber));
+  }
+}
+
 // Place the daughters of the CAD stave in staveVolume as they are, except the active volume, and the
 // holder of the active volume, which is replaced by a copy without it. holderCopies keeps one copy per
 // CAD holder volume, shared by the layers that use the same holder.
@@ -629,14 +646,19 @@ TGeoVolume* buildLayerVolume(int layerIndex, TGeoVolume* staveVolume, const std:
   return layerVolume;
 }
 
+// Number of staves with the chip front away from the beam
+int countFrontOutwards(int frontSign, int nOutwards, int nStaves)
+{
+  if (frontSign < 0) {
+    return nStaves - nOutwards;
+  }
+  return nOutwards;
+}
+
 // Where the chip front faces, for the log: "towards the beam", "outwards" or "outwards in n of N staves"
 std::string describeChipFront(int frontSign, int nOutwards, int nStaves)
 {
-  // staves with the chip front away from the beam
-  int nFrontOutwards = nOutwards;
-  if (frontSign < 0) {
-    nFrontOutwards = nStaves - nOutwards;
-  }
+  const int nFrontOutwards = countFrontOutwards(frontSign, nOutwards, nStaves);
   if (nFrontOutwards == 0) {
     return "towards the beam";
   }
@@ -700,6 +722,14 @@ void buildLayer(int layerIndex, const CadLayer& cad, const TRKMLCADParam& par, s
 
   // TRKStave<i>: the CAD stave without the active volume, plus the TRK modules where it was
   TGeoVolume* module = createTrkModule(layerIndex, cad, par.nModules);
+  // chips numbered as in the native modules also where the chip front faces away from the beam. All the
+  // staves of the layer share this module, so the swap is done for all or none: if the chip front faces
+  // outwards in some staves only, it is done when they are more than half (the log line counts them)
+  const int nStaves = cad.staves.size();
+  const int nFrontOutwards = countFrontOutwards(frontSign, measured.nOutwards, nStaves);
+  if (2 * nFrontOutwards > nStaves) {
+    swapChipColumns(module);
+  }
   auto* staveVolume = new TGeoVolumeAssembly(Form("%s%d", GeometryTGeo::getTRKStavePattern(), layerIndex));
   copyStaveWithoutActive(cadStave, active, holderCopies, staveVolume);
   placeModules(staveVolume, module, activeToStave, box, moduleToActive, frontSign, rowSign, par);

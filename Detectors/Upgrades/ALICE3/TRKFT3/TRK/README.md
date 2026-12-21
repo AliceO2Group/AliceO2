@@ -153,10 +153,12 @@ gap `moduleGap`, must fit in the active volume. The build stops with an explicit
 model does not match these requirements, for example when a name is not found, a stave has two
 candidates, the modules do not fit or `layoutMLOT=kCylindrical` is used.
 
-Modules and chips are numbered as in the native staves (module 0 at the -z end of the stave, chips
-numbered along +z), provided the length axis of the silicon points the same way along the beam in
-all the staves of a layer; if it does not, the log warns. In a layer whose chip front faces away
-from the beam, the two chip columns of each module are swapped with respect to a native layer.
+Modules and chips are numbered as in the native staves: module 0 at the -z end of the stave, chips
+numbered along +z, and each chip with the number of the native chip at its place, also where the
+chip front faces away from the beam. The staves of a layer share one module volume, so this holds in
+all of them only if the silicon is oriented the same way in all of them (length axis towards the
+same end of the beam, chip front on the same side); otherwise it holds in the majority of the
+staves, and the log says so.
 
 For every layer the log prints `rInn`: the distance from the beam of the face of the silicon nearer
 to it, at the centre of the stave (the smallest over the staves, with the extra radius of the others
