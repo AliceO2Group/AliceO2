@@ -1257,6 +1257,7 @@ void DataProcessingDevice::Run()
   state.loopReason = DeviceState::LoopReason::FIRST_LOOP;
   state.firedTimers.clear();
   bool firstLoop = true;
+  uint64_t lastPreLoop = 0;
   O2_SIGNPOST_ID_FROM_POINTER(lid, device, state.loop);
   O2_SIGNPOST_START(device, lid, "device_state", "First iteration of the device loop");
 
@@ -1352,8 +1353,12 @@ void DataProcessingDevice::Run()
       auto& queue = ref.get<AsyncQueue>();
       auto oldestPossibleTimeslice = relayer.getOldestPossibleOutput();
       AsyncQueueHelpers::run(queue, {oldestPossibleTimeslice.timeslice.value});
-      auto& dpContext = ref.get<DataProcessorContext>();
-      dpContext.preLoopCallbacks(ref);
+      // While busy, only every 100 ms, so that the metrics are sent in batches
+      if (shouldNotWait == false || uv_hrtime() - lastPreLoop > 100'000'000) {
+        lastPreLoop = uv_hrtime();
+        auto& dpContext = ref.get<DataProcessorContext>();
+        dpContext.preLoopCallbacks(ref);
+      }
       // Send the metrics queued by preLoop
       ref.get<DriverClient>().flushPending(ref);
       O2_SIGNPOST_END(device, lid, "run_loop", "Run loop completed. %{}s", shouldNotWait ? "Will immediately schedule a new one" : "Waiting for next event.");
