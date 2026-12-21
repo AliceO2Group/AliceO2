@@ -35,12 +35,12 @@ const double Layer::sChipGap = 200.e-4;       // cm
 const double Layer::sModuleGap = 200.e-4;     // cm
 const double Layer::sChipThickness = 300.e-4; // cm
 
-const double Layer::sLpgbtX = 0.9; // cm
-const double Layer::sLpgbtY = 0.1; // cm
-const double Layer::sLpgbtZ = 0.9; // cm
-const double Layer::sVtrxX = 1.0;  // cm
-const double Layer::sVtrxY = 0.163;// cm
-const double Layer::sVtrxZ = 2.0;  // cm
+const double Layer::sLpgbtX = 0.9;  // cm
+const double Layer::sLpgbtY = 0.1;  // cm
+const double Layer::sLpgbtZ = 0.9;  // cm
+const double Layer::sVtrxX = 1.0;   // cm
+const double Layer::sVtrxY = 0.163; // cm
+const double Layer::sVtrxZ = 2.0;   // cm
 
 const double ITOFLayer::sStaggerRadialShift = 0.4; // cm
 

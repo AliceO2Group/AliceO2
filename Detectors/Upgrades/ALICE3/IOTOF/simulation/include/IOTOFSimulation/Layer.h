@@ -71,9 +71,9 @@ class Layer
   static const double sLpgbtY; // lpGBT height
   static const double sLpgbtZ; // lpGBT length
 
-  static const double sVtrxX;  // VTRX+ width
-  static const double sVtrxY;  // VTRX+ height
-  static const double sVtrxZ;  // VTRX+ length
+  static const double sVtrxX; // VTRX+ width
+  static const double sVtrxY; // VTRX+ height
+  static const double sVtrxZ; // VTRX+ length
 };
 
 class ITOFLayer : public Layer
