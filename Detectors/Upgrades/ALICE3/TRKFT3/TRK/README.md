@@ -220,7 +220,7 @@ o2-sim-serial-run5 -n 1 -g pythia8hi -m A3IP TRK \
 ```
 
 Alternatively, keep the CAD names in a file: copy the template, fill in the names and pass the copy
-with `--configFile`; the rest stays on the command line (`--configKeyValues` is applied after 
+with `--configFile`; the rest stays on the command line (`--configKeyValues` is applied after
 `--configFile`, so it can override any value of the file):
 
 ```bash
