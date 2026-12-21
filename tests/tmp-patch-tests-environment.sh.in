@@ -3,8 +3,7 @@
 for i in $(find @CMAKE_BINARY_DIR@ -name CTestTestfile.cmake); do
   if grep ENVIRONMENT $i >/dev/null 2>&1; then
     echo "Patching test file with an ENVIRONMENT: $i"
-    sed -i.bak /O2_ROOT/s=@CMAKE_BINARY_DIR@/stage=@CMAKE_INSTALL_PREFIX@=g $i && rm $i.bak
-    sed -i.bak /VMCWORKDIR/s=@CMAKE_BINARY_DIR@/stage=@CMAKE_INSTALL_PREFIX@=g $i && rm $i.bak
-    sed -i.bak /PATH/s=@CMAKE_BINARY_DIR@/stage=@CMAKE_INSTALL_PREFIX@=g $i && rm $i.bak
+    # Only patch the ENVIRONMENT value: other properties on the same line (e.g. the test executable recorded in _CMAKE_TEST_BUILD_DEPENDS since CMake 4.5) must keep the build-tree paths
+    perl -pi -e 's{(ENVIRONMENT "[^"]*")}{ (my $e = $1) =~ s=\Q@CMAKE_BINARY_DIR@/stage\E=@CMAKE_INSTALL_PREFIX@=g; $e }ge' $i
   fi
 done
