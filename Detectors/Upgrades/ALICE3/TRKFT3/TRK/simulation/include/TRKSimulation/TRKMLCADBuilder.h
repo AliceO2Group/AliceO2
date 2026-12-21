@@ -24,7 +24,8 @@ namespace trk
 ///   TRKLayer<i>_1 / TRKStave<i>_<s> / TRKModule<i>_<m> / TRKChip<i>_<c> / TRKSensor<i>_1
 /// Each node is named <volume>_<copy number>, as in the native layers: layers and sensors are placed once
 /// (copy number 1), staves, modules and chips are numbered from 0 (s = 0..nStaves-1 in order of phi,
-/// m = 0..nModules-1 along the stave, c = 0..7 in the module). GeometryTGeo builds the chip IDs from these numbers.
+/// m = 0..nModules-1 along the stave from -z to +z, c = 0..7 in the module as in the native modules). GeometryTGeo
+/// builds the chip IDs from these numbers.
 /// The CAD parts of each stave and layer are kept; the active volume of each stave (its silicon) is replaced
 /// by TRK modules (TRKMLLayer::createModule) with chips as thick as the sensor. CAD parts that are not layers
 /// go into an extra assembly TRKMLCAD_Other.

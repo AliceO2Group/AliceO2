@@ -139,7 +139,8 @@ silicon is in the CAD. The code is in [`TRKMLCADBuilder.cxx`](./simulation/src/T
   then increasing phi. Other daughters of the layer are kept;
 - in each stave, directly or inside one daughter assembly, one box named exactly `activeVolume` (the
   silicon; its local axes can be in any order: the shortest side is taken as the thickness, the
-  longest as the length, which should run along the beam, and the log prints which is which; its
+  longest as the length, which should run along the beam, towards +z or -z, the same way in all the
+  staves of a layer, and the log prints which is which; its
   thickness should be that of the TRK sensor, 100 um: the chips are centred in it, and the log warns
   if it differs) and, in the same assembly, one volume named exactly `coldPlateVolume`. The cold plate
   need not touch the silicon: other layers may sit in between, but it must lie entirely on one side of
@@ -151,6 +152,11 @@ The modules are made by `TRKMLLayer::createModule()`, with the sizes of `constan
 gap `moduleGap`, must fit in the active volume. The build stops with an explicit message when the
 model does not match these requirements, for example when a name is not found, a stave has two
 candidates, the modules do not fit or `layoutMLOT=kCylindrical` is used.
+
+Modules and chips are numbered as in the native staves (module 0 at the -z end of the stave, chips
+numbered along +z), provided the length axis of the silicon points the same way along the beam in
+all the staves of a layer; if it does not, the log warns. In a layer whose chip front faces away
+from the beam, the two chip columns of each module are swapped with respect to a native layer.
 
 For every layer the log prints `rInn`: the distance from the beam of the face of the silicon nearer
 to it, at the centre of the stave (the smallest over the staves, with the extra radius of the others
@@ -167,7 +173,7 @@ comes from the CAD.
 | `activeVolume`, `coldPlateVolume` | — | exact names of the silicon and of the cold plate (in the same assembly as the silicon) |
 | `sensorFront` | `awayFromColdPlate` | where the chip front (sensor +y, epitaxial layer) faces: `awayFromColdPlate`, `towardColdPlate`, `beam` |
 | `nModules` | `11` | TRK modules per stave, along the active volume |
-| `moduleGap`, `zOffset` | `0`, `0` | gap between modules and shift of the module row along the stave [cm] |
+| `moduleGap`, `zOffset` | `0`, `0` | gap between modules and shift of the module row along z [cm] |
 | `nativeServices` | `true` | build the native ML services of `TRKServices`. `false` also removes the carbon fibre shell between ML and OT and the services of the ML disks, which are built by the same function |
 
 The CAD names have no default: they belong to the model, not to O2, and the build stops if one of
@@ -236,6 +242,28 @@ stavePattern = Stave_
 activeVolume = silicon
 coldPlateVolume = SOLID
 ```
+
+### Checking the log
+
+With the output of `o2-sim` saved to a file (e.g. `o2-sim-serial-run5 ... 2>&1 | tee sim.log`), the
+messages of the kCAD builder (one line per layer `TRK ML<i> <- CAD ...` with what it found, warnings,
+errors) are:
+
+```bash
+grep -E "\]\[(INFO|WARN|ERROR|FATAL)\].*(CAD|[Aa]ctive volume)" sim.log
+```
+
+and only the warnings and errors:
+
+```bash
+grep -E "\]\[(WARN|ERROR|FATAL)\].*(CAD|[Aa]ctive volume)" sim.log
+```
+
+The `[INFO]`/`[WARN]` prefix leaves out the material table printed later by Geant4, which also
+contains `TRKMLCAD_` names. With `kCAD` the summary of the TRK configuration at the start of the log
+and `alice3_TRK_layout.txt` still describe the native ML (r = 7, 9, 12, 20, 30 cm), and the ML
+`Creating layer` lines (also printed when the modules are made) do not describe the CAD layers: those
+native layers are not built, the `TRK ML<i> <- CAD` lines give the real ones.
 
 ## Additional options for forward disks
 

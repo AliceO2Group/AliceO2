@@ -106,6 +106,7 @@ struct StaveMeasurements {
   double tiltMinDeg = 180;               // tilt: angle between the thickness axis of the active volume and the radial
   double tiltMaxDeg = 0;                 // direction at its centre; min and max over the staves
   double beamAngleMaxDeg = 0;            // largest angle between the length of the active volume and the beam (z), expected 0
+  int nLengthTowardMinusZ = 0;           // staves whose active volume has its local length axis pointing to -z in TRKV
   std::map<const TGeoNode*, double> phi; // azimuth of the centre of the active volume of each stave [rad], to number them
 };
 
@@ -419,6 +420,12 @@ StaveMeasurements measureStaves(const CadLayer& cad, const TGeoHMatrix& activeTo
     // length), buildLayer warns if it is not
     const double beamAngleDeg = std::acos(std::min(1., std::abs(lengthDir[2]))) * TMath::RadToDeg();
     result.beamAngleMaxDeg = std::max(result.beamAngleMaxDeg, beamAngleDeg);
+    // count the staves whose active volume has its local length axis pointing to -z in TRKV (moving
+    // along it, z decreases): it depends on how the CAD draws the active volume, and in those staves the
+    // modules must be laid against this axis to start from -z (moduleRowSign)
+    if (lengthDir[2] < 0) {
+      ++result.nLengthTowardMinusZ;
+    }
 
     result.phi[staveNode] = std::atan2(centre[1], centre[0]);
   }
@@ -462,6 +469,29 @@ int chipFrontSign(const TRKMLCADParam& par, const CadLayer& cad, const ActiveVol
     return coldPlateSide;
   }
   return -coldPlateSide; // awayFromColdPlate
+}
+
+// Direction of +z (TRKV, the beam) along the length axis of the active volume: +1 if the + side of the
+// length axis points to +z, -1 if it points to -z. The native staves number the modules from -z to +z,
+// and the chips of a module along its +z (TRKMLLayer::createStave, TRKSegmentedLayer::createModule):
+// placeModules uses this sign to do the same. The modules are placed once in the TRKStave<i>
+// volume shared by all the staves of the layer, so one sign serves them all: if the length axis points
+// to -z in some staves and to +z in others, the sign of the majority is used and a warning is printed.
+// The modules still fill the active volume of every stave, with the chip front on the chosen face; only
+// in the other staves they are numbered from +z instead of -z.
+int moduleRowSign(const CadLayer& cad, const StaveMeasurements& measured)
+{
+  const int nStaves = cad.staves.size();
+  const int nTowardMinusZ = measured.nLengthTowardMinusZ;
+  if (nTowardMinusZ != 0 && nTowardMinusZ != nStaves) {
+    LOGP(warning, "CAD layer {}: the length axis of the active volume points to -z in {} of {} staves: modules and chips are numbered as in the native staves only in the majority",
+         cad.node->GetVolume()->GetName(), nTowardMinusZ, nStaves);
+  }
+  // more than half of the staves point to -z (2 x n > N avoids the integer division N / 2)
+  if (2 * nTowardMinusZ > nStaves) {
+    return -1;
+  }
+  return 1;
 }
 
 // One TRK module, made by O2's own builder (TRKMLLayer::createModule), with chips as thick as the
@@ -511,30 +541,43 @@ void copyStaveWithoutActive(TGeoVolume* cadStave, const ActiveVolume& active, st
 }
 
 // Place nModules modules in staveVolume, where the active volume was: in a row along its length,
-// centred on its centre (shifted by zOffset), with the chip front on the face chosen by frontSign.
+// centred on its centre (shifted by zOffset along z), with the chip front on the face chosen by
+// frontSign. As in the native staves, module 0 is at the -z end and the chips of each module are
+// numbered along +z.
 // activeToStave: matrix from the active volume frame to the stave frame.
+// rowSign: +1 if the local length axis of the active volume points to +z, -1 if to -z (moduleRowSign).
 void placeModules(TGeoVolume* staveVolume, TGeoVolume* module, const TGeoHMatrix& activeToStave, const ActiveBox& box,
-                  const TGeoRotation& moduleToActive, int frontSign, const TRKMLCADParam& par)
+                  const TGeoRotation& moduleToActive, int frontSign, int rowSign, const TRKMLCADParam& par)
 {
   const double moduleLength = constants::moduleMLOT::length;
   const double rowLength = moduleRowLength(par);
   for (int m = 0; m < par.nModules; ++m) {
-    // centre of module m along the length of the active volume, from the centre of the active volume [cm]
-    const double offsetAlongLength = par.zOffset - rowLength / 2 + m * (moduleLength + par.moduleGap) + moduleLength / 2;
+    // centre of module m along z, from the centre of the active volume [cm]: module 0 at the -z end
+    const double offsetAlongZ = par.zOffset - rowLength / 2 + m * (moduleLength + par.moduleGap) + moduleLength / 2;
+    // the same offset along the local length axis of the active volume, which points to rowSign * z
     double position[3] = {box.centre[0], box.centre[1], box.centre[2]};
-    position[box.lengthAxis] += offsetAlongLength;
+    position[box.lengthAxis] += rowSign * offsetAlongZ;
     TGeoTranslation moduleShift(position[0], position[1], position[2]);
     // module frame -> stave frame: moduleToStave = activeToStave x moduleShift x moduleToActive
-    // [x turn]. A point in the module frame is first [turned by 180 deg about the module length (z), if
-    // the chip front goes on the - face], then its axes go onto those of the active volume, then it is
-    // moved to the module position in the active volume, and finally it goes into the stave frame.
+    // [x lengthTurn] [x frontTurn]. A point in the module frame is first [turned by 180 deg about the
+    // module length (z), if the chip front goes on the - face], then [turned by 180 deg about the module
+    // thickness (y), if the + side of the length axis points to -z], then its axes go onto those of the
+    // active volume, then it is moved to the module position in the active volume, and finally it goes
+    // into the stave frame.
     TGeoHMatrix moduleToStave(activeToStave);
     moduleToStave.Multiply(&moduleShift);
     moduleToStave.Multiply(&moduleToActive);
+    if (rowSign < 0) {
+      // the module z (along which its chips are numbered) would point to -z: turning about y reverses
+      // the module z and x and keeps y, so the chips are numbered along +z and the chip front does not move
+      TGeoRotation lengthTurn;
+      lengthTurn.RotateY(180.);
+      moduleToStave.Multiply(&lengthTurn);
+    }
     if (frontSign < 0) {
-      TGeoRotation turn;
-      turn.RotateZ(180.);
-      moduleToStave.Multiply(&turn);
+      TGeoRotation frontTurn;
+      frontTurn.RotateZ(180.);
+      moduleToStave.Multiply(&frontTurn);
     }
     staveVolume->AddNode(module, m, new TGeoHMatrix(moduleToStave));
   }
@@ -653,12 +696,13 @@ void buildLayer(int layerIndex, const CadLayer& cad, const TRKMLCADParam& par, s
          cad.node->GetVolume()->GetName(), measured.beamAngleMaxDeg);
   }
   const int frontSign = chipFrontSign(par, cad, active, box, measured.nOutwards);
+  const int rowSign = moduleRowSign(cad, measured);
 
   // TRKStave<i>: the CAD stave without the active volume, plus the TRK modules where it was
   TGeoVolume* module = createTrkModule(layerIndex, cad, par.nModules);
   auto* staveVolume = new TGeoVolumeAssembly(Form("%s%d", GeometryTGeo::getTRKStavePattern(), layerIndex));
   copyStaveWithoutActive(cadStave, active, holderCopies, staveVolume);
-  placeModules(staveVolume, module, activeToStave, box, moduleToActive, frontSign, par);
+  placeModules(staveVolume, module, activeToStave, box, moduleToActive, frontSign, rowSign, par);
 
   // TRKLayer<i>: the staves numbered as in the native layers, plus the other CAD parts of the layer,
   // placed in TRKV where the CAD layer is (the CAD top frame is the TRKV frame)

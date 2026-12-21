@@ -44,7 +44,7 @@ struct TRKMLCADParam : public o2::conf::ConfigurableParamHelper<TRKMLCADParam> {
                                                  // "awayFromColdPlate", "towardColdPlate", "beam" (inwards)
   int nModules = 11;                             // TRK modules per stave, along the active volume length
   float moduleGap = 0.f;                         // cm, gap between consecutive modules
-  float zOffset = 0.f;                           // cm, shift of the module row along the active volume length
+  float zOffset = 0.f;                           // cm, shift of the module row along z (the active volume length)
   bool nativeServices = true;                    // build the native ML services of TRKServices; false skips the whole function that
                                                  // builds them, which also builds the ML/OT carbon fibre shell and the ML disk services
 
