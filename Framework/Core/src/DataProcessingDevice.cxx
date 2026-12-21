@@ -1243,7 +1243,6 @@ void DataProcessingDevice::Run()
     // enumeration.
     {
       ServiceRegistryRef ref{mServiceRegistry};
-      ref.get<DriverClient>().flushPending(ServiceRegistryRef{mServiceRegistry});
       DataProcessorContext* lastActive = state.lastActiveDataProcessor.load();
       // Reset to zero unless some other DataPorcessorContext completed in the meanwhile.
       // In such case we will take care of it at next iteration.
@@ -1303,10 +1302,10 @@ void DataProcessingDevice::Run()
       auto& queue = ref.get<AsyncQueue>();
       auto oldestPossibleTimeslice = relayer.getOldestPossibleOutput();
       AsyncQueueHelpers::run(queue, {oldestPossibleTimeslice.timeslice.value});
-      if (shouldNotWait == false) {
-        auto& dpContext = ref.get<DataProcessorContext>();
-        dpContext.preLoopCallbacks(ref);
-      }
+      auto& dpContext = ref.get<DataProcessorContext>();
+      dpContext.preLoopCallbacks(ref);
+      // Send the metrics queued by preLoop
+      ref.get<DriverClient>().flushPending(ref);
       O2_SIGNPOST_END(device, lid, "run_loop", "Run loop completed. %{}s", shouldNotWait ? "Will immediately schedule a new one" : "Waiting for next event.");
       uv_run(state.loop, shouldNotWait ? UV_RUN_NOWAIT : UV_RUN_ONCE);
       O2_SIGNPOST_START(device, lid, "run_loop", "Run loop started. Loop reason %d.", state.loopReason);
