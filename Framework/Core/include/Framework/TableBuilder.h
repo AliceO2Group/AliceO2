@@ -503,7 +503,10 @@ struct BuilderHolder : InsertionTrait<T>::Policy {
     : builder{BuilderMaker<T>::make(pool)}
   {
     if (nRows > 0) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds" // FIXME: GCC 16.2 bug 122197 - false positive, speculative devirtualization of ArrayBuilder::length() to BasicUnionBuilder::length()
       auto s = builder->Reserve(nRows);
+#pragma GCC diagnostic pop
       if (!s.ok()) {
         throw runtime_error_f("Unable to reserve %ll rows", nRows);
       }
