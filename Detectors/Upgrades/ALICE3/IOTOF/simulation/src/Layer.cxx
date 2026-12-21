@@ -35,6 +35,13 @@ const double Layer::sChipGap = 200.e-4;       // cm
 const double Layer::sModuleGap = 200.e-4;     // cm
 const double Layer::sChipThickness = 300.e-4; // cm
 
+const double Layer::sLpgbtX = 0.9;  // cm
+const double Layer::sLpgbtY = 0.1;  // cm
+const double Layer::sLpgbtZ = 0.9;  // cm
+const double Layer::sVtrxX = 1.0;   // cm
+const double Layer::sVtrxY = 0.163; // cm
+const double Layer::sVtrxZ = 2.0;   // cm
+
 const double ITOFLayer::sStaggerRadialShift = 0.4; // cm
 
 const double OTOFLayer::sSubStavesDistanceY = 0.3; // cm
@@ -162,6 +169,7 @@ void ITOFLayer::createLayer(TGeoVolume* motherVolume)
 
   TGeoMedium* medSi = gGeoManager->GetMedium("TF3_SILICON$");
   TGeoMedium* medAir = gGeoManager->GetMedium("TF3_AIR$");
+  TGeoMedium* medPkg = gGeoManager->GetMedium("TF3_PACKAGE$");
   LOGP(info, "Media: {} {}", (void*)medSi, (void*)medAir);
 
   switch (mLayout) {
@@ -196,7 +204,7 @@ void ITOFLayer::createLayer(TGeoVolume* motherVolume)
       const double halfShift = staggered ? 0.5 * sStaggerRadialShift : 0.; // cm
 
       // First we create the volume for the whole layer, which will be used as mother volume for the segments
-      const double avgRadius = 0.5 * (mInnerRadius + mOuterRadius);
+      const double avgRadius = mInnerRadius;
       const double staveSizeX = mStaves.second;                               // cm
       const double staveSizeY = mOuterRadius - mInnerRadius + sChipThickness; // cm
       const double staveSizeZ = mZLength;                                     // cm
@@ -204,7 +212,7 @@ void ITOFLayer::createLayer(TGeoVolume* motherVolume)
       // Build the mother layer tube from the exact inscribed/circumscribed radii of the tilted stave rectangle.
       // For the staggered layout both the inner and the outer stave radii are taken into account.
       const double alpha = mTiltAngle * TMath::DegToRad();
-      const double uCorners[4] = {-0.5 * staveSizeY, 0.5 * staveSizeY, 0.5 * staveSizeY, -0.5 * staveSizeY};
+      const double uCorners[4] = {-sChipThickness, staveSizeY - sChipThickness, staveSizeY - sChipThickness, -sChipThickness};
       const double vCorners[4] = {-0.5 * staveSizeX, -0.5 * staveSizeX, 0.5 * staveSizeX, 0.5 * staveSizeX};
       double radiusMin = 1.e10;
       double radiusMax = 0.0;
@@ -212,7 +220,7 @@ void ITOFLayer::createLayer(TGeoVolume* motherVolume)
         const double rStave = avgRadius + s * halfShift;
         const double u0 = -rStave * std::cos(alpha);
         const double v0 = -rStave * std::sin(alpha);
-        const double uClamped = -0.5 * staveSizeY;
+        const double uClamped = -sChipThickness;
         const double vClamped = std::max(-0.5 * staveSizeX, std::min(0.5 * staveSizeX, v0));
         radiusMin = std::min(radiusMin, std::hypot(uClamped - u0, vClamped - v0));
         for (int i = 0; i < 4; ++i) {
@@ -244,6 +252,14 @@ void ITOFLayer::createLayer(TGeoVolume* motherVolume)
       TGeoVolume* staveServiceVol = new TGeoVolume("service", staveService, medSi);
       setStaveServiceStyle(staveServiceVol);
 
+      // TGeoBBox* lpgbt = new TGeoBBox(0.5 * sLpgbtX, 0.5 * sLpgbtY, 0.5 * sLpgbtZ);
+      // TGeoVolume* lpgbtVol = new TGeoVolume("lpGBT", lpgbt, medPkg);
+      // setStaveServiceStyle(lpgbtVol);
+
+      // TGeoBBox* vtrx = new TGeoBBox(0.5 * sVtrxX, 0.5 * sVtrxY, 0.5 * sVtrxZ);
+      // TGeoVolume* vtrxVol = new TGeoVolume("VTRX+", vtrx, medPkg);
+      // setStaveServiceStyle(vtrxVol);
+
       // Now we build a module from chips
       for (int i = 0; i < sChipsPerRow; ++i) {
         for (int j = 0; j < sChipsPerCol; ++j) {
@@ -259,14 +275,19 @@ void ITOFLayer::createLayer(TGeoVolume* motherVolume)
           moduleVol->AddNode(chipVol, 1 + i * sChipsPerCol + j, transformation);
         }
       }
+      // auto* translationLpgbt = new TGeoTranslation(sLpgbtX, 0.5 * (sChipThickness + sLpgbtY), 0.);
+      // moduleVol->AddNode(lpgbtVol, 1, translationLpgbt);
+
+      // auto* translationVtrx = new TGeoTranslation(-sVtrxX, 0.5 * (sChipThickness + sVtrxY), 0.);
+      // moduleVol->AddNode(vtrxVol, 1, translationVtrx);
 
       // Now we build a stave from modules
       for (int j = 0; j < mModulesPerStave; ++j) {
         LOGP(info, "iTOF: Creating module for stave {}/{}", j + 1, mModulesPerStave);
-        auto* translation = new TGeoTranslation(0., (staveSizeY - moduleSizeY) * 0.5, (j + 0.5) * moduleSizeZ + j * sModuleGap - 0.5 * staveSizeZ);
+        auto* translation = new TGeoTranslation(0., moduleSizeY * 0.5, (j + 0.5) * moduleSizeZ + j * sModuleGap - 0.5 * staveSizeZ);
         staveVol->AddNode(moduleVol, 1 + j, translation);
       }
-      auto* translation = new TGeoTranslation(0., -0.5 * moduleSizeY, 0.);
+      auto* translation = new TGeoTranslation(0., -0.5 * (staveSizeY - moduleSizeY), 0.);
       staveVol->AddNode(staveServiceVol, 1, translation);
 
       // We finally put all the staves in the layer

@@ -175,17 +175,33 @@ void Detector::createMaterials()
   float epsilAir = 1.0E-4;      // .10000E+01;
   float stminAir = 0.0;         // cm "Default value used"
 
+  // Tracking parameters shared by the passive materials below (see TRK)
+  float tmaxfdPas = 0.1;
+  float stemaxPas = 1.0;
+  float deemaxPas = 0.1;
+  float epsilPas = 1.0E-4;
+  float stminPas = 0.0;
+
   // AIR
   float aAir[4] = {12.0107, 14.0067, 15.9994, 39.948};
   float zAir[4] = {6., 7., 8., 18.};
   float wAir[4] = {0.000124, 0.755267, 0.231781, 0.012827};
   float dAir = 1.20479E-3;
 
+  // PACKAGES (same as TRK)
+  float aPackage[6] = {28.0855f, 15.9994f, 12.0107f, 1.00794f, 63.546f, 118.71f}; // Si, O, C, H, Cu, Sn
+  float zPackage[6] = {14.f, 8.f, 6.f, 1.f, 29.f, 50.f};
+  float wPackage[6] = {0.3337f, 0.2978f, 0.1080f, 0.0105f, 0.1500f, 0.1000f};
+  float dPackage = 3.09f;
+
   o2::base::Detector::Mixture(1, "AIR$", aAir, zAir, dAir, 4, wAir);
   o2::base::Detector::Medium(1, "AIR$", 1, 0, ifield, fieldm, tmaxfdAir, stemaxAir, deemaxAir, epsilAir, stminAir);
 
   o2::base::Detector::Material(3, "SILICON$", 0.28086E+02, 0.14000E+02, 0.23300E+01, 0.93600E+01, 0.99900E+03);
   o2::base::Detector::Medium(3, "SILICON$", 3, 0, ifield, fieldm, tmaxfdSi, stemaxSi, deemaxSi, epsilSi, stminSi);
+
+  o2::base::Detector::Mixture(4, "PACKAGE$", aPackage, zPackage, dPackage, 6, wPackage);
+  o2::base::Detector::Medium(4, "PACKAGE$", 4, 0, ifield, fieldm, tmaxfdPas, stemaxPas, deemaxPas, epsilPas, stminPas);
 }
 
 void Detector::createGeometry()
