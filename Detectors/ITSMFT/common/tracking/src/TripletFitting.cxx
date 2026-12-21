@@ -419,7 +419,7 @@ bool fitAdjacentTripletFactors(
   float chi2 = psiPrecisionPsi - removedCurvatureTerm;
   const float chi2Tolerance = 128. * std::numeric_limits<float>::epsilon() *
                               std::max(std::abs(psiPrecisionPsi), std::abs(removedCurvatureTerm));
-  if (chi2 < 0. && chi2 >= -chi2Tolerance) {
+  if (std::abs(chi2) <= chi2Tolerance) { // Rounding residue of the cancellation, either sign, positive negligible rounding issue is as meaningless as a negative
     chi2 = 0.;
   }
   if (curvatureVariance <= 0. || chi2 < 0.) {
