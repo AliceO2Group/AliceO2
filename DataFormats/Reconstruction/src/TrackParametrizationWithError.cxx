@@ -204,7 +204,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, Trac
   linRef0 = linRef1; // update reference track
   this->setX(xk);
   this->setY(linRef1.getY() + diff[kY] + f02 * diff[kSnp] + f04 * diff[kQ2Pt]);
-  this->setZ(linRef1.getZ() + diff[kZ] + f13 * diff[kTgl] + f14 * diff[kQ2Pt]);
+  this->setZ(linRef1.getZ() + diff[kZ] + f12 * diff[kSnp] + f13 * diff[kTgl] + f14 * diff[kQ2Pt]);
   this->setSnp(snpUpd);
   this->setTgl(linRef1.getTgl() + diff[kTgl]);
   this->setQ2Pt(linRef1.getQ2Pt() + diff[kQ2Pt]);
@@ -908,7 +908,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, Trac
   }
   this->setX(xk);
   this->setY(linRef1.getY() + diff[kY] + f02 * diff[kSnp] + f04 * diff[kQ2Pt]);
-  this->setZ(linRef1.getZ() + diff[kZ] + f13 * diff[kTgl] + f14 * diff[kQ2Pt]);
+  this->setZ(linRef1.getZ() + diff[kZ] + f12 * diff[kSnp] + f13 * diff[kTgl] + f14 * diff[kQ2Pt]);
   this->setSnp(snpUpd);
   this->setTgl(linRef1.getTgl() + diff[kTgl]);
   this->setQ2Pt(linRef1.getQ2Pt() + diff[kQ2Pt]);

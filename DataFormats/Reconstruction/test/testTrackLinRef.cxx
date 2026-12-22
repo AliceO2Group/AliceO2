@@ -79,4 +79,26 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(LinRefFieldOverloads, value_T, FloatTypes)
   }
 }
 
+// A track with a small offset from its reference must agree with the propagation without a reference up to terms of 2nd order.
+BOOST_AUTO_TEST_CASE(LinRefSnpOffset)
+{
+  const std::array<double, o2::track::kCovMatSize> cov{1e-2, 0., 1e-2, 0., 0., 1e-4, 0., 0., 0., 1e-4, 0., 0., 0., 0., 1.};
+  const double bz = 5., x = 14.;
+  const std::array<double, 3> b{0., 0., bz};
+  for (double dSnp : {-0.002, 0.002}) {
+    const o2::track::TrackParametrizationWithError<double> start(4., 0.3, {0.5, 1., 0.1 + dSnp, 0.8, 0.5}, cov);
+    o2::track::TrackParametrization<double> refBz(start);
+    refBz.setSnp(0.1);
+    auto refB3(refBz);
+    auto direct(start), trackBz(start), trackB3(start);
+    BOOST_REQUIRE(direct.propagateTo(x, bz));
+    BOOST_REQUIRE(trackBz.propagateTo(x, refBz, bz));
+    BOOST_REQUIRE(trackB3.propagateTo(x, refB3, b));
+    BOOST_CHECK_SMALL(trackBz.getY() - direct.getY(), 2e-4);
+    BOOST_CHECK_SMALL(trackBz.getZ() - direct.getZ(), 2e-4);
+    BOOST_CHECK_SMALL(trackB3.getY() - direct.getY(), 2e-4);
+    BOOST_CHECK_SMALL(trackB3.getZ() - direct.getZ(), 2e-4);
+  }
+}
+
 } // namespace o2
