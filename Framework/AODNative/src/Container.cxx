@@ -268,7 +268,7 @@ std::vector<std::string> RootFile::dataFrames()
   auto parents = readStringMap("parentFiles");
   if (!parents.empty()) {
     // Process DFs grouped by parent file, to avoid swapping between files.
-    // DataInputDirector uses an unstable sort here; ties are kept in numeric order.
+    // Ties are in numeric order, as in DataInputDirector.
     auto parentOf = [&parents](uint64_t n) -> std::string const& {
       static const std::string none;
       auto it = parents.find("DF_" + std::to_string(n));

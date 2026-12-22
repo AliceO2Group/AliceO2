@@ -267,7 +267,10 @@ bool DataInputDescriptor::setFile(int counter, int wantedParentLevel, std::strin
       };
       std::ranges::sort(mfilenames[counter].listOfTimeFrameNumbers,
                         [&parentOf](long const& l1, long const& l2) -> bool {
-                          return parentOf(l1) < parentOf(l2);
+                          // Same DF order as in the parent file
+                          auto const& p1 = parentOf(l1);
+                          auto const& p2 = parentOf(l2);
+                          return p1 != p2 ? p1 < p2 : l1 < l2;
                         });
     } else {
       std::sort(mfilenames[counter].listOfTimeFrameNumbers.begin(), mfilenames[counter].listOfTimeFrameNumbers.end());
