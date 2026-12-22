@@ -101,4 +101,45 @@ BOOST_AUTO_TEST_CASE(LinRefSnpOffset)
   }
 }
 
+// The covariance of a neutral track must not depend on the field.
+BOOST_AUTO_TEST_CASE(NeutralTrack)
+{
+  const std::array<double, o2::track::kCovMatSize> cov{1e-2, 0., 1e-2, 0., 0., 1e-4, 0., 0., 0., 1e-4, 0., 0., 0., 0., 1.};
+  const double bz = 5., x = 14.;
+  const std::array<double, 3> b{0., 0., bz};
+  const o2::track::TrackParametrizationWithError<double> start(4., 0.3, {0.5, 1., 0.1, 0.3, 0.2}, cov, 0);
+  auto noField(start), trackBz(start), trackB3(start);
+  BOOST_REQUIRE(noField.propagateTo(x, 0.));
+  BOOST_REQUIRE(trackBz.propagateTo(x, bz));
+  BOOST_REQUIRE(trackB3.propagateTo(x, b));
+  for (int i = 0; i < o2::track::kCovMatSize; i++) {
+    BOOST_CHECK_SMALL(trackBz.getCov()[i] - noField.getCov()[i], 1e-12);
+    BOOST_CHECK_SMALL(trackB3.getCov()[i] - noField.getCov()[i], 1e-12);
+  }
+}
+
+// q/pt = 0 gives a straight line, but the derivatives over q/pt do not vanish in the field.
+BOOST_AUTO_TEST_CASE(ZeroCurvature)
+{
+  const std::array<double, o2::track::kCovMatSize> cov{1e-2, 0., 1e-2, 0., 0., 1e-4, 0., 0., 0., 1e-4, 0., 0., 0., 0., 1.};
+  const double bz = 5., x = 14.;
+  const std::array<double, 3> b{0., 0., bz};
+  o2::track::TrackParametrizationWithError<double> trackB3(4., 0.3, {0.5, 1., 0.1, 0.3, 0.2}, cov);
+  auto direct(trackB3);
+  o2::track::TrackParametrization<double> ref(trackB3);
+  ref.setQ2Pt(0.);
+  BOOST_REQUIRE(direct.propagateTo(x, bz));
+  BOOST_REQUIRE(trackB3.propagateTo(x, ref, b));
+  BOOST_CHECK_SMALL(trackB3.getY() - direct.getY(), 1e-4);
+  BOOST_CHECK_SMALL(trackB3.getSnp() - direct.getSnp(), 1e-6);
+  BOOST_CHECK_SMALL(trackB3.getSigma1PtSnp() - direct.getSigma1PtSnp(), 1e-4);
+
+  // the same without a reference
+  o2::track::TrackParametrizationWithError<double> straightB3(4., 0.3, {0.5, 1., 0.1, 0.3, 0.}, cov);
+  auto straightBz(straightB3);
+  BOOST_REQUIRE(straightBz.propagateTo(x, bz));
+  BOOST_REQUIRE(straightB3.propagateTo(x, b));
+  BOOST_CHECK_SMALL(straightB3.getSigma1PtSnp() - straightBz.getSigma1PtSnp(), 1e-6);
+}
+
 } // namespace o2

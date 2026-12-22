@@ -49,6 +49,9 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, valu
   //----------------------------------------------------------------
   // propagate this track to the plane X=xk (cm) in the field "b" (kG)
   //----------------------------------------------------------------
+  if (this->getAbsCharge() == 0) {
+    bz = 0;
+  }
   value_t dx = xk - this->getX();
   if (gpu::CAMath::Abs(dx) < constants::math::Almost0) {
     return true;
@@ -621,7 +624,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, cons
   }
   value_t crv = (gpu::CAMath::Abs(b[2]) < constants::math::Almost0) ? 0.f : this->getCurvature(b[2]);
   if (gpu::CAMath::Abs(crv) < constants::math::Almost0) {
-    return propagateTo(xk, 0.);
+    return propagateTo(xk, b[2]); // straight track, but its derivatives over q/pt depend on the field
   }
   value_t x2r = crv * dx;
   value_t f1 = this->getSnp(), f2 = f1 + x2r;
@@ -794,7 +797,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, Trac
   // preliminary calculations to find the step size
   value_t crv = (gpu::CAMath::Abs(b[2]) < constants::math::Almost0) ? 0.f : linRef0.getCurvature(b[2]);
   if (gpu::CAMath::Abs(crv) < constants::math::Almost0) {
-    return propagateTo(xk, linRef0, 0.);
+    return propagateTo(xk, linRef0, b[2]); // straight reference, but the derivatives over q/pt depend on the field
   }
   value_t kb = b[2] * constants::math::B2C, x2r = crv * dx;
   // evaluate in double prec.
