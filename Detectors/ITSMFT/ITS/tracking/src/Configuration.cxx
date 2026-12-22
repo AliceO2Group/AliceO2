@@ -335,6 +335,14 @@ std::vector<TrackingParameters> TrackingMode::getTrackingParameters(TrackingMode
                                          IterationStep::MarkVerticesAsUPC};
       upcPass.VtxClusterContributorsCut = 2;
       upcPass.VtxSuppressLowMultDebris = 0;
+      upcPass.VtxClusterCut = 0.21f;
+      upcPass.VtxPairCut = 0.07f;
+      upcPass.VtxNSigmaCut = 0.025f;
+      upcPass.VtxLineMinPt = 0.09f;
+      upcPass.VtxPhiCut = 0.0064f;
+      upcPass.CellDeltaPhiMinPt = 0.098f;
+      upcPass.CellDeltaTanLambdaNSigma = 2.95f;
+      upcPass.PVres = 1.46f;
       seedingPasses.push_back(upcPass);
     }
 
