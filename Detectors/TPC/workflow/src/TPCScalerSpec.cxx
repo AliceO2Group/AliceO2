@@ -137,6 +137,9 @@ class TPCScalerSpec : public Task
         std::unique_ptr<TPCFastSpaceChargeCorrection> spCorrection = TPCFastSpaceChargeCorrectionHelper::instance()->createFromGlobalCorrection(getCorrections, mKnotsYMshape, mKnotsZMshape);
         std::unique_ptr<TPCFastTransform> fastTransform(TPCFastTransformHelperO2::instance()->create(0, *spCorrection));
         mTPCCorrMapsLoader.setCorrMapMShape(std::move(fastTransform));
+      } else {
+        // no M-shape for this TF: remove the map of a previous TF, otherwise it would be added to the final map again
+        mTPCCorrMapsLoader.setCorrMapMShape(nullptr);
       }
 
       if (mStreamer) {
