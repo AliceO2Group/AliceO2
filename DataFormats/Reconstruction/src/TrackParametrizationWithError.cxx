@@ -840,7 +840,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, Trac
                               vecLab[6]};
 
   // Do the helix step
-  value_t q = this->getCharge();
+  value_t q = linRef0.getCharge();
   g3helx3(q * bb, step, vect);
 
   // Rotate back to the Global System
