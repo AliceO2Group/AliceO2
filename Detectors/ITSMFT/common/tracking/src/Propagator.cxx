@@ -1187,7 +1187,7 @@ bool Propagator::rotateBarrel(SurfaceTrackState& state, SurfaceTrackParameters& 
   const float cspRef1Inv = 1.f / cspRef1;
   const float j3 = -refSnpRotated * cspRef1Inv;
   const float j4 = -scratchRef.parameters[3] * cspRef1Inv;
-  const float j5 = scratchRef.parameters[4] * bz * o2::constants::math::B2C;
+  const float j5 = -scratchRef.parameters[4] * bz * o2::constants::math::B2C; // -dsnp/dX
 
   const float hXSigY = cXSigY + cSigX2 * j3;
   const float hXSigZ = cXSigZ + cSigX2 * j4;
@@ -1284,7 +1284,7 @@ bool Propagator::propagateBarrel(SurfaceTrackState& state, SurfaceTrackParameter
   SurfaceTrackState scratchState = state;
   scratchState.referenceCoordinate = targetX;
   scratchState.parameters[0] = scratchRef.parameters[0] + diff[0] + f02 * diff[2] + f04 * diff[4];
-  scratchState.parameters[1] = scratchRef.parameters[1] + diff[1] + f13 * diff[3] + f14 * diff[4];
+  scratchState.parameters[1] = scratchRef.parameters[1] + diff[1] + f12 * diff[2] + f13 * diff[3] + f14 * diff[4];
   scratchState.parameters[2] = snpUpd;
   scratchState.parameters[3] = scratchRef.parameters[3] + diff[3];
   scratchState.parameters[4] = scratchRef.parameters[4] + diff[4];

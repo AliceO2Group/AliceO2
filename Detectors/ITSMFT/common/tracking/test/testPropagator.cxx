@@ -25,6 +25,7 @@
 #include "ITSMFTTracking/ITSMFTDetectorDefinitions.h"
 #include "ITSMFTTracking/RefitDriver.h"
 #include "ITSMFTTracking/Propagator.h"
+#include "ReconstructionDataFormats/Track.h"
 
 #if __has_include("ITSMFTTracking/detail/SurfaceStateOperations.h") || __has_include("ITSMFTTracking/BarrelSurfaceStateOperations.h") || __has_include("ITSMFTTracking/ForwardSurfaceStateOperations.h")
 #error "coordinate-family state operations must be declared in Propagator.h"
@@ -507,6 +508,53 @@ BOOST_AUTO_TEST_CASE(CompatibleFamilyMatchesDirectBarrelPrimitiveReplayWithoutMa
   BOOST_CHECK(bitEqual(viaPropagator, viaDirect));
   BOOST_CHECK(bitEqual(viaPropagatorRef, viaDirectRef));
   BOOST_CHECK_EQUAL(chi2Propagator, chi2Direct);
+}
+
+// The linearized barrel rotation and propagation must agree with those of TrackParametrizationWithError, also if the state is off its
+// reference.
+BOOST_AUTO_TEST_CASE(LinearizedBarrelTransportMatchesTrackParametrization)
+{
+  for (const float q2pt : {-5.f, 0.8f, 5.f}) {
+    auto state = barrelState();
+    state.parameters[4] = q2pt;
+    std::fill(std::begin(state.covariance), std::end(state.covariance), 0.f);
+    constexpr std::array<float, 5> diagonal{4e-2f, 4e-2f, 1e-6f, 1e-6f, 1e-4f};
+    for (uint8_t i = 0; i < 5; ++i) {
+      state.covariance[packedCovarianceIndex(i, i)] = diagonal[i];
+    }
+    auto linRef = barrelLinRef(state);
+    linRef.parameters[2] -= 0.02f;
+
+    std::array<double, 5> par{};
+    std::array<double, 15> cov{};
+    std::copy(std::begin(state.parameters), std::end(state.parameters), par.begin());
+    std::copy(std::begin(state.covariance), std::end(state.covariance), cov.begin());
+    o2::track::TrackParametrizationWithError<double> track(state.referenceCoordinate, state.alpha, par, cov);
+    o2::track::TrackParametrization<double> trackRef(track);
+    trackRef.setSnp(linRef.parameters[2]);
+
+    auto compare = [&]() {
+      for (uint8_t i = 0; i < 5; ++i) {
+        BOOST_CHECK_SMALL(state.parameters[i] - track.getParam(i), 1e-5);
+        BOOST_CHECK_SMALL(linRef.parameters[i] - trackRef.getParam(i), 1e-5);
+        for (uint8_t j = 0; j <= i; ++j) {
+          const double scale = std::sqrt(track.getDiagError2(i) * track.getDiagError2(j));
+          BOOST_CHECK_SMALL(state.covariance[packedCovarianceIndex(i, j)] - track.getCovarElem(i, j), 1e-4 * scale);
+        }
+      }
+    };
+    BOOST_TEST_CONTEXT("q/pt " << q2pt)
+    {
+      const float alpha = state.alpha + 0.35f;
+      BOOST_REQUIRE(Propagator::rotateBarrel(state, linRef, alpha, BarrelBz));
+      BOOST_REQUIRE(track.rotate(alpha, trackRef, BarrelBz));
+      compare();
+      const float x = state.referenceCoordinate + 5.f;
+      BOOST_REQUIRE(Propagator::propagateBarrel(state, linRef, x, BarrelBz));
+      BOOST_REQUIRE(track.propagateTo(x, trackRef, double(BarrelBz)));
+      compare();
+    }
+  }
 }
 
 BOOST_AUTO_TEST_CASE(BarrelMaterialUsesLegacyIncidencePathLength)
