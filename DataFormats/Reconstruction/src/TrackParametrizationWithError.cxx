@@ -380,7 +380,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::rotate(value_t alpha, TrackP
   auto cspRef1Inv = value_t(1) / cspRef1;
   auto j3 = -snpRef1 * cspRef1Inv;          // -pYmod/pXmod = -tg_pho = -sin_phi_mod / cos_phi_mod
   auto j4 = -linRef1.getTgl() * cspRef1Inv; // -pZmod/pXmod = -tgl_mod / cos_phi_mod
-  auto j5 = linRef1.getCurvature(bz);
+  auto j5 = -linRef1.getCurvature(bz);      // -dsnp/dX
   //       Y  Z Sin DzDs q/p  X
   //  { {  1, 0, 0,  0,  0,  j3 }, // Y
   //    {  0, 1, 0,  0,  0,  j4 }, // Z

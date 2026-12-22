@@ -14,6 +14,7 @@
 #define BOOST_TEST_DYN_LINK
 #include <boost/test/unit_test.hpp>
 #include <array>
+#include <cmath>
 #include <tuple>
 #include "ReconstructionDataFormats/Track.h"
 
@@ -161,6 +162,50 @@ BOOST_AUTO_TEST_CASE(ScatteringKeepsMomentum)
           BOOST_REQUIRE(trc.getSigmaTgl2() > 0.);
           BOOST_CHECK_CLOSE(trc.getSigma1PtTgl(), dQ2PtdTgl * trc.getSigmaTgl2(), 1e-3);
           BOOST_CHECK_CLOSE(trc.getSigma1Pt2(), dQ2PtdTgl * dQ2PtdTgl * trc.getSigmaTgl2(), 1e-3);
+        }
+      }
+    }
+  }
+}
+
+// The covariance after a rotation with a reference must agree with the numerical derivatives at the fixed new X.
+BOOST_AUTO_TEST_CASE(RotateCovariance)
+{
+  using TrackPar = o2::track::TrackParametrization<double>;
+  const std::array<double, o2::track::kCovMatSize> cov{4e-2, 0., 4e-2, 0., 0., 1e-6, 0., 0., 0., 1e-6, 0., 0., 0., 0., 1e-4};
+  const double bz = 5., alpha = 0.3, h = 1e-5;
+  for (double q2pt : {-5., 1., 5.}) {
+    for (double dAlpha : {-0.2, 0.35}) {
+      const std::array<double, o2::track::kNParams> par{0.5, 1., 0.1, 0.3, q2pt};
+      o2::track::TrackParametrizationWithError<double> track(20., alpha, par, cov);
+      const TrackPar start(track);
+      TrackPar ref(track);
+      BOOST_REQUIRE(track.rotate(alpha + dAlpha, ref, bz));
+      double jac[o2::track::kNParams][o2::track::kNParams];
+      for (int j = 0; j < o2::track::kNParams; j++) {
+        TrackPar up(start), down(start);
+        up.setParam(par[j] + h, j);
+        down.setParam(par[j] - h, j);
+        BOOST_REQUIRE(up.rotateParam(alpha + dAlpha) && up.propagateParamTo(track.getX(), bz));
+        BOOST_REQUIRE(down.rotateParam(alpha + dAlpha) && down.propagateParamTo(track.getX(), bz));
+        for (int i = 0; i < o2::track::kNParams; i++) {
+          jac[i][j] = (up.getParam(i) - down.getParam(i)) / (2. * h);
+        }
+      }
+      auto expected = [&](int i, int k) {
+        double sum = 0.;
+        for (int j = 0; j < o2::track::kNParams; j++) {
+          sum += jac[i][j] * cov[o2::track::DiagMap[j]] * jac[k][j]; // the initial covariance is diagonal
+        }
+        return sum;
+      };
+      BOOST_TEST_CONTEXT("q/pt " << q2pt << ", rotation " << dAlpha)
+      {
+        for (int i = 0; i < o2::track::kNParams; i++) {
+          for (int k = 0; k <= i; k++) {
+            BOOST_TEST_CONTEXT("element " << i << "," << k)
+            BOOST_CHECK_SMALL(track.getCov()[o2::track::CovarMap[i][k]] - expected(i, k), 1e-5 * std::sqrt(expected(i, i) * expected(k, k)));
+          }
         }
       }
     }
