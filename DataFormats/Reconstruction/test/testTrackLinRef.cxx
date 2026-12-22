@@ -142,4 +142,29 @@ BOOST_AUTO_TEST_CASE(ZeroCurvature)
   BOOST_CHECK_SMALL(straightB3.getSigma1PtSnp() - straightBz.getSigma1PtSnp(), 1e-6);
 }
 
+// Multiple scattering changes the direction but not the momentum: q/pt and tgl must be varied such that q/p stays constant.
+BOOST_AUTO_TEST_CASE(ScatteringKeepsMomentum)
+{
+  const std::array<double, o2::track::kCovMatSize> cov{};
+  const double tgl = 0.8;
+  for (int charge : {1, 2}) {
+    for (double q2pt : {-5., 0.1, 1.}) {
+      const o2::track::TrackParametrizationWithError<double> start(4., 0.3, {0.5, 1., 0.1, tgl, q2pt}, cov, charge);
+      auto track(start), trackRef(start);
+      o2::track::TrackParametrization<double> ref(start);
+      BOOST_REQUIRE(track.correctForMaterial(0.01, 0.));
+      BOOST_REQUIRE(trackRef.correctForMaterial(ref, 0.01, 0.));
+      const double dQ2PtdTgl = q2pt * tgl / (1. + tgl * tgl); // at constant q/p
+      BOOST_TEST_CONTEXT("charge " << charge << ", q/pt " << q2pt)
+      {
+        for (const auto& trc : {track, trackRef}) {
+          BOOST_REQUIRE(trc.getSigmaTgl2() > 0.);
+          BOOST_CHECK_CLOSE(trc.getSigma1PtTgl(), dQ2PtdTgl * trc.getSigmaTgl2(), 1e-3);
+          BOOST_CHECK_CLOSE(trc.getSigma1Pt2(), dQ2PtdTgl * dQ2PtdTgl * trc.getSigmaTgl2(), 1e-3);
+        }
+      }
+    }
+  }
+}
+
 } // namespace o2

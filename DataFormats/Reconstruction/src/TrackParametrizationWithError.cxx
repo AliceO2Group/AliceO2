@@ -1517,10 +1517,9 @@ GPUd() bool TrackParametrizationWithError<value_T>::correctForMaterial(value_t x
   value_t cC22(0.f), cC33(0.f), cC43(0.f), cC44(0.f);
   if (x2x0 != 0.f) {
     value_t beta2 = p02 / e2, theta2 = kMSConst2 / (beta2 * p02) * gpu::CAMath::Abs(x2x0);
-    value_t fp34 = this->getTgl();
+    value_t fp34 = this->getTgl() * this->getCharge2Pt();
     if (charge2 != 1) {
       theta2 *= charge2;
-      fp34 *= this->getCharge2Pt();
     }
     if (theta2 > constants::math::PI * constants::math::PI) {
       return false;
@@ -1666,10 +1665,9 @@ GPUd() bool TrackParametrizationWithError<value_T>::correctForMaterial(TrackPara
   value_t cC22(0.f), cC33(0.f), cC43(0.f), cC44(0.f);
   if (x2x0 != 0.f) {
     value_t beta2 = p02 / e2, theta2 = kMSConst2 / (beta2 * p02) * gpu::CAMath::Abs(x2x0);
-    value_t fp34 = linRef.getTgl();
+    value_t fp34 = linRef.getTgl() * linRef.getCharge2Pt();
     if (charge2 != 1) {
       theta2 *= charge2;
-      fp34 *= linRef.getCharge2Pt();
     }
     if (theta2 > constants::math::PI * constants::math::PI) {
       return false;
