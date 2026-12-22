@@ -157,6 +157,12 @@ struct DataProcessingStats {
     int64_t lastPublished = 0; // When the update was last published
   };
 
+  // This structure is used to map the tags to the monitoring
+   struct Tag {
+     unsigned short int key = 0;
+     unsigned short int value = 0;
+   };
+
   struct MetricSpec {
     // Id of the metric. It must match the index in the metrics array.
     // Name of the metric
@@ -178,6 +184,7 @@ struct DataProcessingStats {
     /// Wether or not to consider the metric as updated when we
     /// register it.
     bool sendInitialValue = false;
+    std::vector<Tag> tags = {};
   };
 
   void registerMetric(MetricSpec const& spec);

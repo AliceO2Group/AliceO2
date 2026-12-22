@@ -69,7 +69,12 @@ void DPLMonitoringBackend::send(o2::monitoring::Metric const& metric)
       mStream = fmt::format_to(mStream, ",");
     }
     first = true;
-    mStream = fmt::format_to(mStream, "{}={}", o2::monitoring::tags::TAG_KEY[key], o2::monitoring::tags::GetValue(value));
+    // Metric encodes numeric tag values as negative integers.
+    if (value < 0) {
+      mStream = fmt::format_to(mStream, "{}={}", o2::monitoring::tags::TAG_KEY[key], -value);
+    } else {
+      mStream = fmt::format_to(mStream, "{}={}", o2::monitoring::tags::TAG_KEY[key], o2::monitoring::tags::GetValue(value));
+    }
   }
   mStream = fmt::format_to(mStream, "\n");
   auto size = std::distance(buffer.begin(), mStream);

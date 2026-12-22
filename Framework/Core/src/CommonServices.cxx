@@ -937,6 +937,12 @@ auto flushMetrics(ServiceRegistryRef registry, DataProcessingStats& stats) -> vo
     if (spec.scope == DataProcessingStats::Scope::DPL) {
       metric.addTag(o2::monitoring::tags::Key::Subsystem, o2::monitoring::tags::Value::DPL);
     }
+
+    for (auto const& tag: spec.tags) {
+       auto key = static_cast<o2::monitoring::tags::Key>(tag.key);
+       metric.addTag(key, tag.value);
+     }
+
     O2_SIGNPOST_EVENT_EMIT(monitoring_service, sid, "flushChangedMetrics", "Flushing metric %{public}s", spec.name.c_str());
     monitoring.send(std::move(metric));
   });
