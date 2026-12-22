@@ -123,6 +123,9 @@ TGeoVolume* TRKSegmentedLayer::createDeadzone()
 
 TGeoVolume* TRKSegmentedLayer::createMetalStack()
 {
+  if (mChipThickness - sSensorThickness <= sMinMetalStackThickness) {
+    return nullptr; // chip as thick as its sensor: nothing to add
+  }
   TGeoMedium* medSi = gGeoManager->GetMedium("TRK_SILICON$");
   std::string metalName = GeometryTGeo::getTRKMetalStackPattern() + std::to_string(mLayerNumber);
   TGeoShape* metalStack = new TGeoBBox(sChipWidth / 2, (mChipThickness - sSensorThickness) / 2, sChipLength / 2);
@@ -145,17 +148,19 @@ TGeoVolume* TRKSegmentedLayer::createChip()
   TGeoVolume* metalVol = createMetalStack();
   TGeoCombiTrans* transSens = new TGeoCombiTrans();
   TGeoCombiTrans* transDead = new TGeoCombiTrans();
-  TGeoCombiTrans* transMetal = new TGeoCombiTrans();
 
   const double sensY = mIsFlipped ? -(mChipThickness - sSensorThickness) / 2 : (mChipThickness - sSensorThickness) / 2;
   const double metalY = mIsFlipped ? sSensorThickness / 2 : -sSensorThickness / 2;
   transSens->SetTranslation(-sDeadzoneWidth / 2, sensY, 0);
   transDead->SetTranslation((sChipWidth - sDeadzoneWidth) / 2, sensY, 0);
-  transMetal->SetTranslation(0, metalY, 0);
 
   chipVol->AddNode(sensVol, 1, transSens);
   chipVol->AddNode(deadVol, 1, transDead);
-  chipVol->AddNode(metalVol, 1, transMetal);
+  if (metalVol) {
+    TGeoCombiTrans* transMetal = new TGeoCombiTrans();
+    transMetal->SetTranslation(0, metalY, 0);
+    chipVol->AddNode(metalVol, 1, transMetal);
+  }
 
   return chipVol;
 }

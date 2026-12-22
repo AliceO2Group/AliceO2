@@ -19,6 +19,7 @@ Configurables for various sub-detectors are presented in the following Table:
 | `TRKBase.irisOpenAperture` | radius in cm (default `1.5`) | beam aperture the petals slide open to when fully open |
 | `TRKBase.irisOpenBeamPipeMargin` | clearance in cm (default `0.05`) | gap kept between the open petals and the beam pipe |
 | `TRKBase.layoutMLOT` | `kCylindrical`, `kSegmented` (default), `kSimplifiedRealistic` | `kCylindrical`: simple silicon tubes. `kSegmented`: Turbo ML + solid-module OT. `kSimplifiedRealistic`: same ML as `kSegmented`, but a detailed OT barrel (see below) |
+| `TRKBase.layoutML` | `kNative` (default), `kCAD` | `kCAD`: the ML are built from a CAD model, with TRK modules and chips in place of its silicon (see [Middle layers from CAD](#middle-layers-from-cad-trkbaselayoutmlkcad)). Needs `layoutMLOT` `kSegmented` or `kSimplifiedRealistic` |
 | `TRKBase.layoutSRV` | `kPeacockv1` (default), `kLOISymm` | `kLOISymm` produces radially symmetric service volumes, as used in the LoI |
 | `TRKBase.otBarrelWallThickness` | thickness in cm (default `0.2`) | Carbon fibre separation walls of the OT quarter barrels — side panels and mid-rapidity disks (`kPeacockv1` + `kSimplifiedRealistic`); `0` disables them. Does not cover the load-bearing outer shell (4 mm) |
 | `TRKBase.disableFT3` | `false` (default), `true` | toggle to disable the forward disks |
@@ -106,6 +107,165 @@ From the 6th valid line onwards, lines are parsed as OT layer objects (`TRKOTLay
 60.0 0.01 0.0 42 22 1
 80.0 0.01 0.0 56 22 1
 ```
+
+## Middle layers from CAD (`TRKBase.layoutML=kCAD`)
+
+With `TRKBase.layoutML=kCAD` the five ML layers are not built from `TRKMLLayer` but from a CAD model
+converted with `o2-cad-to-tgeo` ([CADSupport](../../../../CADSupport/README.md)). VD, OT and their
+services are unchanged. All the CAD parts (supports, cold plates, the other layers of the stack) are kept as they are; in every
+stave the silicon of the CAD (the *active volume*) is replaced by TRK modules built by
+`TRKMLLayer::createModule()`, so that the geometry has the usual hierarchy
+
+```
+TRKV / TRKLayer<i> / TRKStave<i>_<s> / TRKModule<i>_<m> / TRKChip<i>_<c> / TRKSensor<i>
+```
+
+and `GeometryTGeo`, the hits, the digitizer and the clusterer work without changes. Chips and pixels
+are the TRK ones. The chips are as thick as the sensor (no metal stack): the material around the
+silicon is in the CAD. The code is in [`TRKMLCADBuilder.cxx`](./simulation/src/TRKMLCADBuilder.cxx).
+
+### What the CAD model must contain
+
+- its frame is the ALICE one: origin at the nominal interaction point, z along the beam. The CAD
+  coordinates are used as they are (no shift or rotation is applied, and there is no parameter for
+  one), and the builder does not check it;
+- five layer assemblies, direct daughters of the top volume, whose names start with `layerPattern`;
+  they become `TRKLayer0..4` in order of radius. Other daughters of the top volume, if any, are kept
+  in an assembly `TRKMLCAD_Other`;
+- in each layer, staves (direct daughters of the layer) whose names start with `stavePattern`, which
+  must all be copies of the same volume, placed at different positions (the stave definition is shared,
+  as in the native layers). They become `TRKStave<i>_0..N-1`, numbered as the native staves: stave 0 is
+  the one whose silicon centre is nearest to phi = 0 (to phi = half a pitch if N is a multiple of 4),
+  then increasing phi. Other daughters of the layer are kept;
+- in each stave, directly or inside one daughter assembly, one box named exactly `activeVolume` (the
+  silicon; its local axes can be in any order: the shortest side is taken as the thickness, the
+  longest as the length, which should run along the beam, towards +z or -z, the same way in all the
+  staves of a layer, and the log prints which is which; its
+  thickness should be that of the TRK sensor, 100 um: the chips are centred in it, and the log warns
+  if it differs) and, in the same assembly, one volume named exactly `coldPlateVolume`. The cold plate
+  need not touch the silicon: other layers may sit in between, but it must lie entirely on one side of
+  the silicon. It only tells on which side of the silicon the chip back is; the chip front goes on the
+  other side (`sensorFront`).
+
+The modules are made by `TRKMLLayer::createModule()`, with the sizes of `constants::moduleMLOT` in
+[`Specs.h`](./base/include/TRKBase/Specs.h) (52.05 mm wide, 116.35 mm long): `nModules` of them, with
+gap `moduleGap`, must fit in the active volume. The build stops with an explicit message when the
+model does not match these requirements, for example when a name is not found, a stave has two
+candidates, the modules do not fit or `layoutMLOT=kCylindrical` is used.
+
+Modules and chips are numbered as in the native staves: module 0 at the -z end of the stave, chips
+numbered along +z, and each chip with the number of the native chip at its place, also where the
+chip front faces away from the beam. The staves of a layer share one module volume, so this holds in
+all of them only if the silicon is oriented the same way in all of them (length axis towards the
+same end of the beam, chip front on the same side); otherwise it holds in the majority of the
+staves, and the log says so.
+
+For every layer the log prints `rInn`: the distance from the beam of the face of the silicon nearer
+to it, at the centre of the stave (the smallest over the staves, with the extra radius of the others
+if the layer is staggered). It is only reported: the geometry is not built from it, every position
+comes from the CAD.
+
+### Parameters (`TRKMLCAD.*`, [`TRKMLCADParam.h`](./base/include/TRKBase/TRKMLCADParam.h))
+
+| Parameter | Default | Meaning |
+| --------- | ------- | ------- |
+| `dir` | — | folder of the converted CAD model (`geom.C` + payloads) |
+| `macro` | `geom.C` | file name of the geometry macro, inside `dir` |
+| `layerPattern`, `stavePattern` | — | name prefixes of the CAD layers and staves |
+| `activeVolume`, `coldPlateVolume` | — | exact names of the silicon and of the cold plate (in the same assembly as the silicon) |
+| `sensorFront` | `awayFromColdPlate` | where the chip front (sensor +y, epitaxial layer) faces: `awayFromColdPlate`, `towardColdPlate`, `beam` |
+| `nModules` | `11` | TRK modules per stave, along the active volume |
+| `moduleGap`, `zOffset` | `0`, `0` | gap between modules and shift of the module row along z [cm] |
+| `nativeServices` | `true` | build the native ML services of `TRKServices`. `false` also removes the carbon fibre shell between ML and OT and the services of the ML disks, which are built by the same function |
+
+The CAD names have no default: they belong to the model, not to O2, and the build stops if one of
+them is not set. A template with all the parameters is installed in
+`$O2_ROOT/share/Detectors/TRK/simulation/data/TRKMLCAD_template.ini`. Every run writes the values it
+used to `o2sim_configuration.ini`.
+
+### The CAD folder
+
+`TRKMLCAD.dir` is the folder written by `o2-cad-to-tgeo`, unchanged:
+
+```
+cad_ml/
+├── geom.C            loads the payloads by their ABSOLUTE paths
+└── shape_*.root, surfaces_*.bin, facets_*.bin …   payloads (which ones depends on the conversion options)
+```
+
+The builder runs `<TRKMLCAD.dir>/<TRKMLCAD.macro>`, i.e. `<TRKMLCAD.dir>/geom.C` by default. Because
+the payload paths are absolute, the folder works where it was converted. The materials are the ones
+the converter wrote into `geom.C` from the BOM.
+To use your own material definitions, edit `geom.C` to `#include` your header by its absolute path
+(`#include "/path/to/MyMaterials.h"`) and use its media in place of the converter's. Give its media
+IDs far from those of O2 (e.g. from 5001).
+
+### Running
+
+Convert the STEP file (materials from a BOM as described in CADSupport; `--in-field` gives the CAD
+media the field tracking parameters):
+
+```bash
+o2-cad-to-tgeo model.step \
+    --output-folder cad_ml -o geom.C --csg auto --exact-surfaces auto --mesh \
+    --materials-csv bom.csv --in-field
+```
+
+The required parameters, all on the command line (the others keep their defaults):
+
+```bash
+CAD_NAMES="TRKMLCAD.layerPattern=<layer prefix>;TRKMLCAD.stavePattern=<stave prefix>;TRKMLCAD.activeVolume=<silicon name>;TRKMLCAD.coldPlateVolume=<cold plate name>"
+o2-sim-serial-run5 -n 1 -g pythia8hi -m A3IP TRK \
+  --configKeyValues "TRKBase.layoutML=kCAD;TRKMLCAD.dir=$PWD/cad_ml;$CAD_NAMES"
+```
+
+Alternatively, keep the CAD names in a file: copy the template, fill in the names and pass the copy
+with `--configFile`; the rest stays on the command line (`--configKeyValues` is applied after
+`--configFile`, so it can override any value of the file):
+
+```bash
+cp $O2_ROOT/share/Detectors/TRK/simulation/data/TRKMLCAD_template.ini my_model.ini
+# edit my_model.ini: layerPattern, stavePattern, activeVolume, coldPlateVolume
+o2-sim-serial-run5 -n 1 -g pythia8hi -m A3IP TRK \
+  --configFile my_model.ini \
+  --configKeyValues "TRKBase.layoutML=kCAD;TRKMLCAD.dir=$PWD/cad_ml"
+```
+
+For example, for a STEP model, with the other parameters at their default, the .ini file can be written as:
+
+```ini
+[TRKMLCAD]
+# folder written by o2-cad-to-tgeo (absolute path)
+dir = <directory containing geom.C and the payloads>
+# file name of the geometry macro, inside dir (default)
+macro = geom.C
+layerPattern = ML_L
+stavePattern = Stave_
+activeVolume = silicon
+coldPlateVolume = SOLID
+```
+
+### Checking the log
+
+With the output of `o2-sim` saved to a file (e.g. `o2-sim-serial-run5 ... 2>&1 | tee sim.log`), the
+messages of the kCAD builder (one line per layer `TRK ML<i> <- CAD ...` with what it found, warnings,
+errors) are:
+
+```bash
+grep -E "\]\[(INFO|WARN|ERROR|FATAL)\].*(CAD|[Aa]ctive volume)" sim.log
+```
+
+and only the warnings and errors:
+
+```bash
+grep -E "\]\[(WARN|ERROR|FATAL)\].*(CAD|[Aa]ctive volume)" sim.log
+```
+
+The `[INFO]`/`[WARN]` prefix leaves out the material table printed later by Geant4, which also
+contains `TRKMLCAD_` names. With `kCAD` the summary of the TRK configuration at the start of the log
+and `alice3_TRK_layout.txt` still describe the native ML (r = 7, 9, 12, 20, 30 cm), and the ML
+`Creating layer` lines (also printed when the modules are made) do not describe the CAD layers: those
+native layers are not built, the `TRK ML<i> <- CAD` lines give the real ones.
 
 ## Additional options for forward disks
 

@@ -22,6 +22,7 @@
 #include <TRKBase/GeometryTGeo.h>
 #include <TRKBase/Specs.h>
 #include <TRKBase/TRKBaseParam.h>
+#include <TRKBase/TRKMLCADParam.h>
 #include <TRKSimulation/TRKServices.h>
 
 #include <Rtypes.h>
@@ -139,9 +140,16 @@ void TRKServices::createServices(TGeoVolume* motherVolume)
   createMaterials();
   createVacuumCompositeShape();
   auto& trkPars = TRKBaseParam::Instance();
+  // with the ML from CAD, the native ML services can be left out (for a CAD that has its own)
+  const bool mlServices = trkPars.getLayoutML() != kCAD || TRKMLCADParam::Instance().nativeServices;
+  if (!mlServices) {
+    LOGP(info, "TRK services: native ML services not built (TRKMLCAD.nativeServices=false)");
+  }
   if (trkPars.getLayoutSRV() == kLOISymm) {
     LOGP(info, "TRK services: LoI version");
-    createMiddleServices(vol);
+    if (mlServices) {
+      createMiddleServices(vol);
+    }
     createOuterDisksServices(vol);
     createOuterBarrelServices(vol);
   } else {
@@ -149,7 +157,9 @@ void TRKServices::createServices(TGeoVolume* motherVolume)
     if (trkPars.includeLowServices) {
       createServicesAroundBeamPipe(vol);
     }
-    createMLServicesPeacock(vol);
+    if (mlServices) {
+      createMLServicesPeacock(vol);
+    }
     createOTServicesPeacock(vol);
     createOTBarrelWalls(vol);
   }

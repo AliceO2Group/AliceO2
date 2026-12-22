@@ -16,6 +16,7 @@
 #include "TRKBase/Specs.h"
 #include "TRKBase/TRKBaseParam.h"
 #include "DataFormatsTRKFT3/Hit.h"
+#include "TRKSimulation/TRKMLCADBuilder.h"
 #include "TRKSimulation/VDGeometryBuilder.h"
 #include "TRKSimulation/VDSensorRegistry.h"
 #include <TGeoVolume.h>
@@ -431,8 +432,21 @@ void Detector::createGeometry()
   char vstrng[100] = "TRKVol";
   vTRK->SetTitle(vstrng);
 
+  auto& trkPars = TRKBaseParam::Instance();
+
+  // ML layers from a CAD package instead of TRKMLLayer (TRKBase.layoutML=kCAD); the OT stays native
+  const bool cadML = trkPars.getLayoutML() == kCAD;
+  if (cadML && trkPars.getLayoutMLOT() == kCylindrical) {
+    LOGP(fatal, "TRKBase.layoutML=kCAD needs a segmented MLOT layout (kSegmented or kSimplifiedRealistic), not kCylindrical");
+  }
   for (auto& layer : mLayers) {
+    if (cadML && layer->getNumber() < constants::ML::nLayers) {
+      continue;
+    }
     layer->createLayer(vTRK);
+  }
+  if (cadML) {
+    createMLFromCAD(vTRK);
   }
 
   // Add service for inner tracker
@@ -440,8 +454,6 @@ void Detector::createGeometry()
 
   // Build the VD using the petal builder
   // Choose the VD design based on TRKBaseParam.layoutVD
-  auto& trkPars = TRKBaseParam::Instance();
-
   o2::trk::clearVDSensorRegistry();
 
   if (trkPars.irisOpenFraction > 0.f && (trkPars.layoutVD == kIRISFullCyl || trkPars.layoutVD == kIRISFullCyl3InclinedWalls)) {
