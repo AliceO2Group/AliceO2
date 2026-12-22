@@ -549,20 +549,16 @@ void AlignmentSpec::buildHierarchy()
 bool AlignmentSpec::getTransportJacobian(const TrackD& track, double xTo, double alphaTo, gbl::Matrix5d& jac, gbl::Matrix5d& err)
 {
   auto prop = o2::base::PropagatorD::Instance();
-  const auto bz = prop->getNominalBz();
   const auto minStep = std::sqrt(std::numeric_limits<double>::epsilon());
   const gbl::Vector5d x0(track.getParams());
-  auto trackC = track;
-  o2::track::TrackParD* refLin{nullptr};
-  if (mParams->useStableRef) {
-    refLin = &trackC;
-  }
 
   auto propagate = [&](gbl::Vector5d& p) -> bool {
     TrackD tmp(track);
     for (int i{0}; i < track::kNParams; ++i) {
       tmp.setParam(p[i], i);
     }
+    // the reference is propagated together with the track, hence it must restart from the unperturbed state at every call
+    o2::track::TrackParD ref(track), *refLin = mParams->useStableRef ? &ref : nullptr;
     if (!prop->propagateToAlphaX(tmp, refLin, alphaTo, xTo, false, mParams->maxSnp, mParams->maxStep, 1, mParams->corrType)) {
       return false;
     }
