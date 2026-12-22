@@ -87,3 +87,8 @@ o2_add_test(LTOFIntegration
             SOURCES test/testLTOFIntegration.cxx
             COMPONENT_NAME ReconstructionDataFormats
             PUBLIC_LINK_LIBRARIES O2::ReconstructionDataFormats)
+
+o2_add_test(TrackLinRef
+            SOURCES test/testTrackLinRef.cxx
+            COMPONENT_NAME ReconstructionDataFormats
+            PUBLIC_LINK_LIBRARIES O2::ReconstructionDataFormats)

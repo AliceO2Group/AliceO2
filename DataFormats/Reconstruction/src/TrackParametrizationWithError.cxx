@@ -49,6 +49,9 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, valu
   //----------------------------------------------------------------
   // propagate this track to the plane X=xk (cm) in the field "b" (kG)
   //----------------------------------------------------------------
+  if (this->getAbsCharge() == 0) {
+    bz = 0;
+  }
   value_t dx = xk - this->getX();
   if (gpu::CAMath::Abs(dx) < constants::math::Almost0) {
     return true;
@@ -204,7 +207,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, Trac
   linRef0 = linRef1; // update reference track
   this->setX(xk);
   this->setY(linRef1.getY() + diff[kY] + f02 * diff[kSnp] + f04 * diff[kQ2Pt]);
-  this->setZ(linRef1.getZ() + diff[kZ] + f13 * diff[kTgl] + f14 * diff[kQ2Pt]);
+  this->setZ(linRef1.getZ() + diff[kZ] + f12 * diff[kSnp] + f13 * diff[kTgl] + f14 * diff[kQ2Pt]);
   this->setSnp(snpUpd);
   this->setTgl(linRef1.getTgl() + diff[kTgl]);
   this->setQ2Pt(linRef1.getQ2Pt() + diff[kQ2Pt]);
@@ -377,7 +380,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::rotate(value_t alpha, TrackP
   auto cspRef1Inv = value_t(1) / cspRef1;
   auto j3 = -snpRef1 * cspRef1Inv;          // -pYmod/pXmod = -tg_pho = -sin_phi_mod / cos_phi_mod
   auto j4 = -linRef1.getTgl() * cspRef1Inv; // -pZmod/pXmod = -tgl_mod / cos_phi_mod
-  auto j5 = linRef1.getCurvature(bz);
+  auto j5 = -linRef1.getCurvature(bz);      // -dsnp/dX
   //       Y  Z Sin DzDs q/p  X
   //  { {  1, 0, 0,  0,  0,  j3 }, // Y
   //    {  0, 1, 0,  0,  0,  j4 }, // Z
@@ -621,7 +624,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, cons
   }
   value_t crv = (gpu::CAMath::Abs(b[2]) < constants::math::Almost0) ? 0.f : this->getCurvature(b[2]);
   if (gpu::CAMath::Abs(crv) < constants::math::Almost0) {
-    return propagateTo(xk, 0.);
+    return propagateTo(xk, b[2]); // straight track, but its derivatives over q/pt depend on the field
   }
   value_t x2r = crv * dx;
   value_t f1 = this->getSnp(), f2 = f1 + x2r;
@@ -794,7 +797,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, Trac
   // preliminary calculations to find the step size
   value_t crv = (gpu::CAMath::Abs(b[2]) < constants::math::Almost0) ? 0.f : linRef0.getCurvature(b[2]);
   if (gpu::CAMath::Abs(crv) < constants::math::Almost0) {
-    return propagateTo(xk, linRef0, 0.);
+    return propagateTo(xk, linRef0, b[2]); // straight reference, but the derivatives over q/pt depend on the field
   }
   value_t kb = b[2] * constants::math::B2C, x2r = crv * dx;
   // evaluate in double prec.
@@ -840,7 +843,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, Trac
                               vecLab[6]};
 
   // Do the helix step
-  value_t q = this->getCharge();
+  value_t q = linRef0.getCharge();
   g3helx3(q * bb, step, vect);
 
   // Rotate back to the Global System
@@ -908,7 +911,7 @@ GPUd() bool TrackParametrizationWithError<value_T>::propagateTo(value_t xk, Trac
   }
   this->setX(xk);
   this->setY(linRef1.getY() + diff[kY] + f02 * diff[kSnp] + f04 * diff[kQ2Pt]);
-  this->setZ(linRef1.getZ() + diff[kZ] + f13 * diff[kTgl] + f14 * diff[kQ2Pt]);
+  this->setZ(linRef1.getZ() + diff[kZ] + f12 * diff[kSnp] + f13 * diff[kTgl] + f14 * diff[kQ2Pt]);
   this->setSnp(snpUpd);
   this->setTgl(linRef1.getTgl() + diff[kTgl]);
   this->setQ2Pt(linRef1.getQ2Pt() + diff[kQ2Pt]);
@@ -1514,10 +1517,9 @@ GPUd() bool TrackParametrizationWithError<value_T>::correctForMaterial(value_t x
   value_t cC22(0.f), cC33(0.f), cC43(0.f), cC44(0.f);
   if (x2x0 != 0.f) {
     value_t beta2 = p02 / e2, theta2 = kMSConst2 / (beta2 * p02) * gpu::CAMath::Abs(x2x0);
-    value_t fp34 = this->getTgl();
+    value_t fp34 = this->getTgl() * this->getCharge2Pt();
     if (charge2 != 1) {
       theta2 *= charge2;
-      fp34 *= this->getCharge2Pt();
     }
     if (theta2 > constants::math::PI * constants::math::PI) {
       return false;
@@ -1663,10 +1665,9 @@ GPUd() bool TrackParametrizationWithError<value_T>::correctForMaterial(TrackPara
   value_t cC22(0.f), cC33(0.f), cC43(0.f), cC44(0.f);
   if (x2x0 != 0.f) {
     value_t beta2 = p02 / e2, theta2 = kMSConst2 / (beta2 * p02) * gpu::CAMath::Abs(x2x0);
-    value_t fp34 = linRef.getTgl();
+    value_t fp34 = linRef.getTgl() * linRef.getCharge2Pt();
     if (charge2 != 1) {
       theta2 *= charge2;
-      fp34 *= linRef.getCharge2Pt();
     }
     if (theta2 > constants::math::PI * constants::math::PI) {
       return false;
