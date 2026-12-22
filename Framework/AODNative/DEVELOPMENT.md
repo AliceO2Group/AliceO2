@@ -304,9 +304,9 @@ which has not shown yet which trees are read.
 
 The next DF is the one after the current in the read order DPL uses:
 `DataInputDescriptor` passes its `listOfTimeFrameNumbers` through
-`AODInputFile::setReadOrder()`. `RootFile::dataFrames()` could not stand in for
-it: with a parentFiles map, DataInputDirector sorts by parent file with an
-unstable sort, so DFs of the same parent can come in a different order.
+`AODInputFile::setReadOrder()`. With a parentFiles map it sorts by parent file, then
+DF number, matching the parent's own order. After a wrong guess (DFs missing in the
+child) the next lookahead waits for the old one, as they share the `RootFile` copy.
 
 Also: `readStringMap()` results are cached (parentFiles was read twice at open).
 

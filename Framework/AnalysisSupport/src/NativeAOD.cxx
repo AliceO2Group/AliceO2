@@ -200,6 +200,10 @@ void NativeAODFileSystem::startLookahead(std::string const& afterDF, std::vector
   if (it == mDataFrames.end() || ++it == mDataFrames.end()) {
     return;
   }
+  // A wrongly guessed lookahead can still be reading from mLookaheadFile.
+  if (mLookahead.valid()) {
+    mLookahead.wait();
+  }
   mLookaheadDF = *it;
   // Errors are left to the normal path, which reports them when the DF is read.
   mLookahead = std::async(std::launch::async, [file = mLookaheadFile, df = *it, trees = std::move(trees), options = mOptions, pool = mPool]() -> std::optional<Lookahead> {
