@@ -210,6 +210,11 @@ void OrtModel::resetSession()
 }
 
 // Getters
+Ort::Session* OrtModel::getSession()
+{
+  return mPImplOrt->session.get();
+}
+
 Ort::SessionOptions* OrtModel::getSessionOptions()
 {
   return &mPImplOrt->sessionOptions;

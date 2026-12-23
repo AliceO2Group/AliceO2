@@ -29,6 +29,7 @@
 
 namespace Ort
 {
+struct Session;
 struct SessionOptions;
 struct MemoryInfo;
 struct Env;
@@ -61,6 +62,7 @@ class OrtModel
   std::vector<std::vector<int64_t>> getNumOutputNodes() const { return mOutputShapes; }
   std::vector<std::string> getInputNames() const { return mInputNames; }
   std::vector<std::string> getOutputNames() const { return mOutputNames; }
+  Ort::Session* getSession();
   Ort::SessionOptions* getSessionOptions();
   Ort::MemoryInfo* getMemoryInfo();
   Ort::Env* getEnv();
