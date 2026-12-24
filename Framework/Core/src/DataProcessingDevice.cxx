@@ -2068,8 +2068,9 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
         for (; pi + 2 < finalSplitPayloadIndex; pi += 2) {
           // Relay and the views read every header of the block: they must all be the same kind.
           auto* partHeader = parts.At(pi + 2)->GetData();
-          auto* pdh = o2::header::get<DataHeader*>(partHeader);
-          if (!pdh || pdh->splitPayloadParts != dh->splitPayloadParts || pdh->splitPayloadIndex == pdh->splitPayloadParts || !o2::header::get<DataProcessingHeader*>(partHeader)) {
+          auto partHeaderSize = parts.At(pi + 2)->GetSize();
+          auto* pdh = o2::header::get<DataHeader*>(partHeader, partHeaderSize);
+          if (!pdh || pdh->splitPayloadParts != dh->splitPayloadParts || pdh->splitPayloadIndex == pdh->splitPayloadParts || !o2::header::get<DataProcessingHeader*>(partHeader, partHeaderSize)) {
             O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "handle_data", "DataHeader of split part %zu inconsistent with the first one", pi + 2);
             insertInputInfo(pi + 2, 0, InputType::Invalid, info.id);
             continue;
@@ -2129,7 +2130,7 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
             nPayloadsPerHeader = nMessages - 1;
           } else {
             // multiple header-payload pairs
-            auto dh = o2::header::get<DataHeader*>(parts.At(headerIndex)->GetData());
+            auto dh = o2::header::get<DataHeader*>(parts.At(headerIndex)->GetData(), parts.At(headerIndex)->GetSize());
             nMessages = dh->splitPayloadParts > 0 ? dh->splitPayloadParts * 2 : 2;
             nPayloadsPerHeader = 1;
             ii += (nMessages / 2) - 1;
