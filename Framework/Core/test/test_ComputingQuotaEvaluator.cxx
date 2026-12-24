@@ -263,12 +263,12 @@ TEST_CASE("TestComputingQuotaEvaluator")
   auto shm = [](int64_t mb, int64_t runtime) { return ComputingQuotaOffer{.sharedMemory = mb * 1000000, .runtime = runtime}; };
   auto ts = ComputingQuotaOffer{.timeslices = 1, .runtime = 10000};
 
-  // G (QuotaFindings.ghost): S (slot 2) is marked, then expires; the reader runs on C + T.
+  // G (QuotaFindings.ghost): S (slot 2) is looked at by a failed select, then expires; the reader runs on C + T.
   ComputingQuotaEvaluator g{ref};
   std::vector<ComputingQuotaOffer> g1{shm(100, 150), shm(100, 10)};
   g.updateOffers(g1, 100);
   REQUIRE(!run(g, 120));
-  REQUIRE(g.mOffers[2].user == 1);
+  REQUIRE(g.mOffers[2].user == -1);
   std::vector<ComputingQuotaOffer> g2{ts, shm(100, 10)};
   g.updateOffers(g2, 200);
   REQUIRE(!run(g, 300));
@@ -279,14 +279,14 @@ TEST_CASE("TestComputingQuotaEvaluator")
   CHECK(g.mStats.totalExpiredTimeslices == 0);
   CHECK(held(g) == 0);
 
-  // G2 (QuotaFindings.g2): G (slot 3) and Y (slot 5) are marked, G expires, the reader
+  // G2 (QuotaFindings.g2): G (slot 3) and Y (slot 5) are looked at, G expires, the reader
   // runs on C + X. One timeslice is consumed, Y is still held.
   ComputingQuotaEvaluator q{ref};
   std::vector<ComputingQuotaOffer> q1{ts, shm(100, 10), shm(50, 150), shm(100, 10), shm(100, 10)};
   q.updateOffers(q1, 100);
   REQUIRE(!run(q, 120));
-  REQUIRE(q.mOffers[3].user == 1);
-  REQUIRE(q.mOffers[5].user == 1);
+  REQUIRE(q.mOffers[3].user == -1);
+  REQUIRE(q.mOffers[5].user == -1);
   std::vector<ComputingQuotaOffer> q2{ts, shm(100, 10), shm(100, 10)};
   q.updateOffers(q2, 200);
   REQUIRE(!run(q, 300));
@@ -297,4 +297,23 @@ TEST_CASE("TestComputingQuotaEvaluator")
   CHECK(q.mStats.totalExpiredTimeslices == 0);
   CHECK(held(q) == 1);
   CHECK(q.mOffers[5].timeslices == 1);
+
+  // With a thread pool the loop selects on whichever stream is free, so the stream of a
+  // failed select may never run, nor dispose. Its select must leave the offers free for
+  // the next select on another stream, and for the expiry.
+  ComputingQuotaEvaluator s{ref};
+  std::vector<ComputingQuotaOffer> s1{ts, shm(95, 10000)};
+  s.updateOffers(s1, 0);
+  REQUIRE(!s.selectOffer(2, reader.request, 1));
+  std::vector<ComputingQuotaOffer> s2{shm(100, 10000)};
+  s.updateOffers(s2, 2);
+  CHECK(s.selectOffer(3, reader.request, 3));
+  s.consume(3, consumeTimeslice, reportTimeslice);
+  s.handleExpired(reportExpiredOffer);
+  s.dispose(3);
+  CHECK(!s.selectOffer(2, reader.request, 4));
+  REQUIRE(!s.selectOffer(3, reader.request, 20000));
+  s.handleExpired(reportExpiredOffer);
+  CHECK(s.mStats.totalConsumedTimeslices == 1);
+  CHECK(s.mStats.totalExpiredBytes == 195000000);
 }
