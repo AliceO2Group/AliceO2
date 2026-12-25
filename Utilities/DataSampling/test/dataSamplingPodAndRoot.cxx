@@ -89,8 +89,8 @@ WorkflowSpec defineDataProcessing(ConfigContext const&)
   DataProcessorSpec qcTaskTpc{
     "qcTaskTpc",
     Inputs{
-      { "TPC_CLUSTERS_S",   {"DS", "simpleQcTask0"}},
-      { "TPC_CLUSTERS_P_S", {"DS", "simpleQcTask1"}}
+      { "TPC_CLUSTERS_S",   {"DS", "simpleQcTask0"}, Lifetime::Sporadic},
+      { "TPC_CLUSTERS_P_S", {"DS", "simpleQcTask1"}, Lifetime::Sporadic}
     },
     Outputs{},
     AlgorithmSpec{
@@ -182,8 +182,8 @@ WorkflowSpec defineDataProcessing(ConfigContext const&)
   DataProcessorSpec rootQcTask{
     "rootQcTask",
     {
-      InputSpec{ "TST_HISTOS_S", {"DS", "rootQcTask0"}},
-      InputSpec{ "TST_STRING_S", {"DS", "rootQcTask1"}},
+      InputSpec{ "TST_HISTOS_S", {"DS", "rootQcTask0"}, Lifetime::Sporadic},
+      InputSpec{ "TST_STRING_S", {"DS", "rootQcTask1"}, Lifetime::Sporadic},
     },
     Outputs{},
     AlgorithmSpec{
