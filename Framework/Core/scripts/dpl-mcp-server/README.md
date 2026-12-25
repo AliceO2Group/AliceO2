@@ -5,7 +5,7 @@ An MCP server that connects to a running DPL driver's `/status` WebSocket endpoi
 ## Requirements
 
 ```bash
-pip install mcp websockets
+pip install "mcp<2" websockets
 # or install the package directly:
 pip install ./Framework/Core/scripts/dpl-mcp-server/
 ```

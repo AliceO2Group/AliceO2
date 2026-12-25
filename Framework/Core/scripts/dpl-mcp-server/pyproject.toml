@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "MCP server for monitoring DPL (Data Processing Layer) workflows"
 requires-python = ">=3.11"
 dependencies = [
-    "mcp>=1.0.0",
+    "mcp>=1.0.0,<2",
     "websockets>=12.0",
 ]
 

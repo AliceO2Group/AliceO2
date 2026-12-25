@@ -25,7 +25,7 @@ takes no command-line arguments, workflows are attached at run time with
 
 ```sh
 cd Framework/Core/scripts/dpl-mcp-server
-python3 -m venv .venv && .venv/bin/pip install mcp websockets
+python3 -m venv .venv && .venv/bin/pip install "mcp<2" websockets
 claude mcp add dpl -- "$PWD/.venv/bin/python3" "$PWD/dpl_mcp_server.py"
 ```
 
