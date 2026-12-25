@@ -32,6 +32,7 @@ target_link_libraries(
           O2::Steer
           O2::TPCWorkflow
           O2::ZDCBase
+          O2::TOFWorkflowUtils
 )
 
 target_include_directories(AODProducerWorkflow INTERFACE include)

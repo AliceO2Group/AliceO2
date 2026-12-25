@@ -78,9 +78,6 @@ class TOFDPLClustererTask
     LOG(debug) << "Is calibration from cluster on? " << mIsCalib;
     LOG(debug) << "DeltaTime for clusterization = " << mTimeWin << " ps";
     LOG(debug) << "Is cosmics? " << mIsCosmic;
-
-    mMultPerLongBC.resize(o2::base::GRPGeomHelper::instance().getNHBFPerTF() * o2::constants::lhc::LHCMaxBunches);
-    std::fill(mMultPerLongBC.begin(), mMultPerLongBC.end(), 0);
   }
 
   void finaliseCCDB(o2::framework::ConcreteDataMatcher matcher, void* obj)
@@ -107,6 +104,11 @@ class TOFDPLClustererTask
     // only the timer, the calibration and the CCDB updates are shared by the TFs being processed, under mMutex:
     // the rest is per TF, so that several TFs can be clustered at once (DPL label "reentrant")
     std::unique_lock lock(mMutex);
+    updateTimeDependentParams(pc);
+
+    mMultPerLongBC.resize(o2::base::GRPGeomHelper::instance().getNHBFPerTF() * o2::constants::lhc::LHCMaxBunches);
+    std::fill(mMultPerLongBC.begin(), mMultPerLongBC.end(), 0);
+
     mTimer.Start(false);
     auto multPerLongBC = mMultPerLongBC; // multiplicity counters, all zero
     DigitDataReader reader;
@@ -117,13 +119,13 @@ class TOFDPLClustererTask
     CosmicProcessor cosmicProcessor;
     std::vector<Cluster> clustersArray;
     MCLabelContainer clsLabels;
+    std::vector<float> effInROW;
 
     // get digit data
     auto digits = pc.inputs().get<gsl::span<o2::tof::Digit>>("tofdigits");
     auto row = pc.inputs().get<gsl::span<o2::tof::ReadoutWindowData>>("readoutwin");
     auto dia = pc.inputs().get<o2::tof::Diagnostic*>("diafreq");
     auto patterns = pc.inputs().get<pmr::vector<unsigned char>>("patterns");
-    updateTimeDependentParams(pc);
     const auto& tinfo = pc.services().get<o2::framework::TimingInfo>();
     clusterer->setFirstOrbit(tinfo.firstTForbit);
 
@@ -170,6 +172,15 @@ class TOFDPLClustererTask
       cosmicProcessor.clear();
     }
 
+    // compute static acceptance (per TF)
+    bool isOffAcceptance[o2::tof::Geo::NCHANNELS];
+    for (int ch = 0; ch < o2::tof::Geo::NCHANNELS; ch++) {
+      isOffAcceptance[ch] = calibApi->isOff(ch) ||       // if channel off
+                            calibApi->isNoisy(ch) ||     // if channel noisy
+                            calibApi->isProblematic(ch); // if channel off due to calibration issues
+    }
+
+    effInROW.reserve(row.size());
     for (unsigned int i = 0; i < row.size(); i++) {
       //fill trm pattern but process them in clusterize since they are for readout windows
       calibApi->resetTRMErrors();
@@ -211,6 +222,18 @@ class TOFDPLClustererTask
       } else {
         clusterer->process(reader, clustersArray, nullptr);
       }
+
+      // counts active channels withing readout window
+      int nactivech = 0;
+      for (int ch = 0; ch < o2::tof::Geo::NCHANNELS; ch++) {
+        if (!isOffAcceptance[ch] && !calibApi->isChannelError(ch)) {
+          nactivech++;
+        }
+      }
+      const int real_channels = o2::tof::Geo::NCHANNELS - 3 * o2::tof::Geo::NSTRIPA * o2::tof::Geo::NPADS; // 96*91*18 - 96*15*3(PHOS HOLES)
+      const float ideal_Acceptance_inv = 1.f / real_channels;
+      float real_Acceptance = nactivech * ideal_Acceptance_inv;
+      effInROW.push_back(real_Acceptance);
     }
     LOG(debug) << "TOF CLUSTERER : TRANSFORMED " << digits.size()
                << " DIGITS TO " << clustersArray.size() << " CLUSTERS";
@@ -235,6 +258,8 @@ class TOFDPLClustererTask
     // send clusters
     pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERS", 0}, clustersArray);
     pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERSMULT", 0}, multPerLongBC);
+    pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "EFFINROW", 0}, effInROW);
+
     // send labels
     if (mUseMC) {
       pc.outputs().snapshot(Output{o2::header::gDataOriginTOF, "CLUSTERSMCTR", 0}, clsLabels);
@@ -339,6 +364,7 @@ o2::framework::DataProcessorSpec getTOFClusterizerSpec(bool useMC, bool useCCDB,
   std::vector<OutputSpec> outputs;
   outputs.emplace_back(o2::header::gDataOriginTOF, "CLUSTERS", 0, Lifetime::Timeframe);
   outputs.emplace_back(o2::header::gDataOriginTOF, "CLUSTERSMULT", 0, Lifetime::Timeframe);
+  outputs.emplace_back(o2::header::gDataOriginTOF, "EFFINROW", 0, Lifetime::Timeframe);
   if (useMC) {
     outputs.emplace_back(o2::header::gDataOriginTOF, "CLUSTERSMCTR", 0, Lifetime::Timeframe);
   }
