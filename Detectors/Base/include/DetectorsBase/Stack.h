@@ -16,6 +16,7 @@
 #ifndef ALICEO2_DATA_STACK_H_
 #define ALICEO2_DATA_STACK_H_
 
+#include "DetectorsBase/TrackTransportRules.h"
 #include "DetectorsCommonDataFormats/DetID.h"
 #include "FairGenericStack.h"
 #include "SimulationDataFormat/MCTrack.h"
@@ -25,11 +26,14 @@
 #include "Rtypes.h"
 #include "TParticle.h"
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <stack>
 #include <utility>
 #include <functional>
+#include <stdexcept>
+#include <vector>
 
 class TClonesArray;
 class TRefArray;
@@ -172,6 +176,8 @@ class Stack : public FairGenericStack
   /// Increment number of hits for the current track in a given detector
   /// \param iDet  Detector unique identifier
   void addHit(int iDet);
+  /// Mark the actual current signal contributor without changing legacy hit/retention bookkeeping.
+  void addDetectorContribution(int iDet);
   /// Mark the current track as contributing to a hit created by another track
   /// \param iDet  Detector unique identifier
   void modifiesHit(int iDet);
@@ -189,6 +195,10 @@ class Stack : public FairGenericStack
 
   std::vector<MCTrack> const* const getMCTracks() const { return mTracks; }
 
+  /// Classify a birth track at PreTrack; false means stop transport before any hit.
+  bool transportTrack(const TParticle& particle, double eventX, double eventY, double eventZ);
+  bool hasTrackTransportModel() const { return static_cast<bool>(mTransportTrack); }
+
   /// Clone for worker (used in MT mode only)
   FairGenericStack* CloneStack() const override;
 
@@ -200,9 +210,13 @@ class Stack : public FairGenericStack
 
   // initialize Stack from external vector containing primaries
 
-  void initFromPrimaries(std::vector<TParticle>& primaries)
+  void initFromPrimaries(std::vector<TParticle>& primaries, const std::vector<double>& motherPdgs = {})
   {
+    if (!motherPdgs.empty() && motherPdgs.size() != primaries.size()) {
+      throw std::invalid_argument("Primary mother context must match the input chunk size");
+    }
     Reset();
+    mPrimaryMotherPdgs = motherPdgs;
     for (auto p : primaries) {
       Int_t doTrack = 0;
       if (p.TestBit(ParticleStatus::kToBeDone)) {
@@ -213,6 +227,9 @@ class Stack : public FairGenericStack
     mNumberOfPrimaryParticles = primaries.size();
     mNumberOfEntriesInParticles = mNumberOfPrimaryParticles;
   }
+
+  /// Full-event generator mother context for primary inference; never a secondary lookup.
+  double getPrimaryMotherPdg(int trackID) const;
 
   void setExternalMode(bool m) { mIsExternalMode = m; }
 
@@ -254,6 +271,16 @@ class Stack : public FairGenericStack
 
   typedef std::function<bool(const TParticle& p, const std::vector<TParticle>& particles)> TransportFcn;
 
+  /// Scores a batch of birth states in one model evaluation: particles, first-mother PDGs, event vertex x/y/z -> scores
+  /// (NaN for an invalid prediction, which always keeps the track).
+  using TrackScoreFcn = std::function<void(const std::vector<TParticle>&, const std::vector<double>&, double, double, double, std::vector<float>&)>;
+
+  /// Install a track scorer and its pruning rules. The ONNX configuration of the StackParam does this itself.
+  void setTrackScorer(TrackScoreFcn scorer, double threshold, bool scoreSecondaries, bool shadow, bool protectOptical, bool protectSecondaries);
+
+  /// Install the extra rejection rules (cone protection text "z:rmax;...", threshold per particle type and momentum).
+  void setTrackRules(const std::string& cones, o2::data::detail::ThresholdTable thresholds = {});
+
  private:
   /// STL stack (FILO) used to handle the TParticles for tracking
   /// stack entries refer to
@@ -272,6 +299,7 @@ class Stack : public FairGenericStack
   // keep primary particles in its original form
   // (mainly for the PopPrimaryParticleInterface
   std::vector<TParticle> mPrimaryParticles;
+  std::vector<double> mPrimaryMotherPdgs; //! event-global mother PDGs, indexed by local primary ID
 
   /// vector of reduced/pruned tracks written to the output
   std::vector<o2::MCTrack>* mTracks;
@@ -312,6 +340,44 @@ class Stack : public FairGenericStack
   bool mDoTrackSeeding = false; // whether to do track based seeding
 
   TransportFcn mTransportPrimary = [](const TParticle& p, const std::vector<TParticle>& particles) { return false; }; //! a function to inhibit the tracking of a particle
+
+  TrackScoreFcn mTransportTrack; //! ONNX score for primaries and secondaries
+
+  /// Birth state of a created secondary that still waits for its score. Siblings are scored together, at the PreTrack
+  /// of the first one that is popped, so that the model is evaluated once per batch instead of once per track.
+  struct PendingTrackScore {
+    Int_t trackId;
+    Int_t parentId;
+    Int_t pdg;
+    Double_t px, py, pz, e, vx, vy, vz, t;
+  };
+  std::vector<PendingTrackScore> mPendingScores; //! secondaries created but not yet scored
+
+  double mOnnxThreshold = 1.;                       //! scores at or above are rejected
+  o2::data::detail::ConeProtection mOnnxCones;      //! tracks flying towards these planes are never rejected
+  o2::data::detail::ThresholdTable mOnnxThresholds; //! optional threshold per particle type and momentum
+  bool mOnnxApplySigmoid = false;                   //!
+  bool mOnnxInvert = false;                         //!
+  bool mOnnxSecondaries = false;                    //! secondaries are scored
+  bool mOnnxShadow = false;                         //! score everything, reject nothing
+  bool mOnnxProtectOptical = false;                 //! optical photons are never scored nor rejected (outside of shadow mode)
+  bool mOnnxProtectSecondaries = false;             //! transport secondaries are never rejected
+
+  // statistics of the track scoring, reported when the stack is destroyed
+  uint64_t mTracksCreated = 0;       //! entries pushed to the stack (primaries are not counted)
+  uint64_t mScoredRoots = 0;         //! roots scored
+  uint64_t mScoredSecondaries = 0;   //! secondaries scored
+  uint64_t mScoreBatches = 0;        //! model evaluations
+  uint64_t mProtectedSkipped = 0;    //! tracks that were protected and therefore not scored
+  uint64_t mRejectedRoots = 0;       //! roots stopped
+  uint64_t mRejectedSecondaries = 0; //! secondaries stopped
+
+  /// Track entry by global track ID (primaries live in mTracks, secondaries in mParticles)
+  MCTrack* trackForScoring(int trackId);
+  /// First-mother PDG of a track as seen by the model (0: no mother, NaN: mother not available)
+  double motherPdgForScoring(int parentId);
+  /// Score all pending secondaries in one model evaluation
+  void scorePendingTracks(double eventX, double eventY, double eventZ);
 
   // storage for track references
   std::vector<o2::TrackReference>* mTrackRefs = nullptr; //!

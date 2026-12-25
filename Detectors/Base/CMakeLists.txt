@@ -53,6 +53,7 @@ o2_add_library(DetectorsBase
                                      O2::SimulationDataFormat
                                      O2::SimConfig
                                      O2::CCDB
+                                     O2::ML
                                      O2::GPUDataTypes
                                      MC::VMC
                                      TBB::tbb
@@ -145,6 +146,14 @@ if(BUILD_SIMULATION)
       ENVIRONMENT O2_ROOT=${CMAKE_BINARY_DIR}/stage
                 VMCWORKDIR=${CMAKE_BINARY_DIR}/stage/${CMAKE_INSTALL_DATADIR})
   endif()
+
+  o2_add_test(
+    DetectorContributionTruth
+    SOURCES test/testDetectorContributionStandalone.cxx
+    COMPONENT_NAME DetectorsBase
+    NO_BOOST_TEST
+    PUBLIC_LINK_LIBRARIES O2::DetectorsBase
+    LABELS detectorsbase)
 
   o2_add_test(
     MCStack
