@@ -101,6 +101,19 @@ struct ArrowTableSlicingCache {
   int getCachePosSortedFor(Entry const& bindingKey) const;
   int getCachePosUnsortedFor(Entry const& bindingKey) const;
 
+  // locate an enabled entry of the given kind; throws if the key is in the other
+  // cache, in neither, or disabled
+  int locateSorted(Entry const& bindingKey) const;
+  int locateUnsorted(Entry const& bindingKey) const;
+
+  // positions already located, by a key the caller makes from the table type
+  // and the index column (see soa::getSliceInfoFor); -1 if not known yet. The
+  // entry lists only change in setCaches, which forgets them.
+  int knownPosition(uint64_t key) const;
+  int knownPositionUnsorted(uint64_t key) const;
+  void rememberPosition(uint64_t key, int pos) const;
+  void rememberPositionUnsorted(uint64_t key, int pos) const;
+
   // get slice from cache for a given value
   SliceInfoPtr getCacheFor(Entry const& bindingKey) const;
   SliceInfoUnsortedPtr getCacheUnsortedFor(Entry const& bindingKey) const;
@@ -114,6 +127,10 @@ struct ArrowTableSlicingCache {
   std::pair<arrow::Table const*, std::shared_ptr<arrow::Table>> emptySlice{nullptr, nullptr};
 
   static void validateOrder(Entry const& bindingKey, std::shared_ptr<arrow::Table> const& input);
+
+ private:
+  mutable std::vector<std::pair<uint64_t, int>> mKnownPositions;
+  mutable std::vector<std::pair<uint64_t, int>> mKnownPositionsUnsorted;
 };
 } // namespace o2::framework
 

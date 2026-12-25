@@ -25,6 +25,7 @@
 #include "Framework/GroupSlicer.h"
 #include "Framework/StructToTuple.h"
 #include "Framework/TypeIdHelpers.h"
+#include "Framework/VariantHelpers.h"
 #include "Framework/ArrowTableSlicingCache.h"
 #include "Framework/AnalysisDataModel.h"
 #include "Framework/DanglingEdgesContext.h"
@@ -398,29 +399,31 @@ struct AnalysisDataProcessorBuilder {
       if constexpr (soa::is_iterator<G>) {
         auto slicer = GroupSlicer(groupingTable, associatedTables, slices, newOrigin);
         for (auto& slice : slicer) {
-          auto associatedSlices = slice.associatedTables();
-          std::apply([&pointerReconstructor](auto&... table) {
-            (table.setPointerReconstructor(pointerReconstructor), ...);
-          },
-                     associatedSlices);
+          // the slices are passed as prvalues and bound to the parameters
+          // directly, so that they are not copied on their way to the process function
+          [&](auto&&... associatedSlices) {
+            auto prepareSlice = framework::overloaded{
+              [&]<typename S>(S&& t)
+                requires(!std::is_lvalue_reference_v<S>)
+              {
+                t.setPointerReconstructor(pointerReconstructor);
+                t.bindInternalIndicesTo(&std::get<std::decay_t<S>>(associatedTables));
+                binder(t);
+              },
+              // tables not related to the grouping table are passed as references to
+              // the full tables, which got the same bindings before the slicer was made
+              [](auto&) {}};
+            (prepareSlice(std::forward<decltype(associatedSlices)>(associatedSlices)), ...);
 
-          overwriteInternalIndices(associatedSlices, associatedTables);
-          std::apply(
-            [&binder](auto&... x) mutable {
-              (binder(x), ...);
+            // bind partitions and grouping table
+            homogeneous_apply_refs_sized<numElements>([&groupingTable](auto& x) {
+              analysis_task_parsers::bindExternalIndicesPartition(x, &groupingTable);
+              return true;
             },
-            associatedSlices);
+                                                      task);
 
-          // bind partitions and grouping table
-          homogeneous_apply_refs_sized<numElements>([&groupingTable](auto& x) {
-            analysis_task_parsers::bindExternalIndicesPartition(x, &groupingTable);
-            return true;
-          },
-                                                    task);
-
-          [](Task& task, void (Task::*processingFunction)(Grouping, Associated...), Grouping g, std::tuple<std::decay_t<Associated>...>& at) {
-            std::invoke(processingFunction, task, g, std::get<std::decay_t<Associated>>(at)...);
-          }(task, processingFunction, slice.groupingElement(), associatedSlices);
+            std::invoke(processingFunction, task, slice.groupingElement(), associatedSlices...);
+          }(slice.template prepareArgument<std::decay_t<Associated>>()...);
         }
       } else {
         // bind partitions and grouping table

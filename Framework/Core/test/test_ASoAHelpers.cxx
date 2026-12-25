@@ -72,7 +72,9 @@ TEST_CASE("IteratorTuple")
   REQUIRE(*(static_cast<test::X>(std::get<1>(maxOffset2)).getIterator().mCurrentPos) == 8);
 
   expressions::Filter filter = test::x > 3;
-  auto filtered = Filtered<TestA>{{tests.asArrowTableRef()}, o2::framework::expressions::createSelection(tests.asArrowTable(), filter)};
+  // a Filtered table only views a gandiva::Selection: keep it alive while the table is used
+  auto selection = o2::framework::expressions::createSelection(tests.asArrowTable(), filter);
+  auto filtered = Filtered<TestA>{{tests.asArrowTableRef()}, selection};
   std::tuple<Filtered<TestA>, Filtered<TestA>> filteredTuple = std::make_tuple(filtered, filtered);
 
   auto it1 = std::get<0>(filteredTuple).begin();
@@ -154,7 +156,12 @@ TEST_CASE("CombinationsGeneratorConstruction")
 
   REQUIRE(!(comb2.begin() == comb2.end()));
 
-  auto endCombination = *(comb2.end());
+  // Tested below: a normal iterator moved to the end with moveToEnd(), not end().
+  // end() returns a sentinel, which carries no row positions and cannot be dereferenced.
+  auto endIt = comb2.begin();
+  endIt.moveToEnd();
+  REQUIRE(endIt == comb2.end());
+  auto endCombination = *endIt;
   REQUIRE(!(static_cast<test::X>(std::get<0>(endCombination)).getIterator().mCurrentPos == nullptr));
   REQUIRE(*(static_cast<test::X>(std::get<0>(endCombination)).getIterator().mCurrentPos) == 8);
   REQUIRE(static_cast<test::X>(std::get<0>(endCombination)).getIterator().mCurrentChunk == 0);
@@ -189,7 +196,12 @@ TEST_CASE("CombinationsGeneratorConstruction")
 
   REQUIRE(!(comb2Filter.begin() == comb2Filter.end()));
 
-  auto endFilterCombination = *(comb2Filter.end());
+  // Tested below: a normal iterator moved to the end with moveToEnd(), not end().
+  // end() returns a sentinel, which carries no row positions and cannot be dereferenced.
+  auto endFilterIt = comb2Filter.begin();
+  endFilterIt.moveToEnd();
+  REQUIRE(endFilterIt == comb2Filter.end());
+  auto endFilterCombination = *endFilterIt;
   REQUIRE(!(static_cast<test::X>(std::get<0>(endFilterCombination)).getIterator().mCurrentPos == nullptr));
   REQUIRE(*(static_cast<test::X>(std::get<0>(endFilterCombination)).getIterator().mCurrentPos) == -1);
   REQUIRE(static_cast<test::X>(std::get<0>(endFilterCombination)).getIterator().mCurrentChunk == 0);
@@ -214,7 +226,12 @@ TEST_CASE("CombinationsGeneratorConstruction")
 
   // Looks that mCurrentChunk is reset to 0 if an iterator goes too far
   // (the iterators before the end() have correct chunk numbers)
-  auto endConcatCombination = *(comb2Concat.end());
+  // Tested below: a normal iterator moved to the end with moveToEnd(), not end().
+  // end() returns a sentinel, which carries no row positions and cannot be dereferenced.
+  auto endConcatIt = comb2Concat.begin();
+  endConcatIt.moveToEnd();
+  REQUIRE(endConcatIt == comb2Concat.end());
+  auto endConcatCombination = *endConcatIt;
   REQUIRE(!(static_cast<test::X>(std::get<0>(endConcatCombination)).getIterator().mCurrentPos == nullptr));
   REQUIRE(*(static_cast<test::X>(std::get<0>(endConcatCombination)).getIterator().mCurrentPos) == 12);
   REQUIRE(static_cast<test::X>(std::get<0>(endConcatCombination)).getIterator().mCurrentChunk == 0);
@@ -237,7 +254,12 @@ TEST_CASE("CombinationsGeneratorConstruction")
 
   REQUIRE(!(comb2Diff.begin() == comb2Diff.end()));
 
-  auto endDiffCombination = *(comb2Diff.end());
+  // Tested below: a normal iterator moved to the end with moveToEnd(), not end().
+  // end() returns a sentinel, which carries no row positions and cannot be dereferenced.
+  auto endDiffIt = comb2Diff.begin();
+  endDiffIt.moveToEnd();
+  REQUIRE(endDiffIt == comb2Diff.end());
+  auto endDiffCombination = *endDiffIt;
   REQUIRE(!(static_cast<test::X>(std::get<0>(endDiffCombination)).getIterator().mCurrentPos == nullptr));
   REQUIRE(*(static_cast<test::X>(std::get<0>(endDiffCombination)).getIterator().mCurrentPos) == 8);
   REQUIRE(static_cast<test::X>(std::get<0>(endDiffCombination)).getIterator().mCurrentChunk == 0);
@@ -270,7 +292,12 @@ TEST_CASE("CombinationsGeneratorConstruction")
 
   //  REQUIRE(comb2Bad.begin() == comb2Bad.end());;
 
-  auto endBadCombination = *(comb2Bad.end());
+  // Tested below: a normal iterator moved to the end with moveToEnd(), not end().
+  // end() returns a sentinel, which carries no row positions and cannot be dereferenced.
+  auto endBadIt = comb2Bad.begin();
+  endBadIt.moveToEnd();
+  REQUIRE(endBadIt == comb2Bad.end());
+  auto endBadCombination = *endBadIt;
   REQUIRE(!(static_cast<test::X>(std::get<0>(endBadCombination)).getIterator().mCurrentPos == nullptr));
   REQUIRE(*(static_cast<test::X>(std::get<0>(endBadCombination)).getIterator().mCurrentPos) == 4);
   REQUIRE(static_cast<test::X>(std::get<0>(endBadCombination)).getIterator().mCurrentChunk == 0);
@@ -302,7 +329,12 @@ TEST_CASE("CombinationsGeneratorConstruction")
 
   REQUIRE(!(combBlock.begin() == combBlock.end()));
 
-  auto endBlockCombination = *(combBlock.end());
+  // Tested below: a normal iterator moved to the end with moveToEnd(), not end().
+  // end() returns a sentinel, which carries no row positions and cannot be dereferenced.
+  auto endBlockIt = combBlock.begin();
+  endBlockIt.moveToEnd();
+  REQUIRE(endBlockIt == combBlock.end());
+  auto endBlockCombination = *endBlockIt;
   REQUIRE(!(static_cast<test::X>(std::get<0>(endBlockCombination)).getIterator().mCurrentPos == nullptr));
   REQUIRE(*(static_cast<test::X>(std::get<0>(endBlockCombination)).getIterator().mCurrentPos) == 8);
   REQUIRE(static_cast<test::X>(std::get<0>(endBlockCombination)).getIterator().mCurrentChunk == 0);

@@ -964,7 +964,7 @@ auto getTableFromFilter(soa::is_filtered_table auto const& table, soa::Selection
 
 auto getTableFromFilter(soa::is_not_filtered_table auto const& table, soa::SelectionVector&& selection)
 {
-  return std::make_unique<o2::soa::Filtered<std::decay_t<decltype(table)>>>(std::vector{table.asArrowTableRef()}, std::forward<soa::SelectionVector>(selection));
+  return std::make_unique<o2::soa::Filtered<std::decay_t<decltype(table)>>>(o2::soa::makeTableOn<o2::soa::Filtered<std::decay_t<decltype(table)>>>(table.asArrowTableRef(), table, std::forward<soa::SelectionVector>(selection)));
 }
 
 void initializePartitionCaches(std::span<const uint32_t> hashes, std::shared_ptr<arrow::Schema> const& schema, expressions::Filter const& filter, gandiva::NodePtr& tree, gandiva::FilterPtr& gfilter);
@@ -1104,12 +1104,15 @@ auto Extend(T const& table)
 }
 
 /// Template function to attach dynamic columns on-the-fly (e.g. inside
-/// process() function). Dynamic columns need to be compatible with the table.
+/// process() function). Dynamic columns need to be compatible with the table
+/// and must not be in it already. The result reuses the columns the table has
+/// resolved, as the attached columns follow them and have no backing arrays.
 template <soa::is_table T, soa::is_dynamic_column... Cs>
+  requires((!framework::has_type_v<Cs, typename T::columns_t> && ...))
 auto Attach(T const& table)
 {
   using output_t = Join<T, o2::soa::Table<o2::aod::Hash<"JOIN"_h>, o2::aod::Hash<"JOIN/0"_h>, o2::aod::Hash<"JOIN"_h>, Cs...>>;
-  return output_t{{table.asArrowTableRef()}};
+  return output_t{table.asArrowTableRef(), table};
 }
 } // namespace o2::soa
 

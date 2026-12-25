@@ -1156,6 +1156,10 @@ struct CombinationsGenerator {
   using CombinationType = typename P::CombinationType;
 
  public:
+  /// End-of-iteration marker: the iterator itself knows when it is exhausted
+  struct CombinationsSentinel {
+  };
+
   struct CombinationsIterator : public P {
    public:
     using reference = CombinationType&;
@@ -1195,38 +1199,39 @@ struct CombinationsGenerator {
     {
       return (lh.mIsEnd && rh.mIsEnd) || (lh.mCurrent == rh.mCurrent);
     }
+    bool operator==(CombinationsSentinel) const
+    {
+      return this->mIsEnd;
+    }
   };
 
   using iterator = CombinationsIterator;
   using const_iterator = CombinationsIterator;
+  using sentinel = CombinationsSentinel;
 
   inline iterator begin()
   {
     return iterator(mBegin);
   }
-  inline iterator end()
+  inline sentinel end()
   {
-    return iterator(mEnd);
+    return {};
   }
   inline const_iterator begin() const
   {
     return iterator(mBegin);
   }
-  inline const_iterator end() const
+  inline sentinel end() const
   {
-    return iterator(mEnd);
+    return {};
   }
 
   CombinationsGenerator() = delete;
-  CombinationsGenerator(const P& policy) : mBegin(policy), mEnd(policy)
-  {
-    mEnd.moveToEnd();
-  }
+  CombinationsGenerator(const P& policy) : mBegin(policy) {}
   ~CombinationsGenerator() = default;
 
  private:
   iterator mBegin;
-  iterator mEnd;
 };
 
 template <typename T2, typename... T2s>
