@@ -184,14 +184,12 @@ bool ComputingQuotaEvaluator::selectOffer(int task, ComputingQuotaRequest const&
         O2_SIGNPOST_EVENT_EMIT(quota, qid, "select", "Offer %d considered Unsuitable. Skipping", i);
         continue;
       case OfferScore::More:
-        selectOffer(i, now);
         accumulated = tmp;
         stats.selectedOffers.push_back(i);
         O2_SIGNPOST_EVENT_EMIT(quota, qid, "select", "Offer %d selected but not enough. %llu MB, %d cores and %llu timeslices are not enough.",
                                i, tmp.sharedMemory / 1000000, tmp.cpu, tmp.timeslices);
         continue;
       case OfferScore::Enough:
-        selectOffer(i, now);
         accumulated = tmp;
         stats.selectedOffers.push_back(i);
         enough = true;
@@ -199,6 +197,13 @@ bool ComputingQuotaEvaluator::selectOffer(int task, ComputingQuotaRequest const&
                                stats.selectedOffers.size(), tmp.sharedMemory / 1000000, tmp.cpu, tmp.timeslices);
         break;
     };
+  }
+  // Claim the offers only when they are enough: only a stream which runs disposes
+  // them, and with a thread pool the stream of a failed select may never run.
+  if (enough) {
+    for (auto i : stats.selectedOffers) {
+      selectOffer(i, now);
+    }
   }
 
   if (minValidity != 0) {
