@@ -21,6 +21,7 @@
 #include <cstring>
 #include <memory>
 #include <random>
+#include "CorrectionMapsHelper.h"
 #include "TPCCalibration/TPCFastSpaceChargeCorrectionHelper.h"
 
 namespace o2::tpc
@@ -99,6 +100,28 @@ BOOST_AUTO_TEST_CASE(ZScale_test)
   BOOST_CHECK_SMALL(scales.getScale(200.).first, 1.e-9);
   BOOST_CHECK_CLOSE(scales.getScale(200.).second, -0.02, 1.e-6);
   BOOST_CHECK((Helper::ZScales{{100.f}, {0.7}}.getScale(100.) == std::make_pair(0.7, 0.)));
+}
+
+BOOST_AUTO_TEST_CASE(LumiScale_test)
+{
+  // the scaling factor for a given value is the one used for the same instantaneous value
+  o2::gpu::CorrectionMapsHelper maps;
+  maps.setLumiScaleMode(LumiScaleMode::DerivativeMap);
+  maps.setMeanLumi(4.f);
+  maps.setMeanLumiRef(2.f);
+  maps.setInstLumi(5.f);
+  BOOST_CHECK_CLOSE(maps.getLumiScale(), 0.5f, 1.e-4f);
+  BOOST_CHECK_CLOSE(maps.getLumiScale(3.f), -0.5f, 1.e-4f);
+  maps.setMeanLumiRef(0.f);
+  BOOST_CHECK_EQUAL(maps.getLumiScale(), 0.f);
+  maps.setLumiScaleMode(LumiScaleMode::Linear);
+  BOOST_CHECK_CLOSE(maps.getLumiScale(), 1.25f, 1.e-4f);
+  BOOST_CHECK_CLOSE(maps.getLumiScale(8.f), 2.f, 1.e-4f);
+  maps.setMeanLumi(0.f);
+  BOOST_CHECK_EQUAL(maps.getLumiScale(), 0.f);
+  maps.setMeanLumi(-1.f);
+  BOOST_CHECK_EQUAL(maps.getLumiScale(), -1.f);
+  BOOST_CHECK(maps.getLumiScaleMode() == LumiScaleMode::NoCorrection);
 }
 
 BOOST_AUTO_TEST_CASE(ConstantScale_test)

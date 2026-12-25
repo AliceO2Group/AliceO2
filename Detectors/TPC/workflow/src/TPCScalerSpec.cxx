@@ -174,6 +174,7 @@ class TPCScalerSpec : public Task
     }
     // check for Maps update
     mTPCCorrMapsLoader.extractCCDBInputs(pc, tpcScaler);
+    updateScalesDriftLength(timestamp, tpcScaler);
 
     if (mGlobOpts.requestCTPLumi) {
       const float lumiCTP = mTPCCorrMapsLoader.getInstLumiCTP();
@@ -183,6 +184,43 @@ class TPCScalerSpec : public Task
     }
 
     buildMap(pc, timestamp);
+  }
+
+  /// scaling factors of the derivative map at the |z| nodes of the scaler weights. Without them, or if the scaling does not use a valid scaler value
+  /// (fallback to CTP or to the value stored in the map), there are no nodes and the derivative map is scaled with one factor.
+  /// Not used for MC (DerivativeMapMC): the distortions are simulated with one factor
+  void updateScalesDriftLength(double timestamp, float tpcScaler)
+  {
+    mScalesDriftXY = {};
+    mScalesDriftZ = {};
+    const auto& weights = mTPCScaler.getScalerWeights();
+    if (!mEnableIDCs || !(tpcScaler > 0.f) || !weights.hasNodes() || mTPCCorrMapsLoader.getLumiScaleType() != LumiScaleType::TPCScaler || mTPCCorrMapsLoader.getLumiScaleMode() != LumiScaleMode::DerivativeMap) {
+      return;
+    }
+    for (const auto side : {Side::A, Side::C}) {
+      for (const auto component : {TPCScalerWeights::XY, TPCScalerWeights::Z}) {
+        const auto scalers = mTPCScaler.getMeanScalerNodes(timestamp, side, component);
+        if (scalers.empty()) {
+          constexpr int MaxWarnings = 20;
+          if (mNWarningsDrift < MaxWarnings) {
+            ++mNWarningsDrift;
+            LOGP(warning, "TPC scalers do not cover the time range of the weights for timestamp {}: scaling the derivative map with one factor{}", timestamp, mNWarningsDrift == MaxWarnings ? ", further messages suppressed" : "");
+          }
+          mScalesDriftXY = {};
+          mScalesDriftZ = {};
+          return;
+        }
+        auto& scales = (component == TPCScalerWeights::XY ? mScalesDriftXY : mScalesDriftZ)[side];
+        scales.absZ = weights.mAbsZNodes;
+        for (const auto scaler : scalers) {
+          scales.scale.emplace_back(mTPCCorrMapsLoader.getLumiScale(scaler));
+        }
+      }
+    }
+    const auto& xy = mScalesDriftXY[Side::A];
+    const auto& z = mScalesDriftZ[Side::A];
+    LOGP(info, "Scaling the derivative map depending on the drift length instead of with one factor: A side at |z| = {} and {} cm: x, y {} and {}, z {} and {}",
+         xy.absZ.front(), xy.absZ.back(), xy.scale.front(), xy.scale.back(), z.scale.front(), z.scale.back());
   }
 
   void buildMap(ProcessingContext& pc, int64_t timestamp)
@@ -222,7 +260,10 @@ class TPCScalerSpec : public Task
         TPCFastSpaceChargeCorrectionHelper::instance()->addCorrections(finalMap.getCorrection(), lumiScale, step1);
 
       } else if (lumiMode == LumiScaleMode::DerivativeMap || lumiMode == LumiScaleMode::DerivativeMapMC) {
-        additionalCorrections.emplace_back(&(corrMapRef->getCorrection()), uniformScale(lumiScale));
+        const bool useScalesDrift = !mScalesDriftXY[Side::A].absZ.empty();
+        auto& derivative = additionalCorrections.emplace_back(&(corrMapRef->getCorrection()), uniformScale(useScalesDrift ? 1. : lumiScale));
+        derivative.zScalesXY = mScalesDriftXY;
+        derivative.zScalesZ = mScalesDriftZ;
       }
 
       // if mshape map valid
@@ -291,8 +332,11 @@ class TPCScalerSpec : public Task
       }
     }
     if (matcher == ConcreteDataMatcher(o2::header::gDataOriginTPC, "TPCSCALERWCCDB", 0)) {
-      LOGP(info, "Updating TPC scaler weights");
       mScalerWeights = *(TPCScalerWeights*)obj;
+      LOGP(info, "Updating TPC scaler weights{}", mScalerWeights.hasNodes() ? fmt::format(", with weights depending on the drift length for {} |z| nodes", mScalerWeights.getNNodes()) : "");
+      if (!mScalerWeights.mAbsZNodes.empty() && !mScalerWeights.hasNodes()) {
+        LOGP(alarm, "The TPC scaler weights depending on the drift length are not consistent and are not used");
+      }
       mTPCScaler.setScalerWeights(mScalerWeights);
       mTPCScaler.useWeights(true);
       // in case ion drift time is not specified it is overwritten by the value in the weight object
@@ -328,7 +372,10 @@ class TPCScalerSpec : public Task
   int mKnotsZMshape{4};                                       ///< number of knots used for the spline object for M-Shape distortions
   std::unique_ptr<o2::utils::TreeStreamRedirector> mStreamer; ///< streamer
   o2::tpc::CorrectionMapsLoader mTPCCorrMapsLoader{};
-  o2::tpc::VDriftHelper mTPCVDriftHelper{}; ///< helper for v-drift
+  o2::tpc::VDriftHelper mTPCVDriftHelper{};                                    ///< helper for v-drift
+  std::array<TPCFastSpaceChargeCorrectionHelper::ZScales, 2> mScalesDriftXY{}; ///< scaling factors of the derivative map as function of |z| for the corrections in x and y, for each side (empty: one factor)
+  std::array<TPCFastSpaceChargeCorrectionHelper::ZScales, 2> mScalesDriftZ{};  ///< same for the correction in z
+  int mNWarningsDrift{0};                                                      ///< number of warnings about scalers which do not cover the weights
 
   void overWriteIntegrationTime()
   {
