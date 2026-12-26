@@ -20,6 +20,7 @@
 #include <deque>
 #include <list>
 #include <map>
+#include <new>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -60,6 +61,18 @@ struct TestParam : public o2::conf::ConfigurableParamHelper<TestParam> {
   std::unordered_set<int> uset;
   std::unordered_map<std::string, float> umap;
   std::map<unsigned char, signed char> cmap;
+
+  // Record an attempt to delete the singleton, instead of destroying it.
+  static inline bool sInstanceDeleted = false;
+  static void operator delete(TestParam* p, std::destroying_delete_t)
+  {
+    if (p == &Instance()) {
+      sInstanceDeleted = true;
+      return;
+    }
+    p->~TestParam();
+    ::operator delete(p);
+  }
 
   O2ParamDef(TestParam, "TestParam");
 };
