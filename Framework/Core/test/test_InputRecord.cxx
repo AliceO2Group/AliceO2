@@ -13,8 +13,14 @@
 #include "Framework/InputRecord.h"
 #include "Framework/InputSpan.h"
 #include "Framework/DataProcessingHeader.h"
+#include "Framework/CallbackService.h"
+#include "Framework/ObjectCache.h"
+#include "Framework/ServiceRegistryHelpers.h"
 #include "Headers/DataHeader.h"
 #include "Headers/Stack.h"
+#include <TMemFile.h>
+#include <TNamed.h>
+#include <TObjectTable.h>
 
 using namespace o2::framework;
 using DataHeader = o2::header::DataHeader;
@@ -167,6 +173,98 @@ TEST_CASE("TestInputRecord")
   REQUIRE(record.end().parts().size() == 0);
   // thus there is no element and begin == end
   REQUIRE(record.end().parts().begin() == record.end().parts().end());
+}
+
+TEST_CASE("TestCCDBObjectCacheExceptionSafety")
+{
+  // Track TObjects, so that we can tell whether a pointer refers to a live object.
+  TObject::SetObjectStat(true);
+  auto isAlive = [](void* p) { return gObjectTable && gObjectTable->PtrIsValid((TObject*)p); };
+
+  // CCDB image of a TNamed, stored under key (the deserialisation fails for any other key).
+  auto makeBlob = [](char const* title, char const* key) {
+    TMemFile file("ccdb", "RECREATE");
+    TNamed obj("obj", title);
+    file.WriteObjectAny(&obj, TNamed::Class(), key);
+    file.Close();
+    std::vector<char> blob(file.GetSize());
+    file.CopyTo(blob.data(), blob.size());
+    return blob;
+  };
+  // Distinct buffers, hence distinct cache ids.
+  std::vector<std::vector<char>> blobs{makeBlob("v0", "ccdb_object"), makeBlob("v1", "ccdb_object"),
+                                       makeBlob("v2", "wrong_key"), makeBlob("v3", "ccdb_object")};
+
+  InputSpec spec{"c", "TST", "COND", 0, Lifetime::Condition};
+  std::vector<InputRoute> schema{InputRoute{spec, 0, "c_source", 0, std::nullopt}};
+  DataHeader dh;
+  dh.dataOrigin = "TST";
+  dh.dataDescription = "COND";
+  dh.subSpecification = 0;
+  dh.payloadSerializationMethod = o2::header::gSerializationMethodCCDB;
+  std::vector<char> header;
+  size_t current = 0;
+  InputSpan span{
+    [](size_t) -> size_t { return 1; },
+    nullptr,
+    [&](size_t, DataRefIndices) { return DataRef{nullptr, header.data(), blobs[current].data()}; },
+    [](size_t, DataRefIndices) -> DataRefIndices { return {size_t(-1), size_t(-1)}; },
+    nullptr,
+    1};
+
+  ObjectCache cache;
+  CallbackService callbacks;
+  ServiceRegistry registry;
+  ServiceRegistryRef ref{registry};
+  ref.registerService(ServiceRegistryHelpers::handleForService<ObjectCache>(&cache));
+  ref.registerService(ServiceRegistryHelpers::handleForService<CallbackService>(&callbacks));
+  bool throwInCallback = false;
+  void* lastDeserialised = nullptr;
+  callbacks.set<CallbackService::Id::CCDBDeserialised>([&](ConcreteDataMatcher&, void* obj) {
+    lastDeserialised = obj;
+    if (throwInCallback) {
+      throw std::runtime_error("finaliseCCDB failed");
+    }
+  });
+  InputRecord record{schema, span, ref};
+  auto select = [&](size_t i) {
+    current = i;
+    dh.payloadSize = blobs[i].size();
+    o2::header::Stack stack{dh, DataProcessingHeader{0, 1}};
+    header.assign((char*)stack.data(), (char*)stack.data() + stack.size());
+  };
+  auto cached = [&]() { return cache.matcherToEntry.begin()->second.obj; };
+
+  // A callback throwing on first insertion must neither leak the object nor create an entry.
+  select(0);
+  throwInCallback = true;
+  REQUIRE_THROWS(record.get<TNamed*>("c"));
+  REQUIRE(cache.matcherToEntry.empty());
+  CHECK(isAlive(lastDeserialised) == false);
+  throwInCallback = false;
+  REQUIRE(std::string(record.get<TNamed*>("c")->GetTitle()) == "v0");
+  void* v0 = cached();
+
+  // A callback throwing on replacement keeps the previous object cached and alive.
+  select(1);
+  throwInCallback = true;
+  REQUIRE_THROWS(record.get<TNamed*>("c"));
+  REQUIRE(cached() == v0);
+  REQUIRE(isAlive(v0));
+  REQUIRE(isAlive(lastDeserialised) == false);
+  throwInCallback = false;
+
+  // Same for a deserialisation failure.
+  select(2);
+  REQUIRE_THROWS(record.get<TNamed*>("c"));
+  REQUIRE(cached() == v0);
+  REQUIRE(isAlive(v0));
+
+  // A following replacement destroys the previous object exactly once.
+  select(3);
+  REQUIRE(std::string(record.get<TNamed*>("c")->GetTitle()) == "v3");
+  REQUIRE(isAlive(v0) == false);
+  REQUIRE(isAlive(cached()));
 }
 
 // TODO:
