@@ -16,26 +16,48 @@
 #include "Framework/DataProcessingStates.h"
 #include <string>
 #include <string_view>
-#include <regex>
 
 namespace o2::framework
 {
 
-bool ControlServiceHelpers::parseControl(std::string_view const& s, std::match_results<std::string_view::const_iterator>& match)
+bool ControlServiceHelpers::parseControl(std::string_view const& s, std::string_view& command, std::string_view& arg)
 {
   size_t pos = s.find("CONTROL_ACTION: ");
   if (pos == std::string::npos) {
     return false;
   }
-  const static std::regex controlRE1("^READY_TO_(QUIT)_(ME|ALL)", std::regex::optimize);
-  const static std::regex controlRE2("^(NOTIFY_STREAMING_STATE) (IDLE|STREAMING|EOS)", std::regex::optimize);
-  const static std::regex controlRE3("^(NOTIFY_DEVICE_STATE) ([A-Z ]*)", std::regex::optimize);
-  const static std::regex controlRE4("^(PUT) (.*)", std::regex::optimize);
   std::string_view sv = s.substr(pos + strlen("CONTROL_ACTION: "));
-  return std::regex_search(sv.begin(), sv.end(), match, controlRE1) ||
-         std::regex_search(sv.begin(), sv.end(), match, controlRE2) ||
-         std::regex_search(sv.begin(), sv.end(), match, controlRE3) ||
-         std::regex_search(sv.begin(), sv.end(), match, controlRE4);
+  // Same as matching, in order: ^READY_TO_(QUIT)_(ME|ALL), ^(NOTIFY_STREAMING_STATE) (IDLE|STREAMING|EOS),
+  // ^(NOTIFY_DEVICE_STATE) ([A-Z ]*), ^(PUT) (.*), without the cost of std::regex.
+  auto prefix = [&sv](std::string_view p) { return sv.starts_with(p) && (sv.remove_prefix(p.size()), true); };
+  auto oneOf = [&sv, &arg](std::initializer_list<std::string_view> values) {
+    for (auto v : values) {
+      if (sv.starts_with(v)) {
+        arg = v;
+        return true;
+      }
+    }
+    return false;
+  };
+  if (prefix("READY_TO_QUIT_")) {
+    command = "QUIT";
+    return oneOf({"ME", "ALL"});
+  }
+  if (prefix("NOTIFY_STREAMING_STATE ")) {
+    command = "NOTIFY_STREAMING_STATE";
+    return oneOf({"IDLE", "STREAMING", "EOS"});
+  }
+  if (prefix("NOTIFY_DEVICE_STATE ")) {
+    command = "NOTIFY_DEVICE_STATE";
+    arg = sv.substr(0, sv.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ "));
+    return true;
+  }
+  if (prefix("PUT ")) {
+    command = "PUT";
+    arg = sv.substr(0, sv.find_first_of("\r\n"));
+    return true;
+  }
+  return false;
 }
 
 void ControlServiceHelpers::processCommand(std::vector<DeviceInfo>& infos,

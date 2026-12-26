@@ -15,7 +15,6 @@
 #include "Framework/DeviceMetricsHelper.h"
 #include "Framework/ServiceMetricsInfo.h"
 #include "Framework/Signpost.h"
-#include <regex>
 #include "Framework/Logger.h"
 #include "Framework/DeviceConfigInfo.h"
 
@@ -57,10 +56,10 @@ void ControlWebSocketHandler::frame(char const* frame, size_t s)
 
   ParsedConfigMatch configMatch;
   std::string_view const token(frame, s);
-  std::match_results<std::string_view::const_iterator> match;
+  std::string_view command, arg;
 
-  if (ControlServiceHelpers::parseControl(token, match) && mContext.infos) {
-    ControlServiceHelpers::processCommand(*mContext.infos, *mContext.states, mPid, match[1].str(), match[2].str());
+  if (ControlServiceHelpers::parseControl(token, command, arg) && mContext.infos) {
+    ControlServiceHelpers::processCommand(*mContext.infos, *mContext.states, mPid, std::string(command), std::string(arg));
   } else if (doParseConfig(token, configMatch, (*mContext.infos)[mIndex]) && mContext.infos) {
     LOG(debug2) << "Found configuration information for pid " << mPid;
   } else {

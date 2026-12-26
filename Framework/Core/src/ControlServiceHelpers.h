@@ -18,12 +18,11 @@
 #include <vector>
 #include <string>
 #include <string_view>
-#include <regex>
 
 namespace o2::framework
 {
 struct ControlServiceHelpers {
-  static bool parseControl(std::string_view const& s, std::match_results<std::string_view::const_iterator>& match);
+  static bool parseControl(std::string_view const& s, std::string_view& command, std::string_view& arg);
   static void processCommand(std::vector<DeviceInfo>& infos,
                              std::vector<DataProcessingStates>& allStates,
                              pid_t pid,
