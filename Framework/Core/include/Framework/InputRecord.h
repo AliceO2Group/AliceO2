@@ -423,6 +423,8 @@ class InputRecord
         // it's updated.
         // FIXME: add ability to apply callbacks to deserialised objects.
         auto id = ObjectCache::Id::fromRef(ref);
+        // A ConfigurableParam is deserialised into its singleton, which the cache must never delete.
+        constexpr bool isOwned = !std::is_base_of_v<o2::conf::ConfigurableParam, ValueT>;
         ConcreteDataMatcher matcher{header->dataOrigin, header->dataDescription, header->subSpecification};
         // If the matcher does not have an entry in the cache, deserialise it
         // and cache the deserialised object alongside its id, keyed by path.
@@ -447,7 +449,9 @@ class InputRecord
           return result;
         }
         // The id in the cache is different. Destroy this path's previously cached object and replace it.
-        delete reinterpret_cast<ValueT*>(entry.obj);
+        if constexpr (isOwned) {
+          delete reinterpret_cast<ValueT*>(entry.obj);
+        }
         std::unique_ptr<ValueT const, Deleter<ValueT const>> result(DataRefUtils::as<CCDBSerialized<ValueT>>(ref).release(), false);
         void* obj = (void*)result.get();
         callbacks.call<CallbackService::Id::CCDBDeserialised>((ConcreteDataMatcher&)matcher, (void*)obj);
