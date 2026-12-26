@@ -434,10 +434,11 @@ class InputRecord
         auto& callbacks = mRegistry.get<CallbackService>();
         auto cacheEntry = cache.matcherToEntry.find(path);
         if (cacheEntry == cache.matcherToEntry.end()) {
-          std::unique_ptr<ValueT const, Deleter<ValueT const>> result(DataRefUtils::as<CCDBSerialized<ValueT>>(ref).release(), false);
-          void* obj = (void*)result.get();
+          std::unique_ptr<ValueT const, Deleter<ValueT const>> owned(DataRefUtils::as<CCDBSerialized<ValueT>>(ref).release(), isOwned); // deleted if a callback throws
+          void* obj = (void*)owned.get();
           callbacks.call<CallbackService::Id::CCDBDeserialised>((ConcreteDataMatcher&)matcher, (void*)obj);
           cache.matcherToEntry.emplace(path, ObjectCache::Entry{id, obj});
+          std::unique_ptr<ValueT const, Deleter<ValueT const>> result(owned.release(), false);
           LOGP(info, "Caching in {} ptr to {} ({})", id.value, path, obj);
           return result;
         }
@@ -448,17 +449,18 @@ class InputRecord
           LOGP(debug, "Returning cached entry {} for {} ({})", id.value, path, (void*)result.get());
           return result;
         }
-        // The id in the cache is different. Destroy this path's previously cached object and replace it.
+        // The id in the cache is different. Deserialise and run the callbacks first, so that if
+        // either throws the entry still holds the previous object, then destroy it and replace it.
+        std::unique_ptr<ValueT const, Deleter<ValueT const>> owned(DataRefUtils::as<CCDBSerialized<ValueT>>(ref).release(), isOwned);
+        void* obj = (void*)owned.get();
+        callbacks.call<CallbackService::Id::CCDBDeserialised>((ConcreteDataMatcher&)matcher, (void*)obj);
+        LOGP(info, "Replacing cached entry {} with {} for {} ({})", entry.id.value, id.value, path, obj);
         if constexpr (isOwned) {
           delete reinterpret_cast<ValueT*>(entry.obj);
         }
-        std::unique_ptr<ValueT const, Deleter<ValueT const>> result(DataRefUtils::as<CCDBSerialized<ValueT>>(ref).release(), false);
-        void* obj = (void*)result.get();
-        callbacks.call<CallbackService::Id::CCDBDeserialised>((ConcreteDataMatcher&)matcher, (void*)obj);
-        LOGP(info, "Replacing cached entry {} with {} for {} ({})", entry.id.value, id.value, path, obj);
         entry.id = id;
         entry.obj = obj;
-        return result;
+        return std::unique_ptr<ValueT const, Deleter<ValueT const>>(owned.release(), false);
       } else {
         throw runtime_error("Attempt to extract object from message with unsupported serialization type");
       }
