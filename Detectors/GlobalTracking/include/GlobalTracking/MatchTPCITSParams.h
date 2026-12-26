@@ -51,7 +51,7 @@ struct MatchTPCITSParams : public o2::conf::ConfigurableParamHelper<MatchTPCITSP
                           15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
                           15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15};
 
-  float cutMatchingChi2 = 30.f; ///< cut on matching chi2
+  float cutMatchingChi2 = 30.f; ///< cut on matching chi2 for ITS-TPC track pair
 
   int maxMatchCandidates = 5; ///< max allowed matching candidates per TPC track
 
@@ -77,9 +77,14 @@ struct MatchTPCITSParams : public o2::conf::ConfigurableParamHelper<MatchTPCITSP
   int requireToReachLayerAB = 5;   ///< AB tracks should reach at least this layer from above
   int lowestLayerAB = 3;           ///< lowest layer to reach in AfterBurner
   int minContributingLayersAB = 2; ///< AB tracks must have at least this amount on contributing layers
-  int maxABLinksOnLayer = 10;      ///< max prolongations for single seed from one to next layer
-  int maxABFinalHyp = 20;          ///< max final hypotheses per TPC seed
+  int maxABLinksOnLayer = 10;      ///< max hypotheses kept per AB seed on each layer
+  float minDZForTPCRefit = 0.f;    ///< TPC track of the ITS-TPC match candidate shifted in Z by more than this (cm) is refitted inward with the pair time imposed (<=0: refit always, >250: never)
+  float minDZForTPCRefitAB = 0.f;  ///< AB seed shifted in Z by more than this (cm) is refitted inward with the IC time imposed
+  int maxTPCRefitIterations = 5;   ///< max iterations of the winners selection with refits of the TPC tracks of the candidates
+  int maxABFinalHyp = 20;          ///< max final hypotheses per AB seed entering the winner selection (1: best only), effectively <= maxABLinksOnLayer
   float cutABTrack2ClChi2 = 30.f;  ///< cut on AfterBurner track-cluster chi2
+  float cutMatchingChi2AB = 10.f;  ///< cut on the AfterBurner track chi2 per ITS cluster, (chi2 + penaltyABnCl[nCl]) / nCl
+  float penaltyABnCl[8] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f}; ///< chi2 penalty added to the AfterBurner track with nCl clusters (index) before normalizing to nCl, to disfavour short tracklets
   float nABSigmaY = 4.;            ///< nSigma cut on afterburner track-cluster Y distance
   float nABSigmaZ = 4.;            ///< nSigma cut on afterburner track-cluster Z distance
   float err2ABExtraY = 0.1 * 0.1;  ///< extra "systematic" error on Y
