@@ -28,6 +28,7 @@
 #include <fairmq/Device.h>
 #include <arrow/io/memory.h>
 #include <arrow/ipc/writer.h>
+#include <algorithm>
 #include <cstddef>
 
 using namespace o2::framework;
@@ -91,7 +92,6 @@ void DataProcessor::doSend(DataSender& sender, ArrowContext& context, ServiceReg
   auto& monitoring = registry.get<Monitoring>();
   auto& stats = registry.get<DataProcessingStats>();
 
-  static const std::regex invalid_metric(" ");
   auto& proxy = registry.get<FairMQDeviceProxy>();
   for (auto& messageRef : context) {
     fair::mq::Parts parts;
@@ -108,15 +108,11 @@ void DataProcessor::doSend(DataSender& sender, ArrowContext& context, ServiceReg
     dh->payloadSize = payload->GetSize();
     dh->serialization = o2::header::gSerializationMethodArrow;
 
-    auto origin = std::regex_replace(dh->dataOrigin.as<std::string>(), invalid_metric, "_");
-    auto description = std::regex_replace(dh->dataDescription.as<std::string>(), invalid_metric, "_");
     uint64_t version = dh->subSpecification;
-    monitoring.send(Metric{(uint64_t)payload->GetSize(),
-                           fmt::format("table-bytes-{}-{}-{}-created",
-                                       origin,
-                                       description,
-                                       version)}
-                      .addTag(Key::Subsystem, Value::DPL));
+    // Spaces are not valid in a metric name.
+    auto name = fmt::format("table-bytes-{}-{}-{}-created", dh->dataOrigin.as<std::string>(), dh->dataDescription.as<std::string>(), version);
+    std::ranges::replace(name, ' ', '_');
+    monitoring.send(Metric{(uint64_t)payload->GetSize(), name}.addTag(Key::Subsystem, Value::DPL));
     LOGP(detail, "Creating {}MB for table {}/{}/{}.", payload->GetSize() / 1000000., dh->dataOrigin, dh->dataDescription, version);
     context.updateBytesSent(payload->GetSize());
     context.updateMessagesSent(1);
