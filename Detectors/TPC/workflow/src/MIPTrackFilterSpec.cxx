@@ -16,6 +16,7 @@
 #include "TPCWorkflow/MIPTrackFilterSpec.h"
 
 #include <algorithm>
+#include <array>
 #include <vector>
 #include <memory>
 #include <random>
@@ -143,9 +144,10 @@ void MIPTrackFilterDevice::run(ProcessingContext& pc)
   o2::math_utils::Point3D<float> vertex = mVtx.getXYZ();
 
   if (useGlobalTracks) {
-    auto trackIndex = recoData.getPrimaryVertexMatchedTracks();                      // Global ID's for associated tracks
-    auto vtxRefs = recoData.getPrimaryVertexMatchedTrackRefs();                      // references from vertex to these track IDs
-    std::vector<GID::Source> selSrc{GID::ITSTPC, GID::ITSTPCTRD, GID::ITSTPCTRDTOF}; // for Instance
+    auto trackIndex = recoData.getPrimaryVertexMatchedTracks(); // Global ID's for associated tracks
+    auto vtxRefs = recoData.getPrimaryVertexMatchedTrackRefs(); // references from vertex to these track IDs
+    // a track is stored only with its most complete source, so all sources with an ITS-TPC match are needed
+    constexpr std::array<GID::Source, 4> selSrc{GID::ITSTPC, GID::ITSTPCTRD, GID::ITSTPCTOF, GID::ITSTPCTRDTOF};
     // LOGP(info, "Number of vertex tracks: {}", vtxRefs.size());
     const auto nv = (vtxRefs.size() > 0) ? vtxRefs.size() - 1 : 0; // note: the last entry groups the tracks which were not related to any vertex, to skip them, use vtxRefs.size()-1
 
@@ -156,6 +158,9 @@ void MIPTrackFilterDevice::run(ProcessingContext& pc)
       // LOGP(info, "Vertex position: x={} y={} z={}", vertex.x(), vertex.y(), vertex.z());
 
       for (auto src : selSrc) {
+        if (!mTrackSourcesMask[src]) {
+          continue;
+        }
         int idMin = vtxRefs[iv].getFirstEntryOfSource(src), idMax = idMin + vtxRefs[iv].getEntriesOfSource(src);
         // LOGP(info, "Source {}: idMin={} idMax={}", GID::getSourceName(src), idMin, idMax);
 
