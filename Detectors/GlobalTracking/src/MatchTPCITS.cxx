@@ -15,6 +15,7 @@
 #ifdef WITH_OPENMP
 #include <omp.h>
 #endif
+#include <numeric>
 
 #include <TTree.h>
 #include <cassert>
@@ -66,8 +67,6 @@ using GTrackID = o2::dataformats::GlobalTrackID;
 using TrackTunePar = o2::globaltracking::TrackTuneParams;
 constexpr float MatchTPCITS::Tan70, MatchTPCITS::Cos70I2, MatchTPCITS::MaxSnp, MatchTPCITS::MaxTgp;
 
-LinksPoolMT* TPCABSeed::gLinksPool = nullptr;
-
 const o2::gpu::GPUTPCGeometry MatchTPCITS::TPCGeometry{};
 
 //______________________________________________
@@ -106,18 +105,31 @@ void MatchTPCITS::run(const o2::globaltracking::RecoContainer& inp,
     }
 
     mTimer[SWDoMatching].Start(false);
-    for (int sec = o2::constants::math::NSectors; sec--;) {
-      doMatching(sec);
+    size_t nMatchesControl = 0;
+#ifdef WITH_OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(mNThreads) reduction(+ : nMatchesControl)
+#endif
+    for (int sec = 0; sec < o2::constants::math::NSectors; sec++) {
+      nMatchesControl += doMatching(sec);
     }
+    mNMatchesControl = nMatchesControl;
     mTimer[SWDoMatching].Stop();
-    if constexpr (false) { // enabling this creates very verbose output
-      mTimer[SWTot].Stop();
-      printCandidatesTPC();
-      printCandidatesITS();
-      mTimer[SWTot].Start(false);
+#ifdef _ALLOW_DEBUG_TREES_
+    if (mDBGOut && isDebugFlag(MatchTreeAll | MatchTreeAccOnly)) {
+      for (int sec = 0; sec < o2::constants::math::NSectors; sec++) {
+        for (const auto& inf : mMatchCheckInfoSec[sec]) {
+          fillTPCITSmatchTree(inf.itsID, inf.tpcID, inf.rejFlag, inf.chi2, inf.tCorr);
+        }
+      }
     }
+#endif
 
     selectBestMatches();
+    if constexpr (false) { // enabling this creates very verbose output
+      mTimer[SWTot].Stop();
+      printCandidates();
+      mTimer[SWTot].Start(false);
+    }
 
     bool fullMatchRefitDone = false;
     if (mUseFT0 && mParams->runAfterBurner) {
@@ -164,8 +176,18 @@ void MatchTPCITS::end()
 void MatchTPCITS::clear()
 {
   ///< clear results of previous TF reconstruction
-  mMatchRecordsTPC.clear();
-  mMatchRecordsITS.clear();
+  for (auto& recs : mMatchRecordsSec) {
+    recs.clear();
+  }
+  mMatchRecords.clear();
+  mMatchRecordsAll.clear();
+  mTPCRefits.clear();
+  mTPCRefitFirst.clear();
+#ifdef _ALLOW_DEBUG_TREES_
+  for (auto& inf : mMatchCheckInfoSec) {
+    inf.clear();
+  }
+#endif
   mWinnerChi2Refit.clear();
   mITSWork.clear();
   mTPCWork.clear();
@@ -176,9 +198,14 @@ void MatchTPCITS::clear()
     mITSClustersArray[lr].clear();
     mITSClusterSizes[lr].clear();
   }
-  mTPCABSeeds.clear();
+  mABSeeds.clear();
+  mABSeedBases.clear();
+  mABCandKeys.clear();
+  mABWinners.clear();
   mTPCABIndexCache.clear();
-  mABWinnersIDs.clear();
+  for (auto& thr : mABThreads) {
+    thr.cands.clear();
+  }
   for (auto& clStatus : mABClusterStatus) {
     clStatus.clear();
   }
@@ -197,9 +224,6 @@ void MatchTPCITS::clear()
   if (mMCTruthON) {
     mTPCLblWork.clear();
     mITSLblWork.clear();
-  }
-  for (int i = 0; i < mNThreads; i++) {
-    mABLinksPool.threadPool[i].clear();
   }
 }
 
@@ -334,120 +358,305 @@ void MatchTPCITS::updateTimeDependentParams()
 }
 
 //______________________________________________
+void MatchTPCITS::mergeSectorMatchRecords()
+{
+  ///< merge the per-sector candidates (each sorted in quality) into mMatchRecordsAll, sorted in quality:
+  ///< concatenate them and merge the neighbouring blocks pairwise, the merges of every level in parallel
+  size_t nTot = 0;
+  for (const auto& recs : mMatchRecordsSec) {
+    nTot += recs.size();
+  }
+  mMatchRecordsAll.clear();
+  mMatchRecordsAll.reserve(nTot);
+  std::vector<size_t> bounds{0};
+  for (auto& recs : mMatchRecordsSec) {
+    if (recs.empty()) {
+      continue;
+    }
+    mMatchRecordsAll.insert(mMatchRecordsAll.end(), recs.begin(), recs.end());
+    bounds.push_back(mMatchRecordsAll.size());
+    recs.clear(); // keep the capacity for the next TF
+  }
+  while (bounds.size() > 2) {
+    int nPairs = (bounds.size() - 1) / 2;
+#ifdef WITH_OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(mNThreads)
+#endif
+    for (int ip = 0; ip < nPairs; ip++) {
+      auto beg = mMatchRecordsAll.begin();
+      std::inplace_merge(beg + bounds[2 * ip], beg + bounds[2 * ip + 1], beg + bounds[2 * ip + 2]);
+    }
+    std::vector<size_t> nextBounds{0};
+    for (size_t i = 2; i < bounds.size(); i += 2) {
+      nextBounds.push_back(bounds[i]);
+    }
+    if ((bounds.size() - 1) % 2) {
+      nextBounds.push_back(bounds.back());
+    }
+    bounds.swap(nextBounds);
+  }
+}
+
+//______________________________________________
+int MatchTPCITS::findTPCRefit(int tpcWID, float t, float maxDZ) const
+{
+  ///< find the refit of the TPC track for the time within maxDZ (in terms of the drift) from t: the closest valid one, or,
+  ///< if none, the closest pending one (booked but not yet attempted). The failed refits are ignored, so that they do not
+  ///< prevent the refit for a nearby time.
+  if (tpcWID >= (int)mTPCRefitFirst.size()) {
+    return MinusOne;
+  }
+  const auto& tTPC = mTPCWork[tpcWID];
+  int best = MinusOne;
+  bool bestValid = false;
+  float bestDZ = maxDZ;
+  for (int ir = mTPCRefitFirst[tpcWID]; ir > MinusOne; ir = mTPCRefits[ir].next) {
+    const auto& refit = mTPCRefits[ir];
+    if (refit.done && !refit.valid) {
+      continue;
+    }
+    float dz = std::abs(tTPC.getSignedDT(t - refit.tRef) * mTPCVDrift);
+    if (dz > maxDZ) {
+      continue;
+    }
+    if ((refit.valid && !bestValid) || (refit.valid == bestValid && (best == MinusOne || dz < bestDZ))) {
+      best = ir;
+      bestValid = refit.valid;
+      bestDZ = dz;
+    }
+  }
+  return best;
+}
+
+//______________________________________________
 void MatchTPCITS::selectBestMatches()
 {
-  ///< loop over match records and select the ones with best chi2
+  ///< Select the winner ITS-TPC matches among the candidates built by doMatching.
+  ///<
+  ///< Greedy selection: the candidates are scanned in quality order (MatchRecord::operator<: with FT0 interaction candidate
+  ///< first, then lower chi2). A candidate is accepted unless its TPC track, its ITS track or the clone of the latter in the
+  ///< neighbouring sector is already used by an accepted one. Since the order is strict, the accepted candidate is the
+  ///< mutually best one for its TPC and ITS tracks among the not yet used candidates.
+  ///<
+  ///< Refits: the chi2 of a "provisional" candidate is calculated wrt the TPC track only shifted in Z to the pair time, while
+  ///< the cluster corrections depend on this time, so the TPC track must be refitted with it (see doMatching, getPairTime).
+  ///< The selection with such chi2 may be wrong, therefore it is iterated:
+  ///<  1) greedy pass with the current chi2; collect the provisional candidates whose order matters for this pass result:
+  ///<     the provisional winners and the provisional competitors (candidates sharing the TPC or ITS track or its clone
+  ///<     with the winner) whose other track is still free at the moment the winner is accepted;
+  ///<  2) if there are none, all winners were selected wrt refitted (or not needing the refit) chi2: done;
+  ///<  3) refit the TPC tracks of the collected candidates with their pair times (the refits are cached in mTPCRefits and
+  ///<     shared by the candidates of the same TPC track whose times differ by less than minDZForTPCRefit in terms of drift),
+  ///<     recalculate their chi2 wrt refitted tracks (those failing the refit or the cuts are dropped), reinsert them to the
+  ///<     quality order and repeat from 1).
+  ///< Every iteration refits at least the candidates collected in it, which become final, so the procedure converges;
+  ///< it is anyway stopped after maxTPCRefitIterations, in which case the remaining provisional winners are refitted
+  ///< in refitTrackTPCITS.
+  ///< Only the winners and their direct competitors are refitted, rather than all candidates.
   mTimer[SWSelectBest].Start(false);
-  int nValidated = 0, iter = 0;
   mNMatches = 0;
   mNCalibPrelim = 0;
-  do {
-    nValidated = 0;
-    int ntpc = mTPCWork.size(), nremaining = 0;
-    for (int it = 0; it < ntpc; it++) {
-      auto& tTPC = mTPCWork[it];
-      if (isDisabledTPC(tTPC) || isValidatedTPC(tTPC)) {
-        continue;
-      }
-      nremaining++;
-      if (validateTPCMatch(it)) {
-        nValidated++;
-        if (mVDriftCalibOn && (!mFieldON || std::abs(tTPC.getQ2Pt()) < mParams->maxVDriftTrackQ2Pt)) {
-          mNCalibPrelim++;
-        }
-        continue;
-      }
-    }
-    if (mParams->verbosity > 0) {
-      LOGP(info, "iter {}: Validated {} of {} remaining matches", iter, nValidated, nremaining);
-    }
-    iter++;
-    mNMatches += nValidated;
-  } while (nValidated);
-
-  mTimer[SWSelectBest].Stop();
-  LOGP(info, "Validated {} matches out of {} for {} TPC and {} ITS tracks in {} iterations", mNMatches, mNMatchesControl, mTPCWork.size(), mITSWork.size(), iter);
-}
-
-//______________________________________________
-bool MatchTPCITS::validateTPCMatch(int iTPC)
-{
-  auto& tTPC = mTPCWork[iTPC];
-  auto& rcTPC = mMatchRecordsTPC[tTPC.matchID]; // best TPC->ITS match
-  // check if it is consistent with corresponding ITS->TPC match
-  auto& tITS = mITSWork[rcTPC.partnerID];       //  partner ITS track
-  auto& rcITS = mMatchRecordsITS[tITS.matchID]; // best ITS->TPC match record
-  if (rcITS.nextRecID == Validated) {
-    return false;
+  mMatchRecords.clear();
+  mergeSectorMatchRecords();
+  auto& recs = mMatchRecordsAll;
+  int nRecs = recs.size(), nTPC = mTPCWork.size(), nITS = mITSWork.size();
+  // Index of the candidates of every track, to find the competitors of a winner. Compressed (CSR) format: the candidates
+  // (record IDs, i.e. entries in mMatchRecordsAll) of TPC track t are tpcCand[tpcRef[t] ... tpcRef[t+1]-1], same for ITS.
+  // The records never move in mMatchRecordsAll (only the "order" array is re-sorted), so the index is built once.
+  std::vector<int> tpcRef(nTPC + 1, 0), itsRef(nITS + 1, 0), tpcCand(nRecs), itsCand(nRecs);
+  for (const auto& rec : recs) {
+    tpcRef[rec.tpcID + 1]++;
+    itsRef[rec.itsID + 1]++;
   }
-  if (rcITS.partnerID == iTPC) {        // is best matching TPC track for this ITS track actually iTPC?
-    int cloneID = tITS.getCloneShift(); // check if there is a clone of tITS
-    while (cloneID) {
-      cloneID += rcTPC.partnerID;
-      auto& tITSClone = mITSWork[cloneID];
-      if (isDisabledITS(tITSClone)) { // ignore clone
-        break;
-      }
-      int nextITSCloneMatchID = tITSClone.matchID;
-      if (rcITS.isBetter(mMatchRecordsITS[nextITSCloneMatchID])) { // best ITS->TPC match record for the clone is worse than the rcITS
-        LOGP(debug, "Suppressing clone cloneID={} of winner clone {} of source ITS {}", cloneID, rcTPC.partnerID, tITS.sourceID);
-        while (nextITSCloneMatchID > MinusOne) {
-          auto& rcITSClone = mMatchRecordsITS[nextITSCloneMatchID];
-          removeITSfromTPC(cloneID, rcITSClone.partnerID);
-          nextITSCloneMatchID = rcITSClone.nextRecID;
-        }
-        tITSClone.matchID = MinusTen; // disable
-        break;
-      }
-      return false; // ignore match at this iteration
+  for (int i = 0; i < nTPC; i++) {
+    tpcRef[i + 1] += tpcRef[i];
+  }
+  for (int i = 0; i < nITS; i++) {
+    itsRef[i + 1] += itsRef[i];
+  }
+  { // fill the IDs using the running copies of the offsets
+    std::vector<int> tpcFill(tpcRef.begin(), tpcRef.end() - 1), itsFill(itsRef.begin(), itsRef.end() - 1);
+    for (int id = 0; id < nRecs; id++) {
+      tpcCand[tpcFill[recs[id].tpcID]++] = id;
+      itsCand[itsFill[recs[id].itsID]++] = id;
     }
-    // unlink winner TPC track from all ITS candidates except winning one
-    int nextTPC = rcTPC.nextRecID;
-    while (nextTPC > MinusOne) {
-      auto& rcTPCrem = mMatchRecordsTPC[nextTPC];
-      removeTPCfromITS(iTPC, rcTPCrem.partnerID); // remove references on mtID from ITS match=rcTPCrem.partnerID
-      nextTPC = rcTPCrem.nextRecID;
-    }
-    rcTPC.nextRecID = Validated;
-    int itsWinID = rcTPC.partnerID;
+  }
+  // order: IDs of the not dropped candidates in quality order (initially the identity, since mMatchRecordsAll is sorted)
+  // winTPC/winITS: per track, the ID of the candidate accepting it in the current pass, MinusOne if free
+  // winners: IDs of the accepted candidates of the current pass, in the acceptance (i.e. quality) order
+  // toRefit: IDs of the candidates to refit collected in the current pass (flagged in inRefit), toRefitEntry: their refits
+  std::vector<int> order(nRecs), winTPC(nTPC), winITS(nITS), winners, toRefit, toRefitEntry;
+  std::iota(order.begin(), order.end(), 0);
+  std::vector<uint8_t> inRefit(nRecs, 0);
+  mTPCRefitFirst.assign(nTPC, MinusOne);
+  auto recLess = [&recs](int a, int b) { return recs[a] < recs[b]; };
 
-    // unlink winner ITS match from all TPC matches using it
-    int nextITS = rcITS.nextRecID;
-    while (nextITS > MinusOne) {
-      auto& rcITSrem = mMatchRecordsITS[nextITS];
-      removeITSfromTPC(itsWinID, rcITSrem.partnerID); // remove references on itsWinID from TPC match=rcITSrem.partnerID
-      nextITS = rcITSrem.nextRecID;
+  // Greedy pass over the current order: fills winners and collects in toRefit the provisional candidates whose chi2 matters
+  auto greedyPass = [&]() {
+    std::fill(winTPC.begin(), winTPC.end(), MinusOne);
+    std::fill(winITS.begin(), winITS.end(), MinusOne);
+    winners.clear();
+    toRefit.clear();
+    auto addToRefit = [&](int id) {
+      if (!inRefit[id]) {
+        inRefit[id] = 1;
+        toRefit.push_back(id);
+      }
+    };
+    // The competitor cid (sharing a track with the just accepted winner winID) could have won instead of it if its chi2
+    // was better, provided its other track is not used yet: if provisional, its chi2 must be validated by the refit.
+    // A competitor whose other track is already used could not win anyway, its chi2 does not matter.
+    auto checkCompetitor = [&](int cid, int winID) {
+      const auto &c = recs[cid], &win = recs[winID];
+      if (cid == winID || !c.provisional || inRefit[cid]) {
+        return;
+      }
+      if (c.tpcID == win.tpcID) { // competitor via TPC track: is its ITS track free?
+        int cs = mITSWork[c.itsID].getCloneShift();
+        if (winITS[c.itsID] > MinusOne || (cs && winITS[c.itsID + cs] > MinusOne)) {
+          return;
+        }
+      } else if (winTPC[c.tpcID] > MinusOne) { // competitor via ITS track (or its clone): is its TPC track free?
+        return;
+      }
+      addToRefit(cid);
+    };
+    for (int id : order) {
+      const auto& rec = recs[id];
+      if (winTPC[rec.tpcID] > MinusOne || winITS[rec.itsID] > MinusOne) { // one of the tracks is already matched
+        continue;
+      }
+      int cloneShift = mITSWork[rec.itsID].getCloneShift();
+      if (cloneShift && winITS[rec.itsID + cloneShift] > MinusOne) { // clone of ITS track is already matched
+        continue;
+      }
+      // accept the candidate; if its chi2 is provisional, it and its free provisional competitors must be refitted
+      winTPC[rec.tpcID] = winITS[rec.itsID] = id;
+      winners.push_back(id);
+      if (rec.provisional) {
+        addToRefit(id);
+      }
+      // the competitors are checked also for non-provisional winner: a provisional competitor might be better after refit
+      for (int i = tpcRef[rec.tpcID]; i < tpcRef[rec.tpcID + 1]; i++) {
+        checkCompetitor(tpcCand[i], id);
+      }
+      for (int i = itsRef[rec.itsID]; i < itsRef[rec.itsID + 1]; i++) {
+        checkCompetitor(itsCand[i], id);
+      }
+      if (cloneShift) {
+        int itsClone = rec.itsID + cloneShift;
+        for (int i = itsRef[itsClone]; i < itsRef[itsClone + 1]; i++) {
+          checkCompetitor(itsCand[i], id);
+        }
+      }
     }
-    rcITS.nextRecID = Validated;
+  };
+
+  int nIter = 0, nRescored = 0, nDropped = 0, nFailedRefits = 0;
+  while (true) {
+    greedyPass();
+    // done if all decisions were taken with final chi2; the last pass defines the winners also when the cap is reached
+    if (toRefit.empty() || nIter >= mParams->maxTPCRefitIterations) {
+      break;
+    }
+    nIter++;
+    // Assign the refits to the candidates, creating new ones for the times not covered by the existing refits of the TPC
+    // track. Processing them in (TPC track, time) order makes the sharing of the refits by close times deterministic.
+    std::sort(toRefit.begin(), toRefit.end(), [&recs](int a, int b) {
+      const auto &ra = recs[a], &rb = recs[b];
+      return ra.tpcID != rb.tpcID ? ra.tpcID < rb.tpcID : (ra.tRef != rb.tRef ? ra.tRef < rb.tRef : a < b);
+    });
+    int firstNewRefit = mTPCRefits.size();
+    toRefitEntry.resize(toRefit.size());
+    for (size_t i = 0; i < toRefit.size(); i++) {
+      const auto& rec = recs[toRefit[i]];
+      int ir = findTPCRefit(rec.tpcID, rec.tRef, mParams->minDZForTPCRefit);
+      if (ir == MinusOne) {
+        ir = mTPCRefits.size();
+        mTPCRefits.emplace_back(TPCRefit{{}, rec.tRef, rec.tpcID, mTPCRefitFirst[rec.tpcID], false});
+        mTPCRefitFirst[rec.tpcID] = ir;
+      }
+      toRefitEntry[i] = ir;
+    }
+    int nNewRefits = mTPCRefits.size(), nRefit = toRefit.size(), nFailed = 0, nDrop = 0;
+    // refit the newly booked TPC tracks inward with imposed time, bringing them to the frame and X of their mTPCWork entry
+#ifdef WITH_OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(mNThreads) reduction(+ : nFailed)
+#endif
+    for (int ir = firstNewRefit; ir < nNewRefits; ir++) {
+      auto& refit = mTPCRefits[ir];
+      refit.valid = refitTPCSeedInward(refit.trc, mTPCWork[refit.tpcWID], refit.tRef);
+      refit.done = true;
+      if (!refit.valid) {
+        nFailed++;
+      }
+    }
+    // Recalculate the chi2 wrt refitted TPC track (shifted in Z for the residual difference between the candidate time and
+    // the one of the shared refit). The candidate becomes final: refitted, or dropped if its refit failed or the cuts are not passed.
+    // If the failed refit was booked for another (close) time, the candidate stays provisional and gets its own refit in the next iteration.
+#ifdef WITH_OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(mNThreads) reduction(+ : nDrop)
+#endif
+    for (int i = 0; i < nRefit; i++) {
+      auto& rec = recs[toRefit[i]];
+      const auto& refit = mTPCRefits[toRefitEntry[i]];
+      if (!refit.valid) {
+        if (refit.tRef != rec.tRef) { // the failed refit was booked for another time: retry in the next iteration with own time
+          continue;
+        }
+        rec.provisional = false;
+        rec.dropped = true;
+        nDrop++;
+        continue;
+      }
+      rec.provisional = false;
+      auto tTPC = mTPCWork[rec.tpcID];
+      auto userField = tTPC.getUserField();
+      ((o2::track::TrackParCov&)tTPC) = refit.trc;
+      tTPC.setZ(refit.trc.getZ() + tTPC.getSignedDT(rec.tRef - refit.tRef) * mTPCVDrift);
+      tTPC.setUserField(userField);
+      float chi2 = -1.f;
+      if (compareTPCITSTracks(mITSWork[rec.itsID], tTPC, chi2) != Accept) {
+        rec.dropped = true;
+        nDrop++;
+        continue;
+      }
+      rec.chi2 = chi2;
+      rec.refitted = true;
+      rec.refitID = toRefitEntry[i];
+    }
+    nFailedRefits += nFailed;
+    nDropped += nDrop;
+    nRescored += nRefit;
+    // The rescored candidates are taken out of the order (the rest stays sorted), sorted with the new chi2 and merged back;
+    // the dropped ones are discarded for good (but stay in mMatchRecordsAll and in the competitors index, as non-provisional).
+    order.erase(std::remove_if(order.begin(), order.end(), [&inRefit](int id) { return inRefit[id] != 0; }), order.end());
+    toRefit.erase(std::remove_if(toRefit.begin(), toRefit.end(), [&recs](int id) { return recs[id].dropped; }), toRefit.end());
+    std::sort(toRefit.begin(), toRefit.end(), recLess);
+    size_t nKept = order.size();
+    order.insert(order.end(), toRefit.begin(), toRefit.end());
+    std::inplace_merge(order.begin(), order.begin() + nKept, order.end(), recLess);
+    std::fill(inRefit.begin(), inRefit.end(), 0);
+  }
+  if (!toRefit.empty()) {
+    LOGP(warn, "Winners selection stopped after {} iterations with {} candidates still to be refitted", nIter, toRefit.size());
+  }
+  // register the winners of the last pass
+  for (int id : winners) {
+    const auto& rec = recs[id];
+    auto& tTPC = mTPCWork[rec.tpcID];
+    auto& tITS = mITSWork[rec.itsID];
+    tTPC.matchID = tITS.matchID = mMatchRecords.size();
+    mMatchRecords.push_back(rec);
     tTPC.gid.setBit(0); // Flag full match
-    return true;
+    mNMatches++;
+    if (mVDriftCalibOn && (!mFieldON || std::abs(tTPC.getQ2Pt()) < mParams->maxVDriftTrackQ2Pt)) {
+      mNCalibPrelim++;
+    }
   }
-  return false;
-}
-
-//______________________________________________
-int MatchTPCITS::getNMatchRecordsTPC(const TrackLocTPC& tTPC) const
-{
-  ///< get number of matching records for TPC track
-  int count = 0, recID = tTPC.matchID;
-  while (recID > MinusOne) {
-    recID = mMatchRecordsTPC[recID].nextRecID;
-    count++;
-  }
-  return count;
-}
-
-//______________________________________________
-int MatchTPCITS::getNMatchRecordsITS(const TrackLocITS& tTPC) const
-{
-  ///< get number of matching records for ITS track
-  int count = 0, recID = tTPC.matchID;
-  while (recID > MinusOne) {
-    auto& itsRecord = mMatchRecordsITS[recID];
-    recID = itsRecord.nextRecID;
-    count++;
-  }
-  return count;
+  mTimer[SWSelectBest].Stop();
+  LOGP(info, "Validated {} matches out of {} for {} TPC and {} ITS tracks", mNMatches, mNMatchesControl, mTPCWork.size(), mITSWork.size());
+  LOGP(info, "Selection iterations: {}, TPC refits: {} (failed: {}) for {} rescored candidates, {} dropped", nIter, mTPCRefits.size(), nFailedRefits, nRescored, nDropped);
 }
 
 //______________________________________________
@@ -534,7 +743,6 @@ bool MatchTPCITS::prepareTPCData()
   }
 
   int ntr = mTPCTracksArray.size(), ntrW = 0.7 * ntr;
-  mMatchRecordsTPC.reserve(mParams->maxMatchCandidates * ntrW); // number of records might be actually more than N tracks!
   mTPCWork.reserve(ntrW);
   if (mMCTruthON) {
     mTPCLblWork.reserve(ntrW);
@@ -914,7 +1122,6 @@ bool MatchTPCITS::prepareITSData()
       return trackA.getTgl() < trackB.getTgl();
     });
   } // loop over tracks of single sector
-  mMatchRecordsITS.reserve(mITSWork.size() * mParams->maxMatchCandidates);
   mTimer[SWPrepITS].Stop();
 
   return mNITSClusters > 0;
@@ -932,9 +1139,12 @@ bool MatchTPCITS::prepareFITData()
 }
 
 //_____________________________________________________
-void MatchTPCITS::doMatching(int sec)
+int MatchTPCITS::doMatching(int sec)
 {
-  ///< run matching for currently cached ITS data for given TPC sector
+  ///< run matching for currently cached ITS data for given TPC sector, storing at most maxMatchCandidates best
+  ///< candidates per TPC track in the mMatchRecordsSec[sec], sorted in quality in the end.
+  ///< Return the number of accepted candidates (before the truncation per TPC track).
+  ///< Must not modify any data shared between sectors, since the sectors may be processed in parallel.
   auto& cacheITS = mITSSectIndexCache[sec]; // array of cached ITS track indices for this sector
   auto& cacheTPC = mTPCSectIndexCache[sec]; // array of cached ITS track indices for this sector
   auto& timeStartTPC = mTPCTimeStart[sec];  // array of 1st TPC track with timeMax in ITS ROFrame
@@ -944,7 +1154,7 @@ void MatchTPCITS::doMatching(int sec)
     if (mParams->verbosity > 0) {
       LOG(info) << "Matchng sector " << sec << " : N tracks TPC:" << nTracksTPC << " ITS:" << nTracksITS << " in sector " << sec;
     }
-    return;
+    return 0;
   }
 
   /// full drift time + safety margin
@@ -956,13 +1166,19 @@ void MatchTPCITS::doMatching(int sec)
 
   if (minROFITS >= int(timeStartTPC.size())) {
     LOG(info) << "ITS min ROFrame " << minROFITS << " exceeds all cached TPC track ROF eqiuvalent " << cacheTPC.size() - 1;
-    return;
+    return 0;
   }
 
   int nCheckTPCControl = 0, nCheckITSControl = 0, nMatchesControl = 0; // temporary
   int idxMinTPC = timeStartTPC[minROFITS];                             // index of 1st cached TPC track within cached ITS ROFrames
   auto t2nbs = tpcTimeBin2MUS(mZ2TPCBin * mParams->tpcTimeICMatchingNSigma);
   bool checkInteractionCandidates = mUseFT0 && mParams->validateMatchByFIT != MatchTPCITSParams::Disable;
+  auto& records = mMatchRecordsSec[sec];
+  const int maxCand = std::max(1, mParams->maxMatchCandidates);
+#ifdef _ALLOW_DEBUG_TREES_
+  auto& checkInfo = mMatchCheckInfoSec[sec];
+  bool fillCheckInfo = mDBGOut && isDebugFlag(MatchTreeAll | MatchTreeAccOnly), fillCheckInfoAll = isDebugFlag(MatchTreeAll);
+#endif
 
   int itsROBin = 0;
   for (int itpc = idxMinTPC; itpc < nTracksTPC; itpc++) {
@@ -979,6 +1195,8 @@ void MatchTPCITS::doMatching(int sec)
     }
     int iits0 = timeStartITS[itsROBin];
     nCheckTPCControl++;
+    int nCandTPC = 0;                     // number of candidates for this TPC track
+    size_t firstCandTPC = records.size(); // its candidates are stored contiguously starting from this entry
     for (auto iits = iits0; iits < nTracksITS; iits++) {
       auto& trefITS = mITSWork[cacheITS[iits]];
       // compare if the ITS and TPC tracks may overlap in time
@@ -1023,8 +1241,8 @@ void MatchTPCITS::doMatching(int sec)
       int rejFlag = compareTPCITSTracks(trefITS, trefTPC, chi2);
 
 #ifdef _ALLOW_DEBUG_TREES_
-      if (mDBGOut && ((rejFlag == Accept && isDebugFlag(MatchTreeAccOnly)) || isDebugFlag(MatchTreeAll))) {
-        fillTPCITSmatchTree(cacheITS[iits], cacheTPC[itpc], rejFlag, chi2, timeCorr);
+      if (fillCheckInfo && (rejFlag == Accept || fillCheckInfoAll)) {
+        checkInfo.emplace_back(MatchCheckInfo{cacheTPC[itpc], cacheITS[iits], rejFlag, chi2, timeCorr});
       }
 #endif
       if (rejFlag != Accept) {
@@ -1061,135 +1279,27 @@ void MatchTPCITS::doMatching(int sec)
           continue;
         }
       }
-      registerMatchRecordTPC(cacheITS[iits], cacheTPC[itpc], chi2, matchedIC); // register matching candidate
+      float tPair = 0.f, tPairErr = 0.f;
+      if (!getPairTime(trefITS, trefTPC, tPair, tPairErr)) { // the pair would be rejected in the refit
+        continue;
+      }
+      records.emplace_back(chi2, cacheTPC[itpc], cacheITS[iits], matchedIC, tPair, needsTPCRefit(trefTPC, tPair, mParams->minDZForTPCRefit)); // register matching candidate
+      nCandTPC++;
       nMatchesControl++;
     }
+    if (nCandTPC > maxCand) { // keep only maxCand best candidates of this TPC track
+      auto firstIt = records.begin() + firstCandTPC;
+      std::nth_element(firstIt, firstIt + maxCand, records.end());
+      records.resize(firstCandTPC + maxCand);
+    }
   }
+  std::sort(records.begin(), records.end());
   if (mParams->verbosity > 0) {
     LOG(info) << "Match sector " << sec << " N tracks TPC:" << nTracksTPC << " ITS:" << nTracksITS
               << " N TPC tracks checked: " << nCheckTPCControl << " (starting from " << idxMinTPC
-              << "), checks: " << nCheckITSControl << ", matches:" << nMatchesControl;
+              << "), checks: " << nCheckITSControl << ", matches:" << nMatchesControl << ", kept:" << records.size();
   }
-  mNMatchesControl += nMatchesControl;
-}
-
-//______________________________________________
-void MatchTPCITS::suppressMatchRecordITS(int itsID, int tpcID)
-{
-  ///< suppress the reference on the tpcID in the list of matches recorded for itsID
-  auto& tITS = mITSWork[itsID];
-  int topID = MinusOne, recordID = tITS.matchID; // 1st entry in mMatchRecordsITS
-  while (recordID > MinusOne) {                  // navigate over records for given ITS track
-    if (mMatchRecordsITS[recordID].partnerID == tpcID) {
-      // unlink this record, connecting its child to its parrent
-      if (topID < 0) {
-        tITS.matchID = mMatchRecordsITS[recordID].nextRecID;
-      } else {
-        mMatchRecordsITS[topID].nextRecID = mMatchRecordsITS[recordID].nextRecID;
-      }
-      return;
-    }
-    topID = recordID;
-    recordID = mMatchRecordsITS[recordID].nextRecID; // check next record
-  }
-}
-
-//______________________________________________
-bool MatchTPCITS::registerMatchRecordTPC(int iITS, int iTPC, float chi2, int candIC)
-{
-  ///< record matching candidate, making sure that number of ITS candidates per TPC track, sorted
-  ///< in matching chi2 does not exceed allowed number
-  auto& tTPC = mTPCWork[iTPC];                                   // get MatchRecord structure of this TPC track, create if none
-  if (tTPC.matchID < 0) {                                        // no matches yet, just add new record
-    registerMatchRecordITS(iITS, iTPC, chi2, candIC);            // register TPC track in the ITS records
-    tTPC.matchID = mMatchRecordsTPC.size();                      // new record will be added in the end
-    mMatchRecordsTPC.emplace_back(iITS, chi2, MinusOne, candIC); // create new record with empty reference on next match
-    return true;
-  }
-
-  int count = 0, nextID = tTPC.matchID, topID = MinusOne;
-  do {
-    auto& nextMatchRec = mMatchRecordsTPC[nextID];
-    count++;
-    if (!nextMatchRec.isBetter(chi2, candIC)) { // need to insert new record before nextMatchRec?
-      if (count < mParams->maxMatchCandidates) {
-        break;                                                // will insert in front of nextID
-      } else {                                                // max number of candidates reached, will overwrite the last one
-        suppressMatchRecordITS(nextMatchRec.partnerID, iTPC); // flag as disabled the overriden ITS match
-        registerMatchRecordITS(iITS, iTPC, chi2, candIC);     // register TPC track entry in the ITS records
-        // reuse the record of suppressed ITS match to store better one
-        nextMatchRec.chi2 = chi2;
-        nextMatchRec.matchedIC = candIC;
-        nextMatchRec.partnerID = iITS;
-        return true;
-      }
-    }
-    topID = nextID; // check next match record
-    nextID = nextMatchRec.nextRecID;
-  } while (nextID > MinusOne);
-
-  // if count == mParams->maxMatchCandidates, the max number of candidates was already reached, and the
-  // new candidated was either discarded (if its chi2 is worst one) or has overwritten worst
-  // existing candidate. Otherwise, we need to add new entry
-  if (count < mParams->maxMatchCandidates) {
-    if (topID < 0) {                                                       // the new match is top candidate
-      topID = tTPC.matchID = mMatchRecordsTPC.size();                      // register new record as top one
-    } else {                                                               // there are better candidates
-      topID = mMatchRecordsTPC[topID].nextRecID = mMatchRecordsTPC.size(); // register to his parent
-    }
-    // nextID==-1 will mean that the while loop run over all candidates->the new one is the worst (goes to the end)
-    registerMatchRecordITS(iITS, iTPC, chi2, candIC);          // register TPC track in the ITS records
-    mMatchRecordsTPC.emplace_back(iITS, chi2, nextID, candIC); // create new record with empty reference on next match
-    // make sure that after addition the number of candidates don't exceed allowed number
-    count++;
-    while (nextID > MinusOne) {
-      if (count > mParams->maxMatchCandidates) {
-        suppressMatchRecordITS(mMatchRecordsTPC[nextID].partnerID, iTPC);
-        // exclude nextID record, w/o changing topID (which becomes the last record)
-        nextID = mMatchRecordsTPC[topID].nextRecID = mMatchRecordsTPC[nextID].nextRecID;
-        continue;
-      }
-      count++;
-      topID = nextID;
-      nextID = mMatchRecordsTPC[nextID].nextRecID;
-    }
-    return true;
-  } else {
-    return false; // unless nextID was assigned OverrideExisting, new candidate was discarded
-  }
-}
-
-//______________________________________________
-void MatchTPCITS::registerMatchRecordITS(const int iITS, int iTPC, float chi2, int candIC)
-{
-  ///< register TPC match in ITS tracks match records, ordering them in quality
-  auto& tITS = mITSWork[iITS];
-  int idnew = mMatchRecordsITS.size();
-  auto& newRecord = mMatchRecordsITS.emplace_back(iTPC, chi2, MinusOne, candIC); // associate iTPC with this record
-  if (tITS.matchID < 0) {
-    tITS.matchID = idnew;
-    return;
-  }
-  // there are other matches for this ITS track, insert the new record preserving quality order
-  // navigate till last record or the one with worse chi2
-  int topID = MinusOne, nextRecord = tITS.matchID;
-  do {
-    auto& nextMatchRec = mMatchRecordsITS[nextRecord];
-    if (!nextMatchRec.isBetter(chi2, candIC)) { // need to insert new record before nextMatchRec?
-      newRecord.nextRecID = nextRecord;         // new one will refer to old one it overtook
-      if (topID < 0) {
-        tITS.matchID = idnew; // the new one is the best match, track will refer to it
-      } else {
-        mMatchRecordsITS[topID].nextRecID = idnew; // new record will follow existing better one
-      }
-      return;
-    }
-    topID = nextRecord;
-    nextRecord = mMatchRecordsITS[nextRecord].nextRecID;
-  } while (nextRecord > MinusOne);
-
-  // if we reached here, the new record should be added in the end
-  mMatchRecordsITS[topID].nextRecID = idnew; // register new link
+  return nMatchesControl;
 }
 
 //______________________________________________
@@ -1289,44 +1399,16 @@ int MatchTPCITS::compareTPCITSTracks(const TrackLocITS& tITS, const TrackLocTPC&
 }
 
 //______________________________________________
-void MatchTPCITS::printCandidatesTPC() const
+void MatchTPCITS::printCandidates() const
 {
-  ///< print mathing records
-  int ntpc = mTPCWork.size();
-  printf("\n\nPrinting all TPC -> ITS matches for %d TPC tracks\n", ntpc);
-  for (int i = 0; i < ntpc; i++) {
-    const auto& tTPC = mTPCWork[i];
-    int nm = getNMatchRecordsTPC(tTPC);
-    printf("*** trackTPC#%6d %6d : Ncand = %d Best = %d\n", i, tTPC.sourceID, nm, tTPC.matchID);
-    int count = 0, recID = tTPC.matchID;
-    while (recID > MinusOne) {
-      const auto& rcTPC = mMatchRecordsTPC[recID];
-      const auto& tITS = mITSWork[rcTPC.partnerID];
-      printf("  * cand %2d : ITS track %6d(src:%6d) Chi2: %.2f\n", count, rcTPC.partnerID, tITS.sourceID, rcTPC.chi2);
-      count++;
-      recID = rcTPC.nextRecID;
-    }
-  }
-}
-
-//______________________________________________
-void MatchTPCITS::printCandidatesITS() const
-{
-  ///< print mathing records
-  int nits = mITSWork.size();
-  printf("\n\nPrinting all ITS -> TPC matches for %d ITS tracks\n", nits);
-
-  for (int i = 0; i < nits; i++) {
-    const auto& tITS = mITSWork[i];
-    printf("*** trackITS#%6d %6d : Ncand = %d Best = %d\n", i, tITS.sourceID, getNMatchRecordsITS(tITS), tITS.matchID);
-    int count = 0, recID = tITS.matchID;
-    while (recID > MinusOne) {
-      const auto& rcITS = mMatchRecordsITS[recID];
-      const auto& tTPC = mTPCWork[rcITS.partnerID];
-      printf("  * cand %2d : TPC track %6d(src:%6d) Chi2: %.2f\n", count, rcITS.partnerID, tTPC.sourceID, rcITS.chi2);
-      count++;
-      recID = rcITS.nextRecID;
-    }
+  ///< print all matching candidates (in the quality order before the refits), flagging the winners
+  printf("\n\n%d matching candidates\n", int(mMatchRecordsAll.size()));
+  for (const auto& rec : mMatchRecordsAll) {
+    const auto& tTPC = mTPCWork[rec.tpcID];
+    const auto& tITS = mITSWork[rec.itsID];
+    bool win = tTPC.matchID > MinusOne && mMatchRecords[tTPC.matchID].itsID == rec.itsID;
+    printf("  %c TPC %6d(src:%6d) ITS %6d(src:%6d) Chi2: %.2f IC: %d tRef: %.3f %s\n", win ? '*' : ' ', rec.tpcID, tTPC.sourceID, rec.itsID, tITS.sourceID, rec.chi2, rec.matchedIC, rec.tRef,
+           rec.dropped ? "dropped" : (rec.refitted ? "refitted" : (rec.provisional ? "provisional" : "")));
   }
 }
 
@@ -1486,15 +1568,17 @@ void MatchTPCITS::refitWinners(pmr::vector<o2::dataformats::TrackTPCITS>& matche
 {
   ///< refit winning tracks
   mTimer[SWRefit].Start(false);
-  matchedTracks.reserve(mNMatches + mABWinnersIDs.size());
+  matchedTracks.reserve(mNMatches + mABWinners.size());
   matchedTracks.resize(mNMatches);
   if (mMCTruthON) {
-    matchLabels.reserve(mNMatches + mABWinnersIDs.size());
+    matchLabels.reserve(mNMatches + mABWinners.size());
     matchLabels.resize(mNMatches);
   }
   if (mVDriftCalibOn) {
     calib.reserve(mNCalibPrelim * 1.2 + 1);
   }
+  mNWinnerTPCRefitsLocal = 0;
+  mNWinnerTPCRefitsFailed = 0;
   std::vector<int> tpcToFit;
   tpcToFit.reserve(mNMatches);
   for (int iTPC = 0; iTPC < (int)mTPCWork.size(); iTPC++) {
@@ -1522,6 +1606,9 @@ void MatchTPCITS::refitWinners(pmr::vector<o2::dataformats::TrackTPCITS>& matche
     }
   }
   LOGP(info, "Failed {} TPC-ITS refits out of {}", nFailedRefit, nToFit);
+  if (mNWinnerTPCRefitsLocal) {
+    LOGP(info, "{} winners had TPC track refitted in the final refit, {} of them failed", mNWinnerTPCRefitsLocal.load(), mNWinnerTPCRefitsFailed.load());
+  }
 
   // suppress tracks failed on refit and fill calib/debug data (if needed)
   int last = nToFit;
@@ -1559,7 +1646,7 @@ void MatchTPCITS::refitWinners(pmr::vector<o2::dataformats::TrackTPCITS>& matche
 void MatchTPCITS::fillCalibDebug(int ifit, int iTPC, const o2::dataformats::TrackTPCITS& match, pmr::vector<o2::dataformats::Triplet<float, float, float>>& calib)
 {
   const auto& tTPC = mTPCWork[iTPC];
-  int iITS = mMatchRecordsTPC[tTPC.matchID].partnerID;
+  int iITS = mMatchRecords[tTPC.matchID].itsID;
   const auto& tITS = mITSWork[iITS];
   float minDiffFT0 = -999., timeC = 0.f;
   std::vector<float> dtimes;
@@ -1625,7 +1712,8 @@ void MatchTPCITS::fillCalibDebug(int ifit, int iTPC, const o2::dataformats::Trac
     (*mDBGOut) << "refit"
                << "tpcOrig=" << mTPCTracksArray[tTPC.sourceID] << "itsOrig=" << mITSTracksArray[tITS.sourceID] << "itsRef=" << tITS << "tpcRef=" << tTPC << "matchRefit=" << match
                << "timeCorr=" << timeC << "dTimeFT0=" << minDiffFT0 << "dTimes=" << dtimes
-               << "itsRefAltPID=" << itsRefAltPID << "itsRefPIDCorr=" << itsRefPIDCorr;
+               << "itsRefAltPID=" << itsRefAltPID << "itsRefPIDCorr=" << itsRefPIDCorr
+               << "chi2Shift=" << mMatchRecords[tTPC.matchID].chi2Shift << "refitted=" << mMatchRecords[tTPC.matchID].refitted;
     if (mMCTruthON) {
       (*mDBGOut) << "refit"
                  << "itsLbl=" << mITSLblWork[iITS] << "tpcLbl=" << mTPCLblWork[iTPC];
@@ -1640,18 +1728,73 @@ void MatchTPCITS::fillCalibDebug(int ifit, int iTPC, const o2::dataformats::Trac
 }
 
 //______________________________________________
+bool MatchTPCITS::getPairTime(const TrackLocITS& tITS, const TrackLocTPC& tTPC, float& timeC, float& timeErr) const
+{
+  ///< time (\mus) and its error to assign to the matched pair of ITS and TPC tracks, false if the pair must be rejected
+  float zSeed = mCompareTracksDZ ? tTPC.getZ() : tITS.getZ();                                                                              // in continuos mode the Z of TPC track is meaningless, the Z of the seed is the ITS one
+  float deltaT = (zSeed - tTPC.getZ()) * mTPCVDriftInv;                                                                                    // time correction in \mus
+  timeErr = tTPC.constraint == TrackLocTPC::Constrained ? tTPC.timeErr : std::sqrt(tITS.getSigmaZ2() + tTPC.getSigmaZ2()) * mTPCVDriftInv; // estimate the error on time
+  float itsTimeRes = tITS.tBracket.delta() / std::sqrt(12.f);                                                                              // ITS time resolution from the track time-stamp bracket (uniform distribution)
+  if (timeErr > itsTimeRes && tTPC.constraint != TrackLocTPC::Constrained) {
+    timeErr = itsTimeRes; // chose smallest error
+    deltaT = tTPC.constraint == TrackLocTPC::ASide ? tITS.tBracket.mean() - tTPC.time0 : tTPC.time0 - tITS.tBracket.mean();
+  }
+  timeErr += mParams->globalTimeExtraErrorMUS;
+  timeC = tTPC.getCorrectedTime(deltaT); /// precise time estimate
+  o2::math_utils::Bracketf_t::Relation relITS;
+  if (mParams->ITSTimeOutliersPolicy != MatchTPCITSParams::TimeOutliersPolicy::Tolerate && (relITS = tITS.tBracket.isOutside(timeC))) { /// track time is outside of the nominal ITS time
+    if (mParams->ITSTimeOutliersPolicy == MatchTPCITSParams::TimeOutliersPolicy::Adjust) {
+      timeC = relITS == o2::math_utils::Bracketf_t::Below ? tITS.tBracket.getMin() : tITS.tBracket.getMax(); /// assign ITS boundary
+    } else {                                                                                                 // == MatchTPCITSParams::TimeOutliersPolicy::Reject
+      return false;
+    }
+  }
+  if (timeC < 0) { // RS TODO similar check is needed for other edge of TF
+    if (timeC + std::min(timeErr, mParams->tfEdgeTimeToleranceMUS) < 0) {
+      return false;
+    }
+    timeC = 0.;
+  }
+  return true;
+}
+
+//______________________________________________
 bool MatchTPCITS::refitTrackTPCITS(int slot, int iTPC, int& iITS, pmr::vector<o2::dataformats::TrackTPCITS>& matchedTracks, pmr::vector<o2::MCCompLabel>& matchLabels, pmr::vector<o2::dataformats::Triplet<float, float, float>>& calib)
 {
   ///< refit in inward direction the pair of TPC and ITS tracks
 
   const float maxStep = 2.f; // max propagation step (TODO: tune)
   const auto& tTPC = mTPCWork[iTPC];
-  const auto& tpcMatchRec = mMatchRecordsTPC[tTPC.matchID];
-  iITS = tpcMatchRec.partnerID;
+  const auto& tpcMatchRec = mMatchRecords[tTPC.matchID];
+  iITS = tpcMatchRec.itsID;
   const auto& tITS = mITSWork[iITS];
   const auto& itsTrOrig = mITSTracksArray[tITS.sourceID];
   auto& trfit = matchedTracks[slot];
+  float timeC = 0.f, timeErr = 0.f;
+  if (!getPairTime(tITS, tTPC, timeC, timeErr)) {
+    trfit.invalidate(); // destroy failed track
+    return false;
+  }
   ((o2::track::TrackParCov&)trfit) = (const o2::track::TrackParCov&)tTPC;
+  if (needsTPCRefit(tTPC, timeC, mParams->minDZForTPCRefit)) { // use TPC track refitted with the pair time
+    o2::track::TrackParCov trcRefit;
+    float tRef = timeC;
+    if (tpcMatchRec.refitted) { // the chi2 of the winner was calculated with this refit
+      const auto& refit = mTPCRefits[tpcMatchRec.refitID];
+      trcRefit = refit.trc;
+      tRef = refit.tRef;
+    } else { // not refitted in the selection (max iterations reached)
+      mNWinnerTPCRefitsLocal++;
+      if (!refitTPCSeedInward(trcRefit, tTPC, timeC)) {
+        mNWinnerTPCRefitsFailed++;
+        trfit.invalidate(); // destroy failed track
+        return false;
+      }
+    }
+    trcRefit.setZ(trcRefit.getZ() + tTPC.getSignedDT(timeC - tRef) * mTPCVDrift);
+    trcRefit.setUserField(tTPC.getUserField());
+    ((o2::track::TrackParCov&)trfit) = trcRefit;
+  }
   trfit.getParamOut() = (const o2::track::TrackParCov&)tITS; // create a copy of TPC track at xRef
   trfit.getParamOut().setUserField(0);                       // reset eventual clones flag
   trfit.setPID(tTPC.getPID(), true);
@@ -1660,31 +1803,6 @@ bool MatchTPCITS::refitTrackTPCITS(int slot, int iTPC, int& iITS, pmr::vector<o2
   // track (currently absent, TODO)
   if (!mCompareTracksDZ) {
     trfit.setZ(tITS.getZ()); // fix the seed Z
-  }
-  float deltaT = (trfit.getZ() - tTPC.getZ()) * mTPCVDriftInv;                                                                                   // time correction in \mus
-  float timeErr = tTPC.constraint == TrackLocTPC::Constrained ? tTPC.timeErr : std::sqrt(tITS.getSigmaZ2() + tTPC.getSigmaZ2()) * mTPCVDriftInv; // estimate the error on time
-  float itsTimeRes = tITS.tBracket.delta() / std::sqrt(12.f);                                                                                    // ITS time resolution from the track time-stamp bracket (uniform distribution)
-  if (timeErr > itsTimeRes && tTPC.constraint != TrackLocTPC::Constrained) {
-    timeErr = itsTimeRes; // chose smallest error
-    deltaT = tTPC.constraint == TrackLocTPC::ASide ? tITS.tBracket.mean() - tTPC.time0 : tTPC.time0 - tITS.tBracket.mean();
-  }
-  timeErr += mParams->globalTimeExtraErrorMUS;
-  float timeC = tTPC.getCorrectedTime(deltaT); /// precise time estimate
-  o2::math_utils::Bracketf_t::Relation relITS;
-  if (mParams->ITSTimeOutliersPolicy != MatchTPCITSParams::TimeOutliersPolicy::Tolerate && (relITS = tITS.tBracket.isOutside(timeC))) { /// track time is outside of the nominal ITS time
-    if (mParams->ITSTimeOutliersPolicy == MatchTPCITSParams::TimeOutliersPolicy::Adjust) {
-      timeC = relITS == o2::math_utils::Bracketf_t::Below ? tITS.tBracket.getMin() : tITS.tBracket.getMax(); /// assign ITS boundary
-    } else {                                                                                                 // == MatchTPCITSParams::TimeOutliersPolicy::Reject
-      trfit.invalidate();
-      return false;
-    }
-  }
-  if (timeC < 0) { // RS TODO similar check is needed for other edge of TF
-    if (timeC + std::min(timeErr, mParams->tfEdgeTimeToleranceMUS) < 0) {
-      trfit.invalidate(); // destroy failed track
-      return false;
-    }
-    timeC = 0.;
   }
 
   // refit TPC track inward into the ITS
@@ -1767,7 +1885,7 @@ bool MatchTPCITS::refitTrackTPCITS(int slot, int iTPC, int& iITS, pmr::vector<o2
     auto tImposed = timeC * mTPCTBinMUSInv;
     if (std::abs(tImposed - mTPCTracksArray[tTPC.sourceID].getTime0()) > 550) {
       LOGP(alarm, "Impossible imposed timebin {} for TPC track time0:{}, dBwd:{} dFwd:{} TB | ZShift:{}, TShift:{}", tImposed, mTPCTracksArray[tTPC.sourceID].getTime0(),
-           mTPCTracksArray[tTPC.sourceID].getDeltaTBwd(), mTPCTracksArray[tTPC.sourceID].getDeltaTFwd(), trfit.getZ() - tTPC.getZ(), deltaT);
+           mTPCTracksArray[tTPC.sourceID].getDeltaTBwd(), mTPCTracksArray[tTPC.sourceID].getDeltaTFwd(), trfit.getZ() - tTPC.getZ(), timeC - tTPC.time0);
       LOGP(info, "Trc: {}", mTPCTracksArray[tTPC.sourceID].asString());
       trfit.invalidate(); // destroy failed track
       return false;
@@ -1807,21 +1925,21 @@ bool MatchTPCITS::refitTrackTPCITS(int slot, int iTPC, int& iITS, pmr::vector<o2
 }
 
 //______________________________________________
-bool MatchTPCITS::refitABTrack(int iITSAB, const TPCABSeed& seed, pmr::vector<o2::dataformats::TrackTPCITS>& matchedTracks, pmr::vector<int>& ABTrackletClusterIDs, pmr::vector<o2::itsmft::TrkClusRef>& ABTrackletRefs)
+bool MatchTPCITS::refitABTrack(int iITSAB, const ABCandidate& cand, pmr::vector<o2::dataformats::TrackTPCITS>& matchedTracks, pmr::vector<int>& ABTrackletClusterIDs, pmr::vector<o2::itsmft::TrkClusRef>& ABTrackletRefs)
 {
   ///< refit AfterBurner track
 
   const float maxStep = 2.f; // max propagation step (TODO: tune)
+  const auto& seed = mABSeeds[cand.seedID];
   const auto& tTPC = mTPCWork[seed.tpcWID];
-  const auto& winLink = seed.getLink(seed.winLinkID);
-  auto& newtr = matchedTracks.emplace_back(winLink, winLink); // create a copy of winner param at innermost ITS cluster
+  auto& newtr = matchedTracks.emplace_back(cand.trc, cand.trc); // create a copy of winner param at innermost ITS cluster
   auto& tracOut = newtr.getParamOut();
   auto& tofL = newtr.getLTIntegralOut();
   auto geom = o2::its::GeometryTGeo::Instance();
   auto propagator = o2::base::Propagator::Instance();
   tracOut.resetCovariance();
   o2::track::TrackPar refLin(tracOut);
-  propagator->estimateLTFast(tofL, winLink); // guess about initial value for the track integral from the origin
+  propagator->estimateLTFast(tofL, cand.trc); // guess about initial value for the track integral from the origin
   // refit track outward in the ITS
   const auto& itsClRefs = ABTrackletRefs[iITSAB];
   int nclRefit = 0, ncl = itsClRefs.getNClusters();
@@ -1850,8 +1968,8 @@ bool MatchTPCITS::refitABTrack(int iITSAB, const TPCABSeed& seed, pmr::vector<o2
     return false;
   }
   // perform TPC refit with interaction time constraint
-  float timeC = mInteractions[seed.ICCanID].tBracket.mean();
-  float timeErr = mInteractions[seed.ICCanID].tBracket.delta(); // RS FIXME shall we use gaussian error?
+  float timeC = mInteractions[seed.icID].tBracket.mean();
+  float timeErr = mInteractions[seed.icID].tBracket.delta(); // RS FIXME shall we use gaussian error?
   {
     float xtogo = 0;
     if (!tracOut.getXatLabR(o2::constants::geom::XTPCInnerRef, xtogo, mBz, o2::track::DirOutward) ||
@@ -1882,7 +2000,7 @@ bool MatchTPCITS::refitABTrack(int iITSAB, const TPCABSeed& seed, pmr::vector<o2
     }
   }
 
-  newtr.setChi2Match(winLink.chi2Norm());
+  newtr.setChi2Match(cand.chi2Norm());
   newtr.setChi2Refit(chi2);
   newtr.setTimeMUS(timeC, timeErr);
   newtr.setRefTPC({unsigned(tTPC.sourceID), o2::dataformats::GlobalTrackID::TPC});
@@ -1901,10 +2019,12 @@ bool MatchTPCITS::refitTPCInward(o2::track::TrackParCov& trcIn, float& chi2, flo
   chi2 = 0;
 
   auto propagator = o2::base::Propagator::Instance();
-  int retVal = mTPCRefitter->RefitTrackAsTrackParCov(trcIn, tpcTrOrig.getClusterRef(), timeTB, &chi2, false, true); // inward refit with matrix reset
+  // inward refit with matrix reset, using the GPU track model: it reproduces the original TPC fit much better than the TrackParCov one,
+  // which fails for ~1% of tracks (Kalman update after the reset) and deviates by O(1 sigma) for a few % of short/low-pT ones
+  int retVal = mTPCRefitter->RefitTrackAsGPU(trcIn, tpcTrOrig.getClusterRef(), timeTB, &chi2, false, true);
   if (retVal < 0) {
-    LOG(warning) << "Refit failed";
-    LOG(warning) << trcIn.asString();
+    LOG(debug) << "Refit failed";
+    LOG(debug) << trcIn.asString();
     return false;
   }
   //
@@ -1953,8 +2073,12 @@ int MatchTPCITS::prepareABSeeds()
   int nIntCand = mInteractions.size(), nTPCCand = mTPCABIndexCache.size();
   int tpcStart = 0;
   for (int ic = 0; ic < nIntCand; ic++) {
-    int icFirstSeed = mTPCABSeeds.size();
+    int icFirstSeed = mABSeeds.size();
     auto& intCand = mInteractions[ic];
+    if (intCand.rofLr[NITSLayers - 1] < 0) { // the seeds are followed from the outermost layer: w/o clusters there they cannot be matched
+      intCand.seedsRef.set(icFirstSeed, 0);
+      continue;
+    }
     auto tic = intCand.tBracket.mean();
     for (int it = tpcStart; it < nTPCCand; it++) {
       auto& trc = mTPCWork[mTPCABIndexCache[it]];
@@ -1975,12 +2099,119 @@ int MatchTPCITS::prepareABSeeds()
         continue;
       }
       // make sure seed crosses the outer ITS layer (with some margin)
-      auto& seed = mTPCABSeeds.emplace_back(mTPCABIndexCache[it], ic, trc);
-      seed.track.setZ(z); // RS FIXME : in case of distortions and large dz the track must be refitted
+      // seeds with large dz get the TPC track refitted with the IC time as a base, see below
+      mABSeeds.emplace_back(ABSeed{mTPCABIndexCache[it], ic, MinusOne, z});
     }
-    intCand.seedsRef.set(icFirstSeed, mTPCABSeeds.size() - icFirstSeed);
+    intCand.seedsRef.set(icFirstSeed, mABSeeds.size() - icFirstSeed);
   }
+
+  // The TPC track was fitted for the time at which it points to z=0, so the distortions of its clusters were corrected at a wrong Z.
+  // The seeds shifted in Z by more than minDZForTPCRefitAB get as a base the TPC track refitted inward with the IC time imposed.
+  // The base is shared by the following (in IC time) seeds of the same TPC track, whose residual Z shift wrt the base is below the threshold.
+  std::vector<int> seedsToRefit;
+  for (int is = 0; is < (int)mABSeeds.size(); is++) {
+    const auto& seed = mABSeeds[is];
+    if (std::abs(seed.z - mTPCWork[seed.tpcWID].getZ()) > mParams->minDZForTPCRefitAB) {
+      seedsToRefit.push_back(is);
+    }
+  }
+  if (seedsToRefit.empty()) {
+    return mTPCABIndexCache.size();
+  }
+  // the seeds of every IC are added in the TPC tracks tMin order: sort in TPC track then in IC (i.e. time) order
+  std::sort(seedsToRefit.begin(), seedsToRefit.end(), [this](int a, int b) {
+    const auto &sa = mABSeeds[a], &sb = mABSeeds[b];
+    return sa.tpcWID != sb.tpcWID ? sa.tpcWID < sb.tpcWID : sa.icID < sb.icID;
+  });
+  int curTPC = MinusOne, curBase = MinusOne;
+  for (int is : seedsToRefit) {
+    auto& seed = mABSeeds[is];
+    float tIC = mInteractions[seed.icID].tBracket.mean();
+    if (seed.tpcWID != curTPC || std::abs(mTPCWork[seed.tpcWID].getSignedDT(tIC - mABSeedBases[curBase].tRef) * mTPCVDrift) > mParams->minDZForTPCRefitAB) {
+      curBase = mABSeedBases.size();
+      curTPC = seed.tpcWID;
+      // a refit of this TPC track done in the winners selection of the main matching with close time can be reused
+      int src = findTPCRefit(seed.tpcWID, tIC, mParams->minDZForTPCRefitAB);
+      if (src > MinusOne && !mTPCRefits[src].valid) {
+        src = MinusOne;
+      }
+      mABSeedBases.emplace_back(ABSeedBase{{}, src > MinusOne ? mTPCRefits[src].tRef : tIC, seed.tpcWID, false, src});
+    }
+    seed.baseID = curBase;
+  }
+  // the bases are refitted only for the seeds having prolongations on the outermost layer, see refitABSeedBases
   return mTPCABIndexCache.size();
+}
+
+//______________________________________________
+void MatchTPCITS::refitABSeedBases(const std::vector<uint8_t>& outerOK)
+{
+  ///< Refit the bases (TPC tracks with imposed IC time) needed by the seeds which have prolongations on the outermost layer
+  ///< (checked with the Z-shifted track, outerOK), the seeds w/o them are discarded.
+  int nBases = mABSeedBases.size(), nSeeds = mABSeeds.size(), nDiscarded = 0, nFailed = 0, nReused = 0;
+  std::vector<uint8_t> usedBase(nBases, 0);
+  for (int is = 0; is < nSeeds; is++) {
+    auto& seed = mABSeeds[is];
+    if (seed.baseID > MinusOne) {
+      if (outerOK[is]) {
+        usedBase[seed.baseID] = 1;
+      } else {
+        seed.baseID = MinusTen;
+        nDiscarded++;
+      }
+    }
+  }
+  std::vector<int> basesToRefit;
+  for (int ib = 0; ib < nBases; ib++) {
+    if (usedBase[ib]) {
+      basesToRefit.push_back(ib);
+    }
+  }
+  int nRefit = basesToRefit.size();
+#ifdef WITH_OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(mNThreads) reduction(+ : nFailed, nReused)
+#endif
+  for (int i = 0; i < nRefit; i++) {
+    auto& base = mABSeedBases[basesToRefit[i]];
+    const auto& tTPC = mTPCWork[base.tpcWID];
+    if (base.srcRefit > MinusOne) { // the refit from the main matching is at the matching reference X, propagate it to the AB X
+      base.trc = mTPCRefits[base.srcRefit].trc;
+      base.valid = base.trc.rotate(tTPC.getAlpha()) && o2::base::Propagator::Instance()->PropagateToXBxByBz(base.trc, tTPC.getX(), MaxSnp, 2., mUseMatCorrFlag);
+      nReused++;
+    } else {
+      base.valid = refitTPCSeedInward(base.trc, tTPC, base.tRef);
+    }
+    if (!base.valid) {
+      nFailed++;
+    }
+  }
+  for (auto& seed : mABSeeds) { // Z of the seed: the one of the base shifted for the residual time difference
+    if (seed.baseID > MinusOne && mABSeedBases[seed.baseID].valid) {
+      const auto& base = mABSeedBases[seed.baseID];
+      seed.z = base.trc.getZ() + mTPCWork[seed.tpcWID].getSignedDT(mInteractions[seed.icID].tBracket.mean() - base.tRef) * mTPCVDrift;
+    }
+  }
+  LOGP(info, "AfterBurner refitted {} of {} TPC track bases ({} reused from main matching, {} failed) with imposed IC time, {} seeds w/o outer layer prolongation discarded",
+       nRefit, nBases, nReused, nFailed, nDiscarded);
+}
+
+//______________________________________________
+bool MatchTPCITS::refitTPCSeedInward(o2::track::TrackParCov& trc, const TrackLocTPC& tTPC, float timeMUS) const
+{
+  // refit the clusters of the TPC track inward with the given time (in \mus from the TF start) and bring the result to the frame of the seed tTPC
+  float chi2 = 0.f;
+  if (!refitTPCInward(trc, chi2, o2::constants::geom::XTPCInnerRef, tTPC.sourceID, timeMUS * mTPCTBinMUSInv)) {
+    return false;
+  }
+  // the same corrections as for the TPC tracks in addTPCSeed
+  const auto& trackTune = TrackTuneParams::Instance();
+  if (trackTune.useTPCInnerCorr) {
+    trc.updateParams(trackTune.tpcParInner);
+  }
+  if (trackTune.tpcCovInnerType != TrackTuneParams::AddCovType::Disable) {
+    trc.updateCov(mCovDiagInner, trackTune.tpcCovInnerType == TrackTuneParams::AddCovType::WithCorrelations);
+  }
+  return trc.rotate(tTPC.getAlpha()) && o2::base::Propagator::Instance()->PropagateToXBxByBz(trc, tTPC.getX(), MaxSnp, 2., mUseMatCorrFlag);
 }
 
 //______________________________________________
@@ -2209,10 +2440,10 @@ bool MatchTPCITS::runAfterBurner(pmr::vector<o2::dataformats::TrackTPCITS>& matc
   mTimer[SWABSeeds].Start(false);
   mNABRefsClus = 0;
   prepareABSeeds();
-  int nIntCand = mInteractions.size(), nABSeeds = mTPCABSeeds.size();
+  int nIntCand = mInteractions.size(), nABSeeds = mABSeeds.size();
   LOGP(info, "AfterBurner will check {} seeds from {} TPC tracks and {} interaction candidates with {} threads", nABSeeds, mTPCABIndexCache.size(), nIntCand, mNThreads); // TMP
   mTimer[SWABSeeds].Stop();
-  if (!nIntCand || !mTPCABSeeds.size()) {
+  if (!nIntCand || !nABSeeds) {
     return false;
   }
   mTimer[SWABMatch].Start(false);
@@ -2236,10 +2467,7 @@ bool MatchTPCITS::runAfterBurner(pmr::vector<o2::dataformats::TrackTPCITS>& matc
         break;
       }
     }
-    if (!anyROF) { // no AB layer has clusters at the candidate time: discard the seeds of this candidate
-      for (int is = intCand.seedsRef.getFirstEntry(); is < intCand.seedsRef.getEntriesBound(); is++) {
-        mTPCABSeeds[is].disable();
-      }
+    if (!anyROF) { // no AB layer has clusters at the candidate time: the seeds of this candidate are not processed
       continue;
     }
     bool sameROFs = false;
@@ -2258,13 +2486,54 @@ bool MatchTPCITS::runAfterBurner(pmr::vector<o2::dataformats::TrackTPCITS>& matc
     seededIC.push_back(ic);
   }
 
-  std::vector<ABThreadClusterViews> itsClViewsBuff(mNThreads);
-  for (auto& views : itsClViewsBuff) { // book the chip->clusters references of the AB layers
+  if ((int)mABThreads.size() < mNThreads) {
+    mABThreads.resize(mNThreads);
+  }
+  for (auto& thr : mABThreads) { // reset the views and book the chip->clusters references of the AB layers
+    thr.cands.clear();
     for (int lr = lowestAB; lr < NITSLayers; lr++) {
-      auto& view = views.layers[lr];
+      auto& view = thr.views.layers[lr];
+      view = ABLayerView{};
       view.chipOffs = mABChipsBounds[lr];
       view.chipRefs.resize(mABChipsBounds[lr + 1] - mABChipsBounds[lr], ClusRange(0, 0));
     }
+  }
+
+  if (!mABSeedBases.empty()) {
+    // The seeds needing the refit of the TPC track with IC time are first checked for prolongations on the outermost layer
+    // with the Z-shifted track: most of them have none, and only the bases of those which have are refitted.
+    std::vector<uint8_t> outerOK(nABSeeds, 0);
+#ifdef WITH_OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(mNThreads)
+#endif
+    for (int ig = 0; ig < (int)icGroups.size(); ig++) {
+#ifdef WITH_OPENMP
+      uint8_t tid = (uint8_t)omp_get_thread_num();
+#else
+      uint8_t tid = 0;
+#endif
+      auto& scratch = mABThreads[tid];
+      auto& outerView = scratch.views.layers[NITSLayers - 1];
+      const auto& groupCand = mInteractions[seededIC[icGroups[ig].first]];
+      updateABLayerView(outerView, NITSLayers - 1, groupCand.rofLr[NITSLayers - 1], (groupCand.rofNextLr >> (NITSLayers - 1)) & 0x1 ? 2 : 1);
+      ABThreadScratch::Hyp hyp;
+      for (int j = icGroups[ig].first; j <= icGroups[ig].second; j++) {
+        const auto& intCand = mInteractions[seededIC[j]];
+        for (int is = intCand.seedsRef.getFirstEntry(); is < intCand.seedsRef.getEntriesBound(); is++) {
+          const auto& seed = mABSeeds[is];
+          if (seed.baseID == MinusOne) {
+            continue;
+          }
+          hyp.trc = mTPCWork[seed.tpcWID];
+          hyp.trc.setZ(seed.z);
+          scratch.next.clear();
+          scratch.nodes.clear();
+          followABSeed(hyp, outerView, NITSLayers - 1, scratch);
+          outerOK[is] = !scratch.next.empty();
+        }
+      }
+    }
+    refitABSeedBases(outerOK);
   }
 
 #ifdef WITH_OPENMP
@@ -2276,7 +2545,8 @@ bool MatchTPCITS::runAfterBurner(pmr::vector<o2::dataformats::TrackTPCITS>& matc
 #else
     uint8_t tid = 0;
 #endif
-    auto& views = itsClViewsBuff[tid];
+    auto& scratch = mABThreads[tid];
+    auto& views = scratch.views;
     const auto& groupCand = mInteractions[seededIC[icGroups[ig].first]]; // all candidates of the group share the same ROFs
     for (int lr = lowestAB; lr < NITSLayers; lr++) {
       updateABLayerView(views.layers[lr], lr, groupCand.rofLr[lr], (groupCand.rofNextLr >> lr) & 0x1 ? 2 : 1);
@@ -2285,55 +2555,48 @@ bool MatchTPCITS::runAfterBurner(pmr::vector<o2::dataformats::TrackTPCITS>& matc
       const auto& intCand = mInteractions[seededIC[j]];
       LOGP(debug, "cand T {} Entries: {} : {} : {} | ITS clock ROF: {}", intCand.tBracket.mean(), intCand.seedsRef.getEntries(), intCand.seedsRef.getFirstEntry(), intCand.seedsRef.getEntriesBound(), intCand.rofITS);
       for (int is = intCand.seedsRef.getFirstEntry(); is < intCand.seedsRef.getEntriesBound(); is++) { // loop over all seeds of this interaction candidate
-        processABSeed(is, views, tid);
+        processABSeed(is, scratch);
       }
     }
   }
   mTimer[SWABMatch].Stop();
   mTimer[SWABWinners].Start(false);
-  int nwin = 0;
-  // select winners
-  struct SID {
-    int seedID = -1;
-    float chi2 = 1e9;
-  };
-  std::vector<SID> candAB;
-  candAB.reserve(nABSeeds);
-  mABWinnersIDs.reserve(mTPCABIndexCache.size());
-
-  for (int i = 0; i < nABSeeds; i++) {
-    auto& ABSeed = mTPCABSeeds[i];
-    if (ABSeed.isDisabled()) {
-      continue;
-    }
-    candAB.emplace_back(SID{i, ABSeed.getLink(ABSeed.getBestLinkID()).chi2Norm()});
+  // sort the compact keys of the final hypotheses of all seeds in quality, the candidates stay in the thread buffers
+  size_t nCand = 0;
+  for (const auto& thr : mABThreads) {
+    nCand += thr.cands.size();
   }
-  std::sort(candAB.begin(), candAB.end(), [](SID a, SID b) { return a.chi2 < b.chi2; });
-  for (int i = 0; i < (int)candAB.size(); i++) {
-    auto& ABSeed = mTPCABSeeds[candAB[i].seedID];
-    if (ABSeed.isDisabled()) {
-      // RSTMP      LOG(info) << "Iter: " << iter << " seed is disabled: " << i << "[" << candAB[i].seedID << "/" << candAB[i].chi2 << "]"  << " last lr: " << int(ABSeed.lowestLayer);
-      continue;
+  mABCandKeys.reserve(nCand);
+  for (int it = 0; it < (int)mABThreads.size(); it++) {
+    const auto& cands = mABThreads[it].cands;
+    for (int i = 0; i < (int)cands.size(); i++) {
+      mABCandKeys.emplace_back(ABCandKey{cands[i].chi2Norm(), cands[i].seedID, cands[i].rank, uint8_t(it), i});
     }
-    auto& tTPC = mTPCWork[ABSeed.tpcWID];
-    if (tTPC.matchID > MinusOne) { // this tracks was already validated with other IC
-      ABSeed.disable();
-      // RSTMP      LOG(info) << "Iter: " << iter << " disabling seed " << i << "[" << candAB[i].seedID << "/" << candAB[i].chi2 << "]" << " TPC track " << ABSeed.tpcWID << " already validated"  << " last lr: " << int(ABSeed.lowestLayer);
-      continue;
-    }
-    auto bestID = ABSeed.getBestLinkID();
-    if (ABSeed.checkLinkHasUsedClusters(bestID, mABClusterStatus)) {
-      ABSeed.setNeedAlternative(); // flag for later processing
-      // RSTMP      LOG(info) << "Iter: " << iter << " seed has used clusters " << i << "[" << candAB[i].seedID << "/" << candAB[i].chi2 << "]"  << " last lr: " << int(ABSeed.lowestLayer) << " Ncont: " << int(link.nContLayers);;
-      continue;
-    }
-    ABSeed.validate(bestID);
-    ABSeed.flagLinkUsedClusters(bestID, mABClusterStatus);
-    mABWinnersIDs.push_back(tTPC.matchID = candAB[i].seedID);
-    mNABRefsClus += ABSeed.getNLayers();
-    nwin++;
-    // RSTMP      LOG(info) << "Iter: " << iter << " validated seed " << i << "[" << candAB[i].seedID << "/" << candAB[i].chi2 << "] for TPC track " << ABSeed.tpcWID << " last lr: " << int(ABSeed.lowestLayer) << " Ncont: " << int(link.nContLayers);
   }
+  std::sort(mABCandKeys.begin(), mABCandKeys.end());
+  // select winners: the best candidate whose TPC track and clusters are not used yet by a better one
+  mABWinners.reserve(mTPCABIndexCache.size());
+  for (const auto& key : mABCandKeys) {
+    const auto& cand = getABCandidate(key);
+    auto& tTPC = mTPCWork[mABSeeds[cand.seedID].tpcWID];
+    if (tTPC.matchID > MinusOne) { // this track was already validated with other IC or hypothesis
+      continue;
+    }
+    bool usedCl = false;
+    for (int i = 0; i < cand.nCl && !usedCl; i++) {
+      usedCl = mABClusterStatus[o2::itsmft::clusID2Layer(cand.clID[i])][o2::itsmft::clusID2Index(cand.clID[i])] != MinusOne;
+    }
+    if (usedCl) {
+      continue;
+    }
+    for (int i = 0; i < cand.nCl; i++) {
+      mABClusterStatus[o2::itsmft::clusID2Layer(cand.clID[i])][o2::itsmft::clusID2Index(cand.clID[i])] = MinusTen;
+    }
+    tTPC.matchID = mABWinners.size();
+    mABWinners.push_back(key);
+    mNABRefsClus += cand.nCl;
+  }
+  LOGP(info, "AfterBurner selected {} winners out of {} candidates", mABWinners.size(), mABCandKeys.size());
   mTimer[SWABWinners].Stop();
   mTimer[SWABRefit].Start(false);
   refitABWinners(matchedTracks, matchLabels, ABTrackletLabels, ABTrackletClusterIDs, ABTrackletRefs, calib);
@@ -2349,15 +2612,15 @@ void MatchTPCITS::refitABWinners(pmr::vector<o2::dataformats::TrackTPCITS>& matc
   refitWinners(matchedTracks, matchLabels, calib);
 
   ABTrackletClusterIDs.reserve(mNABRefsClus);
-  ABTrackletRefs.reserve(mABWinnersIDs.size());
+  ABTrackletRefs.reserve(mABWinners.size());
   if (mMCTruthON) {
-    ABTrackletLabels.reserve(mABWinnersIDs.size());
+    ABTrackletLabels.reserve(mABWinners.size());
   }
-  if (matchedTracks.capacity() < mABWinnersIDs.size() + matchedTracks.size()) {
-    LOGP(warn, "need to expand matched tracks container from {} to {}", matchedTracks.capacity(), mABWinnersIDs.size() + matchedTracks.size());
-    matchedTracks.reserve(mABWinnersIDs.size() + matchedTracks.size());
+  if (matchedTracks.capacity() < mABWinners.size() + matchedTracks.size()) {
+    LOGP(warn, "need to expand matched tracks container from {} to {}", matchedTracks.capacity(), mABWinners.size() + matchedTracks.size());
+    matchedTracks.reserve(mABWinners.size() + matchedTracks.size());
     if (mMCTruthON) {
-      matchLabels.reserve(mABWinnersIDs.size() + matchedTracks.size());
+      matchLabels.reserve(mABWinners.size() + matchedTracks.size());
     }
   }
 
@@ -2371,26 +2634,20 @@ void MatchTPCITS::refitABWinners(pmr::vector<o2::dataformats::TrackTPCITS>& matc
     }
   };
 
-  for (auto wid : mABWinnersIDs) {
-    const auto& ABSeed = mTPCABSeeds[wid];
-    int start = ABTrackletClusterIDs.size();
-    int lID = ABSeed.winLinkID, ncl = 0;
+  for (const auto& wkey : mABWinners) {
+    const auto& cand = getABCandidate(wkey);
+    int start = ABTrackletClusterIDs.size(), ncl = cand.nCl;
     auto& clref = ABTrackletRefs.emplace_back(start, ncl);
-    while (lID > MinusOne) {
-      const auto& winL = ABSeed.getLink(lID);
-      if (winL.clID > MinusOne) {
-        ABTrackletClusterIDs.push_back(winL.clID);
-        ncl++;
-        clref.pattern |= 0x1 << winL.layerID;
-        clref.setClusterSize(winL.layerID, mITSClusterSizes[o2::itsmft::clusID2Layer(winL.clID)][o2::itsmft::clusID2Index(winL.clID)]);
-        if (mMCTruthON) {
-          accountClusterLabel(winL.clID);
-        }
+    for (int i = 0; i < ncl; i++) { // clusters are stored from inner to outer layers
+      int clID = cand.clID[i], lr = cand.lowestLayer() + i;
+      ABTrackletClusterIDs.push_back(clID);
+      clref.pattern |= 0x1 << lr;
+      clref.setClusterSize(lr, mITSClusterSizes[o2::itsmft::clusID2Layer(clID)][o2::itsmft::clusID2Index(clID)]);
+      if (mMCTruthON) {
+        accountClusterLabel(clID);
       }
-      lID = winL.parentID;
     }
-    clref.setEntries(ncl);
-    if (!refitABTrack(ABTrackletRefs.size() - 1, ABSeed, matchedTracks, ABTrackletClusterIDs, ABTrackletRefs)) { // on failure, destroy added tracklet reference
+    if (!refitABTrack(ABTrackletRefs.size() - 1, cand, matchedTracks, ABTrackletClusterIDs, ABTrackletRefs)) { // on failure, destroy added tracklet reference
       ABTrackletRefs.pop_back();
       ABTrackletClusterIDs.resize(start); // RSS
       if (mMCTruthON) {
@@ -2412,9 +2669,9 @@ void MatchTPCITS::refitABWinners(pmr::vector<o2::dataformats::TrackTPCITS>& matc
       }
       labelOccurence.clear();
       ABTrackletLabels.push_back(lab); // ITSAB tracklet label
-      auto& lblGlo = matchLabels.emplace_back(mTPCLblWork[ABSeed.tpcWID]);
+      auto& lblGlo = matchLabels.emplace_back(mTPCLblWork[mABSeeds[cand.seedID].tpcWID]);
       lblGlo.setFakeFlag(lab != lblGlo);
-      LOG(debug) << "ABWinner ncl=" << ncl << " mcLBAB " << lab << " mcLBGlo " << lblGlo << " chi2=" << ABSeed.getLink(ABSeed.winLinkID).chi2Norm() << " pT = " << ABSeed.track.getPt();
+      LOG(debug) << "ABWinner ncl=" << ncl << " mcLBAB " << lab << " mcLBGlo " << lblGlo << " chi2=" << cand.chi2Norm() << " pT = " << cand.trc.getPt();
     }
     // build MC label
   }
@@ -2422,72 +2679,118 @@ void MatchTPCITS::refitABWinners(pmr::vector<o2::dataformats::TrackTPCITS>& matc
 }
 
 //______________________________________________
-void MatchTPCITS::processABSeed(int sid, const ABThreadClusterViews& itsClViews, uint8_t tID)
+bool MatchTPCITS::buildABSeedTrack(const ABSeed& seed, o2::track::TrackParCov& trc) const
 {
-  // prepare matching hypothesis tree for given seed
-  auto& ABSeed = mTPCABSeeds[sid];
-  ABSeed.threadID = tID;
-  ABSeed.linksEntry = mABLinksPool.threadPool[tID].size();
-  followABSeed(ABSeed.track, itsClViews.layers[NITSLayers - 1], MinusTen, NITSLayers - 1, ABSeed); // check matches on outermost layer
-  for (int ilr = NITSLayers - 1; ilr > mParams->lowestLayerAB; ilr--) {
-    int nextLinkID = ABSeed.firstInLr[ilr];
-    if (nextLinkID < 0) {
-      break;
+  ///< build the track of the AB seed at the outer ITS layer from its base track, false if the base (refit) is not valid
+  if (seed.baseID == MinusTen) { // discarded
+    return false;
+  }
+  if (seed.baseID > MinusOne) {
+    const auto& base = mABSeedBases[seed.baseID];
+    if (!base.valid) {
+      return false;
     }
-    while (nextLinkID > MinusOne) {
-      const auto& seedLink = ABSeed.getLink(nextLinkID);
-      if (seedLink.isDisabled()) {
-        nextLinkID = seedLink.nextOnLr;
-        continue;
-      }
-      int next2nextLinkID = seedLink.nextOnLr;                            // fetch now since the seedLink may change due to the relocation
-      followABSeed(seedLink, itsClViews.layers[ilr - 1], nextLinkID, ilr - 1, ABSeed); // check matches on the next layer
-      nextLinkID = next2nextLinkID;
-    }
+    trc = base.trc;
+  } else {
+    trc = mTPCWork[seed.tpcWID];
   }
-  // is this seed has chance to be validated?
-  auto candID = ABSeed.getBestLinkID();
-  if (ABSeed.isDisabled() ||
-      ABSeed.lowestLayer > mParams->requireToReachLayerAB ||
-      candID < 0 ||
-      ABSeed.getLink(candID).nContLayers < mParams->minContributingLayersAB) { // free unused links
-    ABSeed.disable();
-    mABLinksPool.threadPool[tID].resize(size_t(ABSeed.linksEntry));
-  }
-
-  /* // RS FIXME remove on final clean-up
-  auto bestLinkID = ABSeed.getBestLinkID();
-  if (bestLinkID>MinusOne) {
-    const auto& bestL = ABSeed.getLink(bestLinkID);
-    LOG(info) << "seed " << sid << " last lr: " << int(ABSeed.lowestLayer) << " Ncont: " << int(bestL.nContLayers) << " chi2 " << bestL.chi2;
-  }
-  else {
-    LOG(info) << "seed " << sid << " : NONE";
-  }
-  */
+  trc.setZ(seed.z);
+  return true;
 }
 
 //______________________________________________
-int MatchTPCITS::followABSeed(const o2::track::TrackParCov& seed, const ABLayerView& clView, int seedID, int lrID, TPCABSeed& ABSeed)
+void MatchTPCITS::processABSeed(int sid, ABThreadScratch& scratch) const
 {
+  ///< follow the seed from the outer layer inward, keeping on every layer at most maxABLinksOnLayer best hypotheses
+  ///< and store its best final hypotheses as candidates for the winner selection
+  auto& cur = scratch.cur;
+  auto& next = scratch.next;
+  cur.clear();
+  scratch.nodes.clear();
+  auto& seedHyp = cur.emplace_back();
+  if (!buildABSeedTrack(mABSeeds[sid], seedHyp.trc)) {
+    return;
+  }
+  const size_t maxHyp = std::max(1, mParams->maxABLinksOnLayer);
+  int lowestLayer = NITSLayers;
+  for (int ilr = NITSLayers - 1; ilr >= mParams->lowestLayerAB; ilr--) {
+    next.clear();
+    for (const auto& hyp : cur) {
+      followABSeed(hyp, scratch.views.layers[ilr], ilr, scratch);
+    }
+    if (next.empty()) {
+      break;
+    }
+    // all hypotheses on the layer have the same number of clusters: keep the maxHyp best in total chi2, the creation order
+    // breaking the ties. Only the light (chi2, index) keys are sorted, the best hypotheses are copied to the current list
+    auto& keys = scratch.keys;
+    keys.clear();
+    for (int i = 0; i < (int)next.size(); i++) {
+      keys.emplace_back(next[i].chi2, i);
+    }
+    size_t nKeep = std::min(maxHyp, keys.size());
+    if (keys.size() > nKeep) {
+      std::nth_element(keys.begin(), keys.begin() + nKeep, keys.end());
+    }
+    std::sort(keys.begin(), keys.begin() + nKeep);
+    cur.clear();
+    for (size_t k = 0; k < nKeep; k++) {
+      cur.push_back(next[keys[k].second]);
+    }
+    lowestLayer = ilr;
+  }
+  int nCl = NITSLayers - lowestLayer;
+  if (lowestLayer > mParams->requireToReachLayerAB || nCl < std::max(1, mParams->minContributingLayersAB)) {
+    return;
+  }
+  // the final hypotheses are sorted in chi2 and have the same nCl: stop at the 1st one failing the cut on the chi2 per cluster,
+  // penalized for short tracklets (which constrain the track less, so that random clusters give easily a small chi2)
+  int nFinal = std::min((int)cur.size(), std::max(1, mParams->maxABFinalHyp));
+  float penalty = mParams->penaltyABnCl[nCl], nClInv = 1.f / nCl;
+  for (int ih = 0; ih < nFinal; ih++) {
+    const auto& hyp = cur[ih];
+    float chi2N = (hyp.chi2 + penalty) * nClInv;
+    if (chi2N > mParams->cutMatchingChi2AB) {
+      break;
+    }
+    auto& cand = scratch.cands.emplace_back();
+    cand.trc = hyp.trc;
+    cand.chi2 = hyp.chi2;
+    cand.chi2N = chi2N;
+    cand.seedID = sid;
+    cand.nCl = nCl;
+    cand.rank = ih;
+    int node = hyp.node;
+    for (int i = 0; i < nCl; i++) { // the history goes from the innermost cluster up
+      const auto& nd = scratch.nodes[node];
+      cand.clID[i] = nd.clID;
+      node = nd.parent;
+    }
+  }
+}
+
+//______________________________________________
+void MatchTPCITS::followABSeed(const ABThreadScratch::Hyp& parent, const ABLayerView& clView, int lrID, ABThreadScratch& scratch) const
+{
+  ///< add to scratch.next the prolongations of the parent hypothesis to the compatible clusters of the layer lrID
   if (!clView.nData) { // no AB-usable clusters on this layer at the interaction candidate time
-    return 0;
+    return;
   }
   auto propagator = o2::base::Propagator::Instance();
   float xTgt;
   const auto& lr = mRGHelper.layers[lrID];
-  auto seedC = seed;
+  auto seedC = parent.trc;
   if (!seedC.getXatLabR(lr.rRange.getMax(), xTgt, propagator->getNominalBz(), o2::track::DirInward) ||
       !propagator->propagateToX(seedC, xTgt, propagator->getNominalBz(), MaxSnp, 2., mUseMatCorrFlag)) { // Bz-propagation only in ITS
-    return -1;
+    return;
   }
 
   float zDRStep = -seedC.getTgl() * lr.rRange.delta(); // approximate Z span when going from layer rMin to rMax
   float errZ = std::sqrt(seedC.getSigmaZ2() + mParams->err2ABExtraZ);
   if (lr.zRange.isOutside(seedC.getZ(), mParams->nABSigmaZ * errZ + std::abs(zDRStep))) {
-    return 0;
+    return;
   }
-  std::vector<int> chipSelClusters;        // preliminary cluster candidates //RS TODO do we keep this local / consider array instead of vector
+  auto& chipSelClusters = scratch.chipSelClusters; // preliminary cluster candidates
   o2::math_utils::CircleXYf_t trcCircle;   // circle parameters for B ON data
   o2::math_utils::IntervalXYf_t trcLinPar; // line parameters for B OFF data
   float sna, csa;
@@ -2560,28 +2863,12 @@ int MatchTPCITS::followABSeed(const o2::track::TrackParCov& seed, const ABLayerV
         if (chi2 > mParams->cutABTrack2ClChi2) {
           continue;
         }
-        int lnkID = registerABTrackLink(ABSeed, trcLC, clID, seedID, lrID, ladID, chi2); // add new link with track copy
-        if (lnkID > MinusOne) {
-          auto& link = ABSeed.getLink(lnkID);
-          link.update(cls);
-          if (seedID >= MinusOne) {
-            ABSeed.getLink(seedID).nDaughters++; // RS FIXME : do we need this?
-          }
-          if (lrID < ABSeed.lowestLayer) {
-            ABSeed.lowestLayer = lrID; // update lowest layer reached
-          }
-        }
+        auto& hyp = scratch.next.emplace_back(ABThreadScratch::Hyp{trcLC, parent.chi2 + chi2, (int)scratch.nodes.size()});
+        hyp.trc.update(cls);
+        scratch.nodes.emplace_back(ABThreadScratch::Node{clID, parent.node});
       }
     }
   }
-  return 0;
-}
-
-//______________________________________________
-void MatchTPCITS::accountForOverlapsAB(int lrSeed)
-{
-  // TODO
-  LOG(warning) << "TODO";
 }
 
 //______________________________________________
@@ -2654,55 +2941,6 @@ int MatchTPCITS::findLaddersToCheckBOff(int ilr, int lad0, const o2::math_utils:
     }
   }
   return nacc;
-}
-
-//______________________________________________
-int MatchTPCITS::registerABTrackLink(TPCABSeed& ABSeed, const o2::track::TrackParCov& trc, int clID, int parentID, int lr, int laddID, float chi2Cl)
-{
-  // registers new ABLink on the layer, assigning provided kinematics. The link will be registered in a
-  // way preserving the quality ordering of the links on the layer
-  int lnkID = ABSeed.getNLinks(), nextID = ABSeed.firstInLr[lr], nc = 1 + (parentID > MinusOne ? ABSeed.getLink(parentID).nContLayers : 0);
-  float chi2 = chi2Cl + (parentID > MinusOne ? ABSeed.getLink(parentID).chi2 : 0.);
-  // LOG(info) << "Reg on lr "  << lr << " nc = " << nc << " chi2cl=" << chi2Cl << " -> " << chi2; // RSTMP
-
-  if (ABSeed.firstInLr[lr] == MinusOne) { // no links on this layer yet
-    ABSeed.firstInLr[lr] = lnkID;
-    ABSeed.addLink(trc, clID, parentID, MinusOne, lr, nc, laddID, chi2);
-    return lnkID;
-  }
-  // add new link sorting links of this layer in quality
-
-  int count = 0, topID = MinusOne;
-  do {
-    auto& nextLink = ABSeed.getLink(nextID);
-    count++;
-    bool newIsBetter = parentID <= MinusOne ? isBetter(chi2, nextLink.chi2) : isBetter(ABSeed.getLink(parentID).chi2NormPredict(chi2Cl), nextLink.chi2Norm());
-    if (newIsBetter) {                          // need to insert new link before nextLink
-      if (count < mParams->maxABLinksOnLayer) { // will insert in front of nextID
-        ABSeed.addLink(trc, clID, parentID, nextID, lr, nc, laddID, chi2);
-        if (topID == MinusOne) {        // are we comparing new link with best link on the layer?
-          ABSeed.firstInLr[lr] = lnkID; // flag as best on the layer
-        } else {
-          ABSeed.getLink(topID).nextOnLr = lnkID; // point from previous one
-        }
-        return lnkID;
-      } else { // max number of candidates reached, will overwrite the last one
-        nextLink = ABTrackLink(trc, clID, parentID, MinusOne, lr, nc, laddID, chi2);
-        return nextID;
-      }
-    }
-    topID = nextID;
-    nextID = nextLink.nextOnLr;
-  } while (nextID > MinusOne);
-  // new link is worse than all others, add it only if there is a room to expand
-  if (count < mParams->maxABLinksOnLayer) {
-    ABSeed.addLink(trc, clID, parentID, MinusOne, lr, nc, laddID, chi2);
-    if (topID > MinusOne) {
-      ABSeed.getLink(topID).nextOnLr = lnkID; // point from previous one
-    }
-    return lnkID;
-  }
-  return MinusOne; // link to be ignored
 }
 
 //______________________________________________
@@ -2818,7 +3056,7 @@ void MatchTPCITS::setBunchFilling(const o2::BunchFilling& bf)
 }
 
 //___________________________________________________________________
-MatchTPCITS::BracketIR MatchTPCITS::tBracket2IRBracket(const BracketF tbrange)
+MatchTPCITS::BracketIR MatchTPCITS::tBracket2IRBracket(const BracketF tbrange) const
 {
   // convert time bracket to IR bracket
   o2::InteractionRecord irMin(mStartIR), irMax(mStartIR);
@@ -2842,54 +3080,6 @@ MatchTPCITS::BracketIR MatchTPCITS::tBracket2IRBracket(const BracketF tbrange)
   }
   irMax.bc = bc;
   return {irMin, irMax};
-}
-
-//______________________________________________
-void MatchTPCITS::removeTPCfromITS(int tpcID, int itsID)
-{
-  ///< remove reference to tpcID track from itsID track matches
-  auto& tITS = mITSWork[itsID];
-  if (isValidatedITS(tITS)) {
-    return;
-  }
-  int topID = MinusOne, next = tITS.matchID; // ITS MatchRecord
-  while (next > MinusOne) {
-    auto& rcITS = mMatchRecordsITS[next];
-    if (rcITS.partnerID == tpcID) {
-      if (topID < 0) {
-        tITS.matchID = rcITS.nextRecID;
-      } else {
-        mMatchRecordsITS[topID].nextRecID = rcITS.nextRecID;
-      }
-      return;
-    }
-    topID = next;
-    next = rcITS.nextRecID;
-  }
-}
-
-//______________________________________________
-void MatchTPCITS::removeITSfromTPC(int itsID, int tpcID)
-{
-  ///< remove reference to itsID track from matches of tpcID track
-  auto& tTPC = mTPCWork[tpcID];
-  if (isValidatedTPC(tTPC)) {
-    return;
-  }
-  int topID = MinusOne, next = tTPC.matchID;
-  while (next > MinusOne) {
-    auto& rcTPC = mMatchRecordsTPC[next];
-    if (rcTPC.partnerID == itsID) {
-      if (topID < 0) {
-        tTPC.matchID = rcTPC.nextRecID;
-      } else {
-        mMatchRecordsTPC[topID].nextRecID = rcTPC.nextRecID;
-      }
-      return;
-    }
-    topID = next;
-    next = rcTPC.nextRecID;
-  }
 }
 
 //______________________________________________
@@ -2941,7 +3131,7 @@ void MatchTPCITS::reportSizes(pmr::vector<o2::dataformats::TrackTPCITS>& matched
                               pmr::vector<o2::MCCompLabel>& ABTrackletLabels,
                               pmr::vector<o2::dataformats::Triplet<float, float, float>>& calib)
 {
-  size_t sizTotShm = 0, capTotShm = 0, sizTot = 0, capTot = 0, siz = 0, cap = 0, cnt = 0, cntCap = 0;
+  size_t sizTotShm = 0, capTotShm = 0, sizTot = 0, capTot = 0, siz = 0, cap = 0;
   {
     siz = matchedTracks.size() * sizeof(o2::dataformats::TrackTPCITS);
     cap = matchedTracks.capacity() * sizeof(o2::dataformats::TrackTPCITS);
@@ -2998,17 +3188,32 @@ void MatchTPCITS::reportSizes(pmr::vector<o2::dataformats::TrackTPCITS>& matched
     capTot += cap;
     LOGP(info, "Size RSS, mABLayerClusters      : size {:9} cap {:9}", siz, cap);
     //
-    siz = mMatchRecordsTPC.size() * sizeof(MatchRecord);
-    cap = mMatchRecordsTPC.capacity() * sizeof(MatchRecord);
+    siz = cap = 0;
+    for (const auto& recs : mMatchRecordsSec) {
+      siz += recs.size() * sizeof(MatchRecord);
+      cap += recs.capacity() * sizeof(MatchRecord);
+    }
     sizTot += siz;
     capTot += cap;
-    LOGP(info, "Size RSS, mMatchRecordsTPC      : size {:9} cap {:9}", siz, cap);
+    LOGP(info, "Size RSS, mMatchRecordsSec      : size {:9} cap {:9}", siz, cap);
     //
-    siz = mMatchRecordsITS.size() * sizeof(MatchRecord);
-    cap = mMatchRecordsITS.capacity() * sizeof(MatchRecord);
+    siz = mMatchRecords.size() * sizeof(MatchRecord);
+    cap = mMatchRecords.capacity() * sizeof(MatchRecord);
     sizTot += siz;
     capTot += cap;
-    LOGP(info, "Size RSS, mMatchRecordsITS      : size {:9} cap {:9}", siz, cap);
+    LOGP(info, "Size RSS, mMatchRecords         : size {:9} cap {:9}", siz, cap);
+    //
+    siz = mMatchRecordsAll.size() * sizeof(MatchRecord);
+    cap = mMatchRecordsAll.capacity() * sizeof(MatchRecord);
+    sizTot += siz;
+    capTot += cap;
+    LOGP(info, "Size RSS, mMatchRecordsAll      : size {:9} cap {:9}", siz, cap);
+    //
+    siz = mTPCRefits.size() * sizeof(TPCRefit) + mTPCRefitFirst.size() * sizeof(int);
+    cap = mTPCRefits.capacity() * sizeof(TPCRefit) + mTPCRefitFirst.capacity() * sizeof(int);
+    sizTot += siz;
+    capTot += cap;
+    LOGP(info, "Size RSS, mTPCRefits            : size {:9} cap {:9}", siz, cap);
     //
     siz = mITSROFTimes.size() * sizeof(BracketF);
     cap = mITSROFTimes.capacity() * sizeof(BracketF);
@@ -3034,19 +3239,28 @@ void MatchTPCITS::reportSizes(pmr::vector<o2::dataformats::TrackTPCITS>& matched
     capTot += cap;
     LOGP(info, "Size RSS, mWinnerChi2Refit      : size {:9} cap {:9}", siz, cap);
     //
-    siz = mTPCABSeeds.size() * sizeof(float);
-    cap = mTPCABSeeds.capacity() * sizeof(float);
-    cnt = 0;
-    cntCap = 0;
-    for (const auto& a : mTPCABSeeds) {
-      siz += a.sizeInternal();
-      cap += a.capInternal();
-      cnt += a.getNLinks();
-      cntCap += a.getNLinks();
+    siz = mABSeeds.size() * sizeof(ABSeed);
+    cap = mABSeeds.capacity() * sizeof(ABSeed);
+    sizTot += siz;
+    capTot += cap;
+    LOGP(info, "Size RSS, mABSeeds              : size {:9} cap {:9}", siz, cap);
+    //
+    siz = mABSeedBases.size() * sizeof(ABSeedBase);
+    cap = mABSeedBases.capacity() * sizeof(ABSeedBase);
+    sizTot += siz;
+    capTot += cap;
+    LOGP(info, "Size RSS, mABSeedBases          : size {:9} cap {:9}", siz, cap);
+    //
+    siz = mABCandKeys.size() * sizeof(ABCandKey);
+    cap = mABCandKeys.capacity() * sizeof(ABCandKey);
+    for (const auto& thr : mABThreads) {
+      siz += thr.cands.size() * sizeof(ABCandidate);
+      cap += thr.cur.capacity() * sizeof(ABThreadScratch::Hyp) + thr.next.capacity() * sizeof(ABThreadScratch::Hyp) +
+             thr.nodes.capacity() * sizeof(ABThreadScratch::Node) + thr.cands.capacity() * sizeof(ABCandidate) + thr.keys.capacity() * sizeof(std::pair<float, int>);
     }
     sizTot += siz;
     capTot += cap;
-    LOGP(info, "Size RSS, mTPCABSeeds           : size {:9} cap {:9} | internals size:{}/capacity:{} for {} elements", siz, cap, cnt, cntCap, mTPCABSeeds.size());
+    LOGP(info, "Size RSS, mABCandKeys+threads   : size {:9} cap {:9}", siz, cap);
     //
     siz = mTPCABIndexCache.size() * sizeof(int);
     cap = mTPCABIndexCache.capacity() * sizeof(int);
@@ -3054,11 +3268,11 @@ void MatchTPCITS::reportSizes(pmr::vector<o2::dataformats::TrackTPCITS>& matched
     capTot += cap;
     LOGP(info, "Size RSS, mTPCABIndexCache      : size {:9} cap {:9}", siz, cap);
     //
-    siz = mABWinnersIDs.size() * sizeof(int);
-    cap = mABWinnersIDs.capacity() * sizeof(int);
+    siz = mABWinners.size() * sizeof(ABCandKey);
+    cap = mABWinners.capacity() * sizeof(ABCandKey);
     sizTot += siz;
     capTot += cap;
-    LOGP(info, "Size RSS, mABWinnersIDs         : size {:9} cap {:9}", siz, cap);
+    LOGP(info, "Size RSS, mABWinners            : size {:9} cap {:9}", siz, cap);
     //
     siz = cap = 0;
     for (const auto& clStatus : mABClusterStatus) {
@@ -3119,8 +3333,6 @@ void MatchTPCITS::setNThreads(int n)
   LOG(warning) << "Multithreading is not supported, imposing single thread";
   mNThreads = 1;
 #endif
-  mABLinksPool.threadPool.resize(mNThreads);
-  TPCABSeed::gLinksPool = &mABLinksPool;
 }
 
 //<<============================= AfterBurner for TPC-track / ITS cluster matching ===================<<
@@ -3230,8 +3442,8 @@ void MatchTPCITS::dumpWinnerMatches()
     if (isDisabledITS(tITS)) {
       continue;
     }
-    auto& itsMatchRec = mMatchRecordsITS[tITS.matchID];
-    int itpc = itsMatchRec.partnerID;
+    auto& itsMatchRec = mMatchRecords[tITS.matchID];
+    int itpc = itsMatchRec.tpcID;
     auto& tTPC = mTPCWork[itpc];
 
     (*mDBGOut) << "matchWin"

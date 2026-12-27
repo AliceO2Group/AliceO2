@@ -18,10 +18,10 @@
 
 #define _ALLOW_DEBUG_TREES_ // to allow debug and control tree output
 
-#define _ALLOW_DEBUG_AB_ // fill extra debug info for AB
-
 #include <Rtypes.h>
 #include <array>
+#include <bit>
+#include <atomic>
 #include <deque>
 #include <vector>
 #include <string>
@@ -137,7 +137,7 @@ struct TrackLocTPC : public o2::track::TrackParCov {
   float timeErr = 0.f;                  ///< time sigma (makes sense for constrained tracks only)
   int sourceID = 0;                     ///< TPC track origin in
   o2::dataformats::GlobalTrackID gid{}; // global track source ID (TPC track may be part of it)
-  int matchID = MinusOne;               ///< entry (non if MinusOne) of its matchTPC struct in the mMatchesTPC
+  int matchID = MinusOne;               ///< entry of the winner match in mMatchRecords (or of the AB seed for AB winners), MinusOne if none
   uint8_t lowestRow = -1;
   uint8_t padFromEdge = -1;
   Constraint_t constraint{Constrained};
@@ -162,7 +162,7 @@ struct TrackLocITS : public o2::track::TrackParCov {
   o2::math_utils::Bracketf_t tBracket; ///< bracketing time in \mus
   int sourceID = 0;                    ///< track origin id
   int roFrame = MinusOne;              ///< ITS readout frame assigned to this track
-  int matchID = MinusOne;              ///< entry (non if MinusOne) of its matchCand struct in the mMatchesITS
+  int matchID = MinusOne;              ///< entry of the winner match in mMatchRecords, MinusOne if none
   float xrho = 0;                      ///< x*rho seen during propagation to reference X (as pion)
   float dL = 0;                        ///< distance integrated during propagation to reference X (as pion)
   bool hasCloneBefore() const { return getUserField() & CloneBefore; }
@@ -174,127 +174,102 @@ struct TrackLocITS : public o2::track::TrackParCov {
   ClassDefNV(TrackLocITS, 1);
 };
 
-///< record TPC or ITS track associated with single ITS or TPC track and reference on
-///< the next (worse chi2) MatchRecord of the same TPC or ITS track
+///< matching candidate: pair of TPC and ITS tracks (entries in mTPCWork and mITSWork) with its quality
 struct MatchRecord {
-  float chi2 = -1.f;        ///< matching chi2
-  int partnerID = MinusOne; ///< id of parnter track entry in mTPCWork or mITSWork containers
-  int nextRecID = MinusOne; ///< index of eventual next record
+  float chi2 = -1.f;        ///< matching chi2 (>=0), wrt the refitted TPC track once the refit was done
+  int tpcID = MinusOne;     ///< entry of the TPC track in mTPCWork
+  int itsID = MinusOne;     ///< entry of the ITS track in mITSWork
   int matchedIC = MinusOne; ///< index of eventually matched InteractionCandidate
-  MatchRecord(int partID, float chi2match, int nxt = MinusOne, int candIC = MinusOne) : partnerID(partID), chi2(chi2match), nextRecID(nxt), matchedIC(candIC) {}
+  float tRef = 0.f;         ///< time (\mus) assigned to the pair (MatchTPCITS::getPairTime), imposed in the TPC refit
+  bool provisional = false; ///< chi2 is wrt the Z-shifted TPC track, while the latter must be refitted with tRef
+  bool refitted = false;    ///< chi2 is wrt the TPC track refitted with tRef
+  bool dropped = false;     ///< failed the TPC refit or the matching cuts after it
+  int refitID = MinusOne;   ///< entry of the refitted TPC track in mTPCRefits used for the chi2
+#ifdef _ALLOW_DEBUG_TREES_
+  float chi2Shift = -1.f; ///< chi2 wrt the Z-shifted TPC track
+#endif
+  MatchRecord(float chi2match, int tpc, int its, int candIC = MinusOne, float t = 0.f, bool prov = false) : chi2(chi2match), tpcID(tpc), itsID(its), matchedIC(candIC), tRef(t), provisional(prov)
+  {
+#ifdef _ALLOW_DEBUG_TREES_
+    chi2Shift = chi2match;
+#endif
+  }
   MatchRecord() = default;
 
-  bool isBetter(float otherChi2, int otherIC = MinusOne) const
-  { // prefer record with matched IC candidate, otherwise, better chi2
-    if (otherIC == MinusOne) {
-      return matchedIC == MinusOne ? chi2 < otherChi2 : true;
-    } else {
-      return matchedIC == MinusOne ? false : chi2 < otherChi2;
-    }
-  }
+  ///< quality key, smaller is better: a record with matched IC candidate beats any record w/o one, then the chi2 decides.
+  ///< The bit pattern of a non-negative float is monotonic in its value, the sign bit is used for the IC flag
+  uint32_t qualityKey() const { return (matchedIC == MinusOne ? 0x80000000u : 0u) | std::bit_cast<uint32_t>(chi2); }
 
-  bool isBetter(const MatchRecord& other) const
+  ///< strict total order (ties in quality are resolved by track IDs) to have reproducible selection
+  bool operator<(const MatchRecord& other) const
   {
-    return isBetter(other.chi2, other.matchedIC);
+    auto k = qualityKey(), ko = other.qualityKey();
+    return k != ko ? k < ko : (tpcID != other.tpcID ? tpcID < other.tpcID : itsID < other.itsID);
   }
 };
 
-///< Link of the AfterBurner track: update at sertain cluster
-///< original track in the currently loaded TPC reco output
-struct ABTrackLink : public o2::track::TrackParCov {
-  static constexpr int Disabled = -2;
-  int clID = MinusOne;     ///< ID of the attached cluster, MinusOne: no attachment on this layer
-  int parentID = MinusOne; ///< ID of the parent link (on prev layer) or parent TPC seed
-  int nextOnLr = MinusOne; ///< ID of the next (in quality) link on the same layer
-  uint8_t nDaughters = 0;  ///< number of daughter links on lower layers
-  int8_t layerID = -1;     ///< layer ID
-  int8_t nContLayers = 0;  ///< number of contributing layers
-  uint8_t ladderID = 0xff; ///< ladder ID in the layer (used for seeds with 2 hits in the layer)
-  float chi2 = 0.f;        ///< chi2 after update
-
-  ABTrackLink() = default;
-  ~ABTrackLink() = default;
-  ABTrackLink(const o2::track::TrackParCov& tr, int cl, int parID, int nextID, int lr, int nc, int ld, float _chi2)
-    : o2::track::TrackParCov(tr), clID(cl), parentID(parID), nextOnLr(nextID), layerID(int8_t(lr)), nContLayers(int8_t(nc)), ladderID(uint8_t(ld)), chi2(_chi2) {}
-
-  bool isDisabled() const { return clID == Disabled; }
-  void disable() { clID = Disabled; }
-  bool isDummyTop() const { return clID == MinusTen; }
-  float chi2Norm() const { return layerID < o2::its::RecoGeomHelper::getNLayers() ? chi2 / (o2::its::RecoGeomHelper::getNLayers() - layerID) : 999.; }
-  float chi2NormPredict(float chi2cl) const { return (chi2 + chi2cl) / (1 + o2::its::RecoGeomHelper::getNLayers() - layerID); }
+///< TPC track refitted inward with imposed time, in the frame and at the X of its mTPCWork entry
+struct TPCRefit {
+  o2::track::TrackParCov trc; ///< refitted track
+  float tRef = 0.f;           ///< imposed time in \mus
+  int tpcWID = MinusOne;      ///< entry of the TPC track in mTPCWork
+  int next = MinusOne;        ///< next refit of the same TPC track in mTPCRefits
+  bool valid = false;         ///< refit and propagation succeeded
+  bool done = false;          ///< refit was attempted (pending if false)
 };
 
-struct LinksPoolMT {
-  std::vector<std::deque<ABTrackLink>> threadPool;
+///< debug info on the checked TPC-ITS pair, buffered per sector to be streamed after the (multithreaded) matching
+struct MatchCheckInfo {
+  int tpcID = MinusOne; ///< entry of the TPC track in mTPCWork
+  int itsID = MinusOne; ///< entry of the ITS track in mITSWork
+  int rejFlag = 0;      ///< TrackRejFlag of the comparison
+  float chi2 = -1.f;    ///< matching chi2 (if computed)
+  float tCorr = 0.f;    ///< TPC time corrected for the ITS track Z
 };
 
-// AB primary seed: TPC track propagated to outermost ITS layer under specific InteractionCandidate hypothesis
-struct TPCABSeed {
-  static constexpr int8_t NeedAlternative = -3;
-  int tpcWID = MinusOne;                                            ///< TPC track ID
-  int ICCanID = MinusOne;                                           ///< interaction candidate ID (they are sorted in increasing time)
-  int winLinkID = MinusOne;                                         ///< ID of the validated link
-  uint32_t linksEntry = 0;                                          ///< 1st entry of the link
-  int nLinks = 0;                                                   ///< number of links
-  int8_t lowestLayer = o2::its::RecoGeomHelper::getNLayers();       ///< lowest layer reached
-  int8_t status = MinusOne;                                         ///< status (RS TODO)
-  uint8_t threadID = 0;                                             ///< thread ID
-  o2::track::TrackParCov track{};                                   ///< Seed propagated to the outer layer under certain time constraint
-  std::array<int, o2::its::RecoGeomHelper::getNLayers()> firstInLr; ///< entry of 1st (best) hypothesis on each layer
-  static LinksPoolMT* gLinksPool;                                   ///< pool of links per thread
+///< AB seed: TPC track (propagated to the outermost ITS layer) under the time hypothesis of a given InteractionCandidate.
+///< The seed track itself is built on the fly from its base track (see MatchTPCITS::buildABSeedTrack)
+struct ABSeed {
+  int tpcWID = MinusOne; ///< entry of the TPC track in mTPCWork
+  int icID = MinusOne;   ///< entry of the interaction candidate in mInteractions
+  int baseID = MinusOne; ///< base track: MinusOne for mTPCWork[tpcWID], otherwise entry in mABSeedBases (refit with IC time), MinusTen: seed discarded
+  float z = 0.f;         ///< seed Z at the outer layer: base Z shifted for the (IC time - base reference time)
+};
 
-  TPCABSeed(int id, int ic, const o2::track::TrackParCov& trc) : tpcWID(id), ICCanID(ic), track(trc)
+///< TPC track refitted inward with imposed IC time, shared by the AB seeds of this track with close IC times
+struct ABSeedBase {
+  o2::track::TrackParCov trc; ///< refitted track propagated to the outermost ITS layer, in the frame of the mTPCWork track
+  float tRef = 0.f;           ///< imposed time in \mus
+  int tpcWID = MinusOne;      ///< entry of the TPC track in mTPCWork
+  bool valid = false;         ///< refit and propagation succeeded
+  int srcRefit = MinusOne;    ///< entry in mTPCRefits (main matching refit) the base was propagated from, MinusOne if refitted for the AB
+};
+
+///< final hypothesis of the AB seed, candidate for the AB winner selection
+struct ABCandidate {
+  o2::track::TrackParCov trc;                                    ///< track at the innermost attached cluster
+  float chi2 = 0.f;                                              ///< total track-to-clusters chi2
+  float chi2N = 0.f;                                             ///< (chi2 + penaltyABnCl[nCl]) / nCl: the quality used for the cut, the selection and stored as matching chi2
+  int seedID = MinusOne;                                         ///< entry of the seed in mABSeeds
+  uint8_t nCl = 0;                                               ///< number of attached clusters (on consecutive layers down from the outermost)
+  uint8_t rank = 0;                                              ///< rank of the hypothesis within its seed (0 = best)
+  std::array<int, o2::its::RecoGeomHelper::getNLayers()> clID{}; ///< composed cluster IDs from inner to outer layers, 1st nCl are valid
+  float chi2Norm() const { return chi2N; }
+  int lowestLayer() const { return o2::its::RecoGeomHelper::getNLayers() - nCl; }
+};
+
+///< compact sorting key of the ABCandidate, which stays in the per-thread buffer it was created in
+struct ABCandKey {
+  float chi2Norm = 0.f;  ///< chi2 per cluster
+  int seedID = MinusOne; ///< entry of the seed in mABSeeds
+  uint8_t rank = 0;      ///< rank of the hypothesis within its seed
+  uint8_t thread = 0;    ///< thread (ABThreadScratch) holding the candidate
+  int index = MinusOne;  ///< entry of the candidate in ABThreadScratch::cands
+  ///< strict total order, independent of the threads
+  bool operator<(const ABCandKey& other) const
   {
-    firstInLr.fill(MinusOne);
+    return chi2Norm != other.chi2Norm ? chi2Norm < other.chi2Norm : (seedID != other.seedID ? seedID < other.seedID : rank < other.rank);
   }
-  bool isDisabled() const { return status == MinusTen; }
-  void disable() { status = MinusTen; }
-  bool isValidated() const { return status == Validated; }
-  void validate(int lID)
-  {
-    winLinkID = lID;
-    status = Validated;
-  }
-  int8_t getNLayers() const { return o2::its::RecoGeomHelper::getNLayers() - lowestLayer; }
-  bool needAlteranative() const { return status == NeedAlternative; }
-  void setNeedAlternative() { status = NeedAlternative; }
-  ABTrackLink& getLink(int i) { return gLinksPool->threadPool[threadID][i + linksEntry]; }
-  const ABTrackLink& getLink(int i) const { return gLinksPool->threadPool[threadID][i + linksEntry]; }
-  void addLink(const o2::track::TrackParCov& trc, int clID, int parentID, int nextID, int lr, int nc, int laddID, float chi2)
-  {
-    gLinksPool->threadPool[threadID].push_back({trc, clID, parentID, nextID, lr, nc, laddID, chi2});
-    nLinks++;
-  }
-  int getNLinks() const { return nLinks; }
-  auto getBestLinkID() const
-  {
-    return lowestLayer < o2::its::RecoGeomHelper::getNLayers() ? firstInLr[lowestLayer] : -1;
-  }
-  bool checkLinkHasUsedClusters(int linkID, const ITSClusStatus& clStatus) const
-  {
-    // check if some clusters used by the link or its parents are forbidden (already used by validatet track)
-    while (linkID > MinusOne) {
-      const auto& link = getLink(linkID);
-      if (link.clID > MinusOne && clStatus[o2::itsmft::clusID2Layer(link.clID)][o2::itsmft::clusID2Index(link.clID)] != MinusOne) {
-        return true;
-      }
-      linkID = link.parentID;
-    }
-    return false;
-  }
-  void flagLinkUsedClusters(int linkID, ITSClusStatus& clStatus) const
-  {
-    // check if some clusters used by the link or its parents are forbidden (already used by validated track)
-    while (linkID > MinusOne) {
-      const auto& link = getLink(linkID);
-      if (link.clID > MinusOne) {
-        clStatus[o2::itsmft::clusID2Layer(link.clID)][o2::itsmft::clusID2Index(link.clID)] = MinusTen;
-      }
-      linkID = link.parentID;
-    }
-  }
-  size_t sizeInternal() const { return sizeof(ABTrackLink) * getNLinks(); }
-  size_t capInternal() const { return sizeof(ABTrackLink) * getNLinks(); }
 };
 
 struct InteractionCandidate : public o2::InteractionRecord {
@@ -354,6 +329,25 @@ struct ABThreadClusterViews {
   std::array<ABLayerView, o2::its::RecoGeomHelper::getNLayers()> layers;
 };
 
+struct ABThreadScratch {
+  ///< per-thread working space of the AfterBurner, reused for every seed
+  struct Hyp {
+    o2::track::TrackParCov trc; ///< track updated with the last attached cluster
+    float chi2 = 0.f;           ///< total chi2
+    int node = MinusOne;        ///< entry of the last attached cluster in nodes
+  };
+  struct Node {
+    int clID = MinusOne;   ///< composed cluster ID
+    int parent = MinusOne; ///< node of the cluster on the upper layer, MinusOne for the outermost one
+  };
+  std::vector<Hyp> cur, next;              ///< hypotheses on the current and next layer
+  std::vector<Node> nodes;                 ///< clusters history of the hypotheses of the current seed
+  std::vector<int> chipSelClusters;        ///< preselected clusters of the chip being checked
+  std::vector<std::pair<float, int>> keys; ///< (chi2, entry in next) of the hypotheses, to select the best ones
+  std::vector<ABCandidate> cands;          ///< final hypotheses of the seeds processed by this thread
+  ABThreadClusterViews views;              ///< cluster views of the AB layers
+};
+
 class MatchTPCITS
 {
  public:
@@ -375,6 +369,7 @@ class MatchTPCITS
   static constexpr int MaxSeedsPerLayer = 50;                  // TODO
   static constexpr int NITSLayers = o2::its::RecoGeomHelper::getNLayers();
   static_assert(NITSLayers == AlpParamITS::getNLayers(), "ITS layers count mismatch between geometry helper and DPLAlpideParam");
+  static_assert(std::size(decltype(MatchTPCITSParams::penaltyABnCl){}) > NITSLayers, "penaltyABnCl must cover nCl up to the number of ITS layers");
   static_assert(NITSLayers == o2::itsmft::MaxITSClusLayers, "ITS layers count mismatch between geometry helper and the composed cluster ID encoding");
   ///< perform matching for provided input
 #if !defined(__CINT__) && !defined(__MAKECINT__) && !defined(__ROOTCLING__) && !defined(__CLING__)
@@ -398,7 +393,7 @@ class MatchTPCITS
                       pmr::vector<o2::itsmft::TrkClusRef>& ABTrackletRefs, pmr::vector<o2::dataformats::Triplet<float, float, float>>& calib);
   void refitABWinners(pmr::vector<o2::dataformats::TrackTPCITS>& matchedTracks, pmr::vector<o2::MCCompLabel>& matchLabels, pmr::vector<o2::MCCompLabel>& ABTrackletLabels, pmr::vector<int>& ABTrackletClusterIDs,
                       pmr::vector<o2::itsmft::TrkClusRef>& ABTrackletRefs, pmr::vector<o2::dataformats::Triplet<float, float, float>>& calib);
-  bool refitABTrack(int iITSAB, const TPCABSeed& seed, pmr::vector<o2::dataformats::TrackTPCITS>& matchedTracks, pmr::vector<int>& ABTrackletClusterIDs, pmr::vector<o2::itsmft::TrkClusRef>& ABTrackletRefs);
+  bool refitABTrack(int iITSAB, const ABCandidate& cand, pmr::vector<o2::dataformats::TrackTPCITS>& matchedTracks, pmr::vector<int>& ABTrackletClusterIDs, pmr::vector<o2::itsmft::TrkClusRef>& ABTrackletRefs);
 #endif // CLING
   void setSkipTPCOnly(bool v)
   {
@@ -475,8 +470,7 @@ class MatchTPCITS
 
   ///< print settings
   void print() const;
-  void printCandidatesTPC() const;
-  void printCandidatesITS() const;
+  void printCandidates() const;
 
   //>>> ====================== options =============================>>>
   void setUseMatCorrFlag(MatCorrType f) { mUseMatCorrFlag = f; }
@@ -535,16 +529,19 @@ class MatchTPCITS
                             float trackY, float trackZ, float tolerY, float tolerZ) const;
   void flagUsedITSClusters(const o2::its::TrackITS& track);
 
-  void doMatching(int sec);
+  int doMatching(int sec);
 
   bool refitTPCInward(o2::track::TrackParCov& trcIn, float& chi2, float xTgt, int trcID, float timeTB) const;
+  bool refitTPCSeedInward(o2::track::TrackParCov& trc, const TrackLocTPC& tTPC, float timeMUS) const;
+  bool getPairTime(const TrackLocITS& tITS, const TrackLocTPC& tTPC, float& timeC, float& timeErr) const;
+  bool needsTPCRefit(const TrackLocTPC& tTPC, float t, float minDZ) const
+  {
+    return tTPC.constraint != TrackLocTPC::Constrained && std::abs(tTPC.getSignedDT(t - tTPC.time0) * mTPCVDrift) > minDZ;
+  }
+  int findTPCRefit(int tpcWID, float t, float maxDZ) const;
+  void mergeSectorMatchRecords();
 
   void selectBestMatches();
-  bool validateTPCMatch(int iTPC);
-  void removeITSfromTPC(int itsID, int tpcID);
-  void removeTPCfromITS(int tpcID, int itsID);
-  bool isValidatedTPC(const TrackLocTPC& t) const;
-  bool isValidatedITS(const TrackLocITS& t) const;
   bool isDisabledTPC(const TrackLocTPC& t) const;
   bool isDisabledITS(const TrackLocITS& t) const;
 
@@ -553,19 +550,8 @@ class MatchTPCITS
   bool propagateToRefX(o2::track::TrackParCov& trc, o2::track::TrackLTIntegral* lti = nullptr);
   void addLastTrackCloneForNeighbourSector(int sector, o2::track::TrackLTIntegral* trackLTInt = nullptr);
 
-  ///------------------- manipulations with matches records ----------------------
-  bool registerMatchRecordTPC(int iITS, int iTPC, float chi2, int candIC = MinusOne);
-  void registerMatchRecordITS(int iITS, int iTPC, float chi2, int candIC = MinusOne);
-  void suppressMatchRecordITS(int iITS, int iTPC);
-
-  ///< get number of matching records for TPC track
-  int getNMatchRecordsTPC(const TrackLocTPC& tTPC) const;
-
-  ///< get number of matching records for ITS track
-  int getNMatchRecordsITS(const TrackLocITS& tITS) const;
-
   ///< convert time bracket to IR bracket
-  BracketIR tBracket2IRBracket(const BracketF tbrange);
+  BracketIR tBracket2IRBracket(const BracketF tbrange) const;
 
   ///< convert time to ITS ROFrame units in case of continuous ITS readout
   int time2ITSROFrameCont(float t) const
@@ -608,11 +594,11 @@ class MatchTPCITS
   int prepareABSeeds();
   void prepareABClusters();
   void updateABLayerView(ABLayerView& view, int lr, int rof, int nROFs) const;
-  void processABSeed(int sid, const ABThreadClusterViews& itsClViews, uint8_t tID);
-  int followABSeed(const o2::track::TrackParCov& seed, const ABLayerView& clView, int seedID, int lrID, TPCABSeed& ABSeed);
-  int registerABTrackLink(TPCABSeed& ABSeed, const o2::track::TrackParCov& trc, int clID, int parentID, int lr, int laddID, float chi2Cl);
-  bool isBetter(float chi2A, float chi2B) { return chi2A < chi2B; } // RS FIMXE TODO
-  void accountForOverlapsAB(int lrSeed);
+  bool buildABSeedTrack(const ABSeed& seed, o2::track::TrackParCov& trc) const;
+  void refitABSeedBases(const std::vector<uint8_t>& outerOK);
+  const ABCandidate& getABCandidate(const ABCandKey& key) const { return mABThreads[key.thread].cands[key.index]; }
+  void processABSeed(int sid, ABThreadScratch& scratch) const;
+  void followABSeed(const ABThreadScratch::Hyp& parent, const ABLayerView& clView, int lrID, ABThreadScratch& scratch) const;
   float correctTPCTrack(o2::track::TrackParCov& trc, const TrackLocTPC& tTPC, const InteractionCandidate& cand) const; // RS FIXME will be needed for refit
   //================================================================
 
@@ -722,14 +708,17 @@ class MatchTPCITS
   size_t mNMatchesControl = 0;
 
   size_t mNABRefsClus = 0;
-  float mAB2MatchGuess = 0.2;                      // heuristic guess about fraction of AB matches in total matches
   std::vector<InteractionCandidate> mInteractions; ///< possible interaction times
   std::vector<int> mInteractionMUSLUT;             ///< LUT for interactions in 1MUS bins
 
-  ///< container for record the match of TPC track to single ITS track
-  std::vector<MatchRecord> mMatchRecordsTPC; // RSS DEQ
-  ///< container for reference to MatchRecord involving particular ITS track
-  std::vector<MatchRecord> mMatchRecordsITS; // RSS DEQ
+  ///< per-sector matching candidates, at most maxMatchCandidates per TPC track, sorted in quality at the end of doMatching
+  std::array<std::vector<MatchRecord>, o2::constants::math::NSectors> mMatchRecordsSec;
+  std::vector<MatchRecord> mMatchRecordsAll;   ///< all candidates, merged from mMatchRecordsSec in quality order
+  std::vector<MatchRecord> mMatchRecords;      ///< winner matches, referred by the matchID of their TPC and ITS tracks
+  std::vector<TPCRefit> mTPCRefits;            ///< TPC tracks refitted with imposed time in the winners selection
+  std::vector<int> mTPCRefitFirst;             ///< per mTPCWork entry: 1st refit in mTPCRefits, MinusOne if none
+  std::atomic<int> mNWinnerTPCRefitsLocal{0};  ///< winners refitted in refitTrackTPCITS since their TPC refit was not done in the selection
+  std::atomic<int> mNWinnerTPCRefitsFailed{0}; ///< of them failed
 
   ////  std::vector<int> mITSROFofTPCBin;    ///< aux structure for mapping of TPC time-bins on ITS ROFs
   std::vector<BracketF> mITSROFTimes;       ///< min/max times of ITS ROFs in \mus
@@ -741,10 +730,13 @@ class MatchTPCITS
   std::vector<float> mTBinClOcc;            ///< TPC occupancy histo: i-th entry is the integrated occupancy for ~1 orbit starting from the TB = i*mNTPCOccBinLength
 
   // ------------------------------
-  std::vector<TPCABSeed> mTPCABSeeds; ///< pool of primary TPC seeds for AB
+  std::vector<ABSeed> mABSeeds;            ///< AB seeds, for every interaction candidate in the range InteractionCandidate::seedsRef
+  std::vector<ABSeedBase> mABSeedBases;    ///< TPC tracks refitted with imposed IC time, shared by AB seeds
+  std::vector<ABThreadScratch> mABThreads; ///< per-thread AB working space
+  std::vector<ABCandKey> mABCandKeys;      ///< keys of the final hypotheses of all seeds (held in ABThreadScratch::cands), sorted in quality
+  std::vector<ABCandKey> mABWinners;       ///< keys of the AB winners
   ///< indices of selected track entries in mTPCWork (for tracks selected by AfterBurner)
   std::vector<int> mTPCABIndexCache;
-  std::vector<int> mABWinnersIDs;
   ///< per storage-slot status of ITS clusters wrt AfterBurner: -1: free, -10: used by an external ITS track or a validated AB track.
   ///< The slot is the layer for per-layer clusters input, 0 for the monolithic one; only the slots used by the AfterBurner are booked
   ITSClusStatus mABClusterStatus;
@@ -752,7 +744,6 @@ class MatchTPCITS
   std::array<int, NITSLayers + 1> mABChipsBounds{};         ///< the layer lr owns the global chip IDs [mABChipsBounds[lr], mABChipsBounds[lr+1])
   float mABROFMarginMUS = 0.f;                              ///< effective margin for candidate time to ITS ROF matching: abROFMarginMUS clamped to below half of the shortest AB layer ROF
   float mITSMaxROFOverhangMUS = 0.f;                        ///< max excess of ITS track time brackets over the end of their clock-layer ROF in the current TF
-  LinksPoolMT mABLinksPool;
 
   ///< per sector indices of TPC track entry in mTPCWork
   std::array<std::vector<int>, o2::constants::math::NSectors> mTPCSectIndexCache;
@@ -771,6 +762,7 @@ class MatchTPCITS
 
 #ifdef _ALLOW_DEBUG_TREES_
   std::unique_ptr<o2::utils::TreeStreamRedirector> mDBGOut;
+  std::array<std::vector<MatchCheckInfo>, o2::constants::math::NSectors> mMatchCheckInfoSec; ///< per-sector checked pairs for MatchTree* debug flags
   UInt_t mDBGFlags = 0;
   std::string mDebugTreeFileName = "dbg_TPCITSmatch.root"; ///< name for the debug tree file
 #endif
@@ -800,18 +792,6 @@ class MatchTPCITS
                                                    "ABSeeds", "ABMatching", "ABWinners", "ABRefit", "IO", "Debug"};
   TStopwatch mTimer[NStopWatches];
 };
-
-//______________________________________________
-inline bool MatchTPCITS::isValidatedTPC(const TrackLocTPC& t) const
-{
-  return t.matchID > MinusOne && mMatchRecordsTPC[t.matchID].nextRecID == Validated;
-}
-
-//______________________________________________
-inline bool MatchTPCITS::isValidatedITS(const TrackLocITS& t) const
-{
-  return t.matchID > MinusOne && mMatchRecordsITS[t.matchID].nextRecID == Validated;
-}
 
 //______________________________________________
 inline bool MatchTPCITS::isDisabledITS(const TrackLocITS& t) const { return t.matchID < 0; }
