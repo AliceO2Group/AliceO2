@@ -26,6 +26,7 @@ void customize(std::vector<ConfigParamSpec>& workflowOptions)
   std::vector<ConfigParamSpec> options{
     {"enable-writer", VariantType::Bool, false, {"selection string input specs"}},
     {"use-global-tracks", VariantType::Bool, false, {"use global matched tracks instead of TPC only"}},
+    {"track-sources", VariantType::String, std::string{GID::ALL}, {"comma-separated list of track sources to use with --use-global-tracks"}},
     {"disable-root-input", VariantType::Bool, false, {"disable root-files input reader"}},
   };
 
@@ -46,7 +47,9 @@ WorkflowSpec defineDataProcessing(ConfigContext const& config)
   auto srcTracks = GID::getSourcesMask("TPC");
   const auto srcCls = GID::getSourcesMask("");
   if (useGlobal) {
-    srcTracks = GID::getSourcesMask("ITS,TPC,ITS-TPC,ITS-TPC-TRD,ITS-TPC-TOF,ITS-TPC-TRD-TOF");
+    // request only the sources available in the workflow, e.g. there are no TRD matches in runs without TRD
+    const auto allowedSources = GID::getSourcesMask("ITS,TPC,ITS-TPC,ITS-TPC-TRD,ITS-TPC-TOF,ITS-TPC-TRD-TOF");
+    srcTracks |= allowedSources & GID::getSourcesMask(config.options().get<std::string>("track-sources"));
   }
 
   workflow.emplace_back(getMIPTrackFilterSpec(srcTracks));
