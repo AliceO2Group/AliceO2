@@ -169,7 +169,9 @@ function(add_root_dictionary target)
   set(rootclingArgs
       -f|${dictionaryFile}|-inlineInputHeader|-noGlobalUsingStd|-rmf|${rootmapFile}|-rml|$<TARGET_FILE_NAME:${target}>|-I$<JOIN:${includeDirs},|-I>$<$<BOOL:${prop}>:|-D$<JOIN:${prop},|-D>>$<$<BOOL:${pcmDeps}>:|-m|$<JOIN:${pcmDeps},|-m|>>|$<JOIN:${headers},|>)
 
-  # add a custom command to generate the dictionary using rootcling
+  # add a custom command to generate the dictionary using rootcling. It reads the
+  # headers and the pcm files of the dependencies only: with
+  # DEPENDS_EXPLICIT_ONLY it does not wait for the libraries the target links
   add_custom_command(
     OUTPUT ${dictionaryFile} ${pcmFile} ${rootmapFile}
     VERBATIM
@@ -185,7 +187,8 @@ function(add_root_dictionary target)
       -P ${O2_RUN_ROOTCLING_SCRIPT}
     COMMAND
     ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_BINARY_DIR}/${pcmBase} ${pcmFile}
-    DEPENDS ${headers} "$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:${target},O2_PCM_DEPS>>" ${A_EXTRA_PATCH})
+    DEPENDS ${headers} "$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:${target},O2_PCM_DEPS>>" ${A_EXTRA_PATCH}
+    DEPENDS_EXPLICIT_ONLY)
   # cmake-format: on
 
   # add dictionary source to the target sources
