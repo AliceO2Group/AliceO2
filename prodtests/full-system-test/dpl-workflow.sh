@@ -254,6 +254,32 @@ if [[ $SYNCMODE == 1 ]] && [[ ${PRESCALE_ITS_WO_TRIGGER:-} != 1 ]]; then
   fi
 fi
 
+# GTRK_TRACKING_ITS=1, GTRK_TRACKING_MFT=1: the detector's tracks from GenericTracking (o2-gtrk-its-reco-workflow,
+# o2-gtrk-mft-reco-workflow) instead of the O2 tracker. Asynchronous reconstruction only, with the settings installed for
+# the collision system.
+: ${GTRK_TRACKING_ITS:=0}
+: ${GTRK_TRACKING_MFT:=0}
+if [[ $GTRK_TRACKING_ITS == 1 || $GTRK_TRACKING_MFT == 1 ]]; then
+  if [[ $SYNCMODE == 1 ]]; then echo "FATAL: GenericTracking has no settings for synchronous reconstruction" 1>&2; exit 1; fi
+  if [[ $BEAMTYPE == "PbPb" ]]; then
+    GTRK_SYSTEM=pbpb
+  elif [[ $BEAMTYPE == "pp" || $LIGHTNUCLEI == "1" ]]; then
+    GTRK_SYSTEM=pp
+  else
+    echo "FATAL: GenericTracking has no settings for BEAMTYPE $BEAMTYPE" 1>&2; exit 1
+  fi
+  GTRK_KEYS_DIR=$O2_ROOT/share/Detectors/GenericTracking/keys
+fi
+# 8 GB of host memory for a timeframe's tracking; one that needs more is dropped, not the job
+if [[ $GTRK_TRACKING_ITS == 1 ]]; then
+  GTRK_ITS_CONFIG_KEY=$(tr -d '\n' < $GTRK_KEYS_DIR/its-async-$GTRK_SYSTEM.keys) || { echo "FATAL: no ITS settings in $GTRK_KEYS_DIR" 1>&2; exit 1; }
+  GTRK_ITS_CONFIG_KEY+="GTRKRecoITS.threads=$ITSTRK_THREADS;GTRKRecoITS.memoryLimitGB=7.45;GTRKRecoITS.dropTFUponFailure=true;"
+fi
+if [[ $GTRK_TRACKING_MFT == 1 ]]; then
+  GTRK_MFT_CONFIG_KEY=$(tr -d '\n' < $GTRK_KEYS_DIR/mft-async-$GTRK_SYSTEM.keys) || { echo "FATAL: no MFT settings in $GTRK_KEYS_DIR" 1>&2; exit 1; }
+  GTRK_MFT_CONFIG_KEY+="GTRKRecoMFT.threads=$NMFTTHREADS;GTRKRecoMFT.memoryLimitGB=7.45;GTRKRecoMFT.dropTFUponFailure=true;"
+fi
+
 
 workflow_has_parameter CALIB && [[ $CALIB_TRD_VDRIFTEXB == 1 ]] && TRD_CONFIG+=" --enable-vdexb-calib"
 workflow_has_parameter CALIB && [[ $CALIB_TRD_GAIN == 1 ]] && TRD_CONFIG+=" --enable-gain-calib"
@@ -608,19 +634,53 @@ fi
 has_detector TPC && add_W o2-tpc-scaler-workflow " ${TPC_SCALERS_CONF:-} " "$TPC_CORR_KEY"
 
 # if ITS+TPC GPU: pass ITS CKVs to the GPU WF
-has_detectors_gpu TPC ITS && GPU_CONFIG_KEY+=$ITS_CONFIG_KEY
+if [[ $GTRK_TRACKING_ITS != 1 ]]; then
+  has_detectors_gpu TPC ITS && GPU_CONFIG_KEY+=$ITS_CONFIG_KEY
 
-has_detector_gpu ITS && GPU_INPUT+=",its-clusters"
-if [[ $BEAMTYPE != "cosmic" && $SYNCMODE != 1 ]]; then
-  has_detector_gpu ITS && GPU_INPUT+=",its-mean-vertex"
+  has_detector_gpu ITS && GPU_INPUT+=",its-clusters"
+  if [[ $BEAMTYPE != "cosmic" && $SYNCMODE != 1 ]]; then
+    has_detector_gpu ITS && GPU_INPUT+=",its-mean-vertex"
+  fi
+  has_detector_gpu ITS && GPU_OUTPUT+=",its-tracks"
 fi
-has_detector_gpu ITS && GPU_OUTPUT+=",its-tracks"
+
+# GenericTracking's workflows, ahead of the GPU workflow. The tracking of a detector in WORKFLOW_DETECTORS_GPU runs inside
+# the GPU workflow: the same workflow before it makes what the tracking reads, and after it converts the tracks.
+add_gtrk_W() # USAGE: add_gtrk_W [ITS|MFT] [COMMAND_LINE_OPTIONS]
+{
+  local STAGGERED="${1}_STAGGERED"
+  local CONFIG_KEY="GTRK_${1}_CONFIG_KEY"
+  add_W o2-gtrk-${1,,}-reco-workflow "--clusters-from-upstream ${!STAGGERED} $DISABLE_MC $DISABLE_ROOT_OUTPUT $2" "${!CONFIG_KEY}$ITSMFT_STROBES"
+}
+GTRK_DETECTORS=
+[[ $GTRK_TRACKING_ITS == 1 ]] && has_detector_reco ITS && ! has_detector_from_global_reader ITS && GTRK_DETECTORS+=" ITS"
+[[ $GTRK_TRACKING_MFT == 1 ]] && has_detector MFT && ! has_detector_from_global_reader MFT && has_processing_step MFT_RECO && GTRK_DETECTORS+=" MFT"
+GTRK_DETECTORS_GPU=
+for i in $GTRK_DETECTORS; do
+  # The O2 workflow still makes the clusters if the input has none, and writes them if ROOT output is asked for
+  if [[ ${DISABLE_DIGIT_CLUSTER_INPUT:-} != "--clusters-from-upstream" || -z $DISABLE_ROOT_OUTPUT ]] || needs_root_output o2-${i,,}-reco-workflow; then
+    GTRK_STAGGERED="${i}_STAGGERED"
+    add_W o2-${i,,}-reco-workflow "--disable-tracking ${DISABLE_DIGIT_CLUSTER_INPUT:-} ${!GTRK_STAGGERED} $DISABLE_MC $DISABLE_ROOT_OUTPUT --pipeline $(get_N ${i,,}-clusterer $i REST 1 ${i}CL)" "$ITSMFT_STROBES"
+  fi
+  if [[ $GPUTYPE != "CPU" ]] && has_detectors_gpu TPC $i; then
+    GTRK_DETECTORS_GPU+=" $i"
+    add_gtrk_W $i "--tracking-in-gpu-reco"
+    GPU_OUTPUT+=",gtrk-${i,,}-tracks"
+    # The tracking's settings, with those added to its own workflow
+    GTRK_CONFIG_KEY="GTRK_${i}_CONFIG_KEY"
+    GTRK_CONFIG_EXTRA="CONFIG_EXTRA_PROCESS_o2_gtrk_${i,,}_reco_workflow"
+    GPU_CONFIG_KEY+="${!GTRK_CONFIG_KEY}${!GTRK_CONFIG_EXTRA:-};"
+  else
+    add_gtrk_W $i "--pipeline $(get_N gtrk-${i,,}-tracker $i REST 1 ${i}TRK)"
+  fi
+done
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Common reconstruction workflows
-(has_detector_reco ITS && ! has_detector_gpu ITS) && ! has_detector_from_global_reader ITS && add_W o2-its-reco-workflow "$ITS_CONFIG $ITS_STAGGERED $DISABLE_MC ${DISABLE_DIGIT_CLUSTER_INPUT:-} $DISABLE_ROOT_OUTPUT --pipeline $(get_N its-tracker ITS REST 1 ITSTRK),$(get_N its-clusterer ITS REST 1 ITSCL)" "$ITS_CONFIG_KEY;$ITSMFT_STROBES;$ITSEXTRAERR"
-[[ ${DISABLE_DIGIT_CLUSTER_INPUT:-} =~ "--digits-from-upstream" ]]  && has_detector_gpu ITS && ! has_detector_from_global_reader ITS && add_W o2-its-reco-workflow "--disable-tracking ${DISABLE_DIGIT_CLUSTER_INPUT:-} $ITS_STAGGERED $DISABLE_MC $DISABLE_ROOT_OUTPUT --pipeline $(get_N its-clusterer ITS REST 1 ITSCL)" "$ITS_CONFIG_KEY;$ITSMFT_STROBES;$ITSEXTRAERR"
+[[ $GTRK_TRACKING_ITS != 1 ]] && (has_detector_reco ITS && ! has_detector_gpu ITS) && ! has_detector_from_global_reader ITS && add_W o2-its-reco-workflow "$ITS_CONFIG $ITS_STAGGERED $DISABLE_MC ${DISABLE_DIGIT_CLUSTER_INPUT:-} $DISABLE_ROOT_OUTPUT --pipeline $(get_N its-tracker ITS REST 1 ITSTRK),$(get_N its-clusterer ITS REST 1 ITSCL)" "$ITS_CONFIG_KEY;$ITSMFT_STROBES;$ITSEXTRAERR"
+[[ $GTRK_TRACKING_ITS != 1 && ${DISABLE_DIGIT_CLUSTER_INPUT:-} =~ "--digits-from-upstream" ]]  && has_detector_gpu ITS && ! has_detector_from_global_reader ITS && add_W o2-its-reco-workflow "--disable-tracking ${DISABLE_DIGIT_CLUSTER_INPUT:-} $ITS_STAGGERED $DISABLE_MC $DISABLE_ROOT_OUTPUT --pipeline $(get_N its-clusterer ITS REST 1 ITSCL)" "$ITS_CONFIG_KEY;$ITSMFT_STROBES;$ITSEXTRAERR"
 (has_detector_reco TPC || has_detector_ctf TPC) && ! has_detector_from_global_reader TPC && add_W o2-gpu-reco-workflow "--gpu-reconstruction \"$GPU_CONFIG_SELF\" --input-type=$GPU_INPUT $DISABLE_MC --output-type $GPU_OUTPUT $([[ $TPC_CORR_OPT == *--disable-ctp-lumi-request* ]] && echo --disable-ctp-lumi-request) $ITS_STAGGERED --pipeline gpu-reconstruction:${N_TPCTRK:-1},gpu-reconstruction-prepare:${N_TPCTRK:-1} $GPU_CONFIG" "GPU_global.deviceType=$GPUTYPE;GPU_proc.debugLevel=0;$GPU_CONFIG_KEY;$TRACKTUNETPCINNER;"
+for i in $GTRK_DETECTORS_GPU; do add_gtrk_W $i "--adaptor-only"; done
 (has_detector_reco TOF || has_detector_ctf TOF) && ! has_detector_from_global_reader TOF && add_W o2-tof-reco-workflow "$TOF_CONFIG --input-type $TOF_INPUT --output-type $TOF_OUTPUT $DISABLE_DIGIT_ROOT_INPUT $DISABLE_ROOT_OUTPUT $DISABLE_MC --pipeline $(get_N tof-compressed-decoder TOF RAW 1),$(get_N TOFClusterer TOF REST 1)"
 has_detector_reco FT0 && ! has_detector_from_global_reader FT0 && add_W o2-ft0-reco-workflow "$DISABLE_DIGIT_ROOT_INPUT $DISABLE_ROOT_OUTPUT $DISABLE_MC --pipeline $(get_N ft0-reconstructor FT0 REST 1)"
 has_detector_reco TRD && ! has_detector_from_global_reader TRD && add_W o2-trd-tracklet-transformer "--disable-irframe-reader $DISABLE_DIGIT_ROOT_INPUT $DISABLE_ROOT_OUTPUT $DISABLE_MC $TRD_FILTER_CONFIG --pipeline $(get_N TRDTRACKLETTRANSFORMER TRD REST 1 TRDTRKTRANS)"
@@ -633,7 +693,7 @@ has_detectors TPC && [[ -z "$DISABLE_ROOT_OUTPUT" && "${SKIP_TPC_CLUSTERSTRACKS_
 # Reconstruction workflows normally active only in async mode ($LIST_OF_ASYNC_RECO_STEPS), but can be forced via $WORKFLOW_EXTRA_PROCESSING_STEPS
 has_detector MID && ! has_detector_from_global_reader MID && has_processing_step MID_RECO && add_W o2-mid-reco-workflow "$DISABLE_ROOT_OUTPUT $DISABLE_MC --pipeline $(get_N MIDClusterizer MID REST 1),$(get_N MIDTracker MID REST 1)"
 has_detector MCH && ! has_detector_from_global_reader MCH && has_processing_step MCH_RECO && add_W o2-mch-reco-workflow "$DISABLE_DIGIT_ROOT_INPUT $DISABLE_ROOT_OUTPUT $DISABLE_MC --pipeline $(get_N mch-track-finder MCH REST 1 MCHTRK),$(get_N mch-cluster-finder MCH REST 1 MCHCL),$(get_N mch-cluster-transformer MCH REST 1)" "$MCH_CONFIG_KEY"
-has_detector MFT && ! has_detector_from_global_reader MFT && has_processing_step MFT_RECO && add_W o2-mft-reco-workflow "$DISABLE_MC ${DISABLE_DIGIT_CLUSTER_INPUT:-} $DISABLE_ROOT_OUTPUT $MFT_CONFIG $MFT_STAGGERED --pipeline $(get_N mft-tracker MFT REST 1 MFTTRK)" "$MFT_CONFIG_KEY;$ITSMFT_STROBES"
+[[ $GTRK_TRACKING_MFT != 1 ]] && has_detector MFT && ! has_detector_from_global_reader MFT && has_processing_step MFT_RECO && add_W o2-mft-reco-workflow "$DISABLE_MC ${DISABLE_DIGIT_CLUSTER_INPUT:-} $DISABLE_ROOT_OUTPUT $MFT_CONFIG $MFT_STAGGERED --pipeline $(get_N mft-tracker MFT REST 1 MFTTRK)" "$MFT_CONFIG_KEY;$ITSMFT_STROBES"
 has_detector FDD && ! has_detector_from_global_reader FDD && has_processing_step FDD_RECO && add_W o2-fdd-reco-workflow "$DISABLE_DIGIT_ROOT_INPUT $DISABLE_ROOT_OUTPUT $DISABLE_MC"
 has_detector FV0 && ! has_detector_from_global_reader FV0 && has_processing_step FV0_RECO && add_W o2-fv0-reco-workflow "$DISABLE_DIGIT_ROOT_INPUT $DISABLE_ROOT_OUTPUT $DISABLE_MC"
 has_detector ZDC && ! has_detector_from_global_reader ZDC && has_processing_step ZDC_RECO && add_W o2-zdc-digits-reco "$DISABLE_DIGIT_ROOT_INPUT $DISABLE_ROOT_OUTPUT $DISABLE_MC"
@@ -665,7 +725,7 @@ has_detector_reco MCH && ( [[ -z "$DISABLE_ROOT_OUTPUT" ]] || needs_root_output 
 has_detector_reco MCH && ( [[ -z "$DISABLE_ROOT_OUTPUT" ]] || needs_root_output o2-mch-digits-writer-workflow ) && ! has_detector_from_global_reader MCH && add_W o2-mch-digits-writer-workflow "--input-digits-data-description F-DIGITS --input-digitrofs-data-description TC-F-DIGITROFS --mch-digit-outfile mchfdigits.root" "" 0
 has_detector_reco MCH && ( [[ -z "$DISABLE_ROOT_OUTPUT" ]] || needs_root_output o2-mch-clusters-writer-workflow ) && ! has_detector_from_global_reader MCH && add_W o2-mch-clusters-writer-workflow "" "" 0
 has_detector_reco MCH && ( [[ -z "$DISABLE_ROOT_OUTPUT" ]] || needs_root_output o2-mch-preclusters-writer-workflow ) && ! has_detector_from_global_reader MCH && add_W o2-mch-preclusters-writer-workflow "" "" 0
-has_detector_reco ITS && has_detector_gpu ITS TPC && [[ -z "$DISABLE_ROOT_OUTPUT" ]] && ! has_detector_from_global_reader ITS && add_W o2-its-track-writer-workflow "$DISABLE_MC" "" 0
+[[ $GTRK_TRACKING_ITS != 1 ]] && has_detector_reco ITS && has_detector_gpu ITS TPC && [[ -z "$DISABLE_ROOT_OUTPUT" ]] && ! has_detector_from_global_reader ITS && add_W o2-its-track-writer-workflow "$DISABLE_MC" "" 0
 
 # always run vertexing if requested and if there are some sources, but in cosmic mode we work in pass-trough mode (create record for non-associated tracks)
 ( [[ $BEAMTYPE == "cosmic" ]] || ! has_detector_reco ITS) && PVERTEX_CONFIG+=" --skip"
