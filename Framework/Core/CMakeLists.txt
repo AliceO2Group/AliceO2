@@ -511,6 +511,12 @@ foreach(limit 1 2)
               TIMEOUT 30
               NO_BOOST_TEST
               COMMAND_LINE_ARGS ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --timeframes-rate-limit ${limit} --timeframes-rate-limit-ipcid 7310${limit})
+  if (BUILD_TESTING)
+    # The sink must also report what it consumed on a thread pool after the oldest possible timeslice arrived.
+    add_test(NAME test_Framework_test_TimeframesRateLimit${limit}_pool
+             COMMAND O2test-framework-TimeframesRateLimit${limit} ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --timeframes-rate-limit ${limit} --timeframes-rate-limit-ipcid 7311${limit})
+    set_tests_properties(test_Framework_test_TimeframesRateLimit${limit}_pool PROPERTIES LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT DPL_THREADPOOL_SIZE=2)
+  endif()
 endforeach()
 
 # specific tests which needs command line options

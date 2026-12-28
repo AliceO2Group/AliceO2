@@ -1349,7 +1349,11 @@ void DataProcessingDevice::Run()
       auto& relayer = ref.get<DataRelayer>();
       dropWhatTheOldestPossibleInputMadeOld(ref);
       relayer.prunePending(onDrop);
-      announceOldestPossibleOutput(ref);
+      // What was dispatched when the oldest possible timeslice arrived held it back in the callback as well, and
+      // the dummy sink reports the consumed timeframes only from there: a source at its limit would wait forever.
+      if (announceOldestPossibleOutput(ref)) {
+        ref.get<CallbackService>().call<CallbackService::Id::DomainInfoUpdated>(ServiceRegistryRef{ref}, (size_t)relayer.getOldestPossibleOutput().timeslice.value, ChannelIndex{ChannelIndex::INVALID});
+      }
       auto& queue = ref.get<AsyncQueue>();
       auto oldestPossibleTimeslice = relayer.getOldestPossibleOutput();
       AsyncQueueHelpers::run(queue, {oldestPossibleTimeslice.timeslice.value});
