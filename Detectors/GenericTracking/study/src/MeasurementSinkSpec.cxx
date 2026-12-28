@@ -26,9 +26,11 @@
 #include "GenericTracking/Tracking/LinkMaterial.h"
 #include "GenericTracking/Tracking/MeasurementGridBuilder.h"
 #include "GenericTracking/Tracking/PairCut.h"
+#include "GenericTracking/Tracking/RoadFit.h"
 #include "GenericTracking/Tracking/SeedingVertexPass.h"
 #include "GenericTracking/Tracking/SlicePlan.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
+#include "GenericTracking/Tracking/TrackSelection.h"
 #include "GenericTracking/Tracking/TrackStore.h"
 #include "GenericTracking/Tracking/Tracker.h"
 #include "GenericTracking/Workflow/BeamLine.h"
@@ -1643,23 +1645,52 @@ void reportTrueRoadChi2(const Frame& frame, const RecoSettings& param, const Con
   }
 }
 
+using RoadRecord = RoadRowsFit<Det, false, false, false>::Record;
+
+/// The record the road fit stage makes of the road of \a rows, innermost
+/// first (`RoadRowsFit`, its shorter fits of a refused road included); none
+/// where it refuses it.
+std::optional<RoadRecord> roadRecord(const IterationParameters<Det>& parameters, const Propagator& propagator, const TrackingGeometry<Det>& tracking, const Frame& frame, std::span<const std::uint32_t> rows)
+{
+  struct {
+    std::optional<RoadRecord> record;
+    void emit(const RoadRecord& one) { record = one; }
+  } emitter;
+  withRoadFitVariant(parameters, [&]<bool BeamLine, bool LastStepAllowance, bool Size>(std::bool_constant<BeamLine>, std::bool_constant<LastStepAllowance>, std::bool_constant<Size>) {
+    const RoadRowsFit<Det, BeamLine, LastStepAllowance, Size> fit{&parameters, &frame, &tracking, propagator};
+    fit(rows.data(), static_cast<std::uint32_t>(rows.size()), emitter);
+  });
+  return emitter.record;
+}
+
+/// Whether the track selection's quality order has \a lhs before \a rhs.
+bool outranks(const RoadRecord& lhs, const RoadRecord& rhs)
+{
+  const auto keyOf = [](const RoadRecord& one) { return track_selection::qualityKey(one.count, static_cast<std::uint8_t>(one.kinks + one.allowance), one.score); };
+  if (keyOf(lhs) != keyOf(rhs)) {
+    return keyOf(lhs) < keyOf(rhs);
+  }
+  return track_selection::compareKeys(track_selection::sortedKey(lhs.clusters, lhs.count), track_selection::sortedKey(rhs.clusters, rhs.count)) < 0;
+}
+
 /// Where the fakes go wrong, under the comparison's rule (TrackComparison.h:
 /// the label is the particle most clusters carry, one cluster without it
 /// makes a fake), by the track's layers -- every layer, the innermost four,
 /// the outermost four, other -- and, for the fakes with one wrong cluster, by
 /// what the label's own cluster on that layer could have made of it: none
-/// there (the particle ended before the layer, or skipped it), or there, and
-/// the track with it in place of the wrong one refitted as the road fit:
-/// whether it passes the road cut, and whether it would have outranked the
-/// fake in the selection (fewer kinks, then the lower outward chi2). A
-/// passing alternative that outranks the fake never reached the selection,
-/// so the label's stage record says where its chain was lost (the fake's
+/// there (the particle ended before the layer, or skipped it), or there. A
+/// wrong cluster the follow took was no road's; else the track's road, its
+/// rows without the follow's, is judged against the same with the label's
+/// cluster in place of the wrong one, as the road fit stage makes their
+/// records (`roadRecord`) and the selection ranks them (`outranks`; where a
+/// learned selection ranks, the order it starts from). An alternative the
+/// stage takes and that outranks the fake never reached the selection, so the
+/// label's stage record says where its chain was lost (the fake's
 /// iteration's, in the tracker's own run: \a funnel; none for a label not
-/// findable by the funnel's rule); one
-/// that ranks below it was beaten by the wrong cluster on chi2. Also the
-/// refit's chi2 per degree of freedom of the good tracks against the fakes',
-/// for what a cut on it would reach.
-void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<const TruthRow> rows, const ParticleTable& particles, const Funnel* funnel, const Controller& tracker, const TrackStore<Det>& tracks, const TrackingGeometry<Det>& tracking, const o2::base::MatLayerCylSet& material, const Propagator& propagator, const char* label)
+/// findable by the funnel's rule); one that ranks below it was beaten by the
+/// wrong cluster. Also the refit's chi2 per degree of freedom of the good
+/// tracks against the fakes', for what a cut on it would reach.
+void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<const TruthRow> rows, const ParticleTable& particles, const Funnel* funnel, const Controller& tracker, const TrackStore<Det>& tracks, const TrackingGeometry<Det>& tracking, const Propagator& propagator, const char* label)
 {
   constexpr auto kMaxClusters = maxChainLayers<Det>;
   constexpr std::size_t kClasses = 4U;
@@ -1738,19 +1769,20 @@ void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<
     std::uint64_t wrongSecondary = 0U;      ///< the wrong cluster carries no primary
     std::uint64_t holeEnded = 0U;           ///< the label has no cluster on the layer, nor beyond it
     std::uint64_t holeSkipped = 0U;         ///< none on the layer, some beyond
+    std::uint64_t followed = 0U;            ///< its own there, the wrong one taken by the follow
     std::uint64_t altFitFailed = 0U;
-    std::uint64_t altFailsCut = 0U;
-    std::uint64_t altAbove = 0U;                ///< passes and outranks the fake
-    std::uint64_t altBelow = 0U;                ///< passes and ranks below it
+    std::uint64_t altRefused = 0U;              ///< by the road fit stage's tests
+    std::uint64_t altAbove = 0U;                ///< taken and outranks the fake
+    std::uint64_t altBelow = 0U;                ///< taken and ranks below it
     std::array<std::uint64_t, 7> aboveLostAt{}; ///< tracklets, triplets, neighbours, roads, road cut, not lost, no record
     std::array<std::uint64_t, 3> noRecord{};    ///< of the last: a primary below the iteration's pT floor, a secondary, other
-    std::vector<float> belowGap;                ///< ranks below: the alternative's outward chi2 less the fake's
+    std::vector<float> belowGap;                ///< ranks below at equal clusters and kinks: the alternative's score less the fake's
   };
   std::array<ClassTally, kClasses> tally{};
   std::array<std::uint32_t, kMaxClusters> trackRows{};
   std::array<std::uint32_t, kMaxClusters> altRows{};
   for (const auto& fake : fakes) {
-    // Its layer rows, one per layer: the fits below are the tracker's.
+    // Its layer rows, one per layer.
     const auto count = tracks.layerRows(fake.track, trackRows);
     std::uint32_t wrong = 0U;
     std::uint32_t wrongRows = 0U;
@@ -1784,51 +1816,47 @@ void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<
       ++((labelLayers >> layer) == 0U ? t.holeEnded : t.holeSkipped);
       continue;
     }
+    // Its road, the rows between the follow's.
+    const std::uint32_t inward = view.addedInward[fake.track];
+    const std::uint32_t outward = view.addedOutward[fake.track];
+    if (wrong < inward || wrong >= count - outward) {
+      ++t.followed;
+      continue;
+    }
     const auto& parameters = tracker.iteration(view.iteration[fake.track]);
-    const auto n = static_cast<std::int32_t>(count);
-    const auto fitRows = [&](const std::uint32_t* chain) { return fitMeasurements(propagator, tracking, material, RowChain<Det>{.frame = &frame, .rows = chain}, n, kinkBudget(parameters)); };
-    const auto fakeFit = fitRows(trackRows.data());
-    const auto passes = [&](const TrackFitResult& fit) { return fit.status == PropagationStatus::kOk && fit.outwardChi2 <= roadChi2Cut(parameters, propagator, count, fit.outwardKinks); };
-    // The best alternative: a passing one with the lowest chi2, else the lowest.
-    std::optional<TrackFitResult> best;
+    const auto roadOf = [&](const std::array<std::uint32_t, kMaxClusters>& all) { return std::span<const std::uint32_t>{all}.subspan(inward, count - inward - outward); };
+    const auto fakeRecord = roadRecord(parameters, propagator, tracking, frame, roadOf(trackRows));
+    // The best alternative: the one the selection has first, of the ones the
+    // road fit stage takes; without any, whether a test refused one.
+    std::optional<RoadRecord> best;
+    bool refused = false;
     for (const auto row : own) {
       if (rows[row].layer != layer) {
         continue;
       }
       altRows = trackRows;
       altRows[wrong] = row;
-      const auto fit = fitRows(altRows.data());
-      if (fit.status != PropagationStatus::kOk) {
-        if (!best) {
-          best = fit;
-        }
-        continue;
-      }
-      const bool better = !best || best->status != PropagationStatus::kOk || (passes(fit) && !passes(*best)) || (passes(fit) == passes(*best) && fit.outwardChi2 < best->outwardChi2);
-      if (better) {
-        best = fit;
+      if (const auto record = roadRecord(parameters, propagator, tracking, frame, roadOf(altRows))) {
+        best = !best || outranks(*record, *best) ? record : best;
+      } else {
+        refused = refused || roadFitRefusal(parameters, propagator, tracking, o2::gtrk::detail::LinkSteps{}, frame, roadOf(altRows)) != FitRefusal::kPropagation;
       }
     }
-    if (!best || best->status != PropagationStatus::kOk) {
-      ++t.altFitFailed;
+    if (!best) {
+      ++(refused ? t.altRefused : t.altFitFailed);
       continue;
     }
-    if (!passes(*best)) {
-      ++t.altFailsCut;
-      continue;
-    }
-    const bool above = fakeFit.status != PropagationStatus::kOk || best->outwardKinks < fakeFit.outwardKinks || (best->outwardKinks == fakeFit.outwardKinks && best->outwardChi2 < fakeFit.outwardChi2);
-    if (!above) {
+    if (fakeRecord && !outranks(*best, *fakeRecord)) {
       ++t.altBelow;
-      if (fakeFit.status == PropagationStatus::kOk) {
-        t.belowGap.push_back(best->outwardChi2 - fakeFit.outwardChi2);
+      if (best->count == fakeRecord->count && best->kinks + best->allowance == fakeRecord->kinks + fakeRecord->allowance) {
+        t.belowGap.push_back(best->score - fakeRecord->score);
       }
       continue;
     }
     ++t.altAbove;
     std::size_t lostAt = 6U;
     if (const auto stage = funnel != nullptr ? funnel->stages(fake.label, view.iteration[fake.track]) : std::nullopt; stage.has_value()) {
-      lostAt = static_cast<std::size_t>(firstLoss(stage->longest, count, false));
+      lostAt = static_cast<std::size_t>(firstLoss(stage->longest, best->count, false));
     }
     ++t.aboveLostAt[lostAt];
     if (lostAt == 6U) {
@@ -1844,7 +1872,7 @@ void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<
   }
 
   const auto at = [](std::vector<float>& values, double q) { return values.empty() ? 0. : static_cast<double>(quantile(values, q)); };
-  LOGP(info, "fake anatomy, {}: the comparison's rule, by the track's layers; the one-wrong-cluster fakes by the label's own cluster on that layer", label);
+  LOGP(info, "fake anatomy, {}: the comparison's rule, by the track's layers; the one-wrong-cluster fakes by the label's own cluster on that layer{}", label, param.mlTrackSelectionModel.empty() ? "" : "; ranked by the quality order, not by the learned selection's score");
   for (std::size_t cls = 0; cls < kClasses; ++cls) {
     const auto good = tracksByClass[cls][0];
     const auto bad = tracksByClass[cls][1];
@@ -1864,14 +1892,15 @@ void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<
     if (t.oneWrong == 0U) {
       continue;
     }
-    const auto swaps = t.altFitFailed + t.altFailsCut + t.altAbove + t.altBelow;
+    const auto swaps = t.followed + t.altFitFailed + t.altRefused + t.altAbove + t.altBelow;
     auto& gap = tally[cls].belowGap;
     LOGP(info,
          "    one wrong cluster {} ({:.1f} % of the fakes): innermost {}, outermost {}, inside {}; it carries no primary {:.1f} %; the label has none on "
-         "that layer {} (ended before it {}, skipped it {}), its own there {}: with it the track fails to fit {}, fails the road cut {}, passes and "
-         "outranks the fake {} (its chain lost at tracklets {}, triplets {}, neighbours {}, roads {}, the road cut {}; not lost {}; no record {}: a "
-         "primary below the pT floor {}, a secondary {}, other {}), passes but ranks below the fake {} (the chi2 gap, 10/50/90 %: {:.2f}/{:.2f}/{:.2f})",
-         t.oneWrong, percent(t.oneWrong, bad), t.wrongAt[0], t.wrongAt[1], t.wrongAt[2], percent(t.wrongSecondary, t.oneWrong), t.holeEnded + t.holeSkipped, t.holeEnded, t.holeSkipped, swaps, t.altFitFailed, t.altFailsCut, t.altAbove, t.aboveLostAt[0], t.aboveLostAt[1], t.aboveLostAt[2], t.aboveLostAt[3], t.aboveLostAt[4], t.aboveLostAt[5], t.aboveLostAt[6], t.noRecord[0], t.noRecord[1], t.noRecord[2], t.altBelow, at(gap, 0.1), at(gap, 0.5), at(gap, 0.9));
+         "that layer {} (ended before it {}, skipped it {}), its own there {}: the wrong one taken by the follow {}; with its own the road fails to "
+         "fit {}, is refused by the road fit's tests {}, outranks the fake's {} (its chain lost at tracklets {}, triplets {}, neighbours {}, roads {}, "
+         "the road cut {}; not lost {}; no record {}: a primary below the pT floor {}, a secondary {}, other {}), ranks below it {} (the score's gap at "
+         "equal clusters and kinks, 10/50/90 %: {:.2f}/{:.2f}/{:.2f})",
+         t.oneWrong, percent(t.oneWrong, bad), t.wrongAt[0], t.wrongAt[1], t.wrongAt[2], percent(t.wrongSecondary, t.oneWrong), t.holeEnded + t.holeSkipped, t.holeEnded, t.holeSkipped, swaps, t.followed, t.altFitFailed, t.altRefused, t.altAbove, t.aboveLostAt[0], t.aboveLostAt[1], t.aboveLostAt[2], t.aboveLostAt[3], t.aboveLostAt[4], t.aboveLostAt[5], t.aboveLostAt[6], t.noRecord[0], t.noRecord[1], t.noRecord[2], t.altBelow, at(gap, 0.1), at(gap, 0.5), at(gap, 0.9));
   }
 }
 
@@ -3268,7 +3297,7 @@ class MeasurementSinkTask : public Task
             return;
           }
           const auto& funnel = mObservers.funnel;
-          reportFakeAnatomy(frame, param, comparisonRows, comparisonParticles, funnel.has_value() ? &*funnel : nullptr, mInterface.tracker(), tracks, mInterface.tracking(), materialLut, propagator, mInterface.trackerLabel().c_str());
+          reportFakeAnatomy(frame, param, comparisonRows, comparisonParticles, funnel.has_value() ? &*funnel : nullptr, mInterface.tracker(), tracks, mInterface.tracking(), propagator, mInterface.trackerLabel().c_str());
         };
       }
       if (mO2Tracks && !mUseMC) {
@@ -4594,7 +4623,7 @@ DataProcessorSpec getMeasurementSinkSpec<Det>(bool useMC, bool withVertices, Tra
     .inputs = inputs,
     .outputs = Outputs{},
     .algorithm = AlgorithmSpec{adaptFromTask<MeasurementSinkTask>(useMC, withVertices, products, conditions)},
-    .options = Options{{"collision-context", VariantType::String, "collisioncontext.root", {"collision context and MC-event mapping"}}, {"input-dir", VariantType::String, "none", {"input directory"}}, {"tracklet-truth-output", VariantType::String, "gtrk_tracklet_truth.csv", {"per-link pT and cot(theta) truth breakdown; empty disables"}}, {"dump-tracking-input", VariantType::String, "", {"write one timeframe's tracking input here, for o2-gtrk-track-bench"}}, {"dump-timeframe", VariantType::Int, 0, {"which timeframe --dump-tracking-input writes, counting from 0"}}, {"dump-only", VariantType::Bool, false, {"with --dump-tracking-input, the dumped timeframe is not tracked"}}, {"qa-output", VariantType::String, "", {"the MC truth QA as ROOT trees; empty disables"}}, {"outward-momenta", VariantType::Bool, false, {"with --qa-output and MC hits, the momenta tree: |p| along the outward leg of every findable electron and every 16th pion"}}, {"truth-study", VariantType::String, "", {"truth studies, <module>:<source>:<path> separated by ',': module gsf, species, clusters, overlaps, overlapFit, decaycensus, decayfit, decayprecision, primaryvertex, decaycandidates or decayfinder, source truth (the particles' own rows) or tracks (the good tracks' rows), a .csv or .root path; with MC and its hits"}}, {"truth-select", VariantType::String, "", {"the truth studies' particles: key=value items separated by ';' -- origins=primary+decay+material, pdg=11+211, minPt=<GeV>, minRows=<n>, layers=<mask>, findable"}}, {"no-truth-reports", VariantType::Bool, false, {"with MC, no truth reports in the log (stages, true roads' chi2, fake anatomy): for the QA alone"}}, {"findable-min-pt", VariantType::Double, 0.1, {"the findable rule's pT floor [GeV]: the QA, the comparisons, the funnel"}}, {"o2-tracks", VariantType::String, "", {"O2's tracks of the same clusters (o2trac_its.root, mfttracks.root), compared under one set of truth rules"}}, {"mc-hits", VariantType::String, hitFileName(), {"O2's MC hits, for the pulls, the true kinks and the QA's outward legs"}}},
+    .options = Options{{"collision-context", VariantType::String, "collisioncontext.root", {"collision context and MC-event mapping"}}, {"input-dir", VariantType::String, "none", {"input directory"}}, {"tracklet-truth-output", VariantType::String, "gtrk_tracklet_truth.csv", {"per-link pT and cot(theta) truth breakdown; empty disables"}}, {"dump-tracking-input", VariantType::String, "", {"write one timeframe's tracking input here, for o2-gtrk-track-bench"}}, {"dump-timeframe", VariantType::Int, 0, {"which timeframe --dump-tracking-input writes, counting from 0"}}, {"dump-only", VariantType::Bool, false, {"with --dump-tracking-input, the dumped timeframe is not tracked"}}, {"qa-output", VariantType::String, "", {"the MC truth QA as ROOT trees; empty disables"}}, {"outward-momenta", VariantType::Bool, false, {"with --qa-output and MC hits, the momenta tree: |p| along the outward leg of every findable electron and every 16th pion"}}, {"truth-study", VariantType::String, "", {"truth studies, <module>:<source>:<path> separated by ',': module gsf, species, clusters, overlaps, overlapFit, decaycensus, decayfit, primaryvertex, decaycandidates or decayfinder, source truth (the particles' own rows) or tracks (the good tracks' rows), a .csv or .root path; with MC and its hits"}}, {"truth-select", VariantType::String, "", {"the truth studies' particles: key=value items separated by ';' -- origins=primary+decay+material, pdg=11+211, minPt=<GeV>, minRows=<n>, layers=<mask>, findable"}}, {"no-truth-reports", VariantType::Bool, false, {"with MC, no truth reports in the log (stages, true roads' chi2, fake anatomy): for the QA alone"}}, {"findable-min-pt", VariantType::Double, 0.1, {"the findable rule's pT floor [GeV]: the QA, the comparisons, the funnel"}}, {"o2-tracks", VariantType::String, "", {"O2's tracks of the same clusters (o2trac_its.root, mfttracks.root), compared under one set of truth rules"}}, {"mc-hits", VariantType::String, hitFileName(), {"O2's MC hits, for the pulls, the true kinks and the QA's outward legs"}}},
   };
   if constexpr (kAlice3Tracker) {
     spec.options.push_back({"mc-ft3-hits", VariantType::String, "sgn_HitsFT3.root", {"O2's MC hits of FT3's discs, with --mc-hits TRK's"}});

@@ -187,8 +187,9 @@ inline void writeTruthCollisions(const std::string& path, const o2::steer::Digit
 
 /// Each track's time boxes, layers, TOF rows and particle, and each
 /// particle's kinematics; each track's particle returned (kNoTrackParticle
-/// for a fake). A track's particle is the good one of its rows off the TOF's
-/// layers (`goodParticle`), each TOF row correct when its cluster carries it;
+/// for a fake). A track's rows are those the vertexing takes (`refitRow`);
+/// its particle is the good one of them off the TOF's layers
+/// (`goodParticle`), each TOF row correct when its cluster carries it;
 /// its silicon box the intersection of those rows' boxes, empty when they
 /// disagree. A TOF row's time is its box's end, the hit's.
 template <DetectorLayout Det>
@@ -210,7 +211,7 @@ std::vector<std::uint64_t> writeTrackTruth(const std::string& prefix, std::span<
     std::uint64_t layers = 0;
     TimeEstPS silicon{.start = 0U, .width = std::numeric_limits<std::uint32_t>::max()};
     for (const auto& ref : references.subspan(offsets[t], offsets[t + 1U] - offsets[t])) {
-      if (ref.source != kOwnRows || (ref.role & static_cast<std::uint8_t>(ReferenceRole::kOutlier)) != 0U) {
+      if (!refitRow(ref)) {
         continue;
       }
       const auto layer = geometry.surface(rows.surface[ref.row]).layer;

@@ -255,11 +255,11 @@ template <DecayShape Shape>
   const auto vertices = fit.vertices.size();
   const auto n = fit.momenta.size();
   const std::uint32_t core = (3 * vertices) + (3 * n);
-  const auto vertex = decay_fit_detail::vertexOfInputs<kInputs, double, double>(fit.vertex, 0);
+  const auto vertex = decay_fit_detail::vertexOfInputs<kInputs, double>(fit.vertex, 0);
   decay_fit_detail::MomentumSum<DS> sum;
   for (std::uint32_t i = 0; i < n; ++i) {
     const auto& q = fit.momenta[i];
-    sum.add(decay_fit_detail::momentumOfInputs<kInputs, double, double>(q[0], q[1], q[2], (3 * vertices) + (3 * i), fit.charges[i]).vector);
+    sum.add(decay_fit_detail::momentumOfInputs<kInputs, double>(q[0], q[1], q[2], (3 * vertices) + (3 * i), fit.charges[i]).vector);
     out.charge += fit.charges[i];
   }
   const auto direction = decay_fit_detail::directionOfMomentum(sum.vector);
@@ -277,6 +277,37 @@ template <DecayShape Shape>
     }
   }
   return out;
+}
+
+/// The state a charged mother points back from: \a root, its state at the
+/// decay (`rootState`), or for a tracked one its innermost row's
+/// (`DecayVertexFitResult::innermost`): its way from its vertex there is in
+/// its fit, the way on to the point the pointing's.
+[[nodiscard]] GPUhdi() RootState pointingState(const DecayVertexFitResult& fit, const RootState& root)
+{
+  auto from = root;
+  if (fit.innermost) {
+    from.state = fit.innermostState;
+    from.covariance = fit.innermostCovariance;
+  }
+  return from;
+}
+
+/// A charged mother's flight from \a point, its mass \a mass: along its helix
+/// from the decay vertex -- the path, the decay time's from it, the pointing
+/// of the helix's chord. \a root is its state there (`rootState`), \a pointed
+/// its pointing at \a point (`helixPointing`, from `pointingState`).
+template <DecayShape Shape = kLargestDecayShape, typename Material>
+[[nodiscard]] GPUhdi() DecayFlight helixFlight(const DecayVertexFitResult& fit, const RootState& root, const HelixPointing& pointed, const MeasuredPoint& point, double mass, double fieldScale, const Material& material)
+{
+  const auto whole = fit.innermost ? helixPointing(root.state, root.covariance, root.charge, mass, point, fieldScale, material) : pointed;
+  auto flight = fitFlight<Shape>(fit, point, mass);
+  flight.length = whole.length;
+  flight.sLength = whole.sLength;
+  flight.ct = whole.ct;
+  flight.sCt = whole.sCt;
+  flight.cosPointing = whole.cosPointing;
+  return flight;
 }
 
 /// The workspace [bytes] \a input's fit takes under \a Variant, its
@@ -342,14 +373,7 @@ GPUd() void fitSecondary(const SecondaryFitView& view, const SecondaryFitInput& 
   // helix.
   const auto root = converged ? rootState<Shape>(result.fit) : RootState{};
   const bool charged = converged && !exactlyEqual(root.charge, 0.);
-  // A tracked one points back from its innermost row
-  // (`DecayVertexFitResult::innermost`): its way from its vertex there is in
-  // its fit, the way on to the point the pointing's.
-  auto from = root;
-  if (charged && result.fit.innermost) {
-    from.state = result.fit.innermostState;
-    from.covariance = result.fit.innermostCovariance;
-  }
+  const auto from = charged ? pointingState(result.fit, root) : root;
   // The point: of the groups [from, to), the one the flight points at best
   // -- a neutral mother's line by the cosine of its pointing, a charged
   // one's helix by its crossing's chi2 against the point (`helixPointing`);
@@ -382,16 +406,7 @@ GPUd() void fitSecondary(const SecondaryFitView& view, const SecondaryFitInput& 
   }
   if (converged && out.chosen != kNoSecondaryGroup) {
     if (charged) {
-      // The flight along the helix from the decay vertex: its path, the
-      // decay time's from it, the pointing of the helix's chord.
-      const auto& chosen = view.points[view.groupPoints[out.chosen]];
-      const auto whole = result.fit.innermost ? helixPointing(root.state, root.covariance, root.charge, channel.massGeV, chosen, fieldScale, material) : helix;
-      flight = fitFlight<Shape>(result.fit, chosen, channel.massGeV);
-      flight.length = whole.length;
-      flight.sLength = whole.sLength;
-      flight.ct = whole.ct;
-      flight.sCt = whole.sCt;
-      flight.cosPointing = whole.cosPointing;
+      flight = helixFlight<Shape>(result.fit, root, helix, view.points[view.groupPoints[out.chosen]], channel.massGeV, fieldScale, material);
       out.pointing = helix;
     }
     result.flight = flight;

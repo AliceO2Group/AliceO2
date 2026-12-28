@@ -179,11 +179,11 @@ struct TrueHelix {
 [[nodiscard]] inline std::optional<std::array<double, 3>> trueOnPlane(const TrueHelix& helix, const TrackingSurface& plane, double fieldScale)
 {
   using decay_fit_detail::FreeState;
-  FreeState<0, double, double> from{};
+  FreeState<0, double> from{};
   for (std::uint32_t c = 0; c < from.size(); ++c) {
     from[c].v = helix.free[c];
   }
-  FreeState<0, double, double> to{};
+  FreeState<0, double> to{};
   std::array<dual::Dual<0, double>, 2> local{};
   if (!decay_fit_detail::crossToPlane(from, plane, fieldScale, to, local)) {
     return std::nullopt;

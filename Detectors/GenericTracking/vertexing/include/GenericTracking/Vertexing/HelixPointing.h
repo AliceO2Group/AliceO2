@@ -59,13 +59,14 @@ struct HelixPointing {
   std::array<double, 2> residual{};
   std::array<double, 3> covariance{};
   double chi2 = std::numeric_limits<double>::infinity(); ///< residual^T covariance^-1 residual
-  double length = 0.;                                    ///< the path along the helix from the crossing to the vertex [cm]
+  double length = 0.;                                    ///< the path along the helix from the crossing to the vertex [cm]: negative where the vertex lies behind, against the motion
   double sLength = 0.;                                   ///< with the state's and the point's covariance
   double ct = 0.;                                        ///< the decay time's, length mass / p [cm]
   double sCt = 0.;                                       ///< with the length's and p's covariance and the point's
   /// The cosine between the chord from the point to the vertex and the
-  /// helix's from its crossing to the vertex: 1 where the helix passes
-  /// through the point.
+  /// helix's from its crossing to the vertex, taken along the motion: 1 where
+  /// the helix passes through the point, -1 where it does with the vertex
+  /// behind.
   double cosPointing = 0.;
 };
 
@@ -100,7 +101,7 @@ template <typename Material>
 {
   using D = dual::Dual<6, double, double>;
   HelixPointing out;
-  decay_fit_detail::FreeState<6, double, double> from{};
+  decay_fit_detail::FreeState<6, double> from{};
   for (std::uint32_t c = 0; c < 6; ++c) {
     from[c] = dual::variable<6, double, double>(state[c], c);
   }
@@ -134,7 +135,7 @@ template <typename Material>
   const double sinTheta = sinOf(state[4]);
   const double curvature = fieldScale * from[5].v / sinTheta;
   const auto plane = beamLinePlane(static_cast<Scalar>(point.position[0]), static_cast<Scalar>(point.position[1]), static_cast<Scalar>(perigeeAzimuth(state[0] - point.position[0], state[1] - point.position[1], state[3], curvature)));
-  decay_fit_detail::FreeState<6, double, double> to{};
+  decay_fit_detail::FreeState<6, double> to{};
   std::array<D, 2> local{};
   if (!decay_fit_detail::crossToPlane(from, plane, fieldScale, to, local)) {
     return out;
@@ -176,15 +177,18 @@ template <typename Material>
   if (determinant > 0.) {
     out.chi2 = ((out.residual[0] * out.residual[0] * out.covariance[2]) - (2. * out.residual[0] * out.residual[1] * out.covariance[1]) + (out.residual[1] * out.residual[1] * out.covariance[0])) / determinant;
   }
-  // The path: the transverse chord between the crossing and the vertex over
-  // sinc of half the helix's turn between them (the chord of an arc s of
-  // turn psi is s sinc(psi / 2), at any curvature, a line's included), over
+  // The path, along the motion: the transverse chord from the crossing to the
+  // vertex on the helix's direction at the arc's middle, which it is parallel
+  // to, over sinc of half the helix's turn between them (the chord of an arc s
+  // of turn psi is s sinc(psi / 2), at any curvature, a line's included), over
   // sin(theta).
   const D dx = from[0] - to[0];
   const D dy = from[1] - to[1];
   D turn = from[3] - to[3];
   turn.v = toPMPiOf(turn.v);
-  const D length = sqrtOf((dx * dx) + (dy * dy)) / (sinc(0.5 * turn) * sinOf(from[4]));
+  const D half = 0.5 * turn;
+  const D middle = to[3] + half;
+  const D length = ((dx * cosOf(middle)) + (dy * sinOf(middle))) / (sinc(half) * sinOf(from[4]));
   const double lengthByPointVariance = onto(lengthByPoint, lengthByPoint);
   out.length = length.v;
   out.sLength = sqrtOf(o2::gpu::CAMath::Max(propagated(length, length) + lengthByPointVariance, 0.));
@@ -198,7 +202,8 @@ template <typename Material>
   const double sz = state[2] - to[2].v;
   const double helixChord = hypotOf(sx, sy, sz);
   if (chord > 0. && helixChord > 0.) {
-    out.cosPointing = (((state[0] - point.position[0]) * sx) + ((state[1] - point.position[1]) * sy) + ((state[2] - point.position[2]) * sz)) / (chord * helixChord);
+    const double along = ((state[0] - point.position[0]) * sx) + ((state[1] - point.position[1]) * sy) + ((state[2] - point.position[2]) * sz);
+    out.cosPointing = (length.v < 0. ? -along : along) / (chord * helixChord);
   }
   return out;
 }

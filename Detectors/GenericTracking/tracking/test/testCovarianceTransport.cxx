@@ -413,7 +413,8 @@ BOOST_AUTO_TEST_CASE(ScatteringProjectsOntoTheTwoAngles)
 /// The factored prediction is the double one, F (P + Q_before) F^T +
 /// Q_after, to float precision on every element, over the planes and momenta
 /// of the structured transport's test, for full covariances and every kind of
-/// noise, straggling included.
+/// noise, straggling included, the nearer one's place and its spread along the
+/// step and the loss's change of q/p too.
 BOOST_AUTO_TEST_CASE(FactoredPredictionMatchesTheDoubleOne)
 {
   const Propagator prop;
@@ -458,7 +459,10 @@ BOOST_AUTO_TEST_CASE(FactoredPredictionMatchesTheDoubleOne)
             .phiAfter = pick(1e-6),
             .thetaAfter = pick(1e-6),
             .qOverPAfter = pick(1e-5),
+            .lever = trial % 3 == 0 ? 1.F : static_cast<Scalar>(positive(rng)),
+            .spread = pick(1. / 12.), // at most a uniform place's along the step
           };
+          jac.qOverP = trial % 2 == 0 ? 1.F : static_cast<Scalar>(1. + (0.1 * unit(rng)));
 
           auto factors = factorCovariance(cov);
           BOOST_REQUIRE(transportFactors(jac, noise, factors));

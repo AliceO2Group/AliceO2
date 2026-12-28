@@ -210,8 +210,7 @@ struct PairwiseMass {
   std::uint32_t count = 0;
   GPUhdi() void add(const Momentum<T>& momentum, const T& energy, double mass)
   {
-    using Value = dual::ScalarOf<T>::type;
-    const T inverse = T{Value(1.)} / momentum.magnitude;
+    const T inverse = T{1.} / momentum.magnitude;
     for (std::uint32_t c = 0; c < 3; ++c) {
       directions[count][c] = momentum.vector[c] * inverse;
     }
@@ -222,15 +221,14 @@ struct PairwiseMass {
   }
   [[nodiscard]] GPUhdi() T massSquared() const
   {
-    using Value = dual::ScalarOf<T>::type;
     T sum{};
     for (std::uint32_t i = 0; i < count; ++i) {
-      sum = sum + static_cast<Value>(masses[i] * masses[i]);
+      sum = sum + (masses[i] * masses[i]);
     }
     for (std::uint32_t i = 0; i < count; ++i) {
-      const auto mi2 = static_cast<Value>(masses[i] * masses[i]);
+      const double mi2 = masses[i] * masses[i];
       for (std::uint32_t j = i + 1; j < count; ++j) {
-        const auto mj2 = static_cast<Value>(masses[j] * masses[j]);
+        const double mj2 = masses[j] * masses[j];
         const T pp = magnitudes[i] * magnitudes[j];
         const T rest = ((mi2 * (magnitudes[j] * magnitudes[j])) + (mj2 * (magnitudes[i] * magnitudes[i])) + T{mi2 * mj2}) / ((energies[i] * energies[j]) + pp);
         T chord{};
@@ -238,7 +236,7 @@ struct PairwiseMass {
           const T d = directions[i][c] - directions[j][c];
           chord = chord + (d * d);
         }
-        sum = sum + (Value(2.) * (rest + (Value(0.5) * (pp * chord))));
+        sum = sum + (2. * (rest + (0.5 * (pp * chord))));
       }
     }
     return sum;
@@ -249,25 +247,24 @@ struct PairwiseMass {
 /// into \a values[j], its derivatives by the first \a width parameters
 /// (the vertices', the momenta's: 3K + 3N) into row j at \a rows + j
 /// \a stride; at most \a capacity of them, beyond which `room` turns false.
-template <typename S>
 struct EquationWriter {
-  S* values = nullptr;
-  S* rows = nullptr;
+  double* values = nullptr;
+  double* rows = nullptr;
   std::uint32_t stride = 0;
   std::uint32_t width = 0;
   std::uint32_t capacity = 0;
   std::uint32_t written = 0;
   bool room = true;
-  template <std::int32_t N, typename M, typename G>
-  GPUhdi() void push(const dual::Dual<N, M, G>& value)
+  template <std::int32_t N>
+  GPUhdi() void push(const Dual<N>& value)
   {
     if (written >= capacity) {
       room = false;
       return;
     }
-    values[written] = static_cast<S>(value.v);
+    values[written] = value.v;
     for (std::uint32_t c = 0; c < width; ++c) {
-      rows[(written * stride) + c] = static_cast<S>(value.d[c]);
+      rows[(written * stride) + c] = static_cast<double>(value.d[c]);
     }
     ++written;
   }
@@ -278,12 +275,12 @@ struct EquationWriter {
 /// 1/p) with the daughters' \a masses and \a charges, and their rows of
 /// derivatives by (the vertices, the momenta), after \a out's equations;
 /// false if the tree is larger than \a Shape or \a out has no room for
-/// them. Evaluated in the arithmetic M, stored in S.
-template <DecayShape Shape = kLargestDecayShape, typename M = double, typename S>
-[[nodiscard]] GPUhdi() bool evaluateConstraints(const DecayConstraints& constraints, const DecayTopology& topology, std::span<const Vec3D> vertices, std::span<const Vec3D> momenta, std::span<const double> masses, std::span<const double> charges, EquationWriter<S>& out)
+/// them.
+template <DecayShape Shape = kLargestDecayShape>
+[[nodiscard]] GPUhdi() bool evaluateConstraints(const DecayConstraints& constraints, const DecayTopology& topology, std::span<const Vec3D> vertices, std::span<const Vec3D> momenta, std::span<const double> masses, std::span<const double> charges, EquationWriter& out)
 {
   constexpr auto kInputs = Shape.parameters();
-  using D = Dual<kInputs, M>;
+  using D = Dual<kInputs>;
   const auto count = static_cast<std::uint32_t>(momenta.size());
   const std::uint32_t k = topology.vertices();
   if (count > Shape.daughters || k > Shape.vertices) {
@@ -291,14 +288,14 @@ template <DecayShape Shape = kLargestDecayShape, typename M = double, typename S
   }
   std::array<std::array<D, 3>, Shape.vertices> v{};
   for (std::uint32_t w = 0; w < k; ++w) {
-    v[w] = vertexOfInputs<kInputs, M>(vertices[w], w);
+    v[w] = vertexOfInputs<kInputs>(vertices[w], w);
   }
   // Every daughter's momentum and energy.
   std::array<Momentum<D>, Shape.daughters> momentumOf{};
   std::array<std::array<D, 3>, Shape.daughters> vectors{};
   std::array<D, Shape.daughters> energies{};
   for (std::uint32_t i = 0; i < count; ++i) {
-    momentumOf[i] = momentumOfInputs<kInputs, M>(momenta[i][0], momenta[i][1], momenta[i][2], (3 * k) + (3 * i), charges[i]);
+    momentumOf[i] = momentumOfInputs<kInputs>(momenta[i][0], momenta[i][1], momenta[i][2], (3 * k) + (3 * i), charges[i]);
     vectors[i] = momentumOf[i].vector;
     energies[i] = energyOf(momentumOf[i], masses[i]);
   }
@@ -320,7 +317,7 @@ template <DecayShape Shape = kLargestDecayShape, typename M = double, typename S
         sum.add(momentumOf[i], energies[i], masses[i]);
       }
     }
-    return sum.massSquared() + static_cast<M>(-(m * m));
+    return sum.massSquared() + (-(m * m));
   };
   if (constraints.mass) {
     out.push(massOf(0, constraints.massGeV));
@@ -342,7 +339,7 @@ template <DecayShape Shape = kLargestDecayShape, typename M = double, typename S
     const D p = sqrtOf(sum.squared());
     std::array<D, 3> u1{-total[1], total[0], D{}};
     D across = sqrtOf((u1[0] * u1[0]) + (u1[1] * u1[1]));
-    if (exactlyEqual(static_cast<double>(across.v), 0.)) {
+    if (exactlyEqual(across.v, 0.)) {
       u1 = {D{1.}, D{}, D{}};
       across = D{1.};
     }
@@ -363,9 +360,7 @@ template <DecayShape Shape = kLargestDecayShape, typename M = double, typename S
   }
   // The collinear pairs: phi_a - phi_b, by whole turns into [-pi, pi], and
   // theta_a - theta_b, each of the two daughters' own parameters at their
-  // vertex (derivatives +1 and -1). The difference in double: the angles are
-  // radians, their difference the microradians the constraint holds, which a
-  // float of each angle keeps only to 1e-7 of a radian.
+  // vertex (derivatives +1 and -1).
   for (const auto& pair : constraints.collinearPairs) {
     const auto a = static_cast<std::uint32_t>(pair[0]);
     const auto b = static_cast<std::uint32_t>(pair[1]);
@@ -375,7 +370,7 @@ template <DecayShape Shape = kLargestDecayShape, typename M = double, typename S
     for (std::uint32_t c = 0; c < 2; ++c) {
       D difference{};
       const double value = momenta[a][c] - momenta[b][c];
-      difference.v = static_cast<M>(c == 0 ? toPMPiOf(value) : value);
+      difference.v = c == 0 ? toPMPiOf(value) : value;
       difference.d[(3 * k) + (3 * a) + c] = typename D::Derivative(1.);
       difference.d[(3 * k) + (3 * b) + c] = typename D::Derivative(-1.);
       out.push(difference);
@@ -391,30 +386,29 @@ template <DecayShape Shape = kLargestDecayShape, typename M = double, typename S
 /// their columns. Minimising eta^T eta under them is the chi2 of the
 /// measurements with S, never inverting S: a measurement S leaves exact (a
 /// zero row) holds exactly, one with a small S is no ill-conditioned weight.
-template <typename S = double>
 struct ScatteredEquations {
   std::uint32_t at = 0;  ///< eta's first parameter
   std::uint32_t row = 0; ///< the first equation's row
   std::uint32_t count = 0;
-  const S* factor = nullptr; ///< L, count x count (`semidefiniteFactor`: not triangular)
-  GPUhdi() void apply(std::span<const double> p, std::uint32_t n, S* values, S* rows) const
+  const double* factor = nullptr; ///< L, count x count (`semidefiniteFactor`: not triangular)
+  GPUhdi() void apply(std::span<const double> p, std::uint32_t n, double* values, double* rows) const
   {
     for (std::uint32_t a = 0; a < count; ++a) {
       for (std::uint32_t b = 0; b < count; ++b) {
-        const S l = factor[(a * count) + b];
-        values[row + a] -= l * static_cast<S>(p[at + b]);
+        const double l = factor[(a * count) + b];
+        values[row + a] -= l * p[at + b];
         rows[((row + a) * n) + at + b] = -l;
       }
     }
   }
   /// \a normal packed (`dense::PackedView`).
-  GPUhdi() void addPrior(std::span<const double> p, double& chi2, S* normal, S* gradient) const
+  GPUhdi() void addPrior(std::span<const double> p, double& chi2, double* normal, double* gradient) const
   {
     for (std::uint32_t b = 0; b < count; ++b) {
       chi2 += p[at + b] * p[at + b];
       if (normal != nullptr) {
-        normal[covIndex(at + b, at + b)] += S(1.);
-        gradient[at + b] -= static_cast<S>(p[at + b]);
+        normal[covIndex(at + b, at + b)] += 1.;
+        gradient[at + b] -= p[at + b];
       }
     }
   }
@@ -423,10 +417,9 @@ struct ScatteredEquations {
 /// The Lagrange system's storage, the caller's: the matrix packed
 /// (`covSize(n + m)`), the solution (n + m), the factorisation's
 /// exchanges and block sizes (n + m each).
-template <typename S = double>
 struct LagrangeSpace {
-  S* system = nullptr;
-  S* solution = nullptr;
+  double* system = nullptr;
+  double* solution = nullptr;
   std::uint32_t* swaps = nullptr;
   std::uint32_t* blocks = nullptr;
 };
@@ -441,12 +434,11 @@ struct LagrangeSpace {
 /// covariance: the system's inverse's N block (packed); with \a multipliers,
 /// lambda; with \a logDeterminant, ln |det| of the system. False if the
 /// system is singular (an exactly singular pivot block).
-template <typename S>
-[[nodiscard]] GPUhdi() bool constrainedStep(const LagrangeSpace<S>& space, const S* normal, std::uint32_t n, const S* gradient, const S* rows, std::span<const S> values, std::type_identity_t<S>* step, std::type_identity_t<S>* covariance, std::type_identity_t<S>* multipliers = nullptr, std::type_identity_t<S>* logDeterminant = nullptr)
+[[nodiscard]] GPUhdi() bool constrainedStep(const LagrangeSpace& space, const double* normal, std::uint32_t n, const double* gradient, const double* rows, std::span<const double> values, double* step, double* covariance, double* multipliers = nullptr, double* logDeterminant = nullptr)
 {
   const auto m = static_cast<std::uint32_t>(values.size());
   const std::uint32_t size = n + m;
-  const dense::PackedView<S> system{space.system};
+  const dense::PackedView<double> system{space.system};
   for (std::uint32_t a = 0; a < n; ++a) {
     for (std::uint32_t b = 0; b <= a; ++b) {
       space.system[covIndex(a, b)] = normal[covIndex(a, b)];
@@ -457,13 +449,13 @@ template <typename S>
       space.system[covIndex(n + j, b)] = rows[(j * n) + b];
     }
     for (std::uint32_t k = 0; k <= j; ++k) {
-      space.system[covIndex(n + j, n + k)] = S(0.);
+      space.system[covIndex(n + j, n + k)] = 0.;
     }
   }
   if (!dense::ldltFactor(system, size, space.swaps, space.blocks)) {
     return false;
   }
-  S* solution = space.solution;
+  double* solution = space.solution;
   for (std::uint32_t a = 0; a < n; ++a) {
     solution[a] = gradient[a];
   }
@@ -483,8 +475,8 @@ template <typename S>
   if (covariance != nullptr) {
     // The system's inverse's N block, a column at a time, its lower triangle.
     for (std::uint32_t b = 0; b < n; ++b) {
-      fillN(solution, size, S(0.));
-      solution[b] = S(1.);
+      fillN(solution, size, 0.);
+      solution[b] = 1.;
       dense::ldltSolve(system, size, space.swaps, space.blocks, solution);
       for (std::uint32_t a = b; a < n; ++a) {
         covariance[covIndex(a, b)] = solution[a];

@@ -74,7 +74,7 @@ GPUhdi() GPUAlwaysInline() void expandJacobian(const SolenoidJacobian& jac, Scal
     dense[kPhi * kNBoundParams + j] = jac.phi[j];
   }
   dense[kTheta * kNBoundParams + kTheta] = 1.F;
-  dense[kQOverP * kNBoundParams + kQOverP] = 1.F;
+  dense[kQOverP * kNBoundParams + kQOverP] = jac.qOverP;
 }
 
 /// Transport a packed covariance through a general dense Jacobian, in place.
@@ -111,9 +111,12 @@ GPUhdi() GPUAlwaysInline() void transportCovarianceDense(const Scalar jac[kJacob
   }
 }
 
-/// A step's predicted covariance, F (P + Q_before) F^T + Q_after, formed in
-/// double from the float inputs: the oracle `transportFactors` is held to.
-/// \a predicted is packed as `cov`.
+/// A step's predicted covariance, F P F^T + Q, formed in double from the
+/// float inputs: the oracle `transportFactors` is held to. The nearer noise,
+/// a kick e of phi or theta at the fraction 1 - lever of the step, reaches the
+/// end as e + lever (F e - e), and the spread of its place about there as
+/// sqrt(spread) (F e - e), uncorrelated; the farther noise and the
+/// straggling add there. \a predicted is packed as `cov`.
 GPUhdi() GPUAlwaysInline() void predictCovarianceExact(const SolenoidJacobian& jac, const StepNoise& noise, const Scalar (&cov)[kBoundCovSize], ExactScalar (&predicted)[kBoundCovSize])
 {
   Scalar dense[kJacobianSize];
@@ -124,8 +127,6 @@ GPUhdi() GPUAlwaysInline() void predictCovarianceExact(const SolenoidJacobian& j
       p[i][j] = static_cast<ExactScalar>(cov[covIndex(i, j)]);
     }
   }
-  p[kPhi][kPhi] += static_cast<ExactScalar>(noise.phiBefore);
-  p[kTheta][kTheta] += static_cast<ExactScalar>(noise.thetaBefore);
   for (std::uint32_t i = 0; i < kNBoundParams; ++i) {
     for (std::uint32_t j = 0; j <= i; ++j) {
       ExactScalar sum = 0.;
@@ -135,6 +136,22 @@ GPUhdi() GPUAlwaysInline() void predictCovarianceExact(const SolenoidJacobian& j
         }
       }
       predicted[covIndex(i, j)] = sum;
+    }
+  }
+  const std::uint32_t kicked[2] = {kPhi, kTheta};
+  const ExactScalar variance[2] = {static_cast<ExactScalar>(noise.phiBefore), static_cast<ExactScalar>(noise.thetaBefore)};
+  for (std::uint32_t kick = 0; kick < 2; ++kick) {
+    ExactScalar added[kNBoundParams];   // F e - e
+    ExactScalar arrived[kNBoundParams]; // e + lever (F e - e)
+    for (std::uint32_t i = 0; i < kNBoundParams; ++i) {
+      const ExactScalar itself = i == kicked[kick] ? 1. : 0.;
+      added[i] = static_cast<ExactScalar>(dense[(i * kNBoundParams) + kicked[kick]]) - itself;
+      arrived[i] = itself + (static_cast<ExactScalar>(noise.lever) * added[i]);
+    }
+    for (std::uint32_t i = 0; i < kNBoundParams; ++i) {
+      for (std::uint32_t j = 0; j <= i; ++j) {
+        predicted[covIndex(i, j)] += variance[kick] * ((arrived[i] * arrived[j]) + (static_cast<ExactScalar>(noise.spread) * added[i] * added[j]));
+      }
     }
   }
   predicted[covIndex(kPhi, kPhi)] += static_cast<ExactScalar>(noise.phiAfter);

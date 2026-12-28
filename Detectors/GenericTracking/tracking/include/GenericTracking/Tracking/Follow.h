@@ -1544,11 +1544,46 @@ struct Combine {
   }
 };
 
+/// The second chance of a follow's rows whose refit on their track was
+/// refused: \a accept(rows, count, outward, inward) tries the track's
+/// \a trackCount rows \a track with the first \a outward outward and the
+/// first \a inward inward rows of \a proposal, innermost first, for the
+/// proposal's prefixes in the walks' order -- the outward rows first, then
+/// the inward ones -- the longest first, the whole proposal left out. The
+/// first it accepts is kept: \a proposal's counts become its. Whether one
+/// was; without, \a proposal is as it was.
+template <std::size_t K, typename Accept>
+[[nodiscard]] GPUhdi() GPUAlwaysInline() bool keepPrefix(const std::uint32_t* track, std::uint32_t trackCount, FollowProposal<K>& proposal, const Accept& accept)
+{
+  const std::uint32_t outwardAdded = proposal.outwardCount;
+  const std::uint32_t inwardAdded = proposal.inwardCount;
+  for (std::uint32_t length = outwardAdded + inwardAdded; length-- > 1U;) {
+    const auto outward = length < outwardAdded ? length : outwardAdded;
+    const auto inward = length - outward;
+    ClusterList<K> prefix{};
+    std::uint32_t n = 0U;
+    for (std::uint32_t i = inward; i-- > 0U;) {
+      prefix.index[n++] = proposal.inward[i];
+    }
+    for (std::uint32_t i = 0; i < trackCount; ++i) {
+      prefix.index[n++] = track[i];
+    }
+    for (std::uint32_t i = 0; i < outward; ++i) {
+      prefix.index[n++] = proposal.outward[i];
+    }
+    if (accept(prefix, static_cast<std::uint8_t>(n), static_cast<std::uint8_t>(outward), static_cast<std::uint8_t>(inward))) {
+      proposal.outwardCount = static_cast<std::uint8_t>(outward);
+      proposal.inwardCount = static_cast<std::uint8_t>(inward);
+      return true;
+    }
+  }
+  return false;
+}
+
 /// The extended refit of each followed track. A refit the cut refuses or
-/// that fails is tried again on the follow's rows' prefixes in the walks'
-/// order -- the outward rows first, then the inward ones -- the longest
-/// first, and the first the refit accepts is kept; the rows beyond it stay
-/// free. How short a track may end is the cuts after the follow's.
+/// that fails is tried again on shorter lists of the follow's rows
+/// (`keepPrefix`); the rows beyond the one kept stay free. How short a track
+/// may end is the cuts after the follow's.
 template <DetectorLayout Det>
 struct Refit {
   static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
@@ -1574,14 +1609,18 @@ struct Refit {
       return;
     }
     const std::uint8_t count = counts[element];
-    if (!accept(track, rows[element], count, proposal.outwardCount, proposal.inwardCount)) {
-      if (keepPrefix(element, track, proposal, count)) {
-        return;
-      }
-      countWork(earlier ? WorkCounter::kFollowEarlierRefitRejected : WorkCounter::kFollowRefitRejected, added);
+    const auto& combined = rows[element];
+    if (accept(track, combined, count, proposal.outwardCount, proposal.inwardCount)) {
+      return;
+    }
+    // The combined rows are the inward ones innermost first, the track's, the
+    // outward ones.
+    const bool shorter = keepPrefix(combined.index + proposal.inwardCount, count - added, proposal, [&](const ClusterList<kMaxClusters>& prefix, std::uint8_t n, std::uint8_t outward, std::uint8_t inward) { return accept(track, prefix, n, outward, inward); });
+    if (!shorter) {
       proposal.outwardCount = 0U;
       proposal.inwardCount = 0U;
     }
+    countWork(earlier ? WorkCounter::kFollowEarlierRefitRejected : WorkCounter::kFollowRefitRejected, added - proposal.outwardCount - proposal.inwardCount);
   }
 
  private:
@@ -1601,41 +1640,6 @@ struct Refit {
     tracks.addedOutward[track] = static_cast<std::uint8_t>(tracks.addedOutward[track] + outward);
     tracks.addedInward[track] = static_cast<std::uint8_t>(tracks.addedInward[track] + inward);
     return true;
-  }
-
-  /// The second chance: the combined rows are the inward ones innermost
-  /// first, the track's, the outward ones; a prefix of \a outward outward and
-  /// \a inward inward rows is the track's rows with the first of each.
-  /// Whether one was kept, its counts then the proposal's.
-  [[nodiscard]] GPUhdi() GPUAlwaysInline() bool keepPrefix(std::uint32_t element, std::uint32_t track, FollowProposal<kMaxClusters>& proposal, std::uint8_t count) const
-  {
-    const auto outwardAdded = static_cast<std::uint32_t>(proposal.outwardCount);
-    const auto inwardAdded = static_cast<std::uint32_t>(proposal.inwardCount);
-    const std::uint32_t kept = count - outwardAdded - inwardAdded;
-    const auto& combined = rows[element];
-    for (std::uint32_t length = outwardAdded + inwardAdded; length-- > 1U;) {
-      const auto outward = length < outwardAdded ? length : outwardAdded;
-      const auto inward = length - outward;
-      ClusterList<kMaxClusters> prefix{};
-      std::uint32_t n = 0U;
-      for (std::uint32_t i = inward; i-- > 0U;) {
-        prefix.index[n++] = proposal.inward[i];
-      }
-      for (std::uint32_t i = 0; i < kept; ++i) {
-        prefix.index[n++] = combined.index[inwardAdded + i];
-      }
-      for (std::uint32_t i = 0; i < outward; ++i) {
-        prefix.index[n++] = proposal.outward[i];
-      }
-      if (!accept(track, prefix, static_cast<std::uint8_t>(n), static_cast<std::uint8_t>(outward), static_cast<std::uint8_t>(inward))) {
-        continue;
-      }
-      countWork(earlier ? WorkCounter::kFollowEarlierRefitRejected : WorkCounter::kFollowRefitRejected, outwardAdded + inwardAdded - length);
-      proposal.outwardCount = static_cast<std::uint8_t>(outward);
-      proposal.inwardCount = static_cast<std::uint8_t>(inward);
-      return true;
-    }
-    return false;
   }
 };
 

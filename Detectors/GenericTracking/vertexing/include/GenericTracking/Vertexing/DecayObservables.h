@@ -81,7 +81,7 @@ template <DecayShape Shape = kLargestDecayShape, typename At>
   const auto count = static_cast<std::uint32_t>(momenta.size());
   MomentumSum<D> sum;
   for (std::uint32_t i = 0; i < count; ++i) {
-    const auto momentum = momentumOfInputs<D::kInputs, double, double>(momenta[i][0], momenta[i][1], momenta[i][2], 3 * i, charges[i]);
+    const auto momentum = momentumOfInputs<D::kInputs, double>(momenta[i][0], momenta[i][1], momenta[i][2], 3 * i, charges[i]);
     sum.add(momentum.vector, energyOf(momentum, masses[i]));
   }
   const D p = sqrtOf(sum.squared());
@@ -153,13 +153,13 @@ template <DecayShape Shape = kLargestDecayShape, typename At>
   const auto count = static_cast<std::uint32_t>(momenta.size());
   MomentumSum<D> sum;
   for (std::uint32_t i = 0; i < count; ++i) {
-    sum.add(momentumOfInputs<kInputs, double, double>(momenta[i][0], momenta[i][1], momenta[i][2], (3 * vertices) + (3 * i), charges[i]).vector);
+    sum.add(momentumOfInputs<kInputs, double>(momenta[i][0], momenta[i][1], momenta[i][2], (3 * vertices) + (3 * i), charges[i]).vector);
   }
   std::array<D, 3> from{};
   for (std::uint32_t k = 0; k < 3; ++k) {
     from[k].v = point[k];
   }
-  return flightBetween(vertexOfInputs<kInputs, double, double>(vertex, 0), from, sum.vector, mass, (3 * vertices) + (3 * count), at, pointCovariance);
+  return flightBetween(vertexOfInputs<kInputs, double>(vertex, 0), from, sum.vector, mass, (3 * vertices) + (3 * count), at, pointCovariance);
 }
 
 /// The flight of a composite of a tree fit -- decaying at vertex \a w into
@@ -178,9 +178,9 @@ template <DecayShape Shape = kLargestDecayShape, typename At>
   MomentumSum<D> sum;
   for (const std::int32_t leaf : leaves) {
     const auto i = static_cast<std::uint32_t>(leaf);
-    sum.add(momentumOfInputs<kInputs, double, double>(momenta[i][0], momenta[i][1], momenta[i][2], (3 * k) + (3 * i), charges[i]).vector);
+    sum.add(momentumOfInputs<kInputs, double>(momenta[i][0], momenta[i][1], momenta[i][2], (3 * k) + (3 * i), charges[i]).vector);
   }
-  return flightBetween(vertexOfInputs<kInputs, double, double>(vertices[w], w), vertexOfInputs<kInputs, double, double>(vertices[from], from), sum.vector, mass, (3 * k) + (3 * count), at, {});
+  return flightBetween(vertexOfInputs<kInputs, double>(vertices[w], w), vertexOfInputs<kInputs, double>(vertices[from], from), sum.vector, mass, (3 * k) + (3 * count), at, {});
 }
 
 /// The kinematics of \a leaves of a fit's \a momenta (`decayKinematics`),

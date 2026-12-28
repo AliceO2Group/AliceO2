@@ -36,6 +36,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <tuple>
 #include <utility>
 
 namespace o2::gtrk
@@ -225,12 +226,17 @@ BOOST_AUTO_TEST_CASE(EmptyRunsComplete)
   BOOST_REQUIRE((none->status == StageStatus::kComplete));
   BOOST_TEST(none->output.size() == 0U);
   BOOST_TEST(none->info.report.candidates == 0U);
-  // kUneven's elements past the 40th have no candidates: from the 50th on, none at all.
-  const auto reference = serial(Kind::kIrregular, 3U, 11U);
-  const auto run = onDevice(*device, arena, Kind::kIrregular, 3U, 11U);
-  BOOST_REQUIRE((run->status == StageStatus::kComplete));
-  BOOST_TEST(sameStageOutput(run->output, *reference));
-  BOOST_TEST(run->output.counts()[0] == 0U); // element 0 has (0 * 7) mod 11 = 0 candidates
+  // Elements without candidates first (kIrregular's element 0), last
+  // (kUneven's past the 40th) and alone.
+  for (const auto& [kind, elements, empty] : {std::tuple{Kind::kIrregular, 11U, 0U}, std::tuple{Kind::kUneven, 60U, 59U}, std::tuple{Kind::kEmpty, 60U, 0U}}) {
+    const auto reference = serial(kind, 3U, elements);
+    const auto run = onDevice(*device, arena, kind, 3U, elements);
+    BOOST_REQUIRE((run->status == StageStatus::kComplete));
+    BOOST_TEST_INFO("kind " << static_cast<std::int32_t>(kind));
+    BOOST_TEST(sameStageOutput(run->output, *reference));
+    BOOST_TEST(run->output.counts()[empty] == 0U);
+    BOOST_TEST((run->output.size() == 0U) == (kind == Kind::kEmpty));
+  }
 }
 
 } // namespace o2::gtrk

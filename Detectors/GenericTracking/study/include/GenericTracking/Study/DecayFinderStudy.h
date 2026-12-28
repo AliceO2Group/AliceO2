@@ -2651,7 +2651,7 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
       if (d.missing != 0U) {
         return CharmStage::kNotFound;
       }
-      if (std::ranges::any_of(own, [&](std::uint32_t t) { return association.contributor(t); })) {
+      if (!param.combineContributors && std::ranges::any_of(own, [&](std::uint32_t t) { return association.contributor(t); })) {
         return CharmStage::kContributor;
       }
       for (std::uint32_t slot = 0; slot < own.size(); ++slot) {

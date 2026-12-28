@@ -16,8 +16,7 @@
 /// Modules: `gsf` (GSFStudy.h), `species` (SpeciesFitStudy.h), `clusters`
 /// (ClusterPullStudy.h), `overlaps` (OverlapStudy.h, which takes the
 /// tracker's output whole), `overlapFit` (OverlapFitStudy.h), `decaycensus`
-/// (DecayCensusStudy.h), `decayfit` (DecayFitStudy.h), `decayprecision` (its
-/// fits in reduced precision against double, DecayPrecisionRecord),
+/// (DecayCensusStudy.h), `decayfit` (DecayFitStudy.h),
 /// `primaryvertex` (PrimaryVertexStudy.h), `decaycandidates`
 /// (DecayCandidateStudy.h, the tracks only), `decayfinder` (DecayFinderStudy.h,
 /// V0s and cascades, the tracks only). Sources: `truth`, the particles' own rows,
@@ -114,8 +113,8 @@ TruthStudies<Det>::TruthStudies(std::span<const TruthStudySpec> specs, ChainSele
 {
   std::vector<std::string_view> paths;
   for (const auto& spec : specs) {
-    if (spec.module != "gsf" && spec.module != "species" && spec.module != "decaycensus" && spec.module != "decayfit" && spec.module != "decayprecision" && spec.module != "clusters" && spec.module != "overlaps" && spec.module != "overlapFit" && spec.module != "primaryvertex" && spec.module != "decaycandidates" && spec.module != "decayfinder") {
-      throw std::invalid_argument("truth study " + spec.module + ": the modules are gsf, species, decaycensus, decayfit, decayprecision, clusters, overlaps, overlapFit, primaryvertex, decaycandidates and decayfinder");
+    if (spec.module != "gsf" && spec.module != "species" && spec.module != "decaycensus" && spec.module != "decayfit" && spec.module != "clusters" && spec.module != "overlaps" && spec.module != "overlapFit" && spec.module != "primaryvertex" && spec.module != "decaycandidates" && spec.module != "decayfinder") {
+      throw std::invalid_argument("truth study " + spec.module + ": the modules are gsf, species, decaycensus, decayfit, clusters, overlaps, overlapFit, primaryvertex, decaycandidates and decayfinder");
     }
     if (!RecordWriter::writes(spec.path) || std::ranges::find(paths, spec.path) != paths.end()) {
       throw std::invalid_argument("truth study " + spec.module + ": its output " + spec.path + " is not a new .csv or .root path");
@@ -145,9 +144,7 @@ TruthStudies<Det>::TruthStudies(std::span<const TruthStudySpec> specs, ChainSele
     } else if (spec.module == "decaycensus") {
       study->module.template emplace<DecayCensusStudy<Det>>(*study->writer);
     } else {
-      using Mode = DecayFitStudy<Det>::Mode;
-      const auto mode = spec.module == "decayprecision" ? Mode::kPrecision : Mode::kFit;
-      study->module.template emplace<DecayFitStudy<Det>>(*study->writer, mode);
+      study->module.template emplace<DecayFitStudy<Det>>(*study->writer);
     }
   }
 }

@@ -183,7 +183,6 @@ template <std::int32_t N, typename T, typename G>
   return a.v;
 }
 [[nodiscard]] GPUhdi() double valueOf(double a) { return a; }
-[[nodiscard]] GPUhdi() float valueOf(float a) { return a; }
 
 } // namespace o2::gtrk::dual
 

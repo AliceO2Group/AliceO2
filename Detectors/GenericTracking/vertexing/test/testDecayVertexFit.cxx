@@ -151,51 +151,6 @@ std::array<Truth, 2> pionPair()
   return {truthOf(p1, 1.), truthOf(p2, -1.)};
 }
 
-/// \a name's fit in double and in the reduced-precision configurations
-/// (`DecayVertexFitter`'s scalars): the double fit as `fitDecayVertex` gives
-/// it (asserted), and each one's Delta (the double fit's chi2 under its last
-/// model at that fit's parameters, less at its own) over the double fit's R,
-/// as a message.
-template <DecayFitVariant Variant = DecayFitVariant::kFull>
-void reportPrecision(const char* name, std::span<const DecayDaughter> daughters, const DecayConstraints& constraints = {}, const DecayTopology& topology = {})
-{
-  const UniformMaterial material;
-  std::array<Vec3D, decay_fit_detail::kMaxConstrainedVertices> starts{};
-  const std::span<const Vec3D> start{starts.data(), decayFitStart<TRKFT3>(daughters, constraints, topology, {}, starts) ? topology.vertices() : 0U};
-  DecayVertexFitter<TRKFT3, Variant, UniformMaterial> reference(daughters, material, constraints, topology, {});
-  WorkspaceBuffer workspace;
-  DecayVertexFitResult fit;
-  reference.fit(start, workspace.take(reference.workspace()), fit);
-  const auto plain = fitDecayVertex<TRKFT3, Variant>(daughters, material, constraints, topology);
-  BOOST_TEST(static_cast<std::int32_t>(fit.status) == static_cast<std::int32_t>(plain.status));
-  BOOST_TEST(fit.chi2 == plain.chi2);
-  BOOST_TEST((fit.vertex == plain.vertex));
-  if (fit.status != VertexFitStatus::kOk) {
-    BOOST_TEST_MESSAGE(name << ": the double fit itself ends with status " << static_cast<std::int32_t>(fit.status));
-    return;
-  }
-  const std::vector<double> solution(reference.solution().begin(), reference.solution().end());
-  double chi2 = 0.;
-  double violation = 0.;
-  BOOST_REQUIRE(reference.frozenMerit(solution, chi2, violation));
-  const auto one = [&]<typename Model, typename Solve>(const char* label) {
-    DecayVertexFitter<TRKFT3, Variant, UniformMaterial, kLargestDecayShape, Model, Solve> fitter(daughters, material, constraints, topology, {});
-    WorkspaceBuffer fitterWorkspace;
-    DecayVertexFitResult result;
-    fitter.fit(start, fitterWorkspace.take(fitter.workspace()), result);
-    double at = std::numeric_limits<double>::quiet_NaN();
-    double atViolation = std::numeric_limits<double>::quiet_NaN();
-    if (result.status == VertexFitStatus::kOk && !reference.frozenMerit(fitter.solution(), at, atViolation)) {
-      at = std::numeric_limits<double>::quiet_NaN();
-    }
-    BOOST_TEST_MESSAGE(name << ", " << label << ": status " << static_cast<std::int32_t>(result.status) << ", Delta / R " << (at - chi2) / static_cast<double>(fit.stopBound) << " (R " << fit.stopBound << "), |c| " << violation << " -> " << atViolation << ", vertex shift [um] "
-                            << 1e4 * std::hypot(result.vertex[0] - fit.vertex[0], result.vertex[1] - fit.vertex[1], result.vertex[2] - fit.vertex[2]));
-  };
-  one.template operator()<float, double>("model float");
-  one.template operator()<double, float>("solve float");
-  one.template operator()<float, float>("both float");
-}
-
 /// \a states smeared by their covariances' diagonals, drawn from \a random.
 std::vector<DecayDaughter> smeared(std::vector<DecayDaughter> states, boost::random::mt19937& random, boost::random::normal_distribution<double>& gauss)
 {
@@ -261,7 +216,7 @@ BOOST_AUTO_TEST_CASE(ConstrainedFitsHoldTheirConstraints)
         chi2 += fit.chi2;
         std::array<double, decay_fit_detail::kMaxHardRows> values{};
         std::array<double, static_cast<std::size_t>(decay_fit_detail::kMaxHardRows) * kLargestDecayShape.parameters()> unused{};
-        decay_fit_detail::EquationWriter<double> out{.values = values.data(), .rows = unused.data(), .stride = kLargestDecayShape.parameters(), .width = 3 + (3 * fit.momenta.size()), .capacity = decay_fit_detail::kMaxHardRows};
+        decay_fit_detail::EquationWriter out{.values = values.data(), .rows = unused.data(), .stride = kLargestDecayShape.parameters(), .width = 3 + (3 * fit.momenta.size()), .capacity = decay_fit_detail::kMaxHardRows};
         BOOST_REQUIRE(decay_fit_detail::evaluateConstraints(constraints, DecayTopology{}, std::vector{fit.vertex}, fit.momenta, masses, Vec2D{1., -1.}, out));
         for (std::uint32_t j = 0; j < out.written; ++j) {
           worst = std::max(worst, std::abs(values[j]));
@@ -306,7 +261,7 @@ BOOST_AUTO_TEST_CASE(ACollinearPairIsHeldParallel)
   const auto residual = [&](const DecayVertexFitResult& fit) {
     std::array<double, decay_fit_detail::kMaxHardRows> values{};
     std::array<double, static_cast<std::size_t>(decay_fit_detail::kMaxHardRows) * kLargestDecayShape.parameters()> unused{};
-    decay_fit_detail::EquationWriter<double> out{.values = values.data(), .rows = unused.data(), .stride = kLargestDecayShape.parameters(), .width = 3 + (3 * fit.momenta.size()), .capacity = decay_fit_detail::kMaxHardRows};
+    decay_fit_detail::EquationWriter out{.values = values.data(), .rows = unused.data(), .stride = kLargestDecayShape.parameters(), .width = 3 + (3 * fit.momenta.size()), .capacity = decay_fit_detail::kMaxHardRows};
     BOOST_REQUIRE(decay_fit_detail::evaluateConstraints(constraints, DecayTopology{}, std::vector{fit.vertex}, fit.momenta, masses, Vec2D{1., -1.}, out));
     BOOST_REQUIRE(out.written == 2U);
     return std::max(std::abs(values[0]), std::abs(values[1]));
@@ -1471,7 +1426,7 @@ BOOST_AUTO_TEST_CASE(AComponentWhoseWeightUnderflowsLeavesNoTrace)
   using decay_fit_detail::MixtureCollapse;
   std::array<double, 1> mean{};
   std::array<double, 1> scatter{};
-  MixtureCollapse<double> collapse(std::span<double>{mean}, std::span<double>{scatter});
+  MixtureCollapse collapse(std::span<double>{mean}, std::span<double>{scatter});
   const std::array<double, 1> far{1e16};
   const std::array<double, 1> near{1.};
   const std::array<double, 1> sigma{1.};
@@ -1502,11 +1457,11 @@ BOOST_AUTO_TEST_CASE(TheFitsCrossingIsThePropagatorsOne)
   // The formula's derivatives in double (the fit's are float, DecayFitMath.h).
   using Exact = dual::Dual<6>;
   const auto crossing = [&](const std::array<double, 6>& start, const TrackingSurface& plane, std::array<Exact, 3>& out) {
-    FreeState<6, double, double> from{};
+    FreeState<6, double> from{};
     for (std::uint32_t c = 0; c < 6; ++c) {
       from[c] = dual::variable<6>(start[c], c);
     }
-    FreeState<6, double, double> to{};
+    FreeState<6, double> to{};
     std::array<Exact, 2> local{};
     const bool reached = crossToPlane(from, plane, fieldScale, to, local);
     out = {local[0], local[1], to[3]};
@@ -1562,88 +1517,6 @@ BOOST_AUTO_TEST_CASE(TheFitsCrossingIsThePropagatorsOne)
   }
 }
 
-BOOST_AUTO_TEST_CASE(ReducedPrecisionOnHardCases)
-{
-  // A boosted, nearly collinear V0: two pions of 25 GeV, 1 mrad apart, with
-  // and without its mass.
-  Propagator prop;
-  prop.bzKiloGauss = 20.F;
-  prop.massGeV = static_cast<Scalar>(kPion);
-  for (const double opening : {1e-3, 1e-2}) {
-    constexpr double kP = 25.;
-    const double half = 0.5 * opening;
-    const Truth plus{.phi = 0.4 + half, .theta = 1.3, .qOverP = 1. / kP};
-    const Truth minus{.phi = 0.4 - half, .theta = 1.3, .qOverP = -1. / kP};
-    const auto pair = smeared({daughterOf(plus, prop, kDecay), daughterOf(minus, prop, kDecay)}, 11U);
-    const double e = std::hypot(kP, kPion);
-    const double mass = std::sqrt((2. * kPion * kPion) + (2. * ((e * e) - (kP * kP * std::cos(opening)))));
-    const auto name = std::string("boosted V0, opening ") + std::to_string(opening);
-    reportPrecision(name.c_str(), pair);
-    reportPrecision((name + ", under its mass").c_str(), pair, DecayConstraints{.mass = true, .massGeV = mass, .compositeMasses = {}, .resonances = {}, .collinearPairs = {}});
-  }
-  // A resonance: the pion pair's mass as a Breit-Wigner of 50 MeV.
-  {
-    const auto pions = pionPair();
-    const auto pair = smeared({daughterOf(pions[0], prop, kDecay), daughterOf(pions[1], prop, kDecay)}, 12U);
-    DecayConstraints resonance;
-    resonance.resonances.push_back({.daughters = {0, 1}, .massGeV = kMass, .widthGeV = 0.05});
-    reportPrecision("resonance", pair, resonance);
-  }
-  // An unseen neutral: a K0S's two pions with a massless third, its
-  // momentum fitted from the mother's mass and production point.
-  {
-    const auto pions = pionPair();
-    const auto visible = smeared({daughterOf(pions[0], prop, kDecay), daughterOf(pions[1], prop, kDecay)}, 13U);
-    const Vec2D masses{kPion, kPion};
-    const auto free = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{visible}, UniformMaterial{});
-    BOOST_REQUIRE(free.status == VertexFitStatus::kOk);
-    // a mother heavier than the pair: room for the unseen one
-    const auto starts = missingMomentumStarts(free, masses, kPoint, kMass + 0.1, 0.);
-    BOOST_REQUIRE(!starts.empty());
-    auto all = visible;
-    DecayDaughter unseen{.innermost = {}, .surface = {}, .propagator = {}, .mass = 0., .neutral = true, .unmeasured = true};
-    startUnmeasured(unseen, starts.front());
-    all.push_back(unseen);
-    reportPrecision("missing momentum", all, DecayConstraints{.mass = true, .massGeV = kMass + 0.1, .production = true, .point = kPoint, .compositeMasses = {}, .resonances = {}, .collinearPairs = {}});
-  }
-  // A crossing near the quarter turn: a helix of radius R from the origin
-  // along x to the plane x = d along the beam, d / R towards 1, in double and
-  // in float: whether both accept it, and the float crossing's offset.
-  {
-    using namespace decay_fit_detail;
-    TrackingSurface plane;
-    plane.normal[0] = 1.F;
-    plane.axis0[1] = 1.F;
-    plane.axis1[2] = 1.F;
-    constexpr double kD = 3.;
-    plane.origin[0] = static_cast<Scalar>(kD);
-    const double fieldScale = 20. * static_cast<double>(constants::math::B2C);
-    for (const double ratio : {0.9, 0.99, 0.999, 0.9999, 0.99999}) {
-      const double radius = kD / ratio;
-      const double qOverPt = 1. / (fieldScale * radius); // rho = fieldScale q/pT
-      const auto crossing = [&]<typename T>(Vec2D& at) {
-        FreeState<6, T> from{};
-        for (std::size_t c = 0; c < 6; ++c) {
-          from[c].d[c] = T(1.);
-        }
-        from[3].v = T(0.);
-        from[4].v = static_cast<T>(kPi<double> / 2.);
-        from[5].v = static_cast<T>(qOverPt);
-        FreeState<6, T> to{};
-        std::array<Dual<6, T>, 2> local{};
-        const bool reached = crossToPlane(from, plane, fieldScale, to, local);
-        at = {static_cast<double>(local[0].v), static_cast<double>(local[1].v)};
-        return reached;
-      };
-      Vec2D inDouble{};
-      Vec2D inFloat{};
-      const bool reachedDouble = crossing.template operator()<double>(inDouble);
-      const bool reachedFloat = crossing.template operator()<float>(inFloat);
-      BOOST_TEST_MESSAGE("quarter turn, d / R " << ratio << ": reached in double " << reachedDouble << ", in float " << reachedFloat << ", loc0 " << inDouble[0] << ", float less double [um] " << 1e4 * (inFloat[0] - inDouble[0]));
-    }
-  }
-}
-
 BOOST_AUTO_TEST_CASE(AHelixPointingTakesThePointsCovarianceWithItsPlane)
 {
   // A curved, inclined helix carried back from its decay vertex to a point,
@@ -1685,6 +1558,32 @@ BOOST_AUTO_TEST_CASE(AHelixPointingTakesThePointsCovarianceWithItsPlane)
       BOOST_TEST(std::abs(with.covariance[2] - (d1 * d1)) < tolerance);
       BOOST_TEST(std::abs(with.sLength - std::abs(dLength)) < tolerance);
       BOOST_TEST(std::abs(with.sCt - (mass * std::abs(state[5]) * std::abs(dLength))) < tolerance);
+    }
+  }
+}
+
+BOOST_AUTO_TEST_CASE(AHelixPointingsFlightHasTheMotionsSign)
+{
+  // Points on a curved, inclined helix, before its decay vertex and beyond:
+  // the flight is the path from the point to the vertex along the motion,
+  // negative where the vertex lies behind the point, and so is the cosine.
+  const double fieldScale = 0.06;
+  const double mass = 1.32;
+  const std::array<double, 6> state{3., 1., 2., 0.3, 1.1, -0.8};
+  const double curvature = fieldScale * state[5] / std::sin(state[4]);
+  for (const double path : {4., 0.02, -0.02, -4.}) {
+    BOOST_TEST_CONTEXT("path " << path)
+    {
+      // the helix's point a path before the vertex, by its circle
+      const double azimuth = state[3] - (curvature * path * std::sin(state[4]));
+      const MeasuredPoint point{.position = {state[0] - ((std::sin(state[3]) - std::sin(azimuth)) / curvature), state[1] + ((std::cos(state[3]) - std::cos(azimuth)) / curvature), state[2] - (path * std::cos(state[4]))}, .covariance = {}};
+      const auto pointed = helixPointing(state, std::array<double, 21>{}, -1., mass, point, fieldScale, UniformMaterial{});
+      BOOST_REQUIRE(pointed.found);
+      // the plane is built in float: its origin's rounding, below 1 um here
+      const double tolerance = 1e-4;
+      BOOST_TEST(std::abs(pointed.length - path) < tolerance);
+      BOOST_TEST(std::abs(pointed.ct - (path * mass * std::abs(state[5]))) < tolerance);
+      BOOST_TEST(std::abs(pointed.cosPointing - (path > 0. ? 1. : -1.)) < tolerance);
     }
   }
 }

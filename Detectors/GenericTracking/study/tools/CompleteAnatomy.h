@@ -41,9 +41,9 @@
 /// inward: every track's proposal by the follow's own code
 /// (`FollowStage::follow`) from the refit of its road, on the used mask as
 /// the follow found it, with an observer on every decision; then the
-/// bidding and the refit's acceptance, as the follow makes them (not the
-/// refit's prefix second chance, its trim of an ambiguous last row or the
-/// crossing rule). What that gives is checked against what the
+/// bidding and the refit's acceptance with its second chance, as the follow
+/// makes them (not its trim of an ambiguous last row or the crossing rule).
+/// What that gives is checked against what the
 /// iteration kept (`fidelity`), and a short track's stop is the decision
 /// that made it: its particle's next row lost in the bidding, dropped with
 /// the refit (failed or above its chi2), or, at the proposal step, never
@@ -630,7 +630,7 @@ class CompleteAnatomy
           if (mOutStop[index] == kRefitFailed) {
             const auto& out = replay->outward.front();
             ++mRefitFailures[std::format("{} / pass {} / layer {}", static_cast<std::int32_t>(out.refitStatus), static_cast<std::int32_t>(out.refitFailedPass), static_cast<std::int32_t>(out.refitFailedLayer))];
-            ++mRefitFailures[std::format("trimmed: {} of {} outward rows kept, chi2 {}", out.refitTrimmedKept, out.kept, out.refitTrimmedChi2 ? "under" : "over")];
+            ++mRefitFailures[std::format("the second chance: {} of {} outward rows kept", out.refitKept, out.kept)];
             std::uint32_t wrong = 0U;
             for (std::uint32_t i = 0; i < out.kept; ++i) {
               wrong += mTruth->rows[out.raw[i]].carries(particle) ? 0U : 1U;
@@ -1221,8 +1221,9 @@ class CompleteAnatomy
     /// The follow oracle (`followOracle`): the record; what the iteration's
     /// follow left of its track before the length cut -- its rows, of them
     /// not the particle's, and how the cut took it (`OracleOutcome`); whether
-    /// the replay without the oracle took the same rows; each walk's
-    /// outcome, rows added and of them not the particle's, by `OracleWalk`;
+    /// the replay without the oracle left the same rows; each walk's rows
+    /// added and of its track's not the particle's, before the refit, and the
+    /// outcome of the rows the refit leaves, by `OracleWalk`;
     /// and the fit of the particle's own rows of its leg, their count and
     /// outcome. -1: not made.
     std::uint32_t record = 0U;
@@ -1233,7 +1234,7 @@ class CompleteAnatomy
     std::array<std::int8_t, 4> oracleOutcome{-1, -1, -1, -1};
     std::array<std::int8_t, 4> oracleAdded{-1, -1, -1, -1};
     std::array<std::int8_t, 4> oracleWrong{-1, -1, -1, -1};
-    std::uint8_t oracleRefused = 0U; ///< a bit per walk whose extension the refit refused
+    std::uint8_t oracleRefused = 0U; ///< a bit per walk whose extension the refit refused, its second chance too
     /// By `OracleFit`: the verdict on the own leg's rows, its fitted pT over
     /// the true one, and the verdicts on the `kOracleBoth` walk's chain and on
     /// the rows the iteration's follow left, each fitted whole and cut.
@@ -1439,23 +1440,6 @@ class CompleteAnatomy
       }
       return wrong != 0U ? kOracleKeptWrong : kOracleKept;
     };
-    // The verdict on \a chain, \a wrong of its rows not the particle's and
-    // \a kept of them the record's rows it keeps: the extension refitted as
-    // the follow does, all or nothing -- refused, the record stays as it was
-    // (\a record rows, \a recordWrong not the particle's, in \a recordState)
-    // and is cut alone, kOracleRefused if that drops it -- then the cut; and
-    // whether the refit refused the extension.
-    const auto judge = [&](const std::vector<std::uint32_t>& chain, std::uint32_t wrong, std::uint32_t kept, std::uint32_t record, std::uint32_t recordWrong, const BoundTrackState& recordState) {
-      if (chain.size() > kept) {
-        const auto refit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
-        if (!passesRoadChi2(parameters, refit)) {
-          const auto alone = cut(record, recordWrong, recordState);
-          return std::pair{alone == kOracleShort || alone == kOraclePtFloor ? kOracleRefused : alone, true};
-        }
-        return std::pair{cut(static_cast<std::uint32_t>(chain.size()), wrong, refit.state), false};
-      }
-      return std::pair{cut(record, recordWrong, recordState), false};
-    };
     // The fits of `OracleFit`, and the verdict of each on \a chain, \a wrong
     // of its rows not the particle's, fitted whole: failing, above the road's
     // chi2, then the cut; \a ptRatio, if given, gets its fitted pT over
@@ -1515,7 +1499,6 @@ class CompleteAnatomy
             row.realOutcome = static_cast<std::int8_t>(cut(n, wrong, iteration.followEndState[at]));
             std::ranges::sort(real);
           }
-          const auto recordWrong = static_cast<std::uint32_t>(std::count_if(road.index, road.index + count, notOwn));
           const auto& own = rowsOf(particle);
           const bool ordered = timedAt(row.index);
           // The fit of the particle's own rows of the record's leg.
@@ -1600,26 +1583,43 @@ class CompleteAnatomy
             } else {
               stage.follow(inner, outerStart, inwardStart, road, count, proposal, follow::NoObserver{});
             }
-            const auto keptOut = proposal.outwardCount;
-            const auto keptIn = proposal.inwardCount;
-            std::vector<std::uint32_t> chain;
-            for (std::uint32_t k = keptIn; k-- > 0U;) {
-              chain.push_back(proposal.inward[k]);
-            }
-            const auto kept = count;
-            chain.insert(chain.end(), road.index, road.index + kept);
-            chain.insert(chain.end(), proposal.outward, proposal.outward + keptOut);
+            // The track's rows with the ones \a proposal holds.
+            const auto chainOf = [&] {
+              std::vector<std::uint32_t> chain;
+              for (std::uint32_t k = proposal.inwardCount; k-- > 0U;) {
+                chain.push_back(proposal.inward[k]);
+              }
+              chain.insert(chain.end(), road.index, road.index + count);
+              chain.insert(chain.end(), proposal.outward, proposal.outward + proposal.outwardCount);
+              return chain;
+            };
+            const auto chain = chainOf();
             const auto wrong = static_cast<std::uint32_t>(std::ranges::count_if(chain, notOwn));
-            const auto [outcome, refused] = judge(chain, wrong, kept, count, recordWrong, fit.state);
-            row.oracleOutcome[walk] = static_cast<std::int8_t>(outcome);
-            row.oracleRefused = static_cast<std::uint8_t>(row.oracleRefused | (refused ? 1U << walk : 0U));
-            row.oracleAdded[walk] = static_cast<std::int8_t>(chain.size() - kept);
+            row.oracleAdded[walk] = static_cast<std::int8_t>(chain.size() - count);
             row.oracleWrong[walk] = static_cast<std::int8_t>(wrong);
             if (walk == kOracleBoth) {
               fitVerdicts(chain, wrong, truePt, row.bothFits, nullptr);
             }
+            // The extension refitted as the follow does, whole, then with the
+            // second chance; refused, the record stays as it was and is cut
+            // alone, kOracleRefused if that drops it.
+            auto state = fit.state;
+            bool refused = false;
+            if (chain.size() > count) {
+              const auto refit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
+              if (passesRoadChi2(parameters, refit)) {
+                state = refit.state;
+              } else if (const auto shorter = secondChance(road.index, count, proposal, parameters, frame, geometry, material, propagator)) {
+                state = *shorter;
+              } else {
+                refused = true;
+              }
+            }
+            auto left = chainOf();
+            const auto outcome = cut(static_cast<std::uint32_t>(left.size()), static_cast<std::uint32_t>(std::ranges::count_if(left, notOwn)), state);
+            row.oracleOutcome[walk] = static_cast<std::int8_t>(refused && (outcome == kOracleShort || outcome == kOraclePtFloor) ? kOracleRefused : outcome);
+            row.oracleRefused = static_cast<std::uint8_t>(row.oracleRefused | (refused ? 1U << walk : 0U));
             if (walk == kOracleFitted && row.realCount >= 0) {
-              auto left = refused ? std::vector<std::uint32_t>(road.index, road.index + count) : chain;
               std::ranges::sort(left);
               row.replayAgrees = left == real ? 1 : 0;
             }
@@ -2229,6 +2229,11 @@ class CompleteAnatomy
                 why = std::format("the walks long enough, {}: the refit's chi2 over the cut", took);
               } else {
                 why = std::format("the walks long enough, {}: the refit keeps it (the bid, or the iteration's follow differs)", took);
+              }
+              if (!passesRoadChi2(parameters, refit)) {
+                auto shorter = walkedProposal;
+                static_cast<void>(secondChance(road.index, count, shorter, parameters, frame, geometry, material, propagator));
+                why += std::format("; its second chance keeps {}", shorter.outwardCount + shorter.inwardCount);
               }
             }
           }
@@ -3213,11 +3218,9 @@ class CompleteAnatomy
     PropagationStatus refitStatus = PropagationStatus::kOk;
     FitPass refitFailedPass = FitPass::kNone;
     LayerID refitFailedLayer = kInvalidLayerID;
-    /// The failed refit tried again without its outermost outward rows, one
-    /// at a time: the outward rows the first fit that succeeds keeps (-1:
-    /// none), and whether its chi2 is under the cut.
-    std::int32_t refitTrimmedKept = -1;
-    bool refitTrimmedChi2 = false;
+    /// Of `kept`, the first rows the refit left on the track: all, or, the
+    /// whole extension refused, its second chance's (`follow::keepPrefix`).
+    std::uint32_t refitKept = 0U;
     FailedStep failedStep;
     /// The refit's inward pass, the chi2 it decides on: each measurement's
     /// increment and layer, in the chain's order.
@@ -3239,6 +3242,28 @@ class CompleteAnatomy
   struct Replay : Walk {
     std::vector<Walk> outward;
   };
+  /// The follow's second chance (`follow::keepPrefix`) for \a proposal, whose
+  /// refit on the \a count rows of \a road was refused: the state of the refit
+  /// that takes the longest shorter list of its rows, \a proposal's counts
+  /// then that list's; without one, none and the counts zero.
+  template <typename Material>
+  [[nodiscard]] static std::optional<BoundTrackState> secondChance(const std::uint32_t* road, std::uint32_t count, FollowProposal<kMaxClusters>& proposal, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  {
+    std::optional<BoundTrackState> state;
+    const bool kept = follow::keepPrefix(road, count, proposal, [&](const ClusterList<kMaxClusters>& rows, std::uint8_t n, std::uint8_t /*outward*/, std::uint8_t /*inward*/) {
+      const auto refit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = rows.index}, static_cast<std::int32_t>(n), kinkBudget(parameters));
+      if (!passesRoadChi2(parameters, refit)) {
+        return false;
+      }
+      state = refit.state;
+      return true;
+    });
+    if (!kept) {
+      proposal.outwardCount = 0U;
+      proposal.inwardCount = 0U;
+    }
+    return state;
+  }
   /// The first step of \a walk with \a row among its candidates, and that
   /// candidate; both null where no step had it.
   [[nodiscard]] static std::pair<const Step*, const Candidate*> firstCandidacy(const Walk& walk, std::uint32_t row)
@@ -7091,7 +7116,8 @@ class CompleteAnatomy
         }
         const std::uint32_t outwardKept = replay.outward.empty() ? proposal.outwardCount : replay.outward.front().kept;
         // The extended refit's acceptance (`follow::Refit`): the inward rows
-        // kept, the road, the outward rows kept.
+        // kept, the road, the outward rows kept; and the rows it leaves.
+        FollowProposal<kMaxClusters> left{};
         if (replay.kept + outwardKept != 0U) {
           std::vector<std::uint32_t> combined;
           for (auto i = replay.kept; i-- > 0U;) {
@@ -7127,15 +7153,6 @@ class CompleteAnatomy
             replay.refitFailedPass = fit.failedPass;
             replay.refitFailedLayer = fit.failedMeasurement >= 0 && static_cast<std::uint16_t>(fit.failedMeasurement) < combined.size() ? mTruth->rows[combined[static_cast<std::uint16_t>(fit.failedMeasurement)]].layer : kInvalidLayerID;
             replay.failedStep = replayFailure(combined, fit, parameters, frame, geometry, material, propagator);
-            for (auto kept = static_cast<std::int32_t>(outwardKept) - 1; kept >= 0 && !replay.outward.empty(); --kept) {
-              const auto size = combined.size() - (outwardKept - static_cast<std::uint32_t>(kept));
-              const auto trimmed = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = combined.data()}, static_cast<std::int32_t>(size), kinkBudget(parameters));
-              if (trimmed.status == PropagationStatus::kOk) {
-                replay.refitTrimmedKept = kept;
-                replay.refitTrimmedChi2 = passesRoadChi2(parameters, trimmed);
-                break;
-              }
-            }
           } else if (!passesRoadChi2(parameters, fit)) {
             replay.refit = kRefitAboveChi2;
           }
@@ -7143,16 +7160,25 @@ class CompleteAnatomy
             replay.refitChi2 = fit.chi2;
             replay.refitChi2Max = parameters.roadChi2MaxByNdf[fit.ndf];
           }
+          left.inwardCount = static_cast<std::uint8_t>(replay.kept);
+          left.outwardCount = static_cast<std::uint8_t>(outwardKept);
+          if (replay.refit != kRefitKept && replay.outward.empty()) {
+            left = {}; // no walk replayed: its road is not known
+          } else if (replay.refit != kRefitKept) {
+            std::copy_n(replay.raw.begin(), replay.kept, left.inward);
+            std::copy_n(replay.outward.front().raw.begin(), outwardKept, left.outward);
+            static_cast<void>(secondChance(replay.road.index, replay.roadCount, left, parameters, frame, geometry, material, propagator));
+          }
         }
+        replay.refitKept = left.inwardCount;
         for (auto& outward : replay.outward) {
+          outward.refitKept = left.outwardCount;
           outward.refit = replay.refit;
           outward.refitChi2 = replay.refitChi2;
           outward.refitChi2Max = replay.refitChi2Max;
           outward.refitStatus = replay.refitStatus;
           outward.refitFailedPass = replay.refitFailedPass;
           outward.refitFailedLayer = replay.refitFailedLayer;
-          outward.refitTrimmedKept = replay.refitTrimmedKept;
-          outward.refitTrimmedChi2 = replay.refitTrimmedChi2;
           outward.failedStep = replay.failedStep;
           outward.refitIncrement = replay.refitIncrement;
           outward.refitLayer = replay.refitLayer;
@@ -7160,14 +7186,14 @@ class CompleteAnatomy
         }
         // Fidelity: the rows the replay says the iteration kept are the ones it
         // kept.
-        const std::uint32_t replayKept = replay.refit == kRefitKept ? replay.kept : 0U;
+        const std::uint32_t replayKept = replay.refitKept;
         bool agrees = replayKept == proposal.inwardCount;
         for (std::uint32_t i = 0; agrees && i < replayKept; ++i) {
           agrees = replay.raw[i] == proposal.inward[i];
         }
         // A disagreement where the replay refuses the refit and the
         // iteration kept rows inward is one of its own.
-        faithful[track - first] = agrees ? kFaithful : (replay.refit != kRefitKept && proposal.inwardCount != 0U ? kRefusedKept : kUnfaithful);
+        faithful[track - first] = agrees ? kFaithful : (replay.refit != kRefitKept && replayKept == 0U && proposal.inwardCount != 0U ? kRefusedKept : kUnfaithful);
       }
     });
     if (mFidelity.size() <= iteration.iteration) {
@@ -7198,7 +7224,7 @@ class CompleteAnatomy
       }
     }
     if (!text.empty()) {
-      std::cout << "  the replayed follow against the iteration's, per iteration (not replayed: the refit's prefix second chance, its trim of an "
+      std::cout << "  the replayed follow against the iteration's, per iteration (not replayed: the trim of an "
                    "ambiguous last row, the crossing rule):"
                 << text << '\n';
     }
@@ -7659,24 +7685,6 @@ class CompleteAnatomy
       if (firstLink == kNoLink || second == kNoLink) {
         return kGraphLambda;
       }
-      // A link admits sources from a z range (`LayerLink::sourceMin/Max`,
-      // traced from the MC transitions): a row outside it makes no pair,
-      // whatever the predicates say.
-      // The source coordinate is the layer's second one: z on a barrel
-      // layer, r on a disc (`TrackletStage`, `secondCoordinate`).
-      const auto inRange = [&](std::uint32_t link, const TimedPoint& source) {
-        const auto z = static_cast<double>(secondCoordinate<Det>(Det::layerLinks[link].from, source.point.r, source.point.z));
-        return z >= Det::layerLinks[link].sourceMin && z <= Det::layerLinks[link].sourceMax;
-      };
-      if (!inRange(firstLink, a) || !inRange(second, b)) {
-        const auto link = inRange(firstLink, a) ? second : firstLink;
-        const auto& source = inRange(firstLink, a) ? b : a;
-        const auto z = static_cast<double>(secondCoordinate<Det>(Det::layerLinks[link].from, source.point.r, source.point.z));
-        if (record) {
-          ++mLinkRangeRefusals[std::format("{}->{} {} [{:.1f}, {:.1f}] by {:.1f}", static_cast<std::int32_t>(Det::layerLinks[link].from), static_cast<std::int32_t>(Det::layerLinks[link].to), z < Det::layerLinks[link].sourceMin ? "below" : "above", Det::layerLinks[link].sourceMin, Det::layerLinks[link].sourceMax, z < Det::layerLinks[link].sourceMin ? Det::layerLinks[link].sourceMin - z : z - Det::layerLinks[link].sourceMax)];
-        }
-        return kGraphLinkRange;
-      }
       // GCC 14 finds a path with `middle` one past the last layer once the
       // half width's helpers are inlined; `second` holds a link
       // out of `middle`, so there is none.
@@ -7902,7 +7910,7 @@ class CompleteAnatomy
             BoundTrackState output;
             CovarianceFactors outputFactors;
             Scalar chi2 = 0.F;
-            if (!follow::updateCandidate(propagator, geometry, material, measurementAt(frame.measurements(), row), PropagationDirection::kForward, state, factors, output, outputFactors, chi2)) {
+            if (!followUpdateAt(propagator, parameters, geometry, material, state, factors, measurementAt(frame.measurements(), row), PropagationDirection::kForward, output, outputFactors, chi2)) {
               break;
             }
             state = output;
@@ -7932,7 +7940,7 @@ class CompleteAnatomy
                 BoundTrackState output;
                 CovarianceFactors outputFactors;
                 Scalar chi2 = 0.F;
-                if (!follow::updateCandidate(propagator, geometry, material, measurementAt(frame.measurements(), row), PropagationDirection::kForward, state, factors, output, outputFactors, chi2)) {
+                if (!followUpdateAt(propagator, parameters, geometry, material, state, factors, measurementAt(frame.measurements(), row), PropagationDirection::kForward, output, outputFactors, chi2)) {
                   break;
                 }
                 state = output;
@@ -7964,7 +7972,7 @@ class CompleteAnatomy
           std::array<BoundTrackState, 3> predicted{};
           std::array<bool, 3> ok{};
           CovarianceFactors factors;
-          ok[0] = follow::transportCandidate(propagator, geometry, material, plane, PropagationDirection::kBackward, input, inputFactors, predicted[0], factors);
+          ok[0] = followStepTo(propagator, parameters, geometry, material, input, inputFactors, plane, PropagationDirection::kBackward, predicted[0], factors);
           if (ok[0]) {
             covarianceFromFactors(factors, predicted[0].cov);
           }

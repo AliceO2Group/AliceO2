@@ -82,23 +82,21 @@ struct PrimaryVertexFitResult : VertexFitDiagnostics {
 template <typename Material>
 class PrimaryVertexFitter
 {
-  using M = double;
-  using S = double;
-  using Measurement = vertex_fit_detail::TrackMeasurement<S>;
-  using Term = vertex_fit_detail::TrackTerm<S>;
+  using Measurement = vertex_fit_detail::TrackMeasurement;
+  using Term = vertex_fit_detail::TrackTerm;
   /// A track's block eliminated: the factor of its (damped) C_i, C_i^-1 E_i
   /// (row-major, momentum by vertex) and C_i^-1 c_i.
   struct Eliminated {
-    std::array<S, 6> factor{};
-    std::array<S, 9> inverseE{};
-    std::array<S, 3> inverseC{};
+    std::array<double, 6> factor{};
+    std::array<double, 9> inverseE{};
+    std::array<double, 3> inverseC{};
   };
   /// Where everything that grows with the tracks lives in the workspace.
   struct Space {
     double* parameters = nullptr; ///< n = 3 + 3N
     double* trial = nullptr;      ///< n
-    S* step = nullptr;            ///< n
-    S* dampedStep = nullptr;      ///< n
+    double* step = nullptr;       ///< n
+    double* dampedStep = nullptr; ///< n
     Measurement* measurements = nullptr;
     Term* terms = nullptr;
     Eliminated* eliminated = nullptr;
@@ -159,7 +157,7 @@ class PrimaryVertexFitter
       result.status = VertexFitStatus::kSingular;
       return;
     }
-    Cholesky<S> llt{.l = mFactor.data()};
+    Cholesky llt{.l = mFactor.data()};
     if (!llt.factor(mReduced.data(), 3)) {
       result.status = VertexFitStatus::kSingular;
       return;
@@ -189,9 +187,9 @@ class PrimaryVertexFitter
       return false;
     }
     for (std::uint32_t k = 0; k < 3; ++k) {
-      vertex[k] = mSpace.parameters[k] + static_cast<double>(without.step[k]);
+      vertex[k] = mSpace.parameters[k] + without.step[k];
     }
-    const Cholesky<S> llt{.n = 3, .l = without.factor.data()};
+    const Cholesky llt{.n = 3, .l = without.factor.data()};
     llt.inverse(covariance.data());
     return true;
   }
@@ -218,18 +216,18 @@ class PrimaryVertexFitter
     PrimaryVertexFitter* fitter = nullptr;
     [[nodiscard]] GPUd() bool constrained() const { return false; }
     [[nodiscard]] GPUd() bool evaluate(std::span<const double> p, double& chi2, double& rounding, bool normal) const { return fitter->evaluate(p, chi2, rounding, normal); }
-    [[nodiscard]] GPUd() VertexFitStatus newton(std::span<const double> /*p*/, S* step, double& /*mu*/, double& /*violation*/, double& /*lambdaC*/) const { return fitter->solve(0., step) ? VertexFitStatus::kOk : VertexFitStatus::kSingular; }
+    [[nodiscard]] GPUd() VertexFitStatus newton(std::span<const double> /*p*/, double* step, double& /*mu*/, double& /*violation*/, double& /*lambdaC*/) const { return fitter->solve(0., step) ? VertexFitStatus::kOk : VertexFitStatus::kSingular; }
     // No estimate of the second-order terms (`minimiseFrozen`): S stays 0.
-    [[nodiscard]] GPUd() bool damped(double tau, bool /*curved*/, S* d) const { return fitter->solve(tau, d); }
-    [[nodiscard]] GPUd() double quadratic(const S* v, double start) const { return fitter->quadratic(v, start); }
-    GPUd() void forms(const S* v, double& gd, double& dNd, double& dDd, double& dSd) const
+    [[nodiscard]] GPUd() bool damped(double tau, bool /*curved*/, double* d) const { return fitter->solve(tau, d); }
+    [[nodiscard]] GPUd() double quadratic(const double* v, double start) const { return fitter->quadratic(v, start); }
+    GPUd() void forms(const double* v, double& gd, double& dNd, double& dDd, double& dSd) const
     {
       fitter->forms(v, gd, dNd, dDd);
       dSd = 0.;
     }
     GPUd() void restart() const {}
     GPUd() void keep() const {}
-    GPUd() void secant(const S* /*d*/, double /*scale*/) const {}
+    GPUd() void secant(const double* /*d*/, double /*scale*/) const {}
     [[nodiscard]] GPUd() bool trial(std::span<const double> p, double& chi2, double& rounding, double& violation) const
     {
       violation = 0.;
@@ -244,8 +242,8 @@ class PrimaryVertexFitter
     std::size_t at = 0U;
     space.parameters = place<double>(base, at, n);
     space.trial = place<double>(base, at, n);
-    space.step = place<S>(base, at, n);
-    space.dampedStep = place<S>(base, at, n);
+    space.step = place<double>(base, at, n);
+    space.dampedStep = place<double>(base, at, n);
     space.measurements = place<Measurement>(base, at, tracks);
     space.terms = place<Term>(base, at, tracks);
     space.eliminated = place<Eliminated>(base, at, tracks);
@@ -258,8 +256,8 @@ class PrimaryVertexFitter
   /// The vertex without a track (`stepWithout`): the step to it, the factor
   /// of S - S_i, and the step's length in it, step^T (S - S_i) step.
   struct Without {
-    std::array<S, 3> step{};
-    std::array<S, 6> factor{};
+    std::array<double, 3> step{};
+    std::array<double, 6> factor{};
     double move = 0.;
   };
 
@@ -272,10 +270,10 @@ class PrimaryVertexFitter
     if (!mFitted) {
       return false;
     }
-    std::array<S, 6> reduced = mReduced;
-    std::array<S, 3> rhs = mRhs;
-    std::array<S, 6> own{};
-    std::array<S, 3> ownRhs{};
+    std::array<double, 6> reduced = mReduced;
+    std::array<double, 3> rhs = mRhs;
+    std::array<double, 6> own{};
+    std::array<double, 3> ownRhs{};
     trackShare(i, own, ownRhs);
     for (std::uint32_t k = 0; k < 6; ++k) {
       reduced[k] -= own[k];
@@ -283,7 +281,7 @@ class PrimaryVertexFitter
     for (std::uint32_t k = 0; k < 3; ++k) {
       rhs[k] -= ownRhs[k];
     }
-    Cholesky<S> llt{.l = without.factor.data()};
+    Cholesky llt{.l = without.factor.data()};
     if (!llt.factor(reduced.data(), 3)) {
       return false;
     }
@@ -291,7 +289,7 @@ class PrimaryVertexFitter
     llt.solve(without.step.data());
     without.move = 0.;
     for (std::uint32_t k = 0; k < 3; ++k) {
-      without.move += static_cast<double>(without.step[k]) * static_cast<double>(rhs[k]);
+      without.move += without.step[k] * rhs[k];
     }
     return true;
   }
@@ -301,9 +299,9 @@ class PrimaryVertexFitter
   [[nodiscard]] GPUd() bool priorWeight()
   {
     using namespace decay_fit_detail;
-    std::array<S, 6> factor{};
-    Cholesky<S> llt{.l = factor.data()};
-    std::array<S, 6> covariance{};
+    std::array<double, 6> factor{};
+    Cholesky llt{.l = factor.data()};
+    std::array<double, 6> covariance{};
     copyN(mPrior.covariance.data(), 6, covariance.data());
     if (!llt.factor(covariance.data(), 3)) {
       return false;
@@ -345,7 +343,7 @@ class PrimaryVertexFitter
       const auto fieldScale = mTracks[i].propagator.template fieldScale<double>();
       const std::array<double, vertex_fit_detail::kTrackParameters> at{p[0], p[1], p[2], p[3 + (3 * i)], p[4 + (3 * i)], p[5 + (3 * i)]};
       const double before = chi2;
-      if (!vertex_fit_detail::trackTerm<M>(mSpace.measurements[i], fieldScale, at, chi2, rounding, normal ? &mSpace.terms[i] : nullptr)) {
+      if (!vertex_fit_detail::trackTerm(mSpace.measurements[i], fieldScale, at, chi2, rounding, normal ? &mSpace.terms[i] : nullptr)) {
         return false;
       }
       mSpace.trackChi2[i] = chi2 - before;
@@ -357,9 +355,9 @@ class PrimaryVertexFitter
     }
     double prior = 0.;
     for (std::uint32_t k = 0; k < 3; ++k) {
-      rounding += vertex_fit_detail::roundingOf(mPrior.position[k]) * static_cast<double>(mPriorWeight[covIndex(k, k)]);
+      rounding += vertex_fit_detail::roundingOf(mPrior.position[k]) * mPriorWeight[covIndex(k, k)];
       for (std::uint32_t l = 0; l < 3; ++l) {
-        prior += r[k] * static_cast<double>(mPriorWeight[covIndex(k, l)]) * r[l];
+        prior += r[k] * mPriorWeight[covIndex(k, l)] * r[l];
       }
     }
     mPriorChi2 = prior;
@@ -368,9 +366,9 @@ class PrimaryVertexFitter
       return true;
     }
     for (std::uint32_t k = 0; k < 3; ++k) {
-      S g = 0.;
+      double g = 0.;
       for (std::uint32_t l = 0; l < 3; ++l) {
-        g += mPriorWeight[covIndex(k, l)] * static_cast<S>(r[l]);
+        g += mPriorWeight[covIndex(k, l)] * r[l];
       }
       mGradient[k] = g;
       for (std::uint32_t l = 0; l <= k; ++l) {
@@ -390,8 +388,8 @@ class PrimaryVertexFitter
   }
 
   // Track i's E_i (momentum row r, vertex column c) and C_i, a_i, c_i.
-  [[nodiscard]] GPUd() S coupling(std::uint32_t i, std::uint32_t r, std::uint32_t c) const { return mSpace.terms[i].normal[covIndex(3 + r, c)]; }
-  [[nodiscard]] GPUd() S momentumBlock(std::uint32_t i, std::uint32_t r, std::uint32_t c) const { return mSpace.terms[i].normal[covIndex(3 + r, 3 + c)]; }
+  [[nodiscard]] GPUd() double coupling(std::uint32_t i, std::uint32_t r, std::uint32_t c) const { return mSpace.terms[i].normal[covIndex(3 + r, c)]; }
+  [[nodiscard]] GPUd() double momentumBlock(std::uint32_t i, std::uint32_t r, std::uint32_t c) const { return mSpace.terms[i].normal[covIndex(3 + r, 3 + c)]; }
 
   // The tracks' blocks eliminated under damping \a tau (N + tau diag N):
   // each track's `Eliminated`, the reduced vertex block S (`mReduced`) and
@@ -399,27 +397,26 @@ class PrimaryVertexFitter
   [[nodiscard]] GPUd() bool reduce(double tau)
   {
     using namespace decay_fit_detail;
-    const auto t = static_cast<S>(tau);
     for (std::uint32_t k = 0; k < 3; ++k) {
       mRhs[k] = mGradient[k];
       for (std::uint32_t l = 0; l <= k; ++l) {
-        mReduced[covIndex(k, l)] = mVertexBlock[covIndex(k, l)] + (k == l ? t * mVertexBlock[covIndex(k, k)] : S{0});
+        mReduced[covIndex(k, l)] = mVertexBlock[covIndex(k, l)] + (k == l ? tau * mVertexBlock[covIndex(k, k)] : 0.);
       }
     }
     for (std::uint32_t i = 0; i < mCount; ++i) {
       auto& e = mSpace.eliminated[i];
-      std::array<S, 6> block{};
+      std::array<double, 6> block{};
       for (std::uint32_t r = 0; r < 3; ++r) {
         for (std::uint32_t c = 0; c <= r; ++c) {
-          block[covIndex(r, c)] = momentumBlock(i, r, c) + (r == c ? t * momentumBlock(i, r, r) : S{0});
+          block[covIndex(r, c)] = momentumBlock(i, r, c) + (r == c ? tau * momentumBlock(i, r, r) : 0.);
         }
       }
-      Cholesky<S> llt{.l = e.factor.data()};
+      Cholesky llt{.l = e.factor.data()};
       if (!llt.factor(block.data(), 3)) {
         return false;
       }
       for (std::uint32_t c = 0; c < 3; ++c) {
-        std::array<S, 3> column{coupling(i, 0, c), coupling(i, 1, c), coupling(i, 2, c)};
+        std::array<double, 3> column{coupling(i, 0, c), coupling(i, 1, c), coupling(i, 2, c)};
         llt.solve(column.data());
         for (std::uint32_t r = 0; r < 3; ++r) {
           e.inverseE[(3 * r) + c] = column[r];
@@ -436,7 +433,7 @@ class PrimaryVertexFitter
 
   // Track i's eliminated block taken from \a reduced and \a rhs: E_i^T
   // C_i^-1 E_i and E_i^T C_i^-1 c_i.
-  GPUd() void eliminate(std::uint32_t i, std::array<S, 6>& reduced, std::array<S, 3>& rhs) const
+  GPUd() void eliminate(std::uint32_t i, std::array<double, 6>& reduced, std::array<double, 3>& rhs) const
   {
     using namespace decay_fit_detail;
     const auto& e = mSpace.eliminated[i];
@@ -445,7 +442,7 @@ class PrimaryVertexFitter
         rhs[k] -= coupling(i, r, k) * e.inverseC[r];
       }
       for (std::uint32_t l = 0; l <= k; ++l) {
-        S sum = 0.;
+        double sum = 0.;
         for (std::uint32_t r = 0; r < 3; ++r) {
           sum += coupling(i, r, k) * e.inverseE[(3 * r) + l];
         }
@@ -456,7 +453,7 @@ class PrimaryVertexFitter
 
   // Track i's share of the undamped S and h (`reduce(0)`): A_i - E_i^T
   // C_i^-1 E_i and a_i - E_i^T C_i^-1 c_i.
-  GPUd() void trackShare(std::uint32_t i, std::array<S, 6>& share, std::array<S, 3>& rhs) const
+  GPUd() void trackShare(std::uint32_t i, std::array<double, 6>& share, std::array<double, 3>& rhs) const
   {
     using namespace decay_fit_detail;
     const auto& term = mSpace.terms[i];
@@ -471,23 +468,23 @@ class PrimaryVertexFitter
 
   // The step of N + tau diag N into \a d (n): the vertex's from S, each
   // track's back-substituted; false if a block or S is not positive definite.
-  [[nodiscard]] GPUd() bool solve(double tau, S* d)
+  [[nodiscard]] GPUd() bool solve(double tau, double* d)
   {
     using namespace decay_fit_detail;
     if (!reduce(tau)) {
       return false;
     }
-    Cholesky<S> llt{.l = mFactor.data()};
+    Cholesky llt{.l = mFactor.data()};
     if (!llt.factor(mReduced.data(), 3)) {
       return false;
     }
-    std::array<S, 3> dv = mRhs;
+    std::array<double, 3> dv = mRhs;
     llt.solve(dv.data());
     copyN(dv.data(), 3, d);
     for (std::uint32_t i = 0; i < mCount; ++i) {
       const auto& e = mSpace.eliminated[i];
       for (std::uint32_t r = 0; r < 3; ++r) {
-        S value = e.inverseC[r];
+        double value = e.inverseC[r];
         for (std::uint32_t c = 0; c < 3; ++c) {
           value -= e.inverseE[(3 * r) + c] * dv[c];
         }
@@ -498,38 +495,38 @@ class PrimaryVertexFitter
   }
 
   // start + v^T N v over the blocks (the undamped N of the last evaluation).
-  [[nodiscard]] GPUd() double quadratic(const S* v, double start) const
+  [[nodiscard]] GPUd() double quadratic(const double* v, double start) const
   {
     double sum = start;
     for (std::uint32_t k = 0; k < 3; ++k) {
       for (std::uint32_t l = 0; l < 3; ++l) {
-        sum += static_cast<double>(v[k]) * static_cast<double>(mVertexBlock[covIndex(k, l)]) * static_cast<double>(v[l]);
+        sum += v[k] * mVertexBlock[covIndex(k, l)] * v[l];
       }
     }
     for (std::uint32_t i = 0; i < mCount; ++i) {
-      const S* q = v + 3 + (std::size_t{3} * i);
+      const double* q = v + 3 + (std::size_t{3} * i);
       for (std::uint32_t r = 0; r < 3; ++r) {
         for (std::uint32_t c = 0; c < 3; ++c) {
-          sum += 2. * static_cast<double>(q[r]) * static_cast<double>(coupling(i, r, c)) * static_cast<double>(v[c]);
-          sum += static_cast<double>(q[r]) * static_cast<double>(momentumBlock(i, r, c)) * static_cast<double>(q[c]);
+          sum += 2. * q[r] * coupling(i, r, c) * v[c];
+          sum += q[r] * momentumBlock(i, r, c) * q[c];
         }
       }
     }
     return sum;
   }
 
-  GPUd() void forms(const S* v, double& gd, double& dNd, double& dDd) const
+  GPUd() void forms(const double* v, double& gd, double& dNd, double& dDd) const
   {
     gd = dDd = 0.;
     for (std::uint32_t k = 0; k < 3; ++k) {
-      gd += static_cast<double>(mGradient[k]) * static_cast<double>(v[k]);
-      dDd += static_cast<double>(mVertexBlock[covIndex(k, k)]) * static_cast<double>(v[k]) * static_cast<double>(v[k]);
+      gd += mGradient[k] * v[k];
+      dDd += mVertexBlock[covIndex(k, k)] * v[k] * v[k];
     }
     for (std::uint32_t i = 0; i < mCount; ++i) {
-      const S* q = v + 3 + (std::size_t{3} * i);
+      const double* q = v + 3 + (std::size_t{3} * i);
       for (std::uint32_t r = 0; r < 3; ++r) {
-        gd += static_cast<double>(mSpace.terms[i].gradient[3 + r]) * static_cast<double>(q[r]);
-        dDd += static_cast<double>(momentumBlock(i, r, r)) * static_cast<double>(q[r]) * static_cast<double>(q[r]);
+        gd += mSpace.terms[i].gradient[3 + r] * q[r];
+        dDd += momentumBlock(i, r, r) * q[r] * q[r];
       }
     }
     dNd = quadratic(v, 0.);
@@ -538,7 +535,7 @@ class PrimaryVertexFitter
   [[nodiscard]] GPUd() VertexFitStatus minimise()
   {
     BlockSystem system{.fitter = this};
-    return vertex_fit_detail::minimiseFrozen<M>(system, mParameterCount, mNdf, parameters(), mSpace.trial, mSpace.step, mSpace.dampedStep, mChi2, mMinimiser);
+    return vertex_fit_detail::minimiseFrozen(system, mParameterCount, mNdf, parameters(), mSpace.trial, mSpace.step, mSpace.dampedStep, mChi2, mMinimiser);
   }
 
   std::span<const VertexTrack> mTracks;
@@ -549,12 +546,12 @@ class PrimaryVertexFitter
   std::int32_t mNdf = 0;
   bool mStarted = false;
   bool mFitted = false;
-  std::array<S, 6> mPriorWeight{};
-  std::array<S, 6> mVertexBlock{}; ///< A, the prior's weight in it
-  std::array<S, 3> mGradient{};    ///< a
-  std::array<S, 6> mReduced{};     ///< S
-  std::array<S, 3> mRhs{};         ///< h
-  std::array<S, 6> mFactor{};
+  std::array<double, 6> mPriorWeight{};
+  std::array<double, 6> mVertexBlock{}; ///< A, the prior's weight in it
+  std::array<double, 3> mGradient{};    ///< a
+  std::array<double, 6> mReduced{};     ///< S
+  std::array<double, 3> mRhs{};         ///< h
+  std::array<double, 6> mFactor{};
   double mChi2 = 0.;
   double mPriorChi2 = 0.;
   vertex_fit_detail::MinimiserState mMinimiser;

@@ -1403,6 +1403,38 @@ void writeCloneJoins(const std::string& path, const TrackStore<Det>& tracks, con
   });
 }
 
+/// The most common box start [ps] of the measurements \a members on \a layer;
+/// none without one there.
+inline std::optional<std::uint32_t> commonStart(const study::TrackingInput& input, const study::TrackingTruth& truth, const std::vector<std::uint32_t>& members, LayerID layer)
+{
+  std::map<std::uint32_t, std::uint32_t> counts;
+  for (const auto row : members) {
+    if (truth.rows[row].layer == layer) {
+      ++counts[input.columns.timePS[row]];
+    }
+  }
+  return counts.empty() ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>{std::ranges::max_element(counts, {}, [](const auto& entry) { return entry.second; })->first};
+}
+
+/// The shift in time [ps] that takes a collision's measurements \a from to
+/// the readout frames of another's, \a to, on each layer \a from has one on:
+/// the difference of their box starts there (`commonStart`), \a layer0 where
+/// \a to has none.
+inline std::map<LayerID, std::int64_t> frameShifts(const study::TrackingInput& input, const study::TrackingTruth& truth, const std::vector<std::uint32_t>& to, const std::vector<std::uint32_t>& from, std::int64_t layer0)
+{
+  std::map<LayerID, std::int64_t> shifts;
+  for (const auto row : from) {
+    const auto layer = truth.rows[row].layer;
+    if (shifts.contains(layer)) {
+      continue;
+    }
+    const auto source = commonStart(input, truth, from, layer);
+    const auto target = commonStart(input, truth, to, layer);
+    shifts[layer] = source && target ? static_cast<std::int64_t>(*target) - static_cast<std::int64_t>(*source) : layer0;
+  }
+  return shifts;
+}
+
 /// Close collisions for the seeding vertexer's study, made from \a input's own: the
 /// collisions alone in their readout frame (no other collision's measurement
 /// on layer 0 at their box start), in order of their true z, paired with the
@@ -1458,16 +1490,6 @@ inline std::string overlayCollisions(study::TrackingInput& input, study::Trackin
     }
   }
   std::ranges::sort(alone, {}, [&](std::uint64_t c) { return truth.collisions.at(c)[2]; });
-  // A row's layer-wise box start of a collision: the most common one there.
-  const auto startOn = [&](const Members& m, LayerID layer) {
-    std::map<std::uint32_t, std::uint32_t> counts;
-    for (const auto row : m.rows) {
-      if (truth.rows[row].layer == layer) {
-        ++counts[columns.timePS[row]];
-      }
-    }
-    return counts.empty() ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>{std::ranges::max_element(counts, {}, [](const auto& entry) { return entry.second; })->first};
-  };
   std::ofstream list;
   if (!listPath.empty()) {
     list.open(listPath);
@@ -1489,20 +1511,11 @@ inline std::string overlayCollisions(study::TrackingInput& input, study::Trackin
     const double zA = truth.collisions.at(a)[2];
     const double zBBefore = truth.collisions.at(b)[2];
     const double delta = zA + dzCM - zBBefore;
-    // The time offset per layer: A's box start less B's, the layer-0 one
-    // where A or B has none there.
-    const auto offset0 = static_cast<std::int64_t>(ma.start) - static_cast<std::int64_t>(mb.start);
-    std::map<LayerID, std::int64_t> offsets;
+    const auto shifts = frameShifts(input, truth, ma.rows, mb.rows, static_cast<std::int64_t>(ma.start) - static_cast<std::int64_t>(mb.start));
     for (const auto row : mb.rows) {
-      const auto layer = truth.rows[row].layer;
-      if (!offsets.contains(layer)) {
-        const auto sa = startOn(ma, layer);
-        const auto sb = startOn(mb, layer);
-        offsets[layer] = sa && sb ? static_cast<std::int64_t>(*sa) - static_cast<std::int64_t>(*sb) : offset0;
-      }
       columns.z[row] = static_cast<Scalar>(static_cast<double>(columns.z[row]) + delta);
       truth.rows[row].z = columns.z[row];
-      columns.timePS[row] = static_cast<std::uint32_t>(static_cast<std::int64_t>(columns.timePS[row]) + offsets[layer]);
+      columns.timePS[row] = static_cast<std::uint32_t>(static_cast<std::int64_t>(columns.timePS[row]) + shifts.at(truth.rows[row].layer));
     }
     for (auto& [particle, info] : truth.particles) {
       if (study::collisionOf(particle) == b) {
@@ -1525,9 +1538,9 @@ inline std::string overlayCollisions(study::TrackingInput& input, study::Trackin
 /// physical primaries -- pi, K or p, of alternating charge, pT in
 /// [\a ptLow, \a ptHigh), each with a measurement on layers 0, 1 and 2 -- become
 /// a collision of their own: their measurements (those whose first particle
-/// they are) move in time to a target's readout frame and in global z by
-/// delta, their production points with them, their identities to a new
-/// collision whose vertex is the donor's moved by delta. The target: with
+/// they are) move in time to a target's readout frame (`frameShifts`) and in
+/// global z by delta, their production points with them, their identities to a
+/// new collision whose vertex is the donor's moved by delta. The target: with
 /// \a dzCM, the collisions alone in their frame (as `overlayCollisions`), the
 /// most measurements first, the mock at dz from one's true z; without
 /// (\a empty), the frames whose layer-0 measurements belong to no collision,
@@ -1559,15 +1572,7 @@ inline std::string mockUpcVertices(study::TrackingInput& input, study::TrackingT
       collisionsAtStart[columns.timePS[row]].insert(study::collisionOf(particle));
     }
   }
-  const auto startOf = [&](const std::vector<std::uint32_t>& members) {
-    std::map<std::uint32_t, std::uint32_t> counts;
-    for (const auto row : members) {
-      if (truth.rows[row].layer == 0) {
-        ++counts[columns.timePS[row]];
-      }
-    }
-    return counts.empty() ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>{std::ranges::max_element(counts, {}, [](const auto& e) { return e.second; })->first};
-  };
+  const auto startOf = [&](const std::vector<std::uint32_t>& members) { return commonStart(input, truth, members, 0); };
   // Donors: the most measurements first; their prongs.
   std::vector<std::uint64_t> donors;
   donors.reserve(rowsOfCollision.size());
@@ -1662,7 +1667,7 @@ inline std::string mockUpcVertices(study::TrackingInput& input, study::TrackingT
     const auto& donorVertex = truth.collisions.at(donor);
     const double zMock = target.collision == kNone ? donorVertex[2] : truth.collisions.at(target.collision)[2] + dzCM;
     const double delta = zMock - donorVertex[2];
-    const auto offset = static_cast<std::int64_t>(target.start) - static_cast<std::int64_t>(*donorStart);
+    const auto shifts = frameShifts(input, truth, target.collision == kNone ? std::vector<std::uint32_t>{} : rowsOfCollision[target.collision], rowsOfCollision[donor], static_cast<std::int64_t>(target.start) - static_cast<std::int64_t>(*donorStart));
     const auto key = nextKey++;
     truth.collisions[key] = {donorVertex[0], donorVertex[1], zMock};
     std::string pts;
@@ -1671,7 +1676,7 @@ inline std::string mockUpcVertices(study::TrackingInput& input, study::TrackingT
       for (const auto row : rowsOfParticle[particle]) {
         columns.z[row] = static_cast<Scalar>(static_cast<double>(columns.z[row]) + delta);
         truth.rows[row].z = columns.z[row];
-        columns.timePS[row] = static_cast<std::uint32_t>(static_cast<std::int64_t>(columns.timePS[row]) + offset);
+        columns.timePS[row] = static_cast<std::uint32_t>(static_cast<std::int64_t>(columns.timePS[row]) + shifts.at(truth.rows[row].layer));
       }
       for (auto& row : truth.rows) {
         for (std::uint32_t k = 0; k < row.count; ++k) {

@@ -560,7 +560,7 @@ class SeedingVertexStudy
       throw std::runtime_error(std::format("cannot write the seeding vertices {}", path));
     }
     const auto score = stageScore();
-    const auto made = makeup(score.vertices, score.claimedBy);
+    const auto made = makeup(score.vertices, score.claimedBy, replay({.name = "stage"}, replayCandidates({.name = "stage"})));
     out << "frame,timePS,widthPS,zUM,contributors,collision,trueZUM,collisionFrame,findable,inner,strongest,trueShare,pairShare,noParticle,dense,own,"
            "other,dcaUM,chi2RZ,radiusM,shared,reuseClaim,reuseWindow,sigmaZUM,zChi2Ndf,dcaChi2Ndf\n";
     for (std::size_t v = 0; v < score.vertices.size(); ++v) {
@@ -1497,9 +1497,10 @@ class SeedingVertexStudy
   struct Makeup {
     bool strongest = false;
     /// Of its candidates, the share with a measurement that a candidate past
-    /// the table's cuts within the frame's strongest vertex's claim (window)
-    /// of its z also has: what that vertex would own if it owned its
-    /// candidates' measurements; 0 for the strongest itself.
+    /// the table's cuts within its reach (`claimReach`) of the centre of the
+    /// frame's strongest vertex's round, at that round's claim (within the
+    /// window of that centre), also has: what that vertex would own if it
+    /// owned its candidates' measurements; 0 for the strongest itself.
     double reuseClaim = 0.;
     double reuseWindow = 0.;
     std::array<double, 6> shares{}; ///< true, pair, no particle, dense, own, other
@@ -1514,8 +1515,14 @@ class SeedingVertexStudy
     double dcaChi2Ndf = 0.;
   };
 
-  [[nodiscard]] std::vector<Makeup> makeup(const std::vector<Vertex>& vertices, const std::vector<std::int64_t>& claims) const
+  struct ReplayRun;
+
+  /// \a run, the replay at the seeding vertexer's settings, has its rounds.
+  [[nodiscard]] std::vector<Makeup> makeup(const std::vector<Vertex>& vertices, const std::vector<std::int64_t>& claims, const ReplayRun& run) const
   {
+    if (run.listedToId.size() != vertices.size()) {
+      throw std::logic_error("SeedingVertexStudy: the replay lists other vertices than the seeding vertexer");
+    }
     const auto strongest = strongestByFrame(vertices);
     std::vector<std::vector<std::size_t>> claimed(vertices.size());
     for (std::size_t i = 0; i < mCandidates.size(); ++i) {
@@ -1524,7 +1531,7 @@ class SeedingVertexStudy
       }
     }
     // Per frame, the measurements of the candidates past the table's cuts
-    // within the strongest vertex's claim and window.
+    // within the strongest vertex's claim, by their reach, and its window.
     const auto& cuts = mStage.settings();
     std::map<std::int64_t, std::pair<std::unordered_set<std::uint32_t>, std::unordered_set<std::uint32_t>>> owned;
     for (const auto& [frame, top] : strongest) {
@@ -1535,12 +1542,13 @@ class SeedingVertexStudy
       if (frame == strongest.end() || cuts.cutsChi2RZ(c.fit.chi2RZ) || cuts.cutsDca(c.fit.dcaCM, c.fit.varDca)) {
         continue;
       }
-      const double distance = std::abs(static_cast<double>(c.zUM) - vertices[frame->second].zUM);
+      const auto& round = run.vertices[static_cast<std::uint32_t>(run.listedToId[frame->second])];
+      const auto centre = static_cast<Scalar>(round.centreUM);
       auto& [inClaim, inWindow] = owned[c.frame];
-      if (distance <= static_cast<double>(cuts.claimUM)) {
+      if (withinZ(c.fit.zUM, centre, claimReach(c.fit.reachWeight, round.claimUM, cuts.clipNSigma))) {
         inClaim.insert(c.triple.begin(), c.triple.end());
       }
-      if (distance <= static_cast<double>(cuts.windowUM)) {
+      if (withinZ(c.fit.zUM, centre, static_cast<Scalar>(cuts.windowUM))) {
         inWindow.insert(c.triple.begin(), c.triple.end());
       }
     }
@@ -1645,6 +1653,7 @@ class SeedingVertexStudy
     std::uint32_t round = 0U;
     std::int64_t windowStartUM = 0; ///< the winning window's first candidate
     double centreUM = 0.;           ///< the window's free candidates' mean, the claim's centre
+    Scalar claimUM = 0.F;           ///< the round's claim (`roundClaim`)
     double zUM = 0.;                ///< the fitted z, the selection's weighted mean
     std::uint32_t window = 0U;      ///< W: the window's free candidates
     std::uint32_t sidebands = 0U;   ///< S: the two sidebands' free candidates
@@ -2082,7 +2091,7 @@ class SeedingVertexStudy
           [&](const SeedingVertexerRound& round, std::span<const std::int32_t> roundClaims) {
             const auto id = static_cast<std::int64_t>(run.vertices.size());
             const auto best = round.peak;
-            ReplayVertex vertex{.frame = frame, .round = round.round, .windowStartUM = z[best], .centreUM = round.centre};
+            ReplayVertex vertex{.frame = frame, .round = round.round, .windowStartUM = z[best], .centreUM = round.centre, .claimUM = round.claim};
             // The counts as the round's test saw them: its candidates free.
             countFree([&](std::uint32_t k) { return roundClaims[k] == kClaimFree || roundClaims[k] == round.id; });
             vertex.window = freeIn(z[best], z[best] + window);

@@ -32,6 +32,7 @@ enum class Kind : std::uint8_t {
   kUneven,    ///< six for the first 40 elements, then none: dense then empty
   kIrregular, ///< (7 e) mod 11
   kOverflow,  ///< one element emits one record more than an ordinal can number
+  kEmpty,     ///< none for any
 };
 
 struct Count {
@@ -51,6 +52,8 @@ struct Count {
         return (element * 7U) % 11U;
       case Kind::kOverflow:
         return element == 1U ? static_cast<std::uint32_t>(StageRows::kMaxPerElement) + 1U : 1U;
+      case Kind::kEmpty:
+        return 0U;
     }
     return 0U;
   }
