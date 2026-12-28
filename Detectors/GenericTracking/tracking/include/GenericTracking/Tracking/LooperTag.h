@@ -1438,6 +1438,20 @@ class LooperTag
     return mLegs;
   }
 
+  /// Every ghost so far.
+  [[nodiscard]] const Ghosts& ghosts() const { return mGhosts; }
+
+  /// After `clear`, the \a ghosts and \a legs of a run's first iterations
+  /// taken on, as those iterations' `commit`s left them.
+  void restore(std::span<const typename Ghosts::Record> ghosts, std::span<const TrackRow> legs)
+  {
+    mGhosts.resize(static_cast<std::uint32_t>(ghosts.size()));
+    for (std::uint32_t ghost = 0; ghost < mGhosts.size(); ++ghost) {
+      mGhosts.write(ghost, ghosts[ghost]);
+    }
+    mLegs.assign(legs.begin(), legs.end());
+  }
+
  private:
   using Legs = BoundedColumns<looper::LegColumns::template RecordT>;
 

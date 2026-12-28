@@ -452,6 +452,8 @@ BOOST_AUTO_TEST_CASE(AResumedRunIsTheWholeRun)
   // The checkpoint's tracks committed again, the resumed iterations' after them.
   BOOST_TEST(result.store->holds(resumed->workingTracks()));
   BOOST_TEST(result.store->references().recordCount() == expected.store->references().recordCount());
+  // Nothing goes on from a run of every iteration.
+  BOOST_CHECK_THROW(static_cast<void>(whole->checkpoint(expected)), std::invalid_argument);
 }
 
 /// The plan holds the frame's bounds and one slice list for every iteration:

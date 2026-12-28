@@ -666,14 +666,16 @@ void writeFitResults(const std::string& path, const TrackStore<Det>& tracks, con
 }
 
 /// The checkpoint file of --save-state and --resume-state: a header, then
-/// each part raw -- the first iterations' settings, which --resume-state checks against its own, their summaries, the used mask and
-/// the tracks. The header's fingerprints hold what else the iterations read:
+/// each part raw -- the first iterations' settings, which --resume-state
+/// checks against its own, their summaries, the used mask, the tracks, the
+/// overlap partners claimed and the looper tag's ghosts and legs. The header's
+/// fingerprints hold what else the iterations read:
 /// the frame (every measurement column, so also the grid's row order, which
 /// the configuration's every iteration sizes) and the conditions (the beam
 /// line, the dump's vertices, the slicing). Read back by the same build only
 /// (the header's sizes; the caller's file names carry the build).
 struct CheckpointHeader {
-  std::array<char, 8> magic{'G', 'T', 'R', 'K', 'C', 'K', 'P', '3'};
+  std::array<char, 8> magic{'G', 'T', 'R', 'K', 'C', 'K', 'P', '4'};
   std::uint64_t frame = 0U;
   std::uint64_t conditions = 0U;
   std::uint64_t iterations = 0U;
@@ -684,6 +686,10 @@ struct CheckpointHeader {
   std::uint64_t trackBytes = 0U;
   std::uint64_t claims = 0U; ///< the overlap partners claimed, not fitted yet
   std::uint64_t claimBytes = 0U;
+  std::uint64_t ghosts = 0U; ///< the pieces the looper tag absorbed
+  std::uint64_t ghostBytes = 0U;
+  std::uint64_t legs = 0U; ///< their rows
+  std::uint64_t legBytes = 0U;
 };
 
 /// The checkpoint's frame fingerprint: every measurement column of \a frame.
@@ -720,6 +726,8 @@ void writeCheckpoint(const std::string& path, const Checkpoint& state, std::span
   using Summary = decltype(state.summaries)::value_type;
   using Record = decltype(state.tracks)::value_type;
   using Claim = decltype(state.claims)::value_type;
+  using Ghost = decltype(state.ghosts)::value_type;
+  using Leg = decltype(state.legs)::value_type;
   auto out = openOutput(path, std::ios::binary);
   const CheckpointHeader header{
     .frame = frame,
@@ -732,6 +740,10 @@ void writeCheckpoint(const std::string& path, const Checkpoint& state, std::span
     .trackBytes = sizeof(Record),
     .claims = state.claims.size(),
     .claimBytes = sizeof(Claim),
+    .ghosts = state.ghosts.size(),
+    .ghostBytes = sizeof(Ghost),
+    .legs = state.legs.size(),
+    .legBytes = sizeof(Leg),
   };
   writeRaw(out, &header, 1U);
   writeRaw(out, settings.data(), state.summaries.size());
@@ -739,6 +751,8 @@ void writeCheckpoint(const std::string& path, const Checkpoint& state, std::span
   writeRaw(out, state.used.data(), state.used.size());
   writeRaw(out, state.tracks.data(), state.tracks.size());
   writeRaw(out, state.claims.data(), state.claims.size());
+  writeRaw(out, state.ghosts.data(), state.ghosts.size());
+  writeRaw(out, state.legs.data(), state.legs.size());
   if (!out) {
     throw std::runtime_error("cannot write " + path);
   }
@@ -752,6 +766,8 @@ Checkpoint readCheckpoint(const std::string& path, std::span<const IterationSett
   using Summary = decltype(Checkpoint::summaries)::value_type;
   using Record = decltype(Checkpoint::tracks)::value_type;
   using Claim = decltype(Checkpoint::claims)::value_type;
+  using Ghost = decltype(Checkpoint::ghosts)::value_type;
+  using Leg = decltype(Checkpoint::legs)::value_type;
   std::ifstream in(path, std::ios::binary);
   if (!in) {
     throw std::runtime_error("cannot read " + path);
@@ -764,10 +780,10 @@ Checkpoint readCheckpoint(const std::string& path, std::span<const IterationSett
   CheckpointHeader header;
   const auto magic = header.magic;
   read(&header, 1U);
-  if (header.magic != magic || header.settingsBytes != sizeof(IterationSettings) || header.summaryBytes != sizeof(Summary) || header.trackBytes != sizeof(Record) || header.claimBytes != sizeof(Claim)) {
+  if (header.magic != magic || header.settingsBytes != sizeof(IterationSettings) || header.summaryBytes != sizeof(Summary) || header.trackBytes != sizeof(Record) || header.claimBytes != sizeof(Claim) || header.ghostBytes != sizeof(Ghost) || header.legBytes != sizeof(Leg)) {
     throw std::runtime_error(path + " is not a checkpoint of this build");
   }
-  const auto bytes = sizeof(header) + (header.iterations * (header.settingsBytes + header.summaryBytes)) + header.rows + (header.tracks * header.trackBytes) + (header.claims * header.claimBytes);
+  const auto bytes = sizeof(header) + (header.iterations * (header.settingsBytes + header.summaryBytes)) + header.rows + (header.tracks * header.trackBytes) + (header.claims * header.claimBytes) + (header.ghosts * header.ghostBytes) + (header.legs * header.legBytes);
   if (std::filesystem::file_size(path) != bytes) {
     throw std::runtime_error(std::format("{} has {} bytes, its header promises {}", path, std::filesystem::file_size(path), bytes));
   }
@@ -789,10 +805,14 @@ Checkpoint readCheckpoint(const std::string& path, std::span<const IterationSett
   state.used.resize(header.rows);
   state.tracks.resize(header.tracks);
   state.claims.resize(header.claims);
+  state.ghosts.resize(header.ghosts);
+  state.legs.resize(header.legs);
   read(state.summaries.data(), state.summaries.size());
   read(state.used.data(), state.used.size());
   read(state.tracks.data(), state.tracks.size());
   read(state.claims.data(), state.claims.size());
+  read(state.ghosts.data(), state.ghosts.size());
+  read(state.legs.data(), state.legs.size());
   return state;
 }
 
@@ -2590,8 +2610,8 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   // observers, which would miss its iterations. Its conditions hold the run's
   // vertices, the dump's or the seeding vertexer's (the same on the host every
   // run), so a resumed run reads it after its vertexing.
-  if (!options.saveState.empty() && (options.stateIterations == 0U || options.stateIterations > settings.size() || !options.resumeState.empty())) {
-    throw std::runtime_error("--save-state needs --state-iterations between 1 and the configuration's iterations, and no --resume-state");
+  if (!options.saveState.empty() && (options.stateIterations == 0U || options.stateIterations >= settings.size() || !options.resumeState.empty())) {
+    throw std::runtime_error("--save-state needs --state-iterations of at least 1 and fewer than the configuration's iterations, and no --resume-state");
   }
   const auto checkpointConditionsOf = [&](std::span<const SeedingVertex> vertices) { return checkpointConditions(input.beamLine, vertices, blocksPerSlice); };
   std::optional<typename Controller::Checkpoint> resumeFrom;

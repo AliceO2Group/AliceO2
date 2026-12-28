@@ -193,14 +193,16 @@ class Tracker
   };
 
   /// What a run left after its first iterations, all that a later iteration
-  /// reads: the tracks, the used
-  /// mask and the iterations' summaries, their profiles empty (`resume`
-  /// does not run them).
+  /// or the run's end reads: the tracks, the used mask, the pieces the looper
+  /// tag absorbed and the iterations' summaries, their profiles empty
+  /// (`resume` does not run them).
   struct Checkpoint {
     std::vector<typename TrackRefit<Det>::Tracks::Record> tracks;
     std::vector<std::uint8_t> used;
     std::vector<IterationSummary> summaries;
-    std::vector<PartnerClaim> claims; ///< the overlap partners claimed, not fitted yet
+    std::vector<PartnerClaim> claims;                            ///< the overlap partners claimed, not fitted yet
+    std::vector<typename LooperTag<Det>::Ghosts::Record> ghosts; ///< the absorbed pieces, which a later piece may continue
+    std::vector<TrackRow> legs;                                  ///< their rows, not committed yet
   };
 
   /// One tracker for every iteration of \a iterations, their parameters built
@@ -426,13 +428,18 @@ class Tracker
   }
 
   /// What \a result, this tracker's last `run` and complete, left: its
-  /// tracks, the used mask, its iterations' summaries and the overlap
-  /// partners claimed (a run of every iteration has fitted them). Before
-  /// `endTimeframe`, which releases them.
-  [[nodiscard]] Checkpoint checkpoint(const TimeframeResult& result) const
+  /// tracks, the used mask, its iterations' summaries, the overlap
+  /// partners claimed and the looper tag's ghosts and legs. Before
+  /// `endTimeframe`, which releases them, and not of a run of every iteration:
+  /// it has fitted the partners and matched the inactive layers, which a run
+  /// resumed from it would do again.
+  [[nodiscard]] Checkpoint checkpoint(const TimeframeResult& result)
   {
     if (result.status != StageStatus::kComplete || result.store == nullptr) {
       throw std::invalid_argument("a checkpoint of an incomplete run");
+    }
+    if (result.iterations.size() == iterationCount()) {
+      throw std::invalid_argument("a checkpoint of a run of every iteration");
     }
     Checkpoint state;
     const auto& tracks = mRefit.tracks();
@@ -442,6 +449,13 @@ class Tracker
     }
     state.used.assign(mUsed.begin(), mUsed.end());
     state.claims.assign(mClaims.begin(), mClaims.end());
+    const auto& ghosts = mLooperTag.ghosts();
+    state.ghosts.reserve(ghosts.size());
+    for (std::uint32_t ghost = 0; ghost < ghosts.size(); ++ghost) {
+      state.ghosts.push_back(ghosts.read(ghost));
+    }
+    const auto legs = mLooperTag.legs();
+    state.legs.assign(legs.begin(), legs.end());
     state.summaries = result.iterations;
     for (auto& summary : state.summaries) {
       summary.profile = {};
@@ -449,15 +463,20 @@ class Tracker
     return state;
   }
 
-  /// `run(frame, plan)` from \a from: its tracks, used mask and summaries as
-  /// its iterations left them, then this tracker's iterations after those.
+  /// `run(frame, plan)` from \a from: what its iterations left, then this
+  /// tracker's iterations after those.
   /// The whole run's result where those iterations were this tracker's first
-  /// ones on the same frame and plan: the caller checks the settings.
+  /// ones on the same frame and plan: the caller checks the settings. Without
+  /// an iteration observer where \a from has ghosts: it does not hold the rows
+  /// the looper tag records for one.
   [[nodiscard]] TimeframeResult resume(const Frame& frame, const TimeframePlan<Det>& plan, const Checkpoint& from)
   {
     const auto first = static_cast<std::uint32_t>(from.summaries.size());
     if (first > iterationCount() || from.used.size() != frame.size()) {
       throw std::invalid_argument("a checkpoint of " + std::to_string(first) + " iterations on " + std::to_string(from.used.size()) + " rows for a tracker of " + std::to_string(mIterations.size()) + " on " + std::to_string(frame.size()));
+    }
+    if (mIterationObserver && !from.ghosts.empty()) {
+      throw std::invalid_argument("an iteration observer on a run resumed after the looper tag absorbed pieces");
     }
     return runIterations(frame, plan, &from, iterationCount());
   }
@@ -619,6 +638,7 @@ class Tracker
           tracks.write(track, from->tracks[track]);
         }
         mClaims.assign(from->claims.begin(), from->claims.end());
+        mLooperTag.restore(from->ghosts, from->legs);
         return StageStatus::kComplete;
       });
       if (result.status == StageStatus::kComplete) {

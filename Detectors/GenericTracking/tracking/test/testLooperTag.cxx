@@ -17,11 +17,13 @@
 #define BOOST_TEST_DYN_LINK
 #define BOOST_TEST_MODULE Test GTRK looper tag
 #include "GenericTracking/Base/ElementaryMath.h"
+#include "GenericTracking/Tracking/Digest.h"
 #include "GenericTracking/Tracking/Iteration.h"
 #include "GenericTracking/Tracking/LooperTag.h"
 #include "GenericTracking/Tracking/MathUtils.h"
 #include "GenericTracking/Tracking/Parallel.h"
 #include "GenericTracking/Tracking/TrackRefit.h"
+#include "GenericTracking/Tracking/Tracker.h"
 #include "GenericTracking/Tracking/TrackingSurface.h"
 
 #include "BandMaterial.h"
@@ -72,15 +74,16 @@ struct Helix {
   }
 
   /// The hit on \a layer where the helix crosses it on the way out, or with
-  /// \a back on the way back: on the first sensor whose plane it meets inside
-  /// the sensor's bounds, within a quarter of the arc between the two
-  /// crossings (or the way out's) of where it crosses the layer's radius.
-  [[nodiscard]] Hit hitOn(LayerID layer, bool back) const
+  /// \a back on the way back, \a turns turns later: on the first sensor
+  /// whose plane it meets inside the sensor's bounds, within a quarter of the
+  /// arc between the two crossings (or the way out's) of where it crosses the
+  /// layer's radius.
+  [[nodiscard]] Hit hitOn(LayerID layer, bool back, std::uint32_t turns = 0U) const
   {
     const auto& geometry = toybarrel8::trackingGeometry();
     const double turn = kTwoPi<double> / std::abs(curvature);
     const double out = 2. * std::asin(0.5 * std::abs(curvature) * layerDistance<Det>(layer)) / std::abs(curvature);
-    const double crossing = back ? turn - out : out;
+    const double crossing = (turns * turn) + (back ? turn - out : out);
     const double reach = 0.25 * std::min(out, turn - (2. * out));
     for (SensorID sensor = firstSensorOfLayer<Det>(layer); sensor < firstSensorOfLayer<Det>(static_cast<LayerID>(layer + 1)); ++sensor) {
       const auto& surface = geometry.surface(sensor);
@@ -125,14 +128,14 @@ struct Helix {
 /// The looper of the file's description, its charge's sign \a sign.
 Helix looperHelix(double phi0, double slope, double sign) { return {.phi0 = phi0, .slope = slope, .curvature = sign / curvatureRadius(kPtGeV, 20.)}; }
 
-/// \a helix's hits on layers 0-5 on the way out, or back, appended to
-/// \a hits; their indices, innermost first.
-std::vector<std::uint32_t> addPiece(std::vector<Hit>& hits, const Helix& helix, bool back)
+/// \a helix's hits on layers \a first to 5 on the way out, or back, \a turns
+/// turns later, appended to \a hits; their indices, innermost first.
+std::vector<std::uint32_t> addPiece(std::vector<Hit>& hits, const Helix& helix, bool back, std::uint32_t turns = 0U, std::uint32_t first = 0U)
 {
   std::vector<std::uint32_t> indices;
-  for (std::uint32_t layer = 0; layer < kCrossed; ++layer) {
+  for (std::uint32_t layer = first; layer < kCrossed; ++layer) {
     indices.push_back(static_cast<std::uint32_t>(hits.size()));
-    hits.push_back(helix.hitOn(static_cast<LayerID>(layer), back));
+    hits.push_back(helix.hitOn(static_cast<LayerID>(layer), back, turns));
   }
   return indices;
 }
@@ -349,6 +352,53 @@ BOOST_AUTO_TEST_CASE(TwoTreesKeptInOneSlotSwapOnce)
   BOOST_TEST((decisions.ghostTimePS == std::vector<std::uint32_t>{100U, 300U}));
   BOOST_TEST((decisions.ghostSurvivor == std::vector<std::uint32_t>{1U, 1U}));
   BOOST_TEST((decideFromEdges(ReversedForEach{}, tracks, kEarlier, ghosts, keys, early) == decisions));
+}
+
+/// A looper's way out and way back, six clusters each, are the first
+/// iteration's, the next turn's way out, one cluster short, the second's: the
+/// way back is absorbed before the checkpoint, and the last piece after it, as
+/// the way back's continuation. The run resumed from the checkpoint is the
+/// whole run, the absorbed pieces' rows included.
+BOOST_AUTO_TEST_CASE(ARunResumedAfterAnAbsorptionIsTheWholeRun)
+{
+  const auto helix = looperHelix(kPhi0, 0.0005, 1.);
+  // Momentum orders the pieces: the last one's is the lowest, by far more than
+  // a float's rounding and less than the fit's error. On one helix rounding
+  // would order them, and a last piece put first takes the slot instead.
+  auto later = helix;
+  later.curvature *= 1.0001;
+  std::vector<Hit> hits;
+  addPiece(hits, helix, false);
+  addPiece(hits, helix, true);
+  addPiece(hits, later, false, 1U, 1U);
+  const Fixture fixture{hits};
+  auto windows = test::toyWindows();
+  windows.minPtGeV = 0.5 * kPtGeV;
+  const std::vector<IterationSettings> settings{test::toyIteration(windows, 6), test::toyIteration(windows, 5)};
+  const auto makeTracker = [&] {
+    auto tracker = std::make_unique<Tracker<Det>>(settings, Fixture::kBeamConstraint, noMaterial<Det>(), std::make_shared<BoundedMemoryResource>(), 2U, 1);
+    tracker->setTrackModel(toybarrel8::trackingGeometry(), Propagator{});
+    return tracker;
+  };
+  // A plan is its tracker's: each plans its own.
+  const auto planOf = [&](const Tracker<Det>& tracker) { return tracker.planTimeframe(*fixture.frame, frameBounds(*fixture.frame), {}, 3); };
+
+  auto whole = makeTracker();
+  const auto expected = whole->run(*fixture.frame, planOf(*whole));
+  BOOST_REQUIRE(expected.status == StageStatus::kComplete);
+  BOOST_REQUIRE_EQUAL(expected.iterations.size(), 2U);
+  BOOST_TEST(expected.iterations[0].tracksAbsorbed == 1U);
+  BOOST_TEST(expected.iterations[1].tracksAbsorbed == 1U);
+  BOOST_TEST(expected.store->size() == 1U);
+
+  auto first = makeTracker();
+  const auto part = first->run(*fixture.frame, planOf(*first), 1U);
+  BOOST_REQUIRE(part.status == StageStatus::kComplete);
+  auto resumed = makeTracker();
+  const auto result = resumed->resume(*fixture.frame, planOf(*resumed), first->checkpoint(part));
+  BOOST_REQUIRE(result.status == StageStatus::kComplete);
+  BOOST_TEST(result.store->size() == expected.store->size());
+  BOOST_TEST(trackingDigest(result, resumed->used()) == trackingDigest(expected, whole->used()));
 }
 
 } // namespace o2::gtrk
