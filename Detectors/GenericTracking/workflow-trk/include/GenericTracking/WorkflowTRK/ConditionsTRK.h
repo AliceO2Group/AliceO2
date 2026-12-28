@@ -115,8 +115,8 @@ class TrkDictionaryConditions
 };
 
 /// ALICE 3's (see above).
-template <bool WithMaterial>
-class Conditions<detectors::TRKFT3, WithMaterial>
+template <>
+class Conditions<detectors::TRKFT3>
 {
  public:
   explicit Conditions(std::vector<o2::framework::InputSpec>& inputs)
@@ -124,7 +124,6 @@ class Conditions<detectors::TRKFT3, WithMaterial>
       mDictionaries(inputs)
   {
     inputs.emplace_back("almiraParam", origin(), "ALMIRAPARAM", 0, o2::framework::Lifetime::Condition, o2::framework::ccdbParamSpec("TRK/Config/AlmiraParam"));
-    MaterialConditionOf<detectors::TRKFT3, WithMaterial>::declare(inputs);
   }
 
   /// The orbits per timeframe of the ALICE 3 simulation's HBFUtils: it
@@ -150,12 +149,11 @@ class Conditions<detectors::TRKFT3, WithMaterial>
     o2::base::GRPGeomHelper::instance().checkUpdates(pc);
     pc.inputs().get<o2::trk::AlmiraParam*>("almiraParam"); // the CCDB fetcher updates the singleton
     TrkDictionaryConditions::checkUpdates(pc);
-    MaterialConditionOf<detectors::TRKFT3, WithMaterial>::checkUpdates(pc);
   }
 
   void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj)
   {
-    if (mMaterial.finaliseCCDB(matcher, obj) || o2::base::GRPGeomHelper::instance().finaliseCCDB(matcher, obj)) {
+    if (o2::base::GRPGeomHelper::instance().finaliseCCDB(matcher, obj)) {
       return;
     }
     if (matcher == o2::framework::ConcreteDataMatcher(origin(), "ALMIRAPARAM", 0)) {
@@ -171,30 +169,18 @@ class Conditions<detectors::TRKFT3, WithMaterial>
   /// The topology dictionaries' (TRK.h).
   [[nodiscard]] std::vector<double> measurementDepthsCM() const { return alice::measurementDepthsCM(*mDictionaries.trk(), *mDictionaries.ft3()); }
 
-  /// The run's material LUT, the CCDB cache's; null before the first timeframe.
-  [[nodiscard]] const o2::base::MatLayerCylSet* materialLut() const
-    requires WithMaterial
-  {
-    return mMaterial.lut();
-  }
-
  private:
   std::shared_ptr<o2::base::GRPGeomRequest> mRequest;
   TrkDictionaryConditions mDictionaries;
-  [[no_unique_address]] MaterialConditionOf<detectors::TRKFT3, WithMaterial> mMaterial;
 };
 
 /// ALICE 3's with its TOF layers (TRKTOF.h): TRKFT3's, its frames and
-/// depths on TRKFT3TOF's layers, and its own material LUT
-/// (`TRK/Param/MatLUTTOF`, MaterialLUT.h), which reaches the TOF.
-template <bool WithMaterial>
-class Conditions<detectors::TRKFT3TOF, WithMaterial>
+/// depths on TRKFT3TOF's layers.
+template <>
+class Conditions<detectors::TRKFT3TOF>
 {
  public:
-  explicit Conditions(std::vector<o2::framework::InputSpec>& inputs) : mTrk(inputs)
-  {
-    MaterialConditionOf<detectors::TRKFT3TOF, WithMaterial>::declare(inputs);
-  }
+  explicit Conditions(std::vector<o2::framework::InputSpec>& inputs) : mTrk(inputs) {}
 
   [[nodiscard]] static std::int32_t orbitsPerTimeframe() { return Conditions<detectors::TRKFT3>::orbitsPerTimeframe(); }
 
@@ -204,18 +190,9 @@ class Conditions<detectors::TRKFT3TOF, WithMaterial>
 
   void init(o2::framework::InitContext& ic) { mTrk.init(ic); }
 
-  void checkUpdates(o2::framework::ProcessingContext& pc) const
-  {
-    mTrk.checkUpdates(pc);
-    MaterialConditionOf<detectors::TRKFT3TOF, WithMaterial>::checkUpdates(pc);
-  }
+  void checkUpdates(o2::framework::ProcessingContext& pc) const { mTrk.checkUpdates(pc); }
 
-  void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj)
-  {
-    if (!mMaterial.finaliseCCDB(matcher, obj)) {
-      mTrk.finaliseCCDB(matcher, obj);
-    }
-  }
+  void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) { mTrk.finaliseCCDB(matcher, obj); }
 
   /// TRKFT3's on its layers, a bunch crossing on the TOF's (TRKTOF.h).
   [[nodiscard]] std::vector<FrameTiming> frameTiming() const { return alice::trktofFrameTiming(mTrk.frameTiming()); }
@@ -235,16 +212,8 @@ class Conditions<detectors::TRKFT3TOF, WithMaterial>
   /// TRKFT3's on its layers, 0 on the TOF's (TRKTOF.h).
   [[nodiscard]] std::vector<double> measurementDepthsCM() const { return alice::trktofMeasurementDepthsCM(mTrk.measurementDepthsCM()); }
 
-  /// The run's material LUT, the CCDB cache's; null before the first timeframe.
-  [[nodiscard]] const o2::base::MatLayerCylSet* materialLut() const
-    requires WithMaterial
-  {
-    return mMaterial.lut();
-  }
-
  private:
-  Conditions<detectors::TRKFT3, false> mTrk;
-  [[no_unique_address]] MaterialConditionOf<detectors::TRKFT3TOF, WithMaterial> mMaterial;
+  Conditions<detectors::TRKFT3> mTrk;
 };
 
 } // namespace o2::gtrk::workflow

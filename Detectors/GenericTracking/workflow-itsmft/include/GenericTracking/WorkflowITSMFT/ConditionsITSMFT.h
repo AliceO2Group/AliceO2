@@ -32,7 +32,6 @@
 #include "GenericTracking/Detectors/MFT.h"
 #include "GenericTracking/Workflow/Conditions.h"
 #include "GenericTracking/Workflow/DataSpecs.h"
-#include "GenericTracking/Workflow/MaterialLUT.h"
 
 #include "DataFormatsITSMFT/DPLAlpideParam.h"
 #include "DetectorsBase/GRPGeomHelper.h"
@@ -67,9 +66,9 @@ template <DetectorLayout Det>
 using AlpideParamOf = o2::itsmft::DPLAlpideParam<std::same_as<Det, detectors::MFT> ? o2::detectors::DetID::MFT : o2::detectors::DetID::ITS>;
 
 /// The ITS's, ITS3's and the MFT's.
-template <DetectorLayout Det, bool WithMaterial, ConditionsHolder Holder>
+template <DetectorLayout Det, ConditionsHolder Holder>
   requires std::same_as<Det, detectors::ITS> || std::same_as<Det, detectors::ITS3> || std::same_as<Det, detectors::MFT>
-class Conditions<Det, WithMaterial, Holder>
+class Conditions<Det, Holder>
 {
   static constexpr bool kITS3 = std::same_as<Det, detectors::ITS3>;
   static constexpr bool kITS = std::same_as<Det, detectors::ITS> || kITS3; ///< the ITS's GeometryTGeo and frames
@@ -84,7 +83,6 @@ class Conditions<Det, WithMaterial, Holder>
     const auto detector = origin().template as<std::string>();
     inputs.emplace_back(inputBinding<Det>("geomTGeo"), origin(), "GEOMTGEO", 0, o2::framework::Lifetime::Condition, o2::framework::ccdbParamSpec(detector + "/Config/Geometry"));
     inputs.emplace_back(inputBinding<Det>("alpideParam"), origin(), "ALPIDEPARAM", 0, o2::framework::Lifetime::Condition, o2::framework::ccdbParamSpec(detector + "/Config/AlpideParam"));
-    MaterialConditionOf<Det, WithMaterial>::declare(inputs);
   }
 
   static constexpr bool kMeanVertex = true;
@@ -113,15 +111,11 @@ class Conditions<Det, WithMaterial, Holder>
     }
     pc.inputs().get<GeometryTGeoType*>(inputBinding<Det>("geomTGeo").c_str());
     pc.inputs().get<AlpideParamOf<Det>*>(inputBinding<Det>("alpideParam").c_str()); // the CCDB fetcher updates the singleton
-    MaterialConditionOf<Det, WithMaterial>::checkUpdates(pc);
   }
 
   /// Whether \a matcher was one of these conditions, then taken.
   bool finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj)
   {
-    if (mMaterial.finaliseCCDB(matcher, obj)) {
-      return true;
-    }
     if constexpr (kOwnDevice) {
       if (o2::base::GRPGeomHelper::instance().finaliseCCDB(matcher, obj)) {
         return true;
@@ -170,18 +164,10 @@ class Conditions<Det, WithMaterial, Holder>
     }
   }
 
-  /// The run's material LUT, the CCDB cache's; null before the first timeframe.
-  [[nodiscard]] const o2::base::MatLayerCylSet* materialLut() const
-    requires WithMaterial
-  {
-    return mMaterial.lut();
-  }
-
  private:
   using GeometryTGeoType = std::conditional_t<kITS, o2::its::GeometryTGeo, o2::mft::GeometryTGeo>;
 
   std::shared_ptr<o2::base::GRPGeomRequest> mRequest; ///< the run-wide conditions' request, in a device of its own
-  [[no_unique_address]] MaterialConditionOf<Det, WithMaterial> mMaterial;
 };
 
 } // namespace o2::gtrk::workflow

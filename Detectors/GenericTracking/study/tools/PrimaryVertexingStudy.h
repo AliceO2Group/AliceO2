@@ -272,7 +272,7 @@ PrimaryVertexingResult primaryVertexStudy(const PrimaryVertexStudyOptions& optio
   const std::span<const TrackReferenceRecord<Det>> references{published.references};
   HitTimeResolution<Det> resolution{};
   if constexpr (kFineTime) {
-    resolution = workflow::Conditions<Det, true>::hitTimeResolutionPS();
+    resolution = workflow::Conditions<Det>::hitTimeResolutionPS();
   }
   detail::TaskArena arena(std::max(recoParam<Det>().threads, 0));
   std::vector<PrimaryVertexCandidateRecord> candidates;

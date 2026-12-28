@@ -616,7 +616,7 @@ template <DetectorLayout Det>
     auto& pool = *std::pmr::new_delete_resource();
     HitTimeResolution<Det> resolution{};
     if constexpr (kPrimaryVertexFineTime<Det>) {
-      resolution = workflow::Conditions<Det, true>::hitTimeResolutionPS();
+      resolution = workflow::Conditions<Det>::hitTimeResolutionPS();
     }
     const auto vertexed = runPrimaryVertexing<Det>(event.propagator, *event.geometry, *event.frame, records, offsets, references, event.beamLine, resolution, pvertexParam<Det>(), *event.arena, pool);
     const auto& vertices = vertexed.vertices;
@@ -1437,7 +1437,7 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
   // Each layer's TOF hit resolution [ps] (0 off the TOF's layers).
   std::vector<Scalar> tofResolution(static_cast<std::size_t>(Detector<Det>::nLayers), 0.F);
   if constexpr (std::same_as<Det, detectors::TRKFT3TOF>) {
-    const auto resolution = workflow::Conditions<Det, true>::hitTimeResolutionPS();
+    const auto resolution = workflow::Conditions<Det>::hitTimeResolutionPS();
     tofResolution.assign(resolution.begin(), resolution.end());
   }
   // A track's particle's species, none without a particle (noise).

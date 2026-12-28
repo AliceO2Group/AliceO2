@@ -790,7 +790,8 @@ class Tracker
 
   /// What one iteration grew, back to the pool at its end, after its
   /// observers: the slices' storage -- the
-  /// scratch, the stages' staging and chunk lists, the road counts, the
+  /// scratch, the staging and chunk lists a failed slice left
+  /// (`releasePlacedStaging`), the road counts, the
   /// records -- and the selection's records' and the follows'. Kept from one iteration
   /// to the next, each buffer would hold the largest size any iteration gave
   /// it, whichever shape the next one has. The staging sizes the estimator
@@ -1350,6 +1351,7 @@ class Tracker
     assert(iteration < mIterations.size() && mUsed.size() == frame.size());
     const profile::Zone zone{Phase::kSlices};
     mIteration = iteration;
+    mLastSlice = owner.coreBlocks.end == frame.grid().geometry().blockCount();
     const StageStatus status = guardOutOfMemory([&] {
       auto result = StageStatus::kComplete;
       {
@@ -1366,6 +1368,10 @@ class Tracker
           }
           return mTrackletStage.run(mScratch.tracklets(), mChunkSize, stage);
         });
+        if (result == StageStatus::kComplete) {
+          mStagingHighWater = std::max(mStagingHighWater, mTrackletStage.stagingCapacity());
+          releasePlacedStaging(mTrackletStage);
+        }
         if (result == StageStatus::kComplete && ends.open) {
           // Each source's tracklets in (link, lambda, target) order, which the
           // triplet stage searches; ContinuingTracklets sorts them staged.
@@ -1387,7 +1393,6 @@ class Tracker
     });
     if (status == StageStatus::kComplete) {
       mTrackletHighWater = std::max(mTrackletHighWater, mScratch.tracklets().size());
-      mStagingHighWater = std::max(mStagingHighWater, mTrackletStage.stagingCapacity());
     }
     const bool complete = status == StageStatus::kComplete;
     return {
@@ -1563,11 +1568,15 @@ class Tracker
     const auto& fitted = mIterations[owner];
     std::optional<profile::Zone> setup{std::in_place, Phase::kRoadFitSetup};
     records.prepare(roads);
-    return withRoadFitVariant(fitted, [&]<bool BeamLine, bool LastStepAllowance, bool Size>(std::bool_constant<BeamLine>, std::bool_constant<LastStepAllowance>, std::bool_constant<Size>) {
+    const auto result = withRoadFitVariant(fitted, [&]<bool BeamLine, bool LastStepAllowance, bool Size>(std::bool_constant<BeamLine>, std::bool_constant<LastStepAllowance>, std::bool_constant<Size>) {
       const RoadFitStage<Det, BeamLine, LastStepAllowance, Size> stage{fitted, frame, *mGeometry, mPropagator, mScratch.tracklets(), mScratch.triplets(), mRoads.walk(mScratch.triplets(), mScratch.neighbours())};
       setup.reset();
       return mRecordStage.run(records, fitChunk(roads), stage);
     });
+    if (result == StageStatus::kComplete) {
+      releasePlacedStaging(mRecordStage);
+    }
+    return result;
   }
 
   /// The slice's roads, fitted, into the selection.
@@ -1637,6 +1646,7 @@ class Tracker
     });
     if (result == StageStatus::kComplete) {
       mTripletHighWater = std::max(mTripletHighWater, triplets.size());
+      releasePlacedStaging(mTripletStage);
     }
     return result;
   }
@@ -1684,8 +1694,20 @@ class Tracker
     const auto result = mNeighbourStage.run(neighbours, mChunkSize, LayeredNeighbours{stage, boundaries});
     if (result == StageStatus::kComplete) {
       mNeighbourHighWater = std::max(mNeighbourHighWater, neighbours.size());
+      releasePlacedStaging(mNeighbourStage);
     }
     return result;
+  }
+
+  /// \a stage's staging back to the pool once its output is placed, in the
+  /// iteration's last slice: nothing reads it after. An earlier slice's stays
+  /// for the next slice, which would only allocate it again.
+  template <typename Stage>
+  void releasePlacedStaging(Stage& stage) noexcept
+  {
+    if (mLastSlice) {
+      stage.releaseStorage();
+    }
   }
 
   /// body(i) for every i in [0, count) on the host threads, in chunks of the
@@ -1750,6 +1772,7 @@ class Tracker
   std::vector<SearchWindowParams> mWindowSettings;
   std::vector<IterationParameters<Det>> mIterations;
   std::uint32_t mIteration = 0U;
+  bool mLastSlice = false; ///< the running slice is the timeframe's last (`releasePlacedStaging`)
   SeedingVertex mBeamLine;
   TrackletInputs<Det> mTrackletInputs;
   SliceObserver mSliceObserver;

@@ -31,6 +31,11 @@
 
 class TGeoNavigator;
 
+namespace o2::base
+{
+class MatLayerCylSet;
+} // namespace o2::base
+
 namespace o2::gtrk::tools
 {
 
@@ -45,6 +50,14 @@ namespace o2::gtrk::tools
 /// navigator. Each item writes its own result, so the split does not move
 /// it.
 void forEachOnNavigators(std::size_t count, std::int32_t threads, const std::function<void(std::size_t, TGeoNavigator*)>& work);
+
+/// Appends to \a part \a lut's shells between the radii \a rMin and \a rMax,
+/// each whole along r and, along z, the cells that hold |z| < \a zHalf [cm]:
+/// their values as they are, the azimuth slices \a lut has merged taken apart
+/// again, as `optimizePhiSlices` would average cells that differ. \a part is
+/// under construction: its shells, appended outward, still want
+/// `finalizeStructures` and `flatten`.
+void appendShells(const o2::base::MatLayerCylSet& lut, double rMin, double rMax, double zHalf, o2::base::MatLayerCylSet& part);
 
 /// Each barrel layer's material band (LayerBand) from the geometry in
 /// gGeoManager: for each of the layer's sensors the outermost volume above it

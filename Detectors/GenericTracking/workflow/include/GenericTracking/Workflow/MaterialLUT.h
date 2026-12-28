@@ -25,20 +25,25 @@
 /// sensors (`detail::lutBands`). O2's global LUT, `GLO/Param/MatLUT`, has no
 /// such runs and stays the rest of the reconstruction's.
 ///
-/// `MaterialCondition<Det>` is the condition input `Conditions<Det, true>`
-/// holds (Conditions.h): the devices that track fetch it, the measurement
-/// producer and the MC vertex reader (`Conditions<Det>`) hold
-/// `NoMaterialCondition` in its place and fetch nothing. The LUT arrives
-/// through `finaliseCCDB`, rectified as GRPGeomHelper rectifies
-/// `GLO/Param/MatLUT`, and the CCDB cache owns it; inside the GPU
-/// reconstruction too, as one of the detector's own inputs. Offline, from a
-/// CCDB snapshot through DPL's `--condition-remap`; a program without DPL
-/// (the bench) reads the same path through `o2::ccdb::BasicCCDBManager`.
+/// The ITS's track adaptor reads one part of the ITS's only, in front of the
+/// sensors a track can start on: a LUT of its own, `ITS/Param/MatLUTInner`,
+/// the material bands of their layers, which the builder cuts from the ITS's
+/// and writes beside it. The two go to the CCDB together.
+///
+/// A LUT is large, and constant over the run: a device declares it as
+/// an input (`materialLutInput`, `innerMaterialLutInput`) and unpacks it
+/// where it needs it (`takeMaterialLut`), past DPL's cache of condition
+/// objects, which would keep it for the rest of the run. A device that needs
+/// only the link material takes the producer's (DataSpecs.h's
+/// `kLinkMaterial`) and declares none. Offline, from a CCDB snapshot through
+/// DPL's `--condition-remap`; a program without DPL (the bench) reads the same
+/// path through `o2::ccdb::BasicCCDBManager`.
 
 #ifndef GTRK_WORKFLOWS_MATERIALLUT_H_
 #define GTRK_WORKFLOWS_MATERIALLUT_H_
 
 #include "GenericTracking/Base/LayerSpec.h"
+#include "GenericTracking/Detectors/ITS.h"
 #include "GenericTracking/Detectors/MFT.h"
 #include "GenericTracking/Detectors/TRKFT3.h"
 #include "GenericTracking/Detectors/TRKFT3TOF.h"
@@ -46,17 +51,22 @@
 
 #include "DetectorsBase/MatLayerCylSet.h"
 #include "Framework/CCDBParamSpec.h"
-#include "Framework/ConcreteDataMatcher.h"
+#include "Framework/DataRefUtils.h"
 #include "Framework/InputRecord.h"
 #include "Framework/InputSpec.h"
 #include "Framework/ProcessingContext.h"
+#include "Framework/SerializationMethods.h"
 #include "Headers/DataHeader.h"
 
 #include <fairlogger/Logger.h>
 
 #include <concepts>
+#include <cstdint>
+#include <format>
+#include <memory>
+#include <stdexcept>
 #include <string>
-#include <vector>
+#include <string_view>
 
 namespace o2::gtrk::workflow
 {
@@ -69,45 +79,43 @@ template <DetectorLayout Det>
   return detectorOrigin<Det>().template as<std::string>() + (std::same_as<Det, detectors::TRKFT3TOF> ? "/Param/MatLUTTOF" : "/Param/MatLUT");
 }
 
-/// \a Det's material LUT as a condition input (see above).
+/// The CCDB path of the ITS's adaptor's LUT (see above).
+[[nodiscard]] inline std::string innerMaterialLutPath() { return materialLutPath<detectors::ITS>() + "Inner"; }
+
+/// The ITS's layers a track's innermost cluster can be on, from the first: a
+/// track holds at least 4 clusters, two triplets, each on a layer of its own.
+inline constexpr std::uint32_t kInnermostLayers = Detector<detectors::ITS>::nLayers - 3;
+
+/// A device's binding of its material LUT.
+inline constexpr std::string_view kMaterialLutBinding{"materialLut"};
+
+/// \a Det's material LUT as a condition input.
 template <DetectorLayout Det>
-class MaterialCondition
+[[nodiscard]] o2::framework::InputSpec materialLutInput()
 {
- public:
-  /// Declares the input: called last by the holding `Conditions`'
-  /// constructor, so that the LUT's input follows the others.
-  static void declare(std::vector<o2::framework::InputSpec>& inputs) { inputs.emplace_back(inputBinding<Det>(kBinding), detectorOrigin<Det>(), "MATLUT", 0, o2::framework::Lifetime::Condition, o2::framework::ccdbParamSpec(materialLutPath<Det>())); }
+  return {inputBinding<Det>(kMaterialLutBinding), detectorOrigin<Det>(), "MATLUT", 0, o2::framework::Lifetime::Condition, o2::framework::ccdbParamSpec(materialLutPath<Det>())};
+}
 
-  /// At the top of the device's run: delivers a new one through finaliseCCDB.
-  static void checkUpdates(o2::framework::ProcessingContext& pc) { pc.inputs().get<o2::base::MatLayerCylSet*>(inputBinding<Det>(kBinding).c_str()); }
+/// The ITS's adaptor's.
+[[nodiscard]] inline o2::framework::InputSpec innerMaterialLutInput()
+{
+  return {inputBinding<detectors::ITS>(kMaterialLutBinding), detectorOrigin<detectors::ITS>(), "MATLUTINNER", 0, o2::framework::Lifetime::Condition, o2::framework::ccdbParamSpec(innerMaterialLutPath())};
+}
 
-  /// Whether \a matcher is the LUT, which is then taken.
-  bool finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj)
-  {
-    if (!(matcher == o2::framework::ConcreteDataMatcher(detectorOrigin<Det>(), "MATLUT", 0))) {
-      return false;
-    }
-    mLut = o2::base::MatLayerCylSet::rectifyPtrFromFile(static_cast<o2::base::MatLayerCylSet*>(obj));
-    LOGP(info, "{}'s material LUT from the CCDB ({})", Det::name, materialLutPath<Det>());
-    return true;
+/// The device's material LUT, unpacked from the timeframe's message, which
+/// every timeframe brings: the caller's own, whose memory goes with it.
+template <DetectorLayout Det>
+[[nodiscard]] std::unique_ptr<const o2::base::MatLayerCylSet> takeMaterialLut(o2::framework::ProcessingContext& pc)
+{
+  using o2::base::MatLayerCylSet;
+  std::unique_ptr<MatLayerCylSet> lut = o2::framework::DataRefUtils::as<o2::framework::CCDBSerialized<MatLayerCylSet>>(pc.inputs().get(inputBinding<Det>(kMaterialLutBinding)));
+  if (!lut) {
+    throw std::runtime_error(std::format("{}: no material LUT in the CCDB's message", Det::name));
   }
-
-  /// The CCDB cache's; null before the first timeframe.
-  [[nodiscard]] const o2::base::MatLayerCylSet* lut() const { return mLut; }
-
- private:
-  static constexpr const char* kBinding = "gtrkMatLUT";
-
-  const o2::base::MatLayerCylSet* mLut = nullptr;
-};
-
-/// What a `Conditions` without the material LUT holds in its place: no
-/// input, nothing fetched.
-struct NoMaterialCondition {
-  static void declare(std::vector<o2::framework::InputSpec>& /*inputs*/) {}
-  static void checkUpdates(o2::framework::ProcessingContext& /*pc*/) {}
-  static bool finaliseCCDB(o2::framework::ConcreteDataMatcher& /*matcher*/, void* /*obj*/) { return false; }
-};
+  MatLayerCylSet::rectifyPtrFromFile(lut.get());
+  LOGP(info, "{}'s material LUT from the CCDB: {} shells to r {:.1f} cm, {:.0f} MB", Det::name, lut->getNLayers(), lut->getRMax(), static_cast<double>(lut->getFlatBufferSize()) / 1e6);
+  return lut;
+}
 
 } // namespace o2::gtrk::workflow
 

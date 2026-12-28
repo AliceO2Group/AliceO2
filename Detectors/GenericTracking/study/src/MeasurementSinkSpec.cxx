@@ -34,6 +34,7 @@
 #include "GenericTracking/Workflow/BeamLine.h"
 #include "GenericTracking/Workflow/DataSpecs.h"
 #include "GenericTracking/Workflow/GridConfig.h"
+#include "GenericTracking/Workflow/MaterialLUT.h"
 #include "GenericTracking/Workflow/ModelConditions.h"
 #include "GenericTracking/Workflow/RecoParam.h"
 #include "GenericTracking/Workflow/TrackingInterface.h"
@@ -2330,11 +2331,10 @@ class OriginZTally
 /// if a good track is its; each further good track of it is a **clone**.
 /// \a tracked, the comparisons, gets the tracks of a complete run first. The
 /// run is \a interface's; its timeframe ends with the caller's guard.
-void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const RecoSettings& param, const VertexConstraint& beamSpot, std::span<const SeedingVertex> vertices, std::span<const TruthRow> truthRows, const ParticleTable& truth, const Funnel* funnel, const ComparisonSettings& findableRule, workflow::TrackingInterface<Det>& interface, const std::function<void(const TrackStore<Det>&)>& tracked = {}, const TrueCrossings& crossings = {})
+void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const RecoSettings& param, const VertexConstraint& beamSpot, std::span<const SeedingVertex> vertices, std::span<const TruthRow> truthRows, const ParticleTable& truth, const Funnel* funnel, const ComparisonSettings& findableRule, workflow::TrackingInterface<Det>& interface, const o2::base::MatLayerCylSet& material, const std::function<void(const TrackStore<Det>&)>& tracked = {}, const TrueCrossings& crossings = {})
 {
   const auto* label = interface.trackerLabel().c_str();
   const auto& tracking = interface.tracking();
-  const auto& material = interface.material();
   const auto* scattering = &interface.linkMaterial();
   // Findable by the comparison's rule (isFindable): the funnel's, the QA's.
   const auto first = workflow::iterationSettings(param, 0);
@@ -2906,7 +2906,7 @@ std::unique_ptr<study::HitFile> openHits(const std::string& path, const std::str
 class MeasurementSinkTask : public Task
 {
  public:
-  MeasurementSinkTask(bool useMC, bool withVertices, TrackerProducts products, std::shared_ptr<workflow::Conditions<Det, true>> conditions)
+  MeasurementSinkTask(bool useMC, bool withVertices, TrackerProducts products, std::shared_ptr<workflow::Conditions<Det>> conditions)
     : mUseMC(useMC),
       mWithVertices(withVertices),
       mTrackerProducts(products),
@@ -3045,9 +3045,14 @@ class MeasurementSinkTask : public Task
     LOGP(info, "{}: the timeframe at orbit {}", Det::name, pc.services().get<o2::framework::TimingInfo>().firstTForbit);
     // The trackers are built for the timeframe's beam line and grid, again when they change.
     const auto input = workflow::readTimeframe<Det>(pc, mWithVertices);
-    if (mInterface.configureFor(*mConditions, input.shipped)) {
+    if (mInterface.configureFor(*mConditions, input.shipped, *input.material)) {
       observeTracker();
     }
+    // The true crossings' material and the truth's fits walk the LUT itself.
+    if (!mMaterialLut) {
+      mMaterialLut = workflow::takeMaterialLut<Det>(pc);
+    }
+    const auto& materialLut = *mMaterialLut;
     const auto& columns = input.columns;
     const auto offsets = input.offsets;
 
@@ -3166,7 +3171,7 @@ class MeasurementSinkTask : public Task
         .timeframe = mTimeframe,
         .frame = &frame,
         .geometry = &mInterface.tracking(),
-        .material = &mInterface.material(),
+        .material = &materialLut,
         .propagator = mInterface.propagator(),
         .beamLine = mInterface.beamLine(),
         .rows = comparisonRows,
@@ -3214,10 +3219,10 @@ class MeasurementSinkTask : public Task
     // against the truth, from its first slice, and with MC the stage funnel.
     mObservers.summaries.clear();
     if (mTruthReports) {
-      mObservers.openStage = [&](const Controller& tracker, std::uint32_t iteration, std::optional<StageTruth>& stage) { stage.emplace(frame, tracker, iteration, param, propagator, truePairs, comparisonRows, comparisonParticles, mInterface.linkMaterial(), &mInterface.material(), crossingsOf); };
+      mObservers.openStage = [&](const Controller& tracker, std::uint32_t iteration, std::optional<StageTruth>& stage) { stage.emplace(frame, tracker, iteration, param, propagator, truePairs, comparisonRows, comparisonParticles, mInterface.linkMaterial(), &materialLut, crossingsOf); };
     }
     if (!comparisonRows.empty() && mTruthReports) {
-      reportTrueRoadChi2(frame, param, mInterface.tracker(), truePairs, comparisonParticles, mInterface.tracking(), mInterface.material(), propagator, crossingsOf, mInterface.linkMaterial());
+      reportTrueRoadChi2(frame, param, mInterface.tracker(), truePairs, comparisonParticles, mInterface.tracking(), materialLut, propagator, crossingsOf, mInterface.linkMaterial());
     }
     // O2's tracks of this timeframe as rows, once, for the comparison and
     // the QA, with MC.
@@ -3259,7 +3264,7 @@ class MeasurementSinkTask : public Task
             return;
           }
           const auto& funnel = mObservers.funnel;
-          reportFakeAnatomy(frame, param, comparisonRows, comparisonParticles, funnel.has_value() ? &*funnel : nullptr, mInterface.tracker(), tracks, mInterface.tracking(), mInterface.material(), propagator, mInterface.trackerLabel().c_str());
+          reportFakeAnatomy(frame, param, comparisonRows, comparisonParticles, funnel.has_value() ? &*funnel : nullptr, mInterface.tracker(), tracks, mInterface.tracking(), materialLut, propagator, mInterface.trackerLabel().c_str());
         };
       }
       if (mO2Tracks && !mUseMC) {
@@ -3279,7 +3284,7 @@ class MeasurementSinkTask : public Task
       }
       funnel.emplace(frame, comparisonRows, comparisonParticles, findableRule(), seedingVertex(beamSpot), std::move(minPtGeV));
       // The refused roads refitted for their reason, as the bench's funnel.
-      funnel->setRoadFit(mInterface.tracking(), mInterface.material(), propagator);
+      funnel->setRoadFit(mInterface.tracking(), materialLut, propagator);
     };
     const auto funnelOf = [](const std::optional<Funnel>& funnel) { return funnel.has_value() ? &*funnel : nullptr; };
     // --compare-tracks: the device's products against this tracker's, before
@@ -3296,7 +3301,7 @@ class MeasurementSinkTask : public Task
       };
     };
     makeFunnel(mObservers.funnel);
-    measureTracks(frame, bounds, param, beamSpot, seeds, comparisonRows, comparisonParticles, funnelOf(mObservers.funnel), findableRule(), mInterface, withDevice(withStudies(withQA(comparisons()))), crossingsOf);
+    measureTracks(frame, bounds, param, beamSpot, seeds, comparisonRows, comparisonParticles, funnelOf(mObservers.funnel), findableRule(), mInterface, materialLut, withDevice(withStudies(withQA(comparisons()))), crossingsOf);
     if (mTruthOutput) {
       // The first iteration's.
       if (!mObservers.summaries.empty()) {
@@ -3850,7 +3855,7 @@ class MeasurementSinkTask : public Task
   {
     constexpr double kNSPerPS = 1.e-3;
     const double startNS = static_cast<double>(orbit) * o2::constants::lhc::LHCOrbitNS;
-    const double endNS = startNS + (kNSPerPS * static_cast<double>(workflow::timeframeDurationPS(workflow::Conditions<Det, true>::orbitsPerTimeframe())));
+    const double endNS = startNS + (kNSPerPS * static_cast<double>(workflow::timeframeDurationPS(workflow::Conditions<Det>::orbitsPerTimeframe())));
     ParticleTable particles = measured;
     std::unordered_set<std::uint64_t> collisions;
     const auto& records = mContext->getEventRecords();
@@ -4526,7 +4531,8 @@ class MeasurementSinkTask : public Task
   workflow::TrackingInterface<Det> mInterface;               ///< the tracking: geometry, material, tracker, seeding vertexer (TrackingInterface.h)
   std::unique_ptr<o2::steer::DigitizationContext> mContext;
   std::unique_ptr<o2::steer::MCKinematicsReader> mKinematics;
-  std::shared_ptr<workflow::Conditions<Det, true>> mConditions; ///< the run's field, geometry, MeanVertex and material LUT (Conditions.h)
+  std::shared_ptr<workflow::Conditions<Det>> mConditions;       ///< the run's field, geometry and frames (Conditions.h)
+  std::unique_ptr<const o2::base::MatLayerCylSet> mMaterialLut; ///< from the first timeframe on, for the walks through it
   std::ofstream mTruthOutput;
   std::unique_ptr<o2::utils::TreeStreamRedirector> mQAOutput; ///< --qa-output's file; none without it
   /// The tracker's observers over one timeframe: the open iteration's stage
@@ -4575,7 +4581,8 @@ DataProcessorSpec getMeasurementSinkSpec<Det>(bool useMC, bool withVertices, Tra
     inputs.emplace_back("deviceSeedingVertices", workflow::gDataOrigin, workflow::description<Det>(workflow::kSeedingVertices), 0, Lifetime::Timeframe);
     inputs.emplace_back("deviceSeedingContributors", workflow::gDataOrigin, workflow::description<Det>(workflow::kSeedingVertexContributors), 0, Lifetime::Timeframe);
   }
-  const auto conditions = std::make_shared<workflow::Conditions<Det, true>>(inputs);
+  const auto conditions = std::make_shared<workflow::Conditions<Det>>(inputs);
+  inputs.push_back(workflow::materialLutInput<Det>());
   workflow::ModelConditions<Det>::declare(inputs);
 
   DataProcessorSpec spec{

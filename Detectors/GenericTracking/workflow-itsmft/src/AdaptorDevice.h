@@ -34,6 +34,7 @@
 #include "GenericTracking/Workflow/DataSpecs.h"
 #include "GenericTracking/Workflow/GeometryProvider.h"
 #include "GenericTracking/Workflow/GridConfig.h"
+#include "GenericTracking/Workflow/MaterialLUT.h"
 #include "GenericTracking/Workflow/O2Parameters.h"
 #include "GenericTracking/Workflow/RecoParam.h"
 #include "GenericTracking/WorkflowITSMFT/AdaptorSpec.h"
@@ -117,9 +118,11 @@ void publishConfiguration(o2::framework::ProcessingContext& pc, bool& published)
   pc.outputs().snapshot(o2::framework::Output{"META", metaDescription<Det>(), 0}, md);
 }
 
-/// The adaptor's conditions: the ITS's with its material LUT.
-template <DetectorLayout Det>
-using AdaptorConditions = Conditions<Det, std::same_as<Det, detectors::ITS>>;
+/// The material in front of an ITS track's innermost sensor.
+struct InnerMaterial {
+  std::unique_ptr<const o2::base::MatLayerCylSet> lut; ///< the adaptor's (MaterialLUT.h's `innerMaterialLutPath`), from the first timeframe on
+  std::array<LayerBand, kInnermostLayers> bands{};     ///< its layers' material bands (`lutBand`)
+};
 
 /// The device's own inputs and conditions, both detectors'.
 template <DetectorLayout Det>
@@ -129,7 +132,7 @@ class AdaptorTask : public o2::framework::Task
   using Record = TrackRecord<Det>;
   static constexpr bool kITS = std::same_as<Det, detectors::ITS>;
 
-  AdaptorTask(bool useMC, bool staggered, std::shared_ptr<AdaptorConditions<Det>> conditions)
+  AdaptorTask(bool useMC, bool staggered, std::shared_ptr<Conditions<Det>> conditions)
     : mUseMC(useMC), mStaggered(staggered), mConditions(std::move(conditions)) {}
 
   void init(o2::framework::InitContext& ic) final { mConditions->init(ic); }
@@ -152,10 +155,10 @@ class AdaptorTask : public o2::framework::Task
       // The run's geometry, as the tracker's (TrackingInterface::configure).
       mGeometry = std::make_unique<TrackingGeometry<Det>>(*makeGeometry<Det>(mConditions->measurementDepthsCM()));
       if constexpr (kITS) {
-        if (mConditions->materialLut() == nullptr) {
-          LOGP(fatal, "no material LUT from the CCDB ({})", materialLutPath<Det>());
+        mInnerMaterial.lut = takeMaterialLut<Det>(pc);
+        for (std::uint32_t layer = 0; layer < kInnermostLayers; ++layer) {
+          mInnerMaterial.bands[layer] = o2::gtrk::detail::lutBand<Det>(*mInnerMaterial.lut, static_cast<LayerID>(layer));
         }
-        mBands = o2::gtrk::detail::lutBands<Det>(*mConditions->materialLut());
       }
     }
     const auto orbit = pc.services().get<o2::framework::TimingInfo>().firstTForbit;
@@ -236,7 +239,7 @@ class AdaptorTask : public o2::framework::Task
       out.record = track;
       out.track = o2::its::TrackITS{toTrackParCov(record.state, mGeometry->planeOf(record.state), alpha, bz)};
       const auto innerLayer = mGeometry->surface(record.state.surface).layer;
-      adaptor::addInnerBandScattering(out.track, *mConditions->materialLut(), static_cast<float>(o2::gtrk::detail::innerFace<Det>(mBands, innerLayer)));
+      adaptor::addInnerBandScattering(out.track, *mInnerMaterial.lut, static_cast<float>(mInnerMaterial.bands.at(innerLayer).low));
       const double outerAlpha = frameAlpha(record.outwardState, geometry->getSensorRefAlpha(static_cast<std::int32_t>(record.outwardState.surface)));
       out.track.getParamOut() = toTrackParCov(record.outwardState, mGeometry->planeOf(record.outwardState), outerAlpha, bz);
       out.track.setChi2(record.chi2);
@@ -440,10 +443,10 @@ class AdaptorTask : public o2::framework::Task
   bool mUseMC = false;
   bool mStaggered = false;
   bool mConfigurationPublished = false;
-  std::shared_ptr<AdaptorConditions<Det>> mConditions;    ///< the run's geometry, field, frames and orbits per timeframe; the ITS's material LUT
+  std::shared_ptr<Conditions<Det>> mConditions;           ///< the run's geometry, field, frames and orbits per timeframe
   std::unique_ptr<const TrackingGeometry<Det>> mGeometry; ///< the planes the tracker's states are bound to
-  /// The ITS's layers' material bands in its LUT (`lutBands`); none for the MFT.
-  [[no_unique_address]] std::conditional_t<kITS, std::array<LayerBand, Detector<Det>::nLayers>, std::monostate> mBands{};
+  /// The ITS's; none for the MFT.
+  [[no_unique_address]] std::conditional_t<kITS, InnerMaterial, std::monostate> mInnerMaterial{};
   const o2::itsmft::TopologyDictionary* mDictionary = nullptr; ///< the CCDB cache's: the clusters' pixel counts
 };
 
@@ -482,7 +485,10 @@ o2::framework::DataProcessorSpec getAdaptorSpec(bool useMC, bool staggered)
       outputs.emplace_back(origin, "VERTICESMCPUR", 0, Lifetime::Timeframe);
     }
   }
-  const auto conditions = std::make_shared<adaptor::AdaptorConditions<Det>>(inputs);
+  const auto conditions = std::make_shared<Conditions<Det>>(inputs);
+  if constexpr (kITS) {
+    inputs.push_back(innerMaterialLutInput());
+  }
   return DataProcessorSpec{
     .name = deviceName<Det>("adaptor"),
     .inputs = inputs,

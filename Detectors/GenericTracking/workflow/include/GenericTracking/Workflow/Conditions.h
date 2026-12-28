@@ -11,7 +11,7 @@
 
 /// \file Conditions.h
 /// \brief The run's conditions for a GTRK device, per detector:
-///        `Conditions<Det, WithMaterial>`, declared here; the ITS's, ITS3's
+///        `Conditions<Det>`, declared here; the ITS's, ITS3's
 ///        and the MFT's in WorkflowITSMFT/ConditionsITSMFT.h, ALICE 3's in
 ///        WorkflowTRK/ConditionsTRK.h.
 ///
@@ -27,15 +27,14 @@
 /// - `init(ic)` in the device's init, `checkUpdates(pc)` at the top of its
 ///   run, `finaliseCCDB(matcher, obj)` forwarded from the device's;
 /// - held by the GPU reconstruction (`ConditionsHolder::kGPUReco`), only the
-///   detector's own, the material LUT among them: the GRPECS and the field
-///   are that device's (a second GRPGeomHelper request is fatal);
+///   detector's own: the GRPECS and the field are that device's (a second
+///   GRPGeomHelper request is fatal);
 /// - `frameTiming()`; `measurementDepthsCM()`, empty for 0 on every layer;
 ///   `origin()`, the detector's data origin; `kMeanVertex`, whether the
-///   detector's beam line is the run's MeanVertex (`GLO/Calib/MeanVertex`);
-/// - with `WithMaterial`, the material LUT (MaterialLUT.h) as one more
-///   condition, `materialLut()`: the devices that track, the measurement
-///   producer and the primary vertexer take it; the others (the default)
-///   fetch none.
+///   detector's beam line is the run's MeanVertex (`GLO/Calib/MeanVertex`).
+///
+/// The material LUT is not among them: a device that reads it takes it itself
+/// (MaterialLUT.h).
 
 #ifndef GTRK_WORKFLOWS_CONDITIONS_H_
 #define GTRK_WORKFLOWS_CONDITIONS_H_
@@ -44,7 +43,6 @@
 #include "GenericTracking/Base/LayerSpec.h"
 #include "GenericTracking/Detectors/ITS.h"
 #include "GenericTracking/Workflow/DataSpecs.h"
-#include "GenericTracking/Workflow/MaterialLUT.h"
 
 #include "DetectorsBase/GRPGeomHelper.h"
 #include "Framework/CCDBParamSpec.h"
@@ -63,7 +61,6 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 namespace o2::gtrk::workflow
@@ -76,14 +73,9 @@ namespace o2::gtrk::workflow
 enum class ConditionsHolder : std::uint8_t { kOwnDevice,
                                              kGPUReco };
 
-/// The conditions a device of \a Det reads (see above); with \a WithMaterial
-/// also the material LUT; held by \a Holder.
-template <DetectorLayout Det, bool WithMaterial = false, ConditionsHolder Holder = ConditionsHolder::kOwnDevice>
+/// The conditions a device of \a Det reads (see above), held by \a Holder.
+template <DetectorLayout Det, ConditionsHolder Holder = ConditionsHolder::kOwnDevice>
 class Conditions;
-
-/// The material LUT's condition a `Conditions` holds: the LUT's, or none.
-template <DetectorLayout Det, bool WithMaterial>
-using MaterialConditionOf = std::conditional_t<WithMaterial, MaterialCondition<Det>, NoMaterialCondition>;
 
 } // namespace o2::gtrk::workflow
 

@@ -79,7 +79,7 @@ template <DetectorLayout Det>
 class SecondaryVertexerTask : public o2::framework::Task
 {
  public:
-  using RunConditions = Conditions<Det, true>;
+  using RunConditions = Conditions<Det>;
 
   SecondaryVertexerTask(std::shared_ptr<RunConditions> conditions, bool fullRecords, bool useMC) : mConditions(std::move(conditions)), mFullRecords(fullRecords), mUseMC(useMC) {}
 
@@ -132,7 +132,7 @@ class SecondaryVertexerTask : public o2::framework::Task
     }
     const auto start = Clock::now();
     const auto input = readTimeframe<Det>(pc, false);
-    mModel.configureFor(input.shipped.beamLine, *mConditions);
+    mModel.configureFor(input.shipped.beamLine, *input.material, *mConditions);
     const TimeFrame<Det> frame{measurementView(input.columns), input.shipped.grid, input.offsets, &input.shipped.shapes};
     const Propagator prop{.bzKiloGauss = static_cast<Scalar>(nominalBzKiloGauss())};
     auto& pool = *mPool;
@@ -205,7 +205,7 @@ class SecondaryVertexerTask : public o2::framework::Task
   }
 
  private:
-  std::shared_ptr<RunConditions> mConditions; ///< the run's field, geometry and material LUT (Conditions.h)
+  std::shared_ptr<RunConditions> mConditions; ///< the run's field and geometry (Conditions.h)
   TrackModel<Det> mModel;                     ///< what the tracks are carried through
   /// Every per-timeframe array, released at the timeframe's end, bounded by
   /// GTRKReco<DET>.memoryLimitGB as the tracker's.
@@ -226,7 +226,7 @@ o2::framework::DataProcessorSpec getSecondaryVertexerSpec(bool fullRecords, bool
   inputs.emplace_back("vertices", gDataOrigin, description<Det>(kPrimaryVertices), 0, Lifetime::Timeframe);
   inputs.emplace_back("associations", gDataOrigin, description<Det>(kPrimaryVertexAssociations), 0, Lifetime::Timeframe);
   inputs.emplace_back("associationRanges", gDataOrigin, description<Det>(kPrimaryVertexAssociationRanges), 0, Lifetime::Timeframe);
-  const auto conditions = std::make_shared<Conditions<Det, true>>(inputs);
+  const auto conditions = std::make_shared<Conditions<Det>>(inputs);
   std::vector<OutputSpec> outputs{{gDataOrigin, kSecondaryPairs, 0, Lifetime::Timeframe},
                                   {gDataOrigin, kSecondaryCascades, 0, Lifetime::Timeframe},
                                   {gDataOrigin, kSecondaryThreeBodies, 0, Lifetime::Timeframe},

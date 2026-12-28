@@ -105,7 +105,7 @@ void trackTimeframe(o2::framework::ProcessingContext& pc, TrackingInterface<Det>
   std::optional<SelectedMeasurements> afterVertices;
   std::vector<SeedingVertex> trackingSeeds;
   const auto input = readTimeframe<Det>(pc, withVertices);
-  interface.configureFor(conditions, input.shipped);
+  interface.configureFor(conditions, input.shipped, *input.material);
   // The detector's frame selection (FrameSelection.h): the mask's frames,
   // published on every way out, the vertex cut's once it has run.
   using Selection = FrameSelectionOf<Det>::type;
@@ -195,7 +195,7 @@ template <DetectorLayout Det>
 class TrackerTask : public o2::framework::Task
 {
  public:
-  using RunConditions = Conditions<Det, true>;
+  using RunConditions = Conditions<Det>;
 
   TrackerTask(bool withVertices, std::shared_ptr<RunConditions> conditions)
     : mWithVertices(withVertices),
@@ -232,7 +232,7 @@ class TrackerTask : public o2::framework::Task
  private:
   bool mWithVertices = false;
   TrackingInterface<Det> mInterface;
-  std::shared_ptr<RunConditions> mConditions; ///< the run's field, geometry, MeanVertex and material LUT (Conditions.h)
+  std::shared_ptr<RunConditions> mConditions; ///< the run's field, geometry and frames (Conditions.h)
 };
 
 template <DetectorLayout Det>
@@ -241,7 +241,7 @@ o2::framework::DataProcessorSpec getTrackerSpec(bool withVertices)
   using namespace o2::framework;
   auto inputs = measurementInputs<Det>(withVertices);
   FrameSelectionOf<Det>::type::addMaskInputs(inputs);
-  const auto conditions = std::make_shared<Conditions<Det, true>>(inputs);
+  const auto conditions = std::make_shared<Conditions<Det>>(inputs);
   ModelConditions<Det>::declare(inputs);
   return DataProcessorSpec{
     .name = deviceName<Det>("tracker"),
@@ -259,7 +259,7 @@ template <DetectorLayout Det>
 class GPURecoTrackingOf final : public GPURecoTracking
 {
  public:
-  using RunConditions = Conditions<Det, true, ConditionsHolder::kGPUReco>;
+  using RunConditions = Conditions<Det, ConditionsHolder::kGPUReco>;
 
   /// No native seeds: the seeding vertices, where an iteration needs them, are
   /// the seeding vertexer's.

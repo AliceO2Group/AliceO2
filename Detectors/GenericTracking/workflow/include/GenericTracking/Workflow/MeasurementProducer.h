@@ -19,8 +19,11 @@
 
 #include "GenericTracking/Base/FrameTiming.h"
 #include "GenericTracking/Base/Geometry.h"
+#include "GenericTracking/Base/LayerEnvelopes.h"
 #include "GenericTracking/Base/TimeEstPS.h"
 #include "GenericTracking/Clustering/Cluster.h"
+#include "GenericTracking/Tracking/LinkMaterial.h"
+#include "GenericTracking/Tracking/LinkMaterialFill.h"
 #include "GenericTracking/Tracking/Measurement.h"
 #include "GenericTracking/Tracking/MeasurementGridBuilder.h"
 #include "GenericTracking/Workflow/BeamLine.h"
@@ -36,6 +39,7 @@
 
 #include "DataFormatsCalibration/MeanVertexObject.h"
 #include "Framework/CCDBParamSpec.h"
+#include "Framework/DataAllocator.h"
 #include "Framework/DataProcessorSpec.h"
 #include "Framework/Logger.h"
 #include "Framework/Task.h"
@@ -86,7 +90,8 @@ namespace o2::gtrk::workflow
 /// position: the float global position, with its transverse radius, azimuth
 /// and projected variances, is kept beside the bucket number until the scatter
 /// pass writes both out. It also ships the grid's layout and the beam line it
-/// was derived from (`MeasurementGeometry`, GTRK/<DET>MEASGEO), and subtracts
+/// was derived from (`MeasurementGeometry`, GTRK/<DET>MEASGEO) and the link
+/// material that sized it (`LinkMaterial`, GTRK/<DET>LINKMAT), and subtracts
 /// the beam line from every measurement's x and y.
 template <DetectorLayout Det>
 class MeasurementProducerTask : public o2::framework::Task
@@ -94,7 +99,7 @@ class MeasurementProducerTask : public o2::framework::Task
  public:
   using Selection = FrameSelectionOf<Det>::type;
 
-  MeasurementProducerTask(std::shared_ptr<Conditions<Det, true>> conditions, bool testsShapes) : mConditions(std::move(conditions)), mTestsShapes(testsShapes) {}
+  MeasurementProducerTask(std::shared_ptr<Conditions<Det>> conditions, bool testsShapes) : mConditions(std::move(conditions)), mTestsShapes(testsShapes) {}
 
   void init(o2::framework::InitContext& ic) final
   {
@@ -141,14 +146,23 @@ class MeasurementProducerTask : public o2::framework::Task
     if (!mGrid || beamLine != mBeamLine) {
       mBeamLine = beamLine;
       LOGP(info, "the beam line, subtracted from every measurement's x and y: {}", describe(mBeamLine));
-      const auto* lut = mConditions->materialLut();
-      if (lut == nullptr) {
-        throw std::runtime_error(std::format("{}: no material LUT from the CCDB ({})", Det::name, materialLutPath<Det>()));
+      // For the link material alone: gone with this block.
+      const auto lut = takeMaterialLut<Det>(pc);
+      // The link material, filled in the message its consumers read: one
+      // block, sent again every timeframe until the beam line changes.
+      auto message = pc.outputs().template makeVector<LinkMaterial<Det>>(linkMaterialOutput());
+      message.resize(1);
+      auto& material = message.front();
+      const auto filling = std::chrono::steady_clock::now();
+      const auto vertexZ = fillRunLinkMaterial<Det>(material, recoParam<Det>(), beamSpotConstraint(mBeamLine, recoParam<Det>()), *lut);
+      LOGP(info, "the link material: {} layers, {} links, vertices at z {:.2f} .. {:.2f} cm, {:.1f} MB, filled in {:.2f} s", LinkMaterial<Det>::kLayers, LinkMaterial<Det>::kLinks, vertexZ.low, vertexZ.high, sizeof(LinkMaterial<Det>) / 1e6, std::chrono::duration<double>(std::chrono::steady_clock::now() - filling).count());
+      const auto bands = o2::gtrk::detail::lutBands<Det>(*lut);
+      LOGP(info, "its layers' bands in the LUT's cells:\n{}", describeBands(bands, Detector<Det>::nBarrelLayers));
+      mGrid.emplace(makeGridGeometry<Det>(recoParam<Det>(), mBeamLine, mFrames, mConditions->orbitsPerTimeframe(), material));
+      if (mLinkMaterial) {
+        pc.outputs().pruneFromCache(*mLinkMaterial);
       }
-      // The trackers' link material, held only while the grid is derived.
-      const auto material = std::make_unique<LinkMaterial<Det>>();
-      fillRunLinkMaterial<Det>(*material, recoParam<Det>(), beamSpotConstraint(mBeamLine, recoParam<Det>()), *lut);
-      mGrid.emplace(makeGridGeometry<Det>(recoParam<Det>(), mBeamLine, mFrames, mConditions->orbitsPerTimeframe(), *material));
+      mLinkMaterial = pc.outputs().adoptContainer(linkMaterialOutput(), std::move(message), o2::framework::DataAllocator::CacheStrategy::Always);
       std::string cells;
       std::string frames;
       for (std::uint32_t layer = 0; layer < GridGeometry<Det>::kLayerCount; ++layer) {
@@ -160,6 +174,8 @@ class MeasurementProducerTask : public o2::framework::Task
            "the grid, derived from the iterations: {} blocks of {} from {} in {} parts of a ps (frames of length@first start in BC by layer: {}); "
            "phi x second cells by layer: {}; {} buckets",
            mGrid->blockCount(), mGrid->blockWidth(), mGrid->blockOrigin(), mGrid->partsPerPS(), frames, cells, mGrid->bucketCount());
+    } else {
+      pc.outputs().adoptFromCache(linkMaterialOutput(), *mLinkMaterial);
     }
     const auto clusters = pc.inputs().get<gsl::span<Cluster>>("clusters");
     if (clusters.size() > std::numeric_limits<std::uint32_t>::max()) {
@@ -299,13 +315,16 @@ class MeasurementProducerTask : public o2::framework::Task
   }
 
  private:
-  std::unique_ptr<const Geometry<Det>> mGeometry;     ///< placed on the first timeframe, once the conditions are in
-  BeamLine mBeamLine;                                 ///< the last timeframe's
-  std::optional<GridGeometry<Det>> mGrid;             ///< the grid's layout, derived from the configuration and mBeamLine
-  std::vector<FrameTiming> mFrames;                   ///< each layer's readout frames, from the conditions
-  std::shared_ptr<Conditions<Det, true>> mConditions; ///< the run's field, geometry, frames and material LUT (Conditions.h)
-  bool mTestsShapes = false;                          ///< whether a pass tests the cluster shapes, which takes the detector's band
-  const ClusterShapeBand* mShapeBand = nullptr;       ///< the CCDB cache's, with a pass that tests the shapes
+  [[nodiscard]] static o2::framework::Output linkMaterialOutput() { return {gDataOrigin, description<Det>(kLinkMaterial), 0}; }
+
+  std::unique_ptr<const Geometry<Det>> mGeometry;                     ///< placed on the first timeframe, once the conditions are in
+  BeamLine mBeamLine;                                                 ///< the last timeframe's
+  std::optional<GridGeometry<Det>> mGrid;                             ///< the grid's layout, derived from the configuration and mBeamLine
+  std::optional<o2::framework::DataAllocator::CacheId> mLinkMaterial; ///< the link material's message for mBeamLine, in DPL's cache
+  std::vector<FrameTiming> mFrames;                                   ///< each layer's readout frames, from the conditions
+  std::shared_ptr<Conditions<Det>> mConditions;                       ///< the run's field, geometry and frames (Conditions.h)
+  bool mTestsShapes = false;                                          ///< whether a pass tests the cluster shapes, which takes the detector's band
+  const ClusterShapeBand* mShapeBand = nullptr;                       ///< the CCDB cache's, with a pass that tests the shapes
 };
 
 template <DetectorLayout Det>
@@ -313,15 +332,18 @@ o2::framework::DataProcessorSpec getMeasurementProducerSpec()
 {
   using namespace o2::framework;
   std::vector<OutputSpec> outputs;
-  outputs.reserve(kNMeasurementParts);
+  outputs.reserve(kNMeasurementParts + 2U);
   for (std::uint32_t part = 0; part < kNMeasurementParts; ++part) {
     outputs.emplace_back(gDataOrigin, description<Det>(kMeasurements), part, Lifetime::Timeframe);
   }
   outputs.emplace_back(gDataOrigin, description<Det>(kMeasurementGeometry), 0, Lifetime::Timeframe);
+  outputs.emplace_back(gDataOrigin, description<Det>(kLinkMaterial), 0, Lifetime::Timeframe);
   static_assert(std::is_trivially_copyable_v<MeasurementGeometry<Det>>, "shipped as it is");
+  static_assert(std::is_trivially_copyable_v<LinkMaterial<Det>>, "shipped as it is");
 
   std::vector<InputSpec> inputs{InputSpec{"clusters", gDataOrigin, description<Det>(kClusters), 0, Lifetime::Timeframe}};
-  const auto conditions = std::make_shared<Conditions<Det, true>>(inputs);
+  const auto conditions = std::make_shared<Conditions<Det>>(inputs);
+  inputs.push_back(materialLutInput<Det>());
   if constexpr (Conditions<Det>::kMeanVertex) {
     inputs.emplace_back("meanVertex", "GLO", "MEANVERTEX", 0, Lifetime::Condition, ccdbParamSpec("GLO/Calib/MeanVertex", {}, 1));
   }

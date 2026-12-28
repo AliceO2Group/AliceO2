@@ -2157,13 +2157,11 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   workflow::TrackingInterface<Det> interface{!param.seedingVertexer};
   interface.initGeometry(input.depths);
   const auto* material = o2::base::MatLayerCylSet::rectifyPtrFromFile(ccdb.get<o2::base::MatLayerCylSet>(workflow::materialLutPath<Det>()));
-  // The grid as the producer derives it: sized with the run's link material,
-  // which the tracker fills again for itself (`configure`).
-  const auto geometry = [&] {
-    const auto table = std::make_unique<LinkMaterial<Det>>();
-    workflow::fillRunLinkMaterial<Det>(*table, param, workflow::beamSpotConstraint(input.beamLine, param), *material);
-    return workflow::makeGridGeometry<Det>(param, input.beamLine, frames, orbitsPerTimeframe, *table);
-  }();
+  // The run's link material and the grid it sizes, as the producer derives
+  // them; the tracker copies the first (`configure`).
+  auto linkMaterial = std::make_unique<LinkMaterial<Det>>();
+  workflow::fillRunLinkMaterial<Det>(*linkMaterial, param, workflow::beamSpotConstraint(input.beamLine, param), *material);
+  const auto geometry = workflow::makeGridGeometry<Det>(param, input.beamLine, frames, orbitsPerTimeframe, *linkMaterial);
   const bool device = options.backend != "cpu";
   if (options.hostScores && (!device || param.mlTrackSelectionModel.empty())) {
     throw std::runtime_error("--track-selection-model-on-host needs a GPU --backend and GTRKReco<DET>.mlTrackSelectionModel");
@@ -2212,7 +2210,8 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     }
   }
   const std::uint64_t modelDigest = param.mlTrackSelectionModel.empty() && param.mlClusterJudge.empty() ? 0U : modelDigests.result();
-  interface.configure({workflow::nominalBzKiloGauss(), input.depths, material}, {input.beamLine, geometry, {}, {}});
+  interface.configure({workflow::nominalBzKiloGauss(), input.depths}, {input.beamLine, geometry, {}, {}}, *linkMaterial);
+  linkMaterial.reset();
   auto& tracker = interface.tracker();
   const auto& pool = interface.pool();
   auto* vertexing = interface.vertexing();

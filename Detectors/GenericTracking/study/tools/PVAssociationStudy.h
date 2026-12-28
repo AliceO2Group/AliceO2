@@ -246,7 +246,7 @@ void pvAssociationStudy(const PVAssociationStudyOptions& options, const Publishe
   std::array<std::vector<PrimaryVertexTrackTime>, kTimeRows> times;
   std::array<std::uint32_t, kTimeRows> timed{};
   if constexpr (kFineTime) {
-    const auto resolution = workflow::Conditions<Det, true>::hitTimeResolutionPS();
+    const auto resolution = workflow::Conditions<Det>::hitTimeResolutionPS();
     const auto maxChi2 = primary_vertex_timing::hypothesisMaxChi2(settings.timeOutlierNSigma);
     const auto rowsPS = frame.measurements();
     for (auto& perRows : times) {
@@ -329,7 +329,7 @@ void pvAssociationStudy(const PVAssociationStudyOptions& options, const Publishe
   BoundedVector<PrimaryVertexTrackTime> vertexerTimes(&pool);
   if constexpr (kFineTime) {
     const auto usable = usablePrimaryVertexTracks(std::span<const PrimaryVertexTrack>{perigees}, beamLine, settings.maxD0NSigma, pool);
-    vertexerTimes = primaryVertexTrackTimes<Det>(prop, geometry, frame, tracks, offsets, references, usable, beamLine, workflow::Conditions<Det, true>::hitTimeResolutionPS(),
+    vertexerTimes = primaryVertexTrackTimes<Det>(prop, geometry, frame, tracks, offsets, references, usable, beamLine, workflow::Conditions<Det>::hitTimeResolutionPS(),
                                                  primary_vertex_timing::hypothesisMaxChi2(settings.timeOutlierNSigma), arena, pool);
   }
   start = Clock::now();
