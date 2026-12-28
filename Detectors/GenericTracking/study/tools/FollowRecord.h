@@ -140,32 +140,41 @@ struct FollowRecorder : follow::NoObserver {
 };
 
 /// \a body(stage), the follow stage of \a iteration (an iteration's
-/// observation) as it ran: with the beam line and the shape test or without,
+/// observation) as it ran: with the shape test or without,
 /// reading the used mask \a used, the frames' widths \a widthPS and the
 /// sensor cells \a cells, its tracks from \a first.
 template <DetectorLayout Det, typename Observation, typename Prop, typename Body>
 void withFollowStage(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Prop& propagator, const std::uint8_t* used, const std::uint32_t* widthPS, const SensorCellsView& cells, std::uint32_t first, const Body& body)
 {
   withBools(
-    [&]<bool BeamLine, bool Shape>(std::bool_constant<BeamLine>, std::bool_constant<Shape>) {
-      const FollowStage<Det, BeamLine, Shape> stage{&parameters, &frame, &geometry, propagator, iteration.tracks->view(), used, widthPS, cells, nullptr, parameters.sharedInnermost == 0U, first};
+    [&]<bool Shape>(std::bool_constant<Shape>) {
+      const FollowStage<Det, Shape> stage{&parameters, &frame, &geometry, propagator, iteration.tracks->view(), used, widthPS, cells, nullptr, parameters.sharedInnermost == 0U, nullptr, first};
       body(stage);
     },
-    parameters.beamConstraint, parameters.shapeTest);
+    parameters.shapeTest);
 }
 
-/// Both walks of \a stage's follow from \a inner and \a outer on the first
+/// Where the follow of an iteration with \a parameters starts inward for a
+/// track with the inner state \a inner and the innermost row \a innermost.
+template <DetectorLayout Det, typename Prop>
+[[nodiscard]] BoundTrackState inwardStartOf(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const TimeFrame<Det>& frame, const BoundTrackState& inner, std::uint32_t innermost)
+{
+  return parameters.beamConstraint ? follow::beamLineStart(propagator, parameters, geometry, frame, inner, innermost) : inner;
+}
+
+/// Both walks of \a stage's follow from \a inner and \a outer, inward from
+/// \a inwardStart (`inwardStartOf`), on the first
 /// \a count rows of \a road, recorded into \a inward and \a outward through
 /// the stage's own sequencing (outward first, its narrowed time box and
 /// walked count carried into the inward walk), with the rows each proposes;
 /// the proposal.
 template <typename Stage, std::size_t K>
-FollowProposal<K> recordFollow(const Stage& stage, const BoundTrackState& inner, const BoundTrackState& outer, const ClusterList<K>& road, std::uint32_t count, FollowWalk& inward, FollowWalk& outward)
+FollowProposal<K> recordFollow(const Stage& stage, const BoundTrackState& inner, const BoundTrackState& outer, const BoundTrackState& inwardStart, const ClusterList<K>& road, std::uint32_t count, FollowWalk& inward, FollowWalk& outward)
 {
   FollowProposal<K> proposal{};
   std::uint32_t from = road.index[0];
   const FollowRecorder recorder{{}, &inward, &from, &outward, &inward, road.index[count - 1U], road.index[0]};
-  stage.follow(inner, outer, road, count, proposal, recorder);
+  stage.follow(inner, outer, inwardStart, road, count, proposal, recorder);
   outward.raw.assign(proposal.outward, proposal.outward + proposal.outwardCount);
   inward.raw.assign(proposal.inward, proposal.inward + proposal.inwardCount);
   return proposal;

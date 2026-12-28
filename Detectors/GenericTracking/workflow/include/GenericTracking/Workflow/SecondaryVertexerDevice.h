@@ -11,8 +11,7 @@
 
 /// \file SecondaryVertexerDevice.h
 /// \brief The secondary vertexer's task (SecondaryVertexerSpec.h),
-///        instantiated by ALICE 3's units (SecondaryVertexerTRKFT3.cxx,
-///        SecondaryVertexerTRKFT3TOF.cxx).
+///        instantiated by ALICE 3's units (SecondaryVertexer.cxx.in).
 ///
 /// Per timeframe: the conditions; the track model (TrackModel.h); the
 /// tracks' groups from the primary vertexer's association, their refits

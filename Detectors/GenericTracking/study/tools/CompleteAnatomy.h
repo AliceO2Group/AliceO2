@@ -1593,11 +1593,12 @@ class CompleteAnatomy
             FollowProposal<kMaxClusters> proposal{};
             const auto& inner = start ? innerMC : fit.state;
             const auto& outerStart = start ? outerMC : outer;
+            const auto inwardStart = inwardStartOf(propagator, parameters, geometry, frame, inner, road.index[0]);
             if (loss) {
               const LossInjector injector{{}, &ratios, road.index[count - 1U], road.index[0]};
-              stage.follow(inner, outerStart, road, count, proposal, injector);
+              stage.follow(inner, outerStart, inwardStart, road, count, proposal, injector);
             } else {
-              stage.follow(inner, outerStart, road, count, proposal, follow::NoObserver{});
+              stage.follow(inner, outerStart, inwardStart, road, count, proposal, follow::NoObserver{});
             }
             const auto keptOut = proposal.outwardCount;
             const auto keptIn = proposal.inwardCount;
@@ -1714,7 +1715,7 @@ class CompleteAnatomy
           w.fitted = true;
           w.recordState = fit.state;
           FollowProposal<kMaxClusters> proposal{};
-          stage.follow(fit.state, outer, road, count, proposal, follow::NoObserver{});
+          stage.follow(fit.state, outer, inwardStartOf(propagator, parameters, geometry, frame, fit.state, road.index[0]), road, count, proposal, follow::NoObserver{});
           const auto keptOut = proposal.outwardCount;
           const auto keptIn = proposal.inwardCount;
           for (std::uint32_t k = keptIn; k-- > 0U;) {
@@ -2104,7 +2105,7 @@ class CompleteAnatomy
           } else {
             Walk outward;
             Walk inward;
-            const auto walkedProposal = recordFollow(stage, fit.state, outwardState, road, count, inward, outward);
+            const auto walkedProposal = recordFollow(stage, fit.state, outwardState, inwardStartOf(propagator, parameters, geometry, frame, fit.state, road.index[0]), road, count, inward, outward);
             const auto* outRows = walkedProposal.outward;
             const auto* inRows = walkedProposal.inward;
             const auto walked = walkedProposal.outwardCount;
@@ -3393,7 +3394,7 @@ class CompleteAnatomy
             list.index[k] = k < road.size() ? road[k] : kNoRow;
           }
           Walk outward;
-          const auto walked = recordFollow(stage, iteration.followStartInner[at], iteration.followStart[at], list, static_cast<std::uint8_t>(road.size()), replays[i], outward);
+          const auto walked = recordFollow(stage, iteration.followStartInner[at], iteration.followStart[at], inwardStartOf(propagator, parameters, geometry, frame, iteration.followStartInner[at], list.index[0]), list, static_cast<std::uint8_t>(road.size()), replays[i], outward);
           // The iteration's proposal is what the bid kept: a prefix of the walk's.
           agrees[i] = walked.inwardCount >= proposal.inwardCount && walked.outwardCount >= proposal.outwardCount && std::equal(proposal.inward, proposal.inward + proposal.inwardCount, walked.inward) && std::equal(proposal.outward, proposal.outward + proposal.outwardCount, walked.outward) ? 1U : 0U;
           replays[i].outward.push_back(std::move(outward));
@@ -7022,7 +7023,7 @@ class CompleteAnatomy
             }
           }
           Walk outward;
-          const auto walked = recordFollow(stage, start, outer, road, count, replay, outward);
+          const auto walked = recordFollow(stage, start, outer, inwardStartOf(propagator, parameters, geometry, frame, start, road.index[0]), road, count, replay, outward);
           replay.road = road;
           replay.roadCount = count;
           replay.agrees = walked.inwardCount >= proposal.inwardCount && std::equal(proposal.inward, proposal.inward + proposal.inwardCount, walked.inward);

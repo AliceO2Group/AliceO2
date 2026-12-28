@@ -11,7 +11,8 @@
 
 /// \file TrackerDevice.h
 /// \brief The tracking device's task, instantiated by each detector's unit
-///        (TrackerITS.cxx, TrackerMFT.cxx, TrackerTRKFT3.cxx).
+///        (TrackerITS.cxx, TrackerMFT.cxx, TrackerITS3.cxx and, for ALICE 3,
+///        Tracker.cxx.in).
 ///
 /// Per timeframe: the conditions; the trackers built on the first timeframe
 /// and when the shipped beam line changes; the input's checks; the vertices

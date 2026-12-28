@@ -65,6 +65,7 @@ struct FlatSynthetic {
   std::int32_t skew = 0;
   std::uint32_t* contexts = nullptr;
   std::uint32_t sourceBegin = 0U;
+  [[nodiscard]] FlatSynthetic walk() const { return *this; }
   [[nodiscard]] GPUdi() std::uint32_t count(std::uint32_t element) const { return counter(element); }
   template <typename Sink>
   GPUdi() void fill(std::uint32_t element, std::uint32_t position, Sink& sink) const

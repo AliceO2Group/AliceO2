@@ -47,12 +47,12 @@ function(gtrk_device_library name backend)
   set(${name}_TARGET ${target} PARENT_SCOPE)
 endfunction()
 
-# gtrk_device_target(<target> <CUDA|HIP> <SHARED|OBJECT> [<exported symbol pattern>...]):
-# a library of device code for one backend. The CUDA runtime is the shared
-# one, so every library of a process talks to the same runtime state. A
-# shared library exports only its entries.
+# gtrk_device_target(<target> <CUDA|HIP> [<exported symbol pattern>...]): a
+# shared library of device code for one backend, which exports only its entries.
+# The CUDA runtime is the shared one, so every library of a process talks to
+# the same runtime state.
 set(GTRK_DEVICE_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/../tracking/GPU/cuda" "${CMAKE_CURRENT_SOURCE_DIR}/../vertexing/GPU/cuda" CACHE INTERNAL "")
-function(gtrk_device_target target backend type)
+function(gtrk_device_target target backend)
   # The device headers next to the CUDA sources: a hipified .hip lives in the
   # build tree, so a quoted include does not find them beside it.
   target_include_directories(${target} PRIVATE "${CMAKE_SOURCE_DIR}" ${GTRK_DEVICE_HEADERS})
@@ -62,17 +62,15 @@ function(gtrk_device_target target backend type)
   # The architecture's parameters (GPUCA_WARP_SIZE): GPUDefParametersWrapper.h.
   target_link_libraries(${target} PRIVATE O2::GPUTracking)
   set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  if(type STREQUAL "SHARED")
-    set(version_script "${CMAKE_CURRENT_BINARY_DIR}/${target}.exports")
-    list(JOIN ARGN "; " exported)
-    if(exported)
-      file(GENERATE OUTPUT "${version_script}" CONTENT "{ global: ${exported}; local: *; };\n")
-    else()
-      file(GENERATE OUTPUT "${version_script}" CONTENT "{ local: *; };\n")
-    endif()
-    target_link_options(${target} PRIVATE "LINKER:--version-script=${version_script}")
-    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${version_script}")
+  set(version_script "${CMAKE_CURRENT_BINARY_DIR}/${target}.exports")
+  list(JOIN ARGN "; " exported)
+  if(exported)
+    file(GENERATE OUTPUT "${version_script}" CONTENT "{ global: ${exported}; local: *; };\n")
+  else()
+    file(GENERATE OUTPUT "${version_script}" CONTENT "{ local: *; };\n")
   endif()
+  target_link_options(${target} PRIVATE "LINKER:--version-script=${version_script}")
+  set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${version_script}")
   # Every device image compressed: fatbinary compresses only large ELF
   # images by default and clang leaves the offload bundle as it is, and a
   # kernel's unit holds a small one.
@@ -87,10 +85,7 @@ function(gtrk_device_target target backend type)
     # assumption is taken out (CUDA's -use_fast_math makes none).
     target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:HIP>:-fno-finite-math-only>)
     # hipCUB, CUB's interface on rocPRIM, for the scans.
-    target_link_libraries(${target} PRIVATE hip::hipcub)
-    if(type STREQUAL "SHARED")
-      target_link_libraries(${target} PRIVATE hip::host)
-    endif()
+    target_link_libraries(${target} PRIVATE hip::hipcub hip::host)
   endif()
 endfunction()
 
@@ -139,45 +134,82 @@ endif()
 set(GTRK_LARGE_COMPILE_POOL ${gtrk_large_jobs} CACHE STRING "How many of GenericTracking's large kernel units compile at once")
 set_property(GLOBAL APPEND PROPERTY JOB_POOLS gtrk_large=${GTRK_LARGE_COMPILE_POOL})
 
-# gtrk_large_kernels(<target> <CUDA|HIP> <library>): <library>'s large kernel
-# units as the object library <target>-large, compiled as <target>'s own units
-# are and linked into it, in the pool gtrk_large; HIP's hipified as
-# o2_add_hipified_library does, whose per-source steps cannot be called alone.
-function(gtrk_large_kernels target backend library)
-  get_property(sources GLOBAL PROPERTY GTRK_KERNEL_SOURCES_${library}_LARGE)
-  if(NOT sources)
-    return()
-  endif()
-  if(backend STREQUAL "HIP")
-    set(hip_sources)
-    foreach(source IN LISTS sources)
-      get_filename_component(name "${source}" NAME)
-      string(REPLACE ".cu" ".hip" name "${name}")
-      set(hip_source "${CMAKE_CURRENT_BINARY_DIR}/${name}")
-      add_custom_command(OUTPUT "${hip_source}" COMMAND ${hip_HIPIFY_PERL_EXECUTABLE} --quiet-warnings "${source}" > "${hip_source}" DEPENDS "${source}" COMMENT "Hippifying ${name}")
-      set_source_files_properties("${hip_source}" PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}")
-      list(APPEND hip_sources "${hip_source}")
+# Where a kernel unit's headers are: GenericTracking's, and the few of the rest
+# of O2 they include, system headers as for every GenericTracking target
+# (../CMakeLists.txt). The library's own units see the directories of all it
+# links, which a compiler tries one after the other for every include, for the
+# host and for each architecture anew. A unit that includes a header from
+# elsewhere does not compile: its directory is added here.
+set(GTRK_KERNEL_HEADERS ${GTRK_DEVICE_HEADERS}
+                        "${CMAKE_CURRENT_SOURCE_DIR}/../base/include"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/../tracking/include"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/../vertexing/include")
+set(GTRK_KERNEL_SYSTEM_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/../base/External"
+                               "${CMAKE_SOURCE_DIR}/Common/Constants/include"
+                               "${CMAKE_SOURCE_DIR}/Common/MathUtils/include"
+                               "${CMAKE_SOURCE_DIR}/DataFormats/Detectors/TPC/include"
+                               "${CMAKE_SOURCE_DIR}/DataFormats/Reconstruction/include"
+                               "${CMAKE_SOURCE_DIR}/Detectors/Base/include"
+                               "${CMAKE_SOURCE_DIR}/GPU/Common"
+                               "${CMAKE_SOURCE_DIR}/GPU/GPUDataTypes/Definitions"
+                               "${CMAKE_SOURCE_DIR}/GPU/GPUReconstruction"
+                               "${CMAKE_BINARY_DIR}/GPU/include_gpu_onthefly") # the architectures' parameters, written at configure time
+
+# gtrk_kernel_objects(<target> <CUDA|HIP> <library> [<include directory>...]):
+# <library>'s kernel units, compiled with <target>'s options and definitions but
+# with the include directories above and those given only, and linked into it:
+# the object library <target>-kernels, and <target>-large of the large ones, in
+# the pool gtrk_large. HIP's units are hipified as o2_add_hipified_library does,
+# whose per-source steps cannot be called alone.
+function(gtrk_kernel_objects target backend library)
+  foreach(kind IN ITEMS kernels large)
+    if(kind STREQUAL "large")
+      get_property(sources GLOBAL PROPERTY GTRK_KERNEL_SOURCES_${library}_LARGE)
+    else()
+      get_property(sources GLOBAL PROPERTY GTRK_KERNEL_SOURCES_${library})
+    endif()
+    if(NOT sources)
+      continue()
+    endif()
+    if(backend STREQUAL "HIP")
+      set(hip_sources)
+      foreach(source IN LISTS sources)
+        get_filename_component(name "${source}" NAME)
+        string(REPLACE ".cu" ".hip" name "${name}")
+        set(hip_source "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+        add_custom_command(OUTPUT "${hip_source}" COMMAND ${hip_HIPIFY_PERL_EXECUTABLE} --quiet-warnings "${source}" > "${hip_source}" DEPENDS "${source}" COMMENT "Hippifying ${name}")
+        list(APPEND hip_sources "${hip_source}")
+      endforeach()
+      set(sources ${hip_sources})
+    endif()
+    set(objects ${target}-${kind})
+    add_library(${objects} OBJECT ${sources})
+    target_include_directories(${objects} PRIVATE ${GTRK_KERNEL_HEADERS} ${ARGN})
+    target_include_directories(${objects} SYSTEM PRIVATE ${GTRK_KERNEL_SYSTEM_HEADERS})
+    foreach(property IN ITEMS COMPILE_DEFINITIONS COMPILE_OPTIONS)
+      set_property(TARGET ${objects} PROPERTY ${property} "$<TARGET_PROPERTY:${target},${property}>")
     endforeach()
-    set(sources ${hip_sources})
-  endif()
-  set(large ${target}-large)
-  add_library(${large} OBJECT ${sources})
-  foreach(property IN ITEMS INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
-    set_property(TARGET ${large} PROPERTY ${property} "$<TARGET_PROPERTY:${target},${property}>")
+    set_target_properties(${objects} PROPERTIES POSITION_INDEPENDENT_CODE ON CUDA_RUNTIME_LIBRARY Shared)
+    if(backend STREQUAL "HIP")
+      target_link_libraries(${objects} PRIVATE hip::hipcub roc::rocthrust) # what the kernels' bodies include of them
+    endif()
+    if(kind STREQUAL "large")
+      set_property(TARGET ${objects} PROPERTY JOB_POOL_COMPILE gtrk_large)
+    endif()
+    target_sources(${target} PRIVATE $<TARGET_OBJECTS:${objects}>)
   endforeach()
-  gtrk_device_target(${large} ${backend} OBJECT)
-  set_property(TARGET ${large} PROPERTY JOB_POOL_COMPILE gtrk_large)
-  target_sources(${target} PRIVATE $<TARGET_OBJECTS:${large}>)
 endfunction()
 
 # gtrk_kernel_units_test(<name> <target>): the test <name> of the kernel list
-# against <target>'s objects and its large units' (checkKernelUnits.sh): no
+# against <target>'s objects and its kernel units' (checkKernelUnits.sh): no
 # kernel listed twice or without a launch.
 function(gtrk_kernel_units_test name target)
   set(objects "$<TARGET_OBJECTS:${target}>")
-  if(TARGET ${target}-large)
-    list(APPEND objects "$<TARGET_OBJECTS:${target}-large>")
-  endif()
+  foreach(kind IN ITEMS kernels large)
+    if(TARGET ${target}-${kind})
+      list(APPEND objects "$<TARGET_OBJECTS:${target}-${kind}>")
+    endif()
+  endforeach()
   add_test(NAME ${name} COMMAND "${GTRK_KERNEL_UNITS_CHECK}" ${objects} COMMAND_EXPAND_LISTS)
   set_tests_properties(${name} PROPERTIES LABELS generic-tracking)
 endfunction()
@@ -190,12 +222,11 @@ foreach(backend IN ITEMS CUDA HIP)
   string(TOLOWER ${backend} lower)
   string(LENGTH ${lower} lower_length)
 
-  get_property(gtrk_kernel_sources GLOBAL PROPERTY GTRK_KERNEL_SOURCES_main)
-  gtrk_device_library(GTrkGPU${backend} ${backend} cuda/DeviceBackend.cu ${gtrk_tracker_sources} ${gtrk_secondary_fit_sources} ${gtrk_kernel_sources})
+  gtrk_device_library(GTrkGPU${backend} ${backend} cuda/DeviceBackend.cu ${gtrk_tracker_sources} ${gtrk_secondary_fit_sources})
   set(target ${GTrkGPU${backend}_TARGET})
   target_link_libraries(${target} PUBLIC O2::GTrkGPU)
-  gtrk_device_target(${target} ${backend} SHARED "_ZN2o24gtrk3gpu${lower_length}${lower}11makeRuntimeE*")
-  gtrk_large_kernels(${target} ${backend} main)
+  gtrk_device_target(${target} ${backend} "_ZN2o24gtrk3gpu${lower_length}${lower}11makeRuntimeE*")
+  gtrk_kernel_objects(${target} ${backend} main)
   gtrk_kernel_units_test(generic-tracking-kernel-units-${lower} ${target})
 endforeach()
 

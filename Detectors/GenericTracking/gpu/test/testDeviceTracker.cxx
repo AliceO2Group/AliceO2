@@ -78,6 +78,9 @@ constexpr double kDurationNS = 1100.;
 /// The layers from which the soft tracks get twins (`hits`).
 constexpr LayerID kFirstTwinLayer = 5;
 
+/// The first layer of the beam constraint's roads (`Options::beamConstraint`).
+constexpr LayerID kFirstOuterLayer = 2;
+
 /// Far above every track's pT: an iteration down to it finds none.
 constexpr double kNoTrackPtGeV = 100.;
 
@@ -193,6 +196,10 @@ struct Options {
   std::int32_t width = 13;
   std::uint32_t sharedInnermost = 0U;
   bool extension = true;
+  /// The second iteration's beam constraint, its links from
+  /// `kFirstOuterLayer` on: its follow takes the rows below inward from the
+  /// beam line's update.
+  bool beamConstraint = false;
   /// The second iteration's kink allowance, whose follow runs in lane groups
   /// on the device, its links below
   /// `kFirstTwinLayer` and the soft tracks' twins there for the follow
@@ -279,7 +286,7 @@ struct TestJudge {
 /// Every track of `hits`; with the judge the soft half.
 std::uint32_t expectedTracks(const Options& options) { return options.judged ? kTracks / 2U : kTracks; }
 
-std::string describe(const Options& options) { return std::string{options.source == VertexSource::kBeamLine ? "beam line" : "seeding-vertex list"} + ", width " + std::to_string(options.width) + ", shared " + std::to_string(options.sharedInnermost) + (options.extension ? ", follow" : ", no follow") + (options.kinkSigma > 1. ? ", kink allowance " + std::to_string(options.kinkSigma) + " sigma, twins " + std::to_string(options.twins) : "") + (options.minClusters != 0 ? ", " + std::to_string(options.minClusters) + " clusters" : "") + (options.emptyIteration ? ", an iteration without records" : "") + (options.scored ? ", scored" : "") + (options.judged ? ", judged" : ""); }
+std::string describe(const Options& options) { return std::string{options.source == VertexSource::kBeamLine ? "beam line" : "seeding-vertex list"} + ", width " + std::to_string(options.width) + ", shared " + std::to_string(options.sharedInnermost) + (options.extension ? ", follow" : ", no follow") + (options.beamConstraint ? ", beam constraint" : "") + (options.kinkSigma > 1. ? ", kink allowance " + std::to_string(options.kinkSigma) + " sigma, twins " + std::to_string(options.twins) : "") + (options.minClusters != 0 ? ", " + std::to_string(options.minClusters) + " clusters" : "") + (options.emptyIteration ? ", an iteration without records" : "") + (options.scored ? ", scored" : "") + (options.judged ? ", judged" : ""); }
 
 std::unique_ptr<Host> makeHost(const Options& options)
 {
@@ -290,6 +297,10 @@ std::unique_ptr<Host> makeHost(const Options& options)
     if (options.minClusters != 0) {
       iteration.minClusters = options.minClusters;
     }
+  }
+  if (options.beamConstraint) {
+    settings.back().beamConstraint = true;
+    settings.back().layerMask = (std::uint64_t{1} << Detector<Det>::nLayers) - (std::uint64_t{1} << kFirstOuterLayer);
   }
   settings.back().kinkSigma = options.kinkSigma;
   if (options.kinkSigma > 1.) {
@@ -594,6 +605,7 @@ std::vector<Options> configurations()
     }
     result.push_back({.source = source, .width = 13, .sharedInnermost = 2U});
     result.push_back({.source = source, .width = 13, .extension = false});
+    result.push_back({.source = source, .width = 13, .beamConstraint = true});
     result.push_back({.source = source, .width = 13, .kinkSigma = 5.});
     result.push_back({.source = source, .width = 13, .minClusters = 6});
     result.push_back({.source = source, .width = 1000, .minClusters = 8});
@@ -627,7 +639,7 @@ BOOST_AUTO_TEST_CASE(EverySliceAndIterationMatchesTheHostTracker)
       // The judge refuses every track of the first iteration, the stiff ones: their
       // rows are free again.
       BOOST_TEST((totals.maskedSlices > 0U) == !options.judged);
-      if (options.kinkSigma > 1.) {
+      if (options.kinkSigma > 1. || options.beamConstraint) {
         BOOST_TEST(totals.extended > 0U);
       }
       if (options.minClusters != 0) {

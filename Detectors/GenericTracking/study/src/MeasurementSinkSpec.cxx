@@ -105,17 +105,26 @@
 
 using namespace o2::framework;
 
+// The sink is compiled once per detector, which GTRK_SINK_DETECTOR names
+// (CMakeLists.txt).
+#ifndef GTRK_SINK_DETECTOR
+#error "GTRK_SINK_DETECTOR names the sink's detector"
+#endif
+
+namespace o2::gtrk
+{
+extern template class Tracker<detectors::GTRK_SINK_DETECTOR>;
+} // namespace o2::gtrk
+
 namespace o2::gtrk::study
 {
+
+extern template class TruthStudies<detectors::GTRK_SINK_DETECTOR>;
 
 namespace
 {
 
-// The sink is compiled once per detector, which GTRK_SINK_DETECTOR names
-// (CMakeLists.txt): everything below is bound to it through this one alias.
-#ifndef GTRK_SINK_DETECTOR
-#error "GTRK_SINK_DETECTOR names the sink's detector"
-#endif
+// Everything below is bound to the sink's detector through this one alias.
 using Det = detectors::GTRK_SINK_DETECTOR;
 /// ALICE 3's tracker, with or without its TOF layers: TRK's and FT3's MC files.
 constexpr bool kAlice3Tracker = std::is_same_v<Det, detectors::TRKFT3> || std::is_same_v<Det, detectors::TRKFT3TOF>;

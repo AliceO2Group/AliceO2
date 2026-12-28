@@ -15,7 +15,13 @@
 
 #include "TrackBench.h"
 
+namespace o2::gtrk
+{
+extern template class Tracker<detectors::GTRK_BENCH_DETECTOR>;
+} // namespace o2::gtrk
+
 namespace o2::gtrk::study
 {
+extern template class TruthStudies<detectors::GTRK_BENCH_DETECTOR>;
 template std::int32_t track<detectors::GTRK_BENCH_DETECTOR>(const Options& options);
 } // namespace o2::gtrk::study

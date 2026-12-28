@@ -9,16 +9,17 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file PrimaryVertexerTRKFT3.cxx
-/// \brief TRKFT3's primary vertexer device (PrimaryVertexerDevice.h).
+/// \file ToyBarrel8Tracker.cxx
+/// \brief The host tracker of ToyBarrel8, instantiated here once for the tests
+///        that run it (ToyBarrel8Fixture.h declares it `extern template`).
 
-#include "GenericTracking/Detectors/TRKFT3.h"
-#include "GenericTracking/Workflow/PrimaryVertexerDevice.h"
-#include "GenericTracking/WorkflowTRK/ConditionsTRK.h"
+#include "GenericTracking/Tracking/Tracker.h"
+
+#include "ToyBarrel8.h"
 
 namespace o2::gtrk
 {
 
-template o2::framework::DataProcessorSpec workflow::getPrimaryVertexerSpec<detectors::TRKFT3>(bool);
+template class Tracker<detectors::ToyBarrel8>;
 
 } // namespace o2::gtrk

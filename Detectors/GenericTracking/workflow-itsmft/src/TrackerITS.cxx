@@ -11,10 +11,10 @@
 
 /// \file TrackerITS.cxx
 /// \brief The ITS's tracking device (TrackerDevice.h): one unit per detector,
-///        each instantiating the tracker, and its tracking inside the GPU
-///        reconstruction (GPURecoTracking.h).
+///        and its tracking inside the GPU reconstruction (GPURecoTracking.h).
 
 #include "GenericTracking/Detectors/ITS.h"
+#include "GenericTracking/Tracking/Tracker.h"
 #include "GenericTracking/Workflow/TrackerDevice.h"
 #include "GenericTracking/WorkflowITSMFT/ConditionsITSMFT.h"
 #include "GenericTracking/WorkflowITSMFT/ITSROFSelection.h"
@@ -27,6 +27,7 @@ namespace o2::gtrk
 // The tracker takes the ITS's frame selection, which must be the one seen here.
 static_assert(std::same_as<workflow::FrameSelectionOf<detectors::ITS>::type, workflow::ITSFrameSelection>);
 
+extern template class Tracker<detectors::ITS>;
 template o2::framework::DataProcessorSpec workflow::getTrackerSpec<detectors::ITS>(bool withVertices);
 template std::unique_ptr<workflow::GPURecoTracking> workflow::makeGPURecoTrackingOf<detectors::ITS>();
 

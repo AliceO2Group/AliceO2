@@ -10,16 +10,17 @@
 // or submit itself to any jurisdiction.
 
 /// \file TrackerITS3.cxx
-/// \brief ITS3's tracking device (TrackerDevice.h), in a unit of its own,
-///        instantiating the tracker.
+/// \brief ITS3's tracking device (TrackerDevice.h), in a unit of its own.
 
 #include "GenericTracking/Detectors/ITS3.h"
+#include "GenericTracking/Tracking/Tracker.h"
 #include "GenericTracking/Workflow/TrackerDevice.h"
 #include "GenericTracking/WorkflowITSMFT/ConditionsITSMFT.h"
 
 namespace o2::gtrk
 {
 
+extern template class Tracker<detectors::ITS3>;
 template o2::framework::DataProcessorSpec workflow::getTrackerSpec<detectors::ITS3>(bool withVertices);
 
 } // namespace o2::gtrk

@@ -88,14 +88,28 @@ IterationParameters<toybarrel8::Det> followParameters(std::int32_t holes = 0, bo
   return iterationParameters<toybarrel8::Det>(settings, VertexConstraint{}, noMaterial<toybarrel8::Det>());
 }
 
+/// Where the inward follow of each of \a tracks starts (`follow::runSequence`).
+std::vector<BoundTrackState> inwardStarts(const toybarrel8::Fixture& fixture, const ToyTracks& tracks, const IterationParameters<toybarrel8::Det>& parameters)
+{
+  const auto view = tracks.view();
+  std::vector<BoundTrackState> starts(view.state, view.state + tracks.size());
+  if (parameters.beamConstraint) {
+    const follow::StartAtBeamLine<toybarrel8::Det> start{&parameters, fixture.frame.get(), &toybarrel8::trackingGeometry(), Propagator{}, view, starts.data(), 0U};
+    for (std::uint32_t track = 0; track < tracks.size(); ++track) {
+      start(track);
+    }
+  }
+  return starts;
+}
+
 /// Track \a track of \a tracks followed (`FollowStage`), inward too with \a inward; serially, or on \a threads in chunks of
 /// \a chunkSize.
-template <bool BeamLine = false>
 ToyProposal followTrack(const toybarrel8::Fixture& fixture, const ToyTracks& tracks, const std::vector<std::uint8_t>& used, const IterationParameters<toybarrel8::Det>& parameters, bool inward = true, std::int32_t threads = 0, std::uint32_t chunkSize = 1U)
 {
   const auto widths = widthBounds(fixture);
   std::vector<ToyProposal> proposals(tracks.size());
-  const FollowStage<toybarrel8::Det, BeamLine> stage{&parameters, fixture.frame.get(), &toybarrel8::trackingGeometry(), Propagator{}, tracks.view(), used.data(), widths.data(), toyCells().view(), proposals.data(), inward, 0U};
+  const auto starts = inwardStarts(fixture, tracks, parameters);
+  const FollowStage<toybarrel8::Det> stage{&parameters, fixture.frame.get(), &toybarrel8::trackingGeometry(), Propagator{}, tracks.view(), used.data(), widths.data(), toyCells().view(), proposals.data(), inward, starts.data(), 0U};
   if (threads == 0) {
     for (std::uint32_t track = 0; track < tracks.size(); ++track) {
       stage(track);
@@ -418,8 +432,8 @@ BOOST_AUTO_TEST_CASE(InwardStaysOffWithSharedInnermostRows)
   BOOST_TEST(proposal.inwardCount == 0U);
 }
 
-/// Inward from the beam line's update: the
-/// same rows on a track from the origin.
+/// Inward from the beam line's update, which narrows the start's transverse
+/// position: the same rows on a track from the origin.
 BOOST_AUTO_TEST_CASE(InwardFromTheBeamLineTakesTheSameRows)
 {
   using namespace toybarrel8;
@@ -429,7 +443,9 @@ BOOST_AUTO_TEST_CASE(InwardFromTheBeamLineTakesTheSameRows)
   const auto pool = std::make_shared<BoundedMemoryResource>();
   const auto tracks = fittedTrack(fixture, 3U, 7U, pool);
   const auto plain = followTrack(fixture, tracks, used, followParameters());
-  const auto beam = followTrack<true>(fixture, tracks, used, followParameters(0, true));
+  const auto constrained = followParameters(0, true);
+  BOOST_TEST(inwardStarts(fixture, tracks, constrained).front().variance(0) < tracks.view().state[0].variance(0));
+  const auto beam = followTrack(fixture, tracks, used, constrained);
   BOOST_REQUIRE(plain.inwardCount == 3U);
   BOOST_TEST(sameProposal(beam, plain));
 }

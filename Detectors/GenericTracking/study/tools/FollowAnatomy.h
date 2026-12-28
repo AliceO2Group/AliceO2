@@ -209,7 +209,7 @@ class FollowAnatomy
       }
       FollowWalk inward;
       FollowWalk outward;
-      const auto proposal = recordFollow(stage, iteration.followStartInner[record], iteration.followStart[record], road, before, inward, outward);
+      const auto proposal = recordFollow(stage, iteration.followStartInner[record], iteration.followStart[record], inwardStartOf(propagator, parameters, geometry, frame, iteration.followStartInner[record], road.index[0]), road, before, inward, outward);
       const Context context{
         .iteration = iteration.iteration,
         .track = track,

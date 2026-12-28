@@ -203,8 +203,8 @@ template <DetectorLayout Det, typename Columns>
 template <DetectorLayout Det, bool Shape, typename Group>
 GPUhdi() void readSides(const Judging<Det>& in, const JudgedRows<Det>& track, const PassStates<maxChainLayers<Det>>& states, std::uint32_t i, ClusterEvidence& out, const Group& group)
 {
-  using Stage = FollowStage<Det, false, Shape>;
-  const Stage search{in.parameters, in.frame, in.geometry, in.propagator, typename Stage::TrackView{}, in.used, in.maxCandidateWidthPS, in.cells, nullptr, true, 0U};
+  using Stage = FollowStage<Det, Shape>;
+  const Stage search{in.parameters, in.frame, in.geometry, in.propagator, typename Stage::TrackView{}, in.used, in.maxCandidateWidthPS, in.cells, nullptr, true, nullptr, 0U};
   const auto& measurements = in.frame->measurements();
   const std::uint32_t row = track.rows.index[i];
   const auto layer = static_cast<LayerID>(out.layer);

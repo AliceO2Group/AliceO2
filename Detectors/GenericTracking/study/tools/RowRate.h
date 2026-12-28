@@ -109,8 +109,8 @@ void writeRowRate(const std::string& path, const TrackStore<Det>& store, const T
       const std::uint32_t addedIn = view.addedInward[track];
       const std::uint32_t addedOut = view.addedOutward[track];
       withBools(
-        [&]<bool BeamLine, bool Shape>(std::bool_constant<BeamLine>, std::bool_constant<Shape>) {
-          const FollowStage<Det, BeamLine, Shape> stage{&parameters, &frame, &geometry, propagator, typename FollowStage<Det, BeamLine, Shape>::TrackView{}, used.data(), widths.data(), cells.view(), nullptr, true, 0U};
+        [&]<bool Shape>(std::bool_constant<Shape>) {
+          const FollowStage<Det, Shape> stage{&parameters, &frame, &geometry, propagator, typename FollowStage<Det, Shape>::TrackView{}, used.data(), widths.data(), cells.view(), nullptr, true, nullptr, 0U};
           for (std::uint32_t i = 0; i < n; ++i) {
             const std::uint32_t row = own[i];
             const LayerID layer = geometry.surface(measurements.surface[row]).layer;
@@ -152,7 +152,7 @@ void writeRowRate(const std::string& path, const TrackStore<Det>& store, const T
             text[track] += line + '\n';
           }
         },
-        parameters.beamConstraint, parameters.shapeTest);
+        parameters.shapeTest);
     }
   };
   detail::parallelFor(arena, 0U, count, 64U, work);

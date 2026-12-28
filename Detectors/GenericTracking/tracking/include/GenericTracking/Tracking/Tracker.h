@@ -652,13 +652,7 @@ class Tracker
   }
 
   /// `run` from \a from (none: the start) to iteration \a last.
-  [[nodiscard]] TimeframeResult runIterations(const Frame& frame, const TimeframePlan<Det>& plan, const Checkpoint* from, std::uint32_t last)
-  {
-    plan.check(frame, mIterations);
-    TimeframeResult result;
-    profiled(result.profile, Phase::kRun, [&] { runTimeframe(frame, plan, result, from, last); });
-    return result;
-  }
+  [[nodiscard]] TimeframeResult runIterations(const Frame& frame, const TimeframePlan<Det>& plan, const Checkpoint* from, std::uint32_t last);
 
   /// `runIterations` without its profile's activation: the iterations after
   /// \a from's (from the first without one) to \a last into \a result.
@@ -1341,62 +1335,7 @@ class Tracker
   /// \a plan's frame-wide bounds; the stage reads \a beamLine or \a
   /// vertices, as the iteration chose, and its gate the core ranges of \a
   /// owner, the slice the caller keeps.
-  [[nodiscard]] Result runPlannedSlice(std::uint32_t iteration, const Frame& frame, const TimeframePlan<Det>& plan, const SlicePlan<Det>& slicePlan, const Frame::TimeSlice& owner, const SeedingVertex& beamLine, std::span<const SeedingVertex> vertices, const VertexWindows& vertexWindows, bool countRoads)
-  {
-    assert(iteration < mIterations.size() && mUsed.size() == frame.size());
-    const profile::Zone zone{Phase::kSlices};
-    mIteration = iteration;
-    mLastSlice = owner.coreBlocks.end == frame.grid().geometry().blockCount();
-    const StageStatus status = guardOutOfMemory([&] {
-      auto result = StageStatus::kComplete;
-      {
-        const profile::Zone trackletZone{Phase::kTracklets};
-        std::optional<profile::Zone> setup{std::in_place, Phase::kTrackletSetup};
-        beginTrackletSlice(plan, slicePlan, owner);
-        const auto& parameters = *mTrackletInputs.parameters;
-        const auto ends = linkPathEnds(parameters);
-        result = withTrackletVariant(parameters, [&](auto source, auto shape, auto discWindow, auto displaced) {
-          const auto stage = trackletStage<decltype(source)::value, decltype(shape)::value, decltype(discWindow)::value, decltype(displaced)::value>(mTrackletInputs, frame, beamLine, vertices, vertexWindows);
-          setup.reset();
-          if (!ends.open) {
-            return mTrackletStage.run(mScratch.tracklets(), mChunkSize, ContinuingTracklets<std::remove_cvref_t<decltype(stage)>>{this, &stage, &frame, &plan, ends});
-          }
-          return mTrackletStage.run(mScratch.tracklets(), mChunkSize, stage);
-        });
-        if (result == StageStatus::kComplete) {
-          mStagingHighWater = std::max(mStagingHighWater, mTrackletStage.stagingCapacity());
-          releasePlacedStaging(mTrackletStage);
-        }
-        if (result == StageStatus::kComplete && ends.open) {
-          // Each source's tracklets in (link, lambda, target) order, which the
-          // triplet stage searches; ContinuingTracklets sorts them staged.
-          const profile::Zone sortZone{Phase::kTrackletSort};
-          auto& tracklets = mScratch.tracklets();
-          const auto view = tracklets.view();
-          const auto offsets = tracklets.offsets();
-          mTrackletStage.forEachElement(tracklets.elementCount(), mChunkSize, [&](Index element) { sortTrackletSegmentOnHost(view, offsets[element], offsets[element + 1U]); });
-        }
-      }
-      if (result != StageStatus::kComplete) {
-        return result;
-      }
-      const auto triplets = runTriplets(frame, plan);
-      if (triplets != StageStatus::kComplete) {
-        return triplets;
-      }
-      return runNeighbours(frame, owner, countRoads);
-    });
-    if (status == StageStatus::kComplete) {
-      mTrackletHighWater = std::max(mTrackletHighWater, mScratch.tracklets().size());
-    }
-    const bool complete = status == StageStatus::kComplete;
-    return {
-      .status = status,
-      .tracklets = complete ? &mScratch.tracklets() : nullptr,
-      .triplets = complete ? &mScratch.triplets() : nullptr,
-      .neighbours = complete ? &mScratch.neighbours() : nullptr,
-    };
-  }
+  [[nodiscard]] Result runPlannedSlice(std::uint32_t iteration, const Frame& frame, const TimeframePlan<Det>& plan, const SlicePlan<Det>& slicePlan, const Frame::TimeSlice& owner, const SeedingVertex& beamLine, std::span<const SeedingVertex> vertices, const VertexWindows& vertexWindows, bool countRoads);
 
   /// The tracklet stage, its tracklets kept only where they can be on a
   /// triplet path of the iteration's minClusters (TrackletContinuations.h).
@@ -1556,23 +1495,7 @@ class Tracker
   /// \a records, whose staging is that iteration's. An iteration with the
   /// beam constraint fits on the stage that also tests the beam line; the
   /// host alone makes it.
-  [[nodiscard]] StageStatus fitRoads(const Frame& frame, std::uint32_t owner, Records& records)
-  {
-    const auto roads = mRoads.roadCount();
-    mIteration = owner;
-    const auto& fitted = mIterations[owner];
-    std::optional<profile::Zone> setup{std::in_place, Phase::kRoadFitSetup};
-    records.prepare(roads);
-    const auto result = withRoadFitVariant(fitted, [&]<bool BeamLine, bool LastStepAllowance, bool Size>(std::bool_constant<BeamLine>, std::bool_constant<LastStepAllowance>, std::bool_constant<Size>) {
-      const RoadFitStage<Det, BeamLine, LastStepAllowance, Size> stage{fitted, frame, *mGeometry, mPropagator, mScratch.tracklets(), mScratch.triplets(), mRoads.walk(mScratch.triplets(), mScratch.neighbours())};
-      setup.reset();
-      return mRecordStage.run(records, fitChunk(roads), stage);
-    });
-    if (result == StageStatus::kComplete) {
-      releasePlacedStaging(mRecordStage);
-    }
-    return result;
-  }
+  [[nodiscard]] StageStatus fitRoads(const Frame& frame, std::uint32_t owner, Records& records);
 
   /// The slice's roads, fitted, into the selection.
   [[nodiscard]] StageStatus runRoads(const Frame& frame, IterationSummary& summary, std::uint32_t iteration)
@@ -1592,13 +1515,7 @@ class Tracker
 
   /// The slice's roads numbered from the counts that came with the
   /// neighbours (`runNeighbours`, countRoads): `RoadCount::run`.
-  [[nodiscard]] StageStatus countRoads()
-  {
-    return guardOutOfMemory([&] {
-      const profile::Zone zone{Phase::kRoadCount};
-      return mRoads.run(hostForEach(), roadStartRule(parameters()), mScratch.tracklets(), mScratch.triplets(), mChunkSize);
-    });
-  }
+  [[nodiscard]] StageStatus countRoads();
 
   /// The slice's source map in the scratch, and the other inputs of its
   /// tracklet stage, from its plan and \a plan's widths, in mTrackletInputs.
@@ -1846,6 +1763,105 @@ class Tracker
   std::uint32_t mTripletHighWater = 0U;
   std::uint32_t mNeighbourHighWater = 0U;
 };
+
+// What runs the stages is defined out of the class, so not inline: a unit that
+// declares its layout's tracker `extern template` calls the instantiation of
+// src/Tracker.cxx.in and does not compile the stages for the tracker again.
+
+template <DetectorLayout Det>
+auto Tracker<Det>::runIterations(const Frame& frame, const TimeframePlan<Det>& plan, const Checkpoint* from, std::uint32_t last) -> TimeframeResult
+{
+  plan.check(frame, mIterations);
+  TimeframeResult result;
+  profiled(result.profile, Phase::kRun, [&] { runTimeframe(frame, plan, result, from, last); });
+  return result;
+}
+
+template <DetectorLayout Det>
+auto Tracker<Det>::runPlannedSlice(std::uint32_t iteration, const Frame& frame, const TimeframePlan<Det>& plan, const SlicePlan<Det>& slicePlan, const Frame::TimeSlice& owner, const SeedingVertex& beamLine, std::span<const SeedingVertex> vertices, const VertexWindows& vertexWindows, bool countRoads) -> Result
+{
+  assert(iteration < mIterations.size() && mUsed.size() == frame.size());
+  const profile::Zone zone{Phase::kSlices};
+  mIteration = iteration;
+  mLastSlice = owner.coreBlocks.end == frame.grid().geometry().blockCount();
+  const StageStatus status = guardOutOfMemory([&] {
+    auto result = StageStatus::kComplete;
+    {
+      const profile::Zone trackletZone{Phase::kTracklets};
+      std::optional<profile::Zone> setup{std::in_place, Phase::kTrackletSetup};
+      beginTrackletSlice(plan, slicePlan, owner);
+      const auto& parameters = *mTrackletInputs.parameters;
+      const auto ends = linkPathEnds(parameters);
+      result = withTrackletVariant(parameters, [&](auto source, auto shape, auto discWindow, auto displaced) {
+        const auto stage = trackletStage<decltype(source)::value, decltype(shape)::value, decltype(discWindow)::value, decltype(displaced)::value>(mTrackletInputs, frame, beamLine, vertices, vertexWindows);
+        setup.reset();
+        if (!ends.open) {
+          return mTrackletStage.run(mScratch.tracklets(), mChunkSize, ContinuingTracklets<std::remove_cvref_t<decltype(stage)>>{this, &stage, &frame, &plan, ends});
+        }
+        return mTrackletStage.run(mScratch.tracklets(), mChunkSize, stage);
+      });
+      if (result == StageStatus::kComplete) {
+        mStagingHighWater = std::max(mStagingHighWater, mTrackletStage.stagingCapacity());
+        releasePlacedStaging(mTrackletStage);
+      }
+      if (result == StageStatus::kComplete && ends.open) {
+        // Each source's tracklets in (link, lambda, target) order, which the
+        // triplet stage searches; ContinuingTracklets sorts them staged.
+        const profile::Zone sortZone{Phase::kTrackletSort};
+        auto& tracklets = mScratch.tracklets();
+        const auto view = tracklets.view();
+        const auto offsets = tracklets.offsets();
+        mTrackletStage.forEachElement(tracklets.elementCount(), mChunkSize, [&](Index element) { sortTrackletSegmentOnHost(view, offsets[element], offsets[element + 1U]); });
+      }
+    }
+    if (result != StageStatus::kComplete) {
+      return result;
+    }
+    const auto triplets = runTriplets(frame, plan);
+    if (triplets != StageStatus::kComplete) {
+      return triplets;
+    }
+    return runNeighbours(frame, owner, countRoads);
+  });
+  if (status == StageStatus::kComplete) {
+    mTrackletHighWater = std::max(mTrackletHighWater, mScratch.tracklets().size());
+  }
+  const bool complete = status == StageStatus::kComplete;
+  return {
+    .status = status,
+    .tracklets = complete ? &mScratch.tracklets() : nullptr,
+    .triplets = complete ? &mScratch.triplets() : nullptr,
+    .neighbours = complete ? &mScratch.neighbours() : nullptr,
+  };
+}
+
+template <DetectorLayout Det>
+auto Tracker<Det>::fitRoads(const Frame& frame, std::uint32_t owner, Records& records) -> StageStatus
+{
+  const auto roads = mRoads.roadCount();
+  mIteration = owner;
+  const auto& fitted = mIterations[owner];
+  std::optional<profile::Zone> setup{std::in_place, Phase::kRoadFitSetup};
+  records.prepare(roads);
+  const auto result = withRoadFitVariant(fitted, [&]<bool BeamLine, bool LastStepAllowance, bool Size>(std::bool_constant<BeamLine>, std::bool_constant<LastStepAllowance>, std::bool_constant<Size>) {
+    const RoadFitStage<Det, BeamLine, LastStepAllowance, Size> stage{fitted, frame, *mGeometry, mPropagator, mScratch.tracklets(), mScratch.triplets(), mRoads.walk(mScratch.triplets(), mScratch.neighbours())};
+    setup.reset();
+    return mRecordStage.run(records, fitChunk(roads), stage);
+  });
+  if (result == StageStatus::kComplete) {
+    releasePlacedStaging(mRecordStage);
+  }
+  return result;
+}
+
+template <DetectorLayout Det>
+auto Tracker<Det>::countRoads() -> StageStatus
+{
+  return guardOutOfMemory([&] {
+    const profile::Zone zone{Phase::kRoadCount};
+    return mRoads.run(hostForEach(), roadStartRule(parameters()), mScratch.tracklets(), mScratch.triplets(), mChunkSize);
+  });
+}
 
 } // namespace o2::gtrk
 

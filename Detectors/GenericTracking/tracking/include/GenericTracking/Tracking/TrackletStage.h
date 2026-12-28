@@ -223,45 +223,31 @@ template <DetectorLayout Det>
   return true;
 }
 
-/// Generate every accepted outgoing tracklet of one source measurement.
+/// The walk of `TrackletStage`: each source measurement's queries, one per
+/// outgoing link, and their candidates in the grid; and an accepted
+/// candidate's record. All of the stage but the candidates' tests, in a type
+/// that knows nothing of their choice: a device lists and records the
+/// candidates in kernels apart from the tests', which the stages of one walk
+/// share.
 ///
-/// The call operator has the common StageOutput/CpuStage generator shape.
 /// Sources, outgoing links and grid candidates are visited in their canonical
-/// order; the first compatible vertex whose pair cut passes accepts a target.
+/// order.
 ///
-/// With \a BeamLine the stage serves only a beam-line iteration: one vertex,
+/// With \a BeamLine the walk serves only a beam-line iteration: one vertex,
 /// no per-vertex intervals and no fallback past the cache, so neither is
-/// compiled. A beam-line iteration makes the same tracklets with either; the
-/// trackers take this one for it.
-///
-/// With \a Shape, the iteration's `shapeTest`: a candidate's line must cross
-/// both its measurements at a local slope in their slope intervals
-/// (`slopeAdmits`, Measurement.h), tested first.
+/// compiled.
 ///
 /// With \a DiscWindow, on the beam line only, an iteration with a
 /// minimum momentum (`minPGeV`): a disc->disc query takes the source's own window
-/// (`discPairWindow`), and a candidate outside it is no tracklet.
-///
-/// Without \a Origin, an iteration without one (`VertexSource::kNone`): the
-/// beam-line stage, its one seed compatible with every time, whose pairs
-/// keep the no-turn condition alone (`noTurnBetween`); the iteration's
-/// windows are any straight leg's (`originlessPairWindow`).
-///
-/// With \a Displaced, on the beam line only, a displaced iteration
-/// (`IterationParameters::impactMax`): its pair test is `displacedPairOf`, a
-/// helix above pT_min passing within the impact bound of the beam line at a
-/// z within the beam spot's reach widened by the z bound, in place of the
-/// beam point's.
-template <DetectorLayout Det, std::uint32_t VertexCapacity = 8U, bool BeamLine = false, bool Shape = false, bool DiscWindow = false, bool Origin = true, bool Displaced = false>
-class TrackletStage
+/// (`discPairWindow`).
+template <DetectorLayout Det, std::uint32_t VertexCapacity, bool BeamLine, bool DiscWindow>
+class TrackletWalk
 {
  public:
   using Index = LayerRowMap<Det>::Index;
   static constexpr std::uint32_t kLayerCount = LayerRowMap<Det>::kLayerCount;
   static_assert(!BeamLine || VertexCapacity == 1U, "the beam line is one vertex");
   static_assert(!DiscWindow || BeamLine, "the disc windows per source are a beam-line iteration's");
-  static_assert(Origin || (BeamLine && !DiscWindow), "a pass without an origin is a beam-line stage without disc windows");
-  static_assert(!Displaced || (BeamLine && Origin && !DiscWindow), "a displaced iteration pairs through the beam line, without disc windows");
   // How many compatible vertices get their own interval. A source with more
   // takes the beam-spot window with every one of them tested; both windows
   // hold every vertex `vertexUsable` admits, so the tracklets do not depend on
@@ -269,65 +255,6 @@ class TrackletStage
   static constexpr std::uint32_t kVertexCapacity = VertexCapacity;
   static_assert(kVertexCapacity > 0U);
   static_assert(nLinks<Det> <= std::uint32_t{std::numeric_limits<std::uint16_t>::max()} + 1U);
-
-  TrackletStage(const IterationParameters<Det>& parameters, const LayerRowMap<Det>& sources, const TimeFrame<Det>& frame, BlockRange targetBlocks, const SeedingVertex& beamLine, std::span<const SeedingVertex> vertices, const std::array<std::uint32_t, kLayerCount>& maxCandidateWidthPS, const VertexWindowParameters<Det>& vertexWindows, const std::uint8_t* used, const SourceGate& gate = {})
-    : mParameters(&parameters),
-      mSources(&sources),
-      mFrame(&frame),
-      mTargetBlocks(targetBlocks),
-      mGate(gate),
-      mUsed(used),
-      mVertexWindows(&vertexWindows),
-      mMaxCandidateWidthPS(maxCandidateWidthPS)
-  {
-    if (BeamLine && parameters.vertexSource == VertexSource::kSeedingVertices) {
-      throw std::invalid_argument("the beam-line tracklet stage serves no seeding-vertex iteration");
-    }
-    if (Origin == (parameters.vertexSource == VertexSource::kNone)) {
-      throw std::invalid_argument("the tracklet stage without an origin serves exactly the iterations without one");
-    }
-    if (Shape != parameters.shapeTest) {
-      throw std::invalid_argument("the shape-testing tracklet stage serves exactly the iterations with shapeTest");
-    }
-    if (Displaced != (parameters.impactMax > 0.F)) {
-      throw std::invalid_argument("the displaced tracklet stage serves exactly the displaced iterations");
-    }
-    if (DiscWindow != (parameters.discWindowMinP > 0.F)) {
-      throw std::invalid_argument("the tracklet stage with disc windows per source serves exactly the iterations with a minimum momentum");
-    }
-    if (parameters.vertexSource != VertexSource::kSeedingVertices) {
-      mVertices = &beamLine;
-      mVertexCount = 1U;
-    } else {
-      mVertices = vertices.data();
-      mVertexCount = static_cast<std::uint32_t>(vertices.size());
-    }
-    for (std::uint32_t i = 0; i < mVertexCount; ++i) {
-      mMaxVertexWidthPS = std::max(mMaxVertexWidthPS, mVertices[i].widthPS);
-    }
-  }
-
-  /// This stage reading its inputs at \a bindings instead: every pointer
-  /// swapped, every value the constructor derived on the host -- the vertex
-  /// choice and count, the variance bounds, the gate's window -- kept, so
-  /// that the bound stage runs on exactly the numbers this one does. Host
-  /// code; the result is what a kernel receives.
-  [[nodiscard]] TrackletStage bind(const TrackletBindings<Det>& bindings) const
-  {
-    const bool complete = bindings.parameters != nullptr && bindings.sources != nullptr && bindings.frame != nullptr && bindings.used != nullptr && bindings.vertexWindows != nullptr && (bindings.vertices != nullptr || mVertexCount == 0U) && (bindings.gateCore != nullptr || mGate.core == nullptr);
-    if (!complete) {
-      throw std::invalid_argument("a tracklet stage binding is missing an input the stage reads");
-    }
-    TrackletStage bound = *this;
-    bound.mParameters = bindings.parameters;
-    bound.mSources = bindings.sources;
-    bound.mFrame = bindings.frame;
-    bound.mUsed = bindings.used;
-    bound.mVertexWindows = bindings.vertexWindows;
-    bound.mVertices = bindings.vertices;
-    bound.mGate.core = mGate.core == nullptr ? nullptr : bindings.gateCore;
-    return bound;
-  }
 
   using Between = BetweenSource<Det>;
   /// The measurement columns, which a device's candidate tests read
@@ -384,17 +311,6 @@ class TrackletStage
     Scalar directLow = -std::numeric_limits<Scalar>::infinity();
     Scalar directHigh = std::numeric_limits<Scalar>::infinity();
   };
-
-  /// The source's work: `prepare` once, a query per out-link, and per
-  /// candidate `cheap`, then `expensive`; a device runs the candidates apart
-  /// (`forEachCandidate`, `testCandidate`, `record`).
-  template <typename Emitter>
-  GPUhdi() void operator()(Index sourceElement, Emitter& emitter) const
-  {
-    BetweenMemo memos[kVertexCapacity];
-    const auto test = [&](const SourceContext& source, const CompatibleVertex* cachedVertices, const BetweenSource<Det>& between, const QueryContext& query, const SecondRange* intervals, const MeasurementView& columns, Index targetRow) { expensive(source, cachedVertices, memos, between, query, intervals, columns, targetRow, emitter); };
-    forEachCandidate(sourceElement, test);
-  }
 
   /// The candidates of \a sourceElement that pass `cheap`, counted without
   /// the pair tests: what a flat candidate list holds for the source.
@@ -471,6 +387,76 @@ class TrackletStage
     SourceContext source;
     CompatibleVertex cachedVertices[kVertexCapacity];
     return prepare(sourceElement, source, cachedVertices) && forEachQuery(source, cachedVertices, [](const QueryContext& /*query*/) { return true; });
+  }
+
+  /// The dip of the chord from \a source to \a target, a tracklet's `lambda`.
+  /// Never inlined on a device: a flat run tests it against the source's
+  /// windows in one kernel and stores it in another (as TripletWindow.h's
+  /// edges).
+  template <typename Source, typename Target>
+  [[nodiscard]] GPUhdnii() static Scalar dipOf(const Source& source, const Target& target)
+  {
+    const Scalar dx = target.x - source.x;
+    const Scalar dy = target.y - source.y;
+    const Scalar dz = target.z - source.z;
+    return atan2Of(dz, hypotOf(dx, dy));
+  }
+
+  /// The tracklet of an accepted candidate (`emit`'s record).
+  template <typename Source, typename Target>
+  [[nodiscard]] GPUhdi() GPUAlwaysInline() Tracklet record(Index sourceRow, Index targetRow, std::uint32_t linkIndex, const Source& source, const Target& target) const
+  {
+    return Tracklet{
+      .source = sourceRow,
+      .target = targetRow,
+      .link = static_cast<std::uint16_t>(linkIndex),
+      .lambda = dipOf(source, target),
+    };
+  }
+
+ protected:
+  TrackletWalk(const IterationParameters<Det>& parameters, const LayerRowMap<Det>& sources, const TimeFrame<Det>& frame, BlockRange targetBlocks, const SeedingVertex& beamLine, std::span<const SeedingVertex> vertices, const std::array<std::uint32_t, kLayerCount>& maxCandidateWidthPS, const VertexWindowParameters<Det>& vertexWindows, const std::uint8_t* used, const SourceGate& gate)
+    : mParameters(&parameters),
+      mSources(&sources),
+      mFrame(&frame),
+      mTargetBlocks(targetBlocks),
+      mGate(gate),
+      mUsed(used),
+      mVertexWindows(&vertexWindows),
+      mMaxCandidateWidthPS(maxCandidateWidthPS)
+  {
+    if (BeamLine && parameters.vertexSource == VertexSource::kSeedingVertices) {
+      throw std::invalid_argument("the beam-line tracklet stage serves no seeding-vertex iteration");
+    }
+    if (DiscWindow != (parameters.discWindowMinP > 0.F)) {
+      throw std::invalid_argument("the tracklet stage with disc windows per source serves exactly the iterations with a minimum momentum");
+    }
+    if (parameters.vertexSource != VertexSource::kSeedingVertices) {
+      mVertices = &beamLine;
+      mVertexCount = 1U;
+    } else {
+      mVertices = vertices.data();
+      mVertexCount = static_cast<std::uint32_t>(vertices.size());
+    }
+    for (std::uint32_t i = 0; i < mVertexCount; ++i) {
+      mMaxVertexWidthPS = std::max(mMaxVertexWidthPS, mVertices[i].widthPS);
+    }
+  }
+
+  /// The inputs read at \a bindings from here on (`TrackletStage::bind`).
+  void rebind(const TrackletBindings<Det>& bindings)
+  {
+    const bool complete = bindings.parameters != nullptr && bindings.sources != nullptr && bindings.frame != nullptr && bindings.used != nullptr && bindings.vertexWindows != nullptr && (bindings.vertices != nullptr || mVertexCount == 0U) && (bindings.gateCore != nullptr || mGate.core == nullptr);
+    if (!complete) {
+      throw std::invalid_argument("a tracklet stage binding is missing an input the stage reads");
+    }
+    mParameters = bindings.parameters;
+    mSources = bindings.sources;
+    mFrame = bindings.frame;
+    mUsed = bindings.used;
+    mVertexWindows = bindings.vertexWindows;
+    mVertices = bindings.vertices;
+    mGate.core = mGate.core == nullptr ? nullptr : bindings.gateCore;
   }
 
  private:
@@ -596,26 +582,156 @@ class TrackletStage
     return true;
   }
 
-  /// The rest of a candidate's tests -- the pair cut through every vertex the
-  /// source can pair with, then the hole -- and its tracklet if they pass.
-  /// \a between: the source's part of `betweenScattering` on the beam line
-  /// (`betweenSource`), unread on a seeding-vertex list. \a intervals: the vertices'
-  /// second-coordinate intervals of the query, or nullptr when it took the
-  /// whole window.
-  ///
-  /// The hole test last: both tests have to pass and neither has a side
-  /// effect, and the pair test refuses most rows.
-  template <typename Columns, typename Emitter>
-  GPUhdi() void expensive(const SourceContext& source, const CompatibleVertex* cachedVertices, BetweenMemo* memos, const BetweenSource<Det>& between, const QueryContext& query, const SecondRange* intervals, const Columns& columns, Index targetRow, Emitter& emitter) const
+  /// A seeding-vertex query's second-coordinate runs: the cached vertices'
+  /// intervals (\a intervals), sorted, merged and clipped to the direct part
+  /// of the target; their count.
+  GPUhdi() GPUAlwaysInline() std::uint32_t vertexRuns(const SourceContext& source, const CompatibleVertex* cachedVertices, const QueryContext& query, SecondRange* intervals, SecondRun* runs) const
   {
-    const auto target = pairPointAt(columns, targetRow);
-    if (!testCandidate(source, cachedVertices, memos, between, query, intervals, columns, targetRow, target)) {
-      return;
+    for (std::uint32_t i = 0; i < source.cachedCount; ++i) {
+      const auto& vertex = mVertices[cachedVertices[i].vertexIndex];
+      intervals[i] = vertexSecondRange(mParameters->windows[query.linkIndex], mVertexWindows->windows[query.linkIndex], source.point.r, source.point.z, vertex.z, vertex.varZ, mParameters->pairCut.nSigma);
+      runs[i] = {.low = intervals[i].centre - intervals[i].halfWidth, .high = intervals[i].centre + intervals[i].halfWidth};
     }
-    emit(source.at.row, targetRow, query.linkIndex, source.point, target, emitter);
+    // With one slot there is nothing to sort; compiling the loop out also
+    // spares GCC's -Warray-bounds a subscript it cannot prove unreachable.
+    if constexpr (kVertexCapacity > 1U) {
+      insertionSort(runs, source.cachedCount, [](const SecondRun& a, const SecondRun& b) { return a.low < b.low; });
+    }
+    std::uint32_t runCount = 0U;
+    for (std::uint32_t i = 0; i < source.cachedCount; ++i) {
+      if (runCount == 0U || runs[i].low > runs[runCount - 1U].high) {
+        runs[runCount++] = runs[i];
+      } else if (runs[i].high > runs[runCount - 1U].high) {
+        runs[runCount - 1U].high = runs[i].high;
+      }
+    }
+    // The direct part of the target, as for the window (`prepareQuery`).
+    if (query.holes != 0U) {
+      std::uint32_t kept = 0U;
+      for (std::uint32_t i = 0; i < runCount; ++i) {
+        const SecondRun clipped{.low = o2::gpu::CAMath::Max(runs[i].low, query.directLow), .high = o2::gpu::CAMath::Min(runs[i].high, query.directHigh)};
+        if (clipped.low <= clipped.high) {
+          runs[kept++] = clipped;
+        }
+      }
+      runCount = kept;
+    }
+    return runCount;
   }
 
+  /// The vertices, sorted by their boxes' starts, that can overlap \a box:
+  /// starting before its end, and no earlier than the widest vertex box
+  /// before its start.
+  [[nodiscard]] GPUhdi() GPUAlwaysInline() VertexRange compatibleVertexRange(const TimeEstPS& box) const
+  {
+    if (mVertexCount == 0U) {
+      return {};
+    }
+    const auto low = static_cast<std::int64_t>(box.lower()) - static_cast<std::int64_t>(mMaxVertexWidthPS);
+    return {.begin = startingBefore(low), .end = startingBefore(box.upper())};
+  }
+
+  /// The first vertex whose box starts at or after \a timePS.
+  [[nodiscard]] GPUhdi() GPUAlwaysInline() std::uint32_t startingBefore(std::int64_t timePS) const
+  {
+    return o2::gpu::CAAlgo::partitionPoint(0U, mVertexCount, [&](std::uint32_t vertex) {
+      const std::int64_t start = mVertices[vertex].timePS;
+      return start < timePS;
+    });
+  }
+
+ protected:
+  const IterationParameters<Det>* GPUrestrict() mParameters = nullptr;
+  const LayerRowMap<Det>* mSources = nullptr;
+  const TimeFrame<Det>* mFrame = nullptr;
+  BlockRange mTargetBlocks{};
+  SourceGate mGate{};
+  const std::uint8_t* mUsed = nullptr; ///< the used mask, per row
+  const VertexWindowParameters<Det>* mVertexWindows = nullptr;
+  const SeedingVertex* mVertices = nullptr;
+  std::uint32_t mVertexCount = 0U;
+  std::uint32_t mMaxVertexWidthPS = 0U;
+  std::array<std::uint32_t, kLayerCount> mMaxCandidateWidthPS{};
+};
+
+/// Generate every accepted outgoing tracklet of one source measurement: the
+/// candidates of the walk (`TrackletWalk`) and their tests.
+///
+/// The call operator has the common StageOutput/CpuStage generator shape. The
+/// first compatible vertex whose pair cut passes accepts a target.
+///
+/// A beam-line iteration makes the same tracklets with \a BeamLine or without
+/// it; the trackers take the stage with it.
+///
+/// With \a Shape, the iteration's `shapeTest`: a candidate's line must cross
+/// both its measurements at a local slope in their slope intervals
+/// (`slopeAdmits`, Measurement.h), tested before the pair cut.
+///
+/// With \a DiscWindow, a candidate outside its query's own window (the
+/// walk's) is no tracklet.
+///
+/// Without \a Origin, an iteration without one (`VertexSource::kNone`): the
+/// beam-line stage, its one seed compatible with every time, whose pairs
+/// keep the no-turn condition alone (`noTurnBetween`); the iteration's
+/// windows are any straight leg's (`originlessPairWindow`).
+///
+/// With \a Displaced, on the beam line only, a displaced iteration
+/// (`IterationParameters::impactMax`): its pair test is `displacedPairOf`, a
+/// helix above pT_min passing within the impact bound of the beam line at a
+/// z within the beam spot's reach widened by the z bound, in place of the
+/// beam point's.
+template <DetectorLayout Det, std::uint32_t VertexCapacity = 8U, bool BeamLine = false, bool Shape = false, bool DiscWindow = false, bool Origin = true, bool Displaced = false>
+class TrackletStage : public TrackletWalk<Det, VertexCapacity, BeamLine, DiscWindow>
+{
  public:
+  using Walk = TrackletWalk<Det, VertexCapacity, BeamLine, DiscWindow>;
+  using typename Walk::CompatibleVertex;
+  using typename Walk::Index;
+  using typename Walk::QueryContext;
+  using typename Walk::SourceContext;
+  using typename Walk::VertexRange;
+  using Walk::kLayerCount;
+  using Walk::kVertexCapacity;
+  static_assert(Origin || (BeamLine && !DiscWindow), "a pass without an origin is a beam-line stage without disc windows");
+  static_assert(!Displaced || (BeamLine && Origin && !DiscWindow), "a displaced iteration pairs through the beam line, without disc windows");
+
+  TrackletStage(const IterationParameters<Det>& parameters, const LayerRowMap<Det>& sources, const TimeFrame<Det>& frame, BlockRange targetBlocks, const SeedingVertex& beamLine, std::span<const SeedingVertex> vertices, const std::array<std::uint32_t, kLayerCount>& maxCandidateWidthPS, const VertexWindowParameters<Det>& vertexWindows, const std::uint8_t* used, const SourceGate& gate = {})
+    : Walk(parameters, sources, frame, targetBlocks, beamLine, vertices, maxCandidateWidthPS, vertexWindows, used, gate)
+  {
+    if (Origin == (parameters.vertexSource == VertexSource::kNone)) {
+      throw std::invalid_argument("the tracklet stage without an origin serves exactly the iterations without one");
+    }
+    if (Shape != parameters.shapeTest) {
+      throw std::invalid_argument("the shape-testing tracklet stage serves exactly the iterations with shapeTest");
+    }
+    if (Displaced != (parameters.impactMax > 0.F)) {
+      throw std::invalid_argument("the displaced tracklet stage serves exactly the displaced iterations");
+    }
+  }
+
+  /// This stage reading its inputs at \a bindings instead: every pointer
+  /// swapped, every value the constructor derived on the host -- the vertex
+  /// choice and count, the bounds on the time widths, the gate's window -- kept, so
+  /// that the bound stage runs on exactly the numbers this one does. Host
+  /// code; the result is what a kernel receives.
+  [[nodiscard]] TrackletStage bind(const TrackletBindings<Det>& bindings) const
+  {
+    TrackletStage bound = *this;
+    bound.rebind(bindings);
+    return bound;
+  }
+
+  /// The source's work: `prepare` once, a query per out-link, and per
+  /// candidate `cheap`, then `expensive`; a device runs the candidates apart
+  /// (`forEachCandidate`, `testCandidate`, `record`).
+  template <typename Emitter>
+  GPUhdi() void operator()(Index sourceElement, Emitter& emitter) const
+  {
+    BetweenMemo memos[kVertexCapacity];
+    const auto test = [&](const SourceContext& source, const CompatibleVertex* cachedVertices, const BetweenSource<Det>& between, const QueryContext& query, const SecondRange* intervals, const MeasurementView& columns, Index targetRow) { expensive(source, cachedVertices, memos, between, query, intervals, columns, targetRow, emitter); };
+    this->forEachCandidate(sourceElement, test);
+  }
+
   /// `expensive`'s tests on \a target, the candidate's point: true where the
   /// candidate is a tracklet (the test apart from the record). \a memos: the
   /// source's `BetweenMemo` per cached vertex, kept across its candidates.
@@ -658,67 +774,26 @@ class TrackletStage
     return true;
   }
 
-  /// The dip of the chord from \a source to \a target, a tracklet's `lambda`.
-  /// Never inlined on a device: a flat run tests it against the source's
-  /// windows in one kernel and stores it in another (as TripletWindow.h's
-  /// edges).
-  template <typename Source, typename Target>
-  [[nodiscard]] GPUhdnii() static Scalar dipOf(const Source& source, const Target& target)
-  {
-    const Scalar dx = target.x - source.x;
-    const Scalar dy = target.y - source.y;
-    const Scalar dz = target.z - source.z;
-    return atan2Of(dz, hypotOf(dx, dy));
-  }
-
-  /// The tracklet of an accepted candidate (`emit`'s record).
-  template <typename Source, typename Target>
-  [[nodiscard]] GPUhdi() GPUAlwaysInline() Tracklet record(Index sourceRow, Index targetRow, std::uint32_t linkIndex, const Source& source, const Target& target) const
-  {
-    return Tracklet{
-      .source = sourceRow,
-      .target = targetRow,
-      .link = static_cast<std::uint16_t>(linkIndex),
-      .lambda = dipOf(source, target),
-    };
-  }
-
  private:
-  /// A seeding-vertex query's second-coordinate runs: the cached vertices'
-  /// intervals (\a intervals), sorted, merged and clipped to the direct part
-  /// of the target; their count.
-  GPUhdi() GPUAlwaysInline() std::uint32_t vertexRuns(const SourceContext& source, const CompatibleVertex* cachedVertices, const QueryContext& query, SecondRange* intervals, SecondRun* runs) const
+  using Walk::mParameters;
+  using Walk::mVertices;
+
+  /// The rest of a candidate's tests -- the pair cut through every vertex the
+  /// source can pair with, then the hole -- and its tracklet if they pass.
+  /// \a between: the source's part of `betweenScattering` (`betweenSource`).
+  /// \a intervals: the vertices' second-coordinate intervals of the query, or
+  /// nullptr when it took the whole window.
+  ///
+  /// The hole test last: both tests have to pass and neither has a side
+  /// effect, and the pair test refuses most rows.
+  template <typename Columns, typename Emitter>
+  GPUhdi() void expensive(const SourceContext& source, const CompatibleVertex* cachedVertices, BetweenMemo* memos, const BetweenSource<Det>& between, const QueryContext& query, const SecondRange* intervals, const Columns& columns, Index targetRow, Emitter& emitter) const
   {
-    for (std::uint32_t i = 0; i < source.cachedCount; ++i) {
-      const auto& vertex = mVertices[cachedVertices[i].vertexIndex];
-      intervals[i] = vertexSecondRange(mParameters->windows[query.linkIndex], mVertexWindows->windows[query.linkIndex], source.point.r, source.point.z, vertex.z, vertex.varZ, mParameters->pairCut.nSigma);
-      runs[i] = {.low = intervals[i].centre - intervals[i].halfWidth, .high = intervals[i].centre + intervals[i].halfWidth};
+    const auto target = pairPointAt(columns, targetRow);
+    if (!testCandidate(source, cachedVertices, memos, between, query, intervals, columns, targetRow, target)) {
+      return;
     }
-    // With one slot there is nothing to sort; compiling the loop out also
-    // spares GCC's -Warray-bounds a subscript it cannot prove unreachable.
-    if constexpr (kVertexCapacity > 1U) {
-      insertionSort(runs, source.cachedCount, [](const SecondRun& a, const SecondRun& b) { return a.low < b.low; });
-    }
-    std::uint32_t runCount = 0U;
-    for (std::uint32_t i = 0; i < source.cachedCount; ++i) {
-      if (runCount == 0U || runs[i].low > runs[runCount - 1U].high) {
-        runs[runCount++] = runs[i];
-      } else if (runs[i].high > runs[runCount - 1U].high) {
-        runs[runCount - 1U].high = runs[i].high;
-      }
-    }
-    // The direct part of the target, as for the window (`prepareQuery`).
-    if (query.holes != 0U) {
-      std::uint32_t kept = 0U;
-      for (std::uint32_t i = 0; i < runCount; ++i) {
-        const SecondRun clipped{.low = o2::gpu::CAMath::Max(runs[i].low, query.directLow), .high = o2::gpu::CAMath::Min(runs[i].high, query.directHigh)};
-        if (clipped.low <= clipped.high) {
-          runs[kept++] = clipped;
-        }
-      }
-      runCount = kept;
-    }
-    return runCount;
+    emit(source.at.row, targetRow, query.linkIndex, source.point, target, emitter);
   }
 
   /// \a betweenBound: the link's bound on the kink of its gap's material
@@ -735,15 +810,15 @@ class TrackletStage
       countWork(WorkCounter::kPairTests);
       return noTurnBetween(source, target);
     }
+    // Both forced inline: the candidate loop calls them per vertex, and the
+    // compiler's budget for a unit's growth otherwise decides whether they
+    // stay out of line.
     // The pair's own kink, per vertex: its momentum follows the source's line
     // from it. Its gap's part from the memo when the last candidate's gap was
     // the same.
-    const auto betweenOf = [&](const CompatibleVertex& cached, BetweenMemo& memo) { return betweenScattering(*mParameters->material, mParameters->pairCut, between, link, targetLayer, cached.g2, source, target, cached.spanX, cached.highland, memo); };
+    const auto betweenOf = [&](const CompatibleVertex& cached, BetweenMemo& memo) GPUAlwaysInline() { return betweenScattering(*mParameters->material, mParameters->pairCut, between, link, targetLayer, cached.g2, source, target, cached.spanX, cached.highland, memo); };
     // What the pair tests compute of the two positions alone, once.
     const auto chord = pairChord(source, target);
-    // Forced inline: the candidate loop calls it per vertex, and an emitter
-    // that does more than store (`Tracker::ContinuingTracklets`) otherwise
-    // leaves it out of line.
     const auto compatible = [&](const CompatibleVertex& cached, BetweenMemo& memo) GPUAlwaysInline() {
       const auto& vertex = mVertices[cached.vertexIndex];
       const Scalar scattering = cached.scattering;
@@ -816,7 +891,7 @@ class TrackletStage
           continue;
         }
         BetweenMemo memo;
-        if (compatible(compatibleVertexOf(i, sourceLayer, source, tablePointOf(mParameters->pairCut, source)), memo)) {
+        if (compatible(this->compatibleVertexOf(i, sourceLayer, source, tablePointOf(mParameters->pairCut, source)), memo)) {
           return true;
         }
       }
@@ -829,41 +904,8 @@ class TrackletStage
   {
     countWork(WorkCounter::kTrackletAccepted);
     countLinkWork(linkIndex, LinkCounter::kTracklets);
-    emitter.emit(record(sourceRow, targetRow, linkIndex, source, target));
+    emitter.emit(this->record(sourceRow, targetRow, linkIndex, source, target));
   }
-
-  /// The vertices, sorted by their boxes' starts, that can overlap \a box:
-  /// starting before its end, and no earlier than the widest vertex box
-  /// before its start.
-  [[nodiscard]] GPUhdi() GPUAlwaysInline() VertexRange compatibleVertexRange(const TimeEstPS& box) const
-  {
-    if (mVertexCount == 0U) {
-      return {};
-    }
-    const auto low = static_cast<std::int64_t>(box.lower()) - static_cast<std::int64_t>(mMaxVertexWidthPS);
-    return {.begin = startingBefore(low), .end = startingBefore(box.upper())};
-  }
-
-  /// The first vertex whose box starts at or after \a timePS.
-  [[nodiscard]] GPUhdi() GPUAlwaysInline() std::uint32_t startingBefore(std::int64_t timePS) const
-  {
-    return o2::gpu::CAAlgo::partitionPoint(0U, mVertexCount, [&](std::uint32_t vertex) {
-      const std::int64_t start = mVertices[vertex].timePS;
-      return start < timePS;
-    });
-  }
-
-  const IterationParameters<Det>* GPUrestrict() mParameters = nullptr;
-  const LayerRowMap<Det>* mSources = nullptr;
-  const TimeFrame<Det>* mFrame = nullptr;
-  BlockRange mTargetBlocks{};
-  SourceGate mGate{};
-  const std::uint8_t* mUsed = nullptr; ///< the used mask, per row
-  const VertexWindowParameters<Det>* mVertexWindows = nullptr;
-  const SeedingVertex* mVertices = nullptr;
-  std::uint32_t mVertexCount = 0U;
-  std::uint32_t mMaxVertexWidthPS = 0U;
-  std::array<std::uint32_t, kLayerCount> mMaxCandidateWidthPS{};
 };
 
 /// The tracklet stage a tracker runs for an iteration seeding from \a Source:

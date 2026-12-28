@@ -44,8 +44,8 @@ struct CandidatePair {
 };
 
 /// A slot of the list the fill did not reach. The count's walk and the fill's
-/// must meet the same candidates (an adapter decides them in out-of-line
-/// functions both walks call, e.g. `TripletStage::window`); where they do not,
+/// must meet the same candidates (an adapter's walk decides them in out-of-line
+/// functions both call, e.g. `TripletWalk::window`); where they do not,
 /// the run ends with `kFillMismatch`, and until it does the test refuses such
 /// a slot before the adapter reads it.
 inline constexpr std::uint32_t kNoCandidate = std::numeric_limits<std::uint32_t>::max();
@@ -87,12 +87,12 @@ namespace detail
 /// The element at a listed position: the list's, or the position itself.
 GPUdi() std::uint32_t elementAt(const std::uint32_t* listed, std::uint32_t position) { return listed != nullptr ? listed[position] : position; }
 
-/// The lanes an adapter's fill walks an element with: its `kFillLanes`, or one.
-template <typename Adapter>
+/// The lanes a walk's fill takes an element with: its `kFillLanes`, or one.
+template <typename Walk>
 constexpr std::uint32_t fillLanes()
 {
-  if constexpr (requires { Adapter::kFillLanes; }) {
-    return Adapter::kFillLanes;
+  if constexpr (requires { Walk::kFillLanes; }) {
+    return Walk::kFillLanes;
   } else {
     return 1U;
   }
@@ -100,13 +100,13 @@ constexpr std::uint32_t fillLanes()
 
 /// The candidates of each listed element, and the 0 after the last that
 /// makes the scan's last offset the total.
-template <typename Adapter>
+template <typename Walk>
 struct CountElements {
-  Adapter adapter;
+  Walk walk;
   const std::uint32_t* listed;
   std::uint32_t listedCount;
   std::uint32_t* counts;
-  GPUdi() void operator()(std::uint32_t i) const { counts[i] = i < listedCount ? adapter.count(elementAt(listed, i)) : 0U; }
+  GPUdi() void operator()(std::uint32_t i) const { counts[i] = i < listedCount ? walk.count(elementAt(listed, i)) : 0U; }
 };
 
 /// A run's words on the device, one block: zeroed by one fill, the sum and
@@ -140,9 +140,9 @@ struct ChunkRange {
   }
 };
 
-template <typename Adapter>
+template <typename Walk>
 struct FillElements {
-  Adapter adapter;
+  Walk walk;
   const std::uint32_t* listed;
   const std::uint32_t* offsets;
   std::uint32_t sourceBegin;
@@ -168,17 +168,17 @@ struct FillElements {
   {
     const std::uint32_t position = sourceBegin + j;
     Sink sink{.pairs = pairs, .next = offsets[position], .end = offsets[position + 1U], .chunkBegin = chunkBegin, .chunkEnd = chunkEnd};
-    adapter.fill(elementAt(listed, position), position, sink);
+    walk.fill(elementAt(listed, position), position, sink);
     close(sink, 0U, 1U);
   }
-  /// The same by a group of the adapter's `kFillLanes` lanes.
+  /// The same by a group of the walk's `kFillLanes` lanes.
   template <typename Group>
   GPUdi() void together(std::uint32_t j, const Group& group) const
   {
     const std::uint32_t position = sourceBegin + j;
     Sink sink{.pairs = pairs, .next = offsets[position], .end = offsets[position + 1U], .chunkBegin = chunkBegin, .chunkEnd = chunkEnd};
-    adapter.fill(elementAt(listed, position), position, sink, group);
-    close(sink, group.lane(), fillLanes<Adapter>());
+    walk.fill(elementAt(listed, position), position, sink, group);
+    close(sink, group.lane(), fillLanes<Walk>());
   }
 };
 
@@ -191,9 +191,9 @@ struct TestPairs {
 
 /// One accepted pair's record into the chunk's columns, and the runs of equal
 /// sources: where a source's run starts and ends in the selected list.
-template <template <template <class> class> class S, typename Adapter>
+template <template <template <class> class> class S, typename Walk>
 struct EmitPairs {
-  Adapter adapter;
+  Walk walk;
   const std::uint32_t* listed;
   const CandidatePair* pairs;
   const std::uint32_t* selected;
@@ -205,13 +205,13 @@ struct EmitPairs {
   GPUdi() void operator()(std::uint32_t k) const
   {
     const CandidatePair pair = pairs[selected[k]];
-    const std::uint32_t source = adapter.sourceOf(pair);
-    const auto record = adapter.emit(selected[k], pair, elementAt(listed, source));
+    const std::uint32_t source = walk.sourceOf(pair);
+    const auto record = walk.emit(selected[k], pair, elementAt(listed, source));
     accepted.apply([&](auto*... column) { record.apply([&](const auto&... value) { ((column[k] = value), ...); }); });
-    if (k == 0U || adapter.sourceOf(pairs[selected[k - 1U]]) != source) {
+    if (k == 0U || walk.sourceOf(pairs[selected[k - 1U]]) != source) {
       runStart[source - sourceBegin] = k;
     }
-    if (k + 1U == selectedCount || adapter.sourceOf(pairs[selected[k + 1U]]) != source) {
+    if (k + 1U == selectedCount || walk.sourceOf(pairs[selected[k + 1U]]) != source) {
       runEnd[source - sourceBegin] = k + 1U;
     }
   }

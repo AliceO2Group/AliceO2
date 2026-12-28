@@ -114,7 +114,8 @@ Proposal followTrack(const Fixture& fixture, const Tracks& tracks, const std::ve
 {
   const auto widths = frameBounds(*fixture.frame).widthPS;
   std::vector<Proposal> proposals(tracks.size());
-  const FollowStage<Det, false, false> stage{&parameters, fixture.frame.get(), &trackingGeometry(), Propagator{}, tracks.view(), used.data(), widths.data(), toybarrel8::toyCells<Det>().view(), proposals.data(), true, 0U};
+  const auto view = tracks.view();
+  const FollowStage<Det> stage{&parameters, fixture.frame.get(), &trackingGeometry(), Propagator{}, view, used.data(), widths.data(), toybarrel8::toyCells<Det>().view(), proposals.data(), true, view.state, 0U};
   stage(0U);
   return proposals.front();
 }

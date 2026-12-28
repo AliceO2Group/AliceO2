@@ -39,6 +39,11 @@
 #include <span>
 #include <vector>
 
+namespace o2::gtrk
+{
+extern template class Tracker<detectors::ToyBarrel8>; // ToyBarrel8Tracker.cxx
+} // namespace o2::gtrk
+
 namespace o2::gtrk::toybarrel8
 {
 

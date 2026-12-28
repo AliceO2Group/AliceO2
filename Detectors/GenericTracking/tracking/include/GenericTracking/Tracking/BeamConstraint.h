@@ -168,7 +168,7 @@ GPUdi() BeamLineCarry carryToBeamLine(const Propagator& prop, const LinkMaterial
   BeamLineCarry carry;
   const auto plane = perigeePlaneOf(prop, state, surface, beamX, beamY);
   // A float solve: the prediction tests a road (`clearsBeamLine`), starts the
-  // follow inward (`FollowStage::inwardStart`) and tells loopers from
+  // follow inward (`follow::beamLineStart`) and tells loopers from
   // primaries (LooperTag.h); the refit fits the rows again without it. d0
   // and z0 land to microns over the tracker's lengths.
   const auto status = jacobianAnalytic<Scalar, Scalar>(prop, state, surface, plane, PropagationDirection::kBackward, carry.jacobian, &carry.predicted);

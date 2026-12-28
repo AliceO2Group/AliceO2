@@ -11,16 +11,17 @@
 
 /// \file TrackerMFT.cxx
 /// \brief The MFT's tracking device (TrackerDevice.h): one unit per detector,
-///        each instantiating the tracker, and its tracking inside the GPU
-///        reconstruction (GPURecoTracking.h).
+///        and its tracking inside the GPU reconstruction (GPURecoTracking.h).
 
 #include "GenericTracking/Detectors/MFT.h"
+#include "GenericTracking/Tracking/Tracker.h"
 #include "GenericTracking/Workflow/TrackerDevice.h"
 #include "GenericTracking/WorkflowITSMFT/ConditionsITSMFT.h"
 
 namespace o2::gtrk
 {
 
+extern template class Tracker<detectors::MFT>;
 template o2::framework::DataProcessorSpec workflow::getTrackerSpec<detectors::MFT>(bool withVertices);
 template std::unique_ptr<workflow::GPURecoTracking> workflow::makeGPURecoTrackingOf<detectors::MFT>();
 

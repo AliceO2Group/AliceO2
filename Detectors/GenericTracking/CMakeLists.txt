@@ -8,10 +8,12 @@
 # In applying this license CERN does not waive the privileges and immunities
 # granted to it by virtue of its status as an Intergovernmental Organization
 # or submit itself to any jurisdiction.
-# Every unit that instantiates the header tracker -- the tracking device's, the
-# study library's, the sink's and the benches' -- compiles at -O3 in
-# RelWithDebInfo, where the tracker runs faster than at O2's -O2.
-set(GTRK_TRACKER_OPTIMIZATION "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-O3>")
+# The units with the host's tracking code -- the trackers' instantiations, the
+# tracking devices', the study library's, the sink's and the benches' --
+# compile at -O3 in RelWithDebInfo, where the tracker runs faster than at O2's
+# -O2, and without debug information, which costs them compile time.
+set(GTRK_TRACKER_OPTIONS "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-O3>"
+                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-g0>")
 
 # The targets created in `dir` and its subdirectories.
 function(gtrk_targets dir out)

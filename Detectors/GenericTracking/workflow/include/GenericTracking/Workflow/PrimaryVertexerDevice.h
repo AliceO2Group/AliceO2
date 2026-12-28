@@ -11,8 +11,7 @@
 
 /// \file PrimaryVertexerDevice.h
 /// \brief The primary vertexer's task (PrimaryVertexerSpec.h), instantiated
-///        by ALICE 3's units (PrimaryVertexerTRKFT3.cxx,
-///        PrimaryVertexerTRKFT3TOF.cxx).
+///        by ALICE 3's units (PrimaryVertexer.cxx.in).
 ///
 /// Per timeframe: the conditions; the track model -- the tracking geometry
 /// and its link material, as the tracker builds its own -- on the first

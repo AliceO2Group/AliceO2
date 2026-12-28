@@ -25,7 +25,7 @@
 /// chunk     a range [a, b) of the part's pairs sized to the arena's free
 ///           bytes; the elements whose candidates lie in it are [sourceBegin,
 ///           sourceEnd) of the listed elements (one may straddle both ends).
-/// fill      one thread an element of the chunk (a group of the adapter's
+/// fill      one thread an element of the chunk (a group of the walk's
 ///           `kFillLanes` where it has more than one), those without
 ///           candidates too: the walk again, writing the candidates in
 ///           [a, b) as pairs at their offsets, and the element's context the
@@ -47,19 +47,25 @@
 /// records (the output's limit per element, `kMaxPerElement`, is checked on
 /// the accepted counts as the staging checks it).
 ///
-/// The adapter (one per stage, copied to the kernels by value):
+/// The adapter, one per stage, copied to the test's kernel by value:
+///   Walk walk() const                                        -- host: what the other kernels take, by value as well: the
+///                                                               walk and the record, in a type that the stages which
+///                                                               differ in their tests alone share, so that those kernels
+///                                                               are built once; an adapter whose type depends on no such
+///                                                               choice may return itself
+///   bool test(k, const CandidatePair&) const                 -- k the pair's index in the chunk, for what the test keeps for emit
+///   bool beginChunk(DeviceArena&, sourceBegin, sourceCount, pairs) -- host: the chunk's contexts and per-pair storage, in the
+///                                                               current scratch scope
+///   std::size_t contextBytes(sources) const                  -- host: what beginChunk takes for that many sources
+///   std::size_t pairBytes() const                            -- host: and per pair
+/// and its walk:
 ///   std::uint32_t count(element) const                       -- the walk, counting
 ///   void fill(element, position, Sink& sink) const           -- the walk, `sink.put(row, key)` per candidate; the
 ///                                                               element's context at `position - sourceBegin`
 ///   and, with `kFillLanes` above 1, fill(element, position, Sink&, group) -- the walk by the group's lanes in step,
 ///                                                               a step's candidates by `sink.putStep` in lane order
 ///   std::uint32_t sourceOf(const CandidatePair&) const       -- the listed position the pair's key holds
-///   bool test(k, const CandidatePair&) const                 -- k the pair's index in the chunk, for what the test keeps for emit
 ///   Record emit(k, const CandidatePair&, element) const
-///   bool beginChunk(DeviceArena&, sourceBegin, sourceCount, pairs) -- host: the chunk's contexts and per-pair storage, in the
-///                                                               current scratch scope
-///   std::size_t contextBytes(sources) const                  -- host: what beginChunk takes for that many sources
-///   std::size_t pairBytes() const                            -- host: and per pair
 ///
 /// \a listed may be nullptr: the elements are then 0 to listedCount - 1.
 ///
@@ -136,6 +142,7 @@ template <template <template <class> class> class S, typename Adapter, typename 
   if (parts.empty()) {
     parts = {&whole, 1U};
   }
+  using Walk = decltype(adapter.walk());
   using Index = typename DeviceStageOutput<S>::Index;
   using Record = typename DeviceStageOutput<S>::Record;
   report = {.freeBytes = arena.capacity() - arena.used()};
@@ -158,7 +165,7 @@ template <template <template <class> class> class S, typename Adapter, typename 
   }
   detail::FlatWords* const device = words.data();
   runtime.fill(device, 0U, sizeof(detail::FlatWords), stream);
-  algorithms::forEach(runtime, stream, listedCount + 1U, detail::CountElements<Adapter>{adapter, listed, listedCount, candidateCounts.data()});
+  algorithms::forEach(runtime, stream, listedCount + 1U, detail::CountElements<Walk>{adapter.walk(), listed, listedCount, candidateCounts.data()});
   StageStatus status = algorithms::exclusiveScan(runtime, arena, stream, candidateCounts.data(), offsets.data(), listedCount + 1U);
   if (status != StageStatus::kComplete) {
     return status;
@@ -186,7 +193,7 @@ template <template <template <class> class> class S, typename Adapter, typename 
   ++report.readbacks;
   report.largest = host.largest;
   // The fill's lanes step at most one stride past the list's end.
-  if (host.sum > std::numeric_limits<std::uint32_t>::max() - detail::fillLanes<Adapter>()) {
+  if (host.sum > std::numeric_limits<std::uint32_t>::max() - detail::fillLanes<Walk>()) {
     return StageStatus::kIndexOverflow;
   }
   const auto total = static_cast<std::uint32_t>(host.sum);
@@ -265,8 +272,8 @@ template <template <template <class> class> class S, typename Adapter, typename 
       std::uint32_t* const runStart = runBounds.data();
       std::uint32_t* const runEnd = runBounds.data() + boundCount;
       runtime.fill(runBounds.data(), 0U, 2U * boundCount * sizeof(std::uint32_t), stream);
-      const detail::FillElements<Adapter> fill{adapter, listed, offsets.data(), sourceBegin, pairs.data(), a, b, &device->fillMismatches};
-      algorithms::forEach<detail::fillLanes<Adapter>()>(runtime, stream, sourceCount, fill);
+      const detail::FillElements<Walk> fill{adapter.walk(), listed, offsets.data(), sourceBegin, pairs.data(), a, b, &device->fillMismatches};
+      algorithms::forEach<detail::fillLanes<Walk>()>(runtime, stream, sourceCount, fill);
 
       DeviceSpan<std::uint32_t> selected;
       std::uint32_t selectedCount = 0U;
@@ -281,7 +288,7 @@ template <template <template <class> class> class S, typename Adapter, typename 
       if (!accepted.allocate(arena, selectedCount, ArenaEnd::kBase)) {
         return StageStatus::kOutOfMemory;
       }
-      algorithms::forEach(runtime, stream, selectedCount, detail::EmitPairs<S, Adapter>{adapter, listed, pairs.data(), selectedCount > 0U ? selected.data() : nullptr, selectedCount, sourceBegin, accepted.view(), runStart, runEnd});
+      algorithms::forEach(runtime, stream, selectedCount, detail::EmitPairs<S, Walk>{adapter.walk(), listed, pairs.data(), selectedCount > 0U ? selected.data() : nullptr, selectedCount, sourceBegin, accepted.view(), runStart, runEnd});
       algorithms::forEach(runtime, stream, sourceCount, detail::AddCounts{listed, sourceBegin, runStart, runEnd, counts, &device->overflow, DeviceStageOutput<S>::kMaxPerElement});
       chunks.adopt(accepted);
       chunkParts.push_back(p);
