@@ -17,7 +17,8 @@
 /// goes one round further together, so that a launch fills the device:
 ///
 ///   live      the walks that go on, listed
-///   read      their clusters' inputs, chunk by chunk (`Read`)
+///   read      their clusters' inputs, chunk by chunk: the tracks fitted (`Fit`), each cluster's windows searched
+///             by several lanes (`Search`), the inputs filled (`Fill`)
 ///   score     the model on a chunk's clusters
 ///   drop      each walk's least likely cluster, or its end (`Drop`)
 ///
@@ -83,7 +84,7 @@ struct Shapes {
 
 /// The \a count walks \a live lists of \a walks read, chunk by chunk, and their
 /// clusters scored by \a model; \a use(n, chunk, chances) after each chunk of n.
-/// \a judging and \a iterationOf as `detail::Read`'s.
+/// \a judging and \a iterationOf as `detail::Fit`'s.
 template <DetectorLayout Det, typename Use>
 [[nodiscard]] StageStatus readAndScore(const Place& on, const cluster_judge::Judging<Det>& judging, const std::uint8_t* iterationOf, Shapes shapes, DeviceTrackSelectionModel& model, cluster_judge::Walk<Det>* walks, const Index* live, Index count, const Use& use)
 {
@@ -130,14 +131,17 @@ template <DetectorLayout Det, typename Use>
   }
   for (std::size_t c = 0; c + 1U < firsts.size(); ++c) {
     const Index n = firsts[c + 1U] - firsts[c];
+    const Index nRecords = records[c + 1U] - records[c];
     const detail::Chunk<Det> chunk{.walks = walks, .live = live + firsts[c], .offsets = std::as_const(offsets).data() + firsts[c], .base = records[c]};
+    algorithms::forEach(runtime, stream, n, detail::Fit<Det>{.judging = judging, .iterationOf = iterationOf, .chunk = chunk, .scratch = states.data()});
     if (shapes.without) {
-      algorithms::forEach(runtime, stream, n, detail::Read<Det, false>{.judging = judging, .iterationOf = iterationOf, .chunk = chunk, .scratch = states.data(), .inputs = inputs.data()});
+      algorithms::forEach<detail::kSearchLanes>(runtime, stream, nRecords, detail::Search<Det, false>{.judging = judging, .iterationOf = iterationOf, .chunk = chunk, .walks = n, .scratch = states.data()});
     }
     if (shapes.with) {
-      algorithms::forEach(runtime, stream, n, detail::Read<Det, true>{.judging = judging, .iterationOf = iterationOf, .chunk = chunk, .scratch = states.data(), .inputs = inputs.data()});
+      algorithms::forEach<detail::kSearchLanes>(runtime, stream, nRecords, detail::Search<Det, true>{.judging = judging, .iterationOf = iterationOf, .chunk = chunk, .walks = n, .scratch = states.data()});
     }
-    const auto scored = model.score(runtime, arena, stream, inputs.data(), records[c + 1U] - records[c], chances.data());
+    algorithms::forEach(runtime, stream, n, detail::Fill<Det>{.judging = judging, .chunk = chunk, .scratch = std::as_const(states).data(), .inputs = inputs.data()});
+    const auto scored = model.score(runtime, arena, stream, inputs.data(), nRecords, chances.data());
     if (scored != StageStatus::kComplete) {
       return scored;
     }

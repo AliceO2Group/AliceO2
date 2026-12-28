@@ -48,11 +48,11 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -81,17 +81,18 @@ constexpr LayerID kFirstTwinLayer = 5;
 /// Far above every track's pT: an iteration down to it finds none.
 constexpr double kNoTrackPtGeV = 100.;
 
-/// With \a twins, a second hit 5 um beside each soft track's on the layers
-/// from `kFirstTwinLayer` out but the outermost, on the same sensor and at the
-/// same time: two rows for the follow to choose between (its lookahead), where
-/// an iteration whose links stop below those layers leaves them to it. The
-/// outermost row stays single: the follow's trim drops an ambiguous last row
+/// With \a twins, so many more hits beside each soft track's on the layers
+/// from `kFirstTwinLayer` out but the outermost, the first 5 um away and each
+/// 1 um further, on the same sensor and at the same time: rows for the follow
+/// to choose between (its lookahead), where an iteration whose links stop below
+/// those layers leaves them to it. The outermost row stays single: the follow's
+/// trim drops an ambiguous last row
 /// (`follow::TrimAmbiguous`), then the next one inward while that is ambiguous
 /// too, so twins out to the last layer would leave no row added.
 /// With \a pieces, for every track another one half way to the next in phi,
 /// at its time, with hits on three layers in a row alone, from every layer in
 /// turn: tracklets on no path of more clusters, inward, outward or both.
-std::vector<Hit> hits(bool twins = false, bool pieces = false)
+std::vector<Hit> hits(std::uint32_t twins = 0U, bool pieces = false)
 {
   std::vector<Hit> result;
   for (std::uint32_t track = 0; track < kTracks; ++track) {
@@ -99,6 +100,24 @@ std::vector<Hit> hits(bool twins = false, bool pieces = false)
     const bool stiff = track % 2U == 0U;
     const double pt = stiff ? 2. + (0.2 * static_cast<double>(track % 5U)) : 0.4 + (0.06 * static_cast<double>(track % 5U));
     const auto one = sensorHelixHits(std::fmod(0.3 + (0.9 * k), kTwoPi<double>), 0.03 * std::cos(1.3 * k), pt, 37. + (83. * k));
+    // The twins first: a search's lanes take its rows in turn, and the track's
+    // own is then not the first lane's.
+    for (const auto& hit : one) {
+      if (stiff || hit.point.layer < kFirstTwinLayer || hit.point.layer + 1 == Detector<Det>::nLayers) {
+        continue;
+      }
+      for (std::uint32_t i = 0; i < twins; ++i) {
+        const double away = 5.e-4 + (1.e-4 * i);
+        Hit twin = hit;
+        twin.point = moved(hit.point, away, away);
+        const Scalar global[3]{twin.point.x, twin.point.y, twin.point.z};
+        Scalar local[3]{};
+        surfaceToLocal(trackingGeometry().surface(hit.surface), global, local);
+        twin.loc0 = local[0];
+        twin.loc1 = local[1];
+        result.push_back(twin);
+      }
+    }
     result.insert(result.end(), one.begin(), one.end());
     if (pieces) {
       const auto first = static_cast<LayerID>(track % (Detector<Det>::nLayers - 2U));
@@ -107,22 +126,6 @@ std::vector<Hit> hits(bool twins = false, bool pieces = false)
           result.push_back(hit);
         }
       }
-    }
-    if (!twins || stiff) {
-      continue;
-    }
-    for (const auto& hit : one) {
-      if (hit.point.layer < kFirstTwinLayer || hit.point.layer + 1 == Detector<Det>::nLayers) {
-        continue;
-      }
-      Hit twin = hit;
-      twin.point = moved(hit.point, 5.e-4, 5.e-4);
-      const Scalar global[3]{twin.point.x, twin.point.y, twin.point.z};
-      Scalar local[3]{};
-      surfaceToLocal(trackingGeometry().surface(hit.surface), global, local);
-      twin.loc0 = local[0];
-      twin.loc1 = local[1];
-      result.push_back(twin);
     }
   }
   return result;
@@ -193,8 +196,9 @@ struct Options {
   /// The second iteration's kink allowance, whose follow runs in lane groups
   /// on the device, its links below
   /// `kFirstTwinLayer` and the soft tracks' twins there for the follow
-  /// (`hits`).
+  /// (`hits`), \a twins of each.
   double kinkSigma = 1.;
+  std::uint32_t twins = 1U;
   /// More than the fixture's, whose tracklets on no path of so many layers go;
   /// 0 the fixture's.
   std::int32_t minClusters = 0;
@@ -227,8 +231,8 @@ class InputsModel final : public TrackSelectionModel
   mutable std::vector<float> seen;
 };
 
-/// A chance that falls with the size of one of the inputs, and how many were
-/// below \a cut.
+/// A chance that falls with the size of one of the inputs, how many were below
+/// \a cut, and the inputs it was given, by record.
 class InputModel final : public TrackSelectionModel
 {
  public:
@@ -236,16 +240,21 @@ class InputModel final : public TrackSelectionModel
   void score(std::vector<float>& inputs, std::span<float> scores) const final
   {
     const std::size_t width = inputs.size() / scores.size();
+    const std::scoped_lock lock{mMutex};
     for (std::size_t record = 0; record < scores.size(); ++record) {
-      scores[record] = 1.F / (1.F + std::abs(inputs[(record * width) + mInput]));
+      const auto* const own = inputs.data() + (record * width);
+      scores[record] = 1.F / (1.F + std::abs(own[mInput]));
       refused += scores[record] < mCut ? 1U : 0U;
+      seen.emplace_back(own, own + width);
     }
   }
-  mutable std::atomic<std::uint32_t> refused{0U};
+  mutable std::uint32_t refused = 0U;
+  mutable std::vector<std::vector<float>> seen;
 
  private:
   std::uint32_t mInput = 0U;
   float mCut = 0.F;
+  mutable std::mutex mMutex;
 };
 
 /// A judge that takes the cluster of one layer off every track and refuses the
@@ -257,12 +266,12 @@ struct TestJudge {
   std::shared_ptr<const InputModel> clusters = std::make_shared<const InputModel>(kLayer, kClusterCut);
   std::shared_ptr<const InputModel> tracks = std::make_shared<const InputModel>(kFollowedPt, kTrackCut);
 
-  [[nodiscard]] std::shared_ptr<const ClusterJudgeModels> host() const { return std::make_shared<const ClusterJudgeModels>(ClusterJudgeModels{.clusters = {clusters, kClusterCut}, .tracks = {tracks, kTrackCut}, .inactiveRows = {}}); }
+  [[nodiscard]] std::shared_ptr<const ClusterJudgeModels> host() const { return std::make_shared<const ClusterJudgeModels>(ClusterJudgeModels{.clusters = {.model = clusters, .cut = kClusterCut}, .tracks = {.model = tracks, .cut = kTrackCut}, .inactiveRows = {}}); }
   [[nodiscard]] std::shared_ptr<const DeviceClusterJudgeModels> device() const
   {
     return std::make_shared<const DeviceClusterJudgeModels>(DeviceClusterJudgeModels{
-      .clusters = {std::make_shared<study::HostScoredTrackSelection>(clusters, kNClusterJudgeInputs<Det>), kClusterCut},
-      .tracks = {std::make_shared<study::HostScoredTrackSelection>(tracks, kNJudgedTrackInputs<Det>), kTrackCut},
+      .clusters = {.model = std::make_shared<study::HostScoredTrackSelection>(clusters, kNClusterJudgeInputs<Det>), .cut = kClusterCut},
+      .tracks = {.model = std::make_shared<study::HostScoredTrackSelection>(tracks, kNJudgedTrackInputs<Det>), .cut = kTrackCut},
       .inactiveRows = {}});
   }
 };
@@ -270,7 +279,7 @@ struct TestJudge {
 /// Every track of `hits`; with the judge the soft half.
 std::uint32_t expectedTracks(const Options& options) { return options.judged ? kTracks / 2U : kTracks; }
 
-std::string describe(const Options& options) { return std::string{options.source == VertexSource::kBeamLine ? "beam line" : "seeding-vertex list"} + ", width " + std::to_string(options.width) + ", shared " + std::to_string(options.sharedInnermost) + (options.extension ? ", follow" : ", no follow") + (options.kinkSigma > 1. ? ", kink allowance " + std::to_string(options.kinkSigma) + " sigma" : "") + (options.minClusters != 0 ? ", " + std::to_string(options.minClusters) + " clusters" : "") + (options.emptyIteration ? ", an iteration without records" : "") + (options.scored ? ", scored" : "") + (options.judged ? ", judged" : ""); }
+std::string describe(const Options& options) { return std::string{options.source == VertexSource::kBeamLine ? "beam line" : "seeding-vertex list"} + ", width " + std::to_string(options.width) + ", shared " + std::to_string(options.sharedInnermost) + (options.extension ? ", follow" : ", no follow") + (options.kinkSigma > 1. ? ", kink allowance " + std::to_string(options.kinkSigma) + " sigma, twins " + std::to_string(options.twins) : "") + (options.minClusters != 0 ? ", " + std::to_string(options.minClusters) + " clusters" : "") + (options.emptyIteration ? ", an iteration without records" : "") + (options.scored ? ", scored" : "") + (options.judged ? ", judged" : ""); }
 
 std::unique_ptr<Host> makeHost(const Options& options)
 {
@@ -410,12 +419,37 @@ bool sameProposals(const Proposals& host, const std::vector<FollowProposal<maxCh
 #endif
 }
 
+/// Where the judge reads how many rows the search from inside a cluster let
+/// pass (`cluster_judge::SideEvidence`).
+constexpr std::uint32_t kPassingBefore = kNFollowedTrackInputs<Det> + 2U;
+
+/// What the judge was given of every cluster in every round, in an order of its
+/// own: the host judges the tracks batch by batch, the device all at once. With
+/// fast math, whose last bits may differ, only the whole numbers of the searches
+/// and the cluster's layer.
+std::vector<std::vector<float>> judgedInputs(const InputModel& model)
+{
+  auto result = model.seen;
+#ifndef GPUCA_DETERMINISTIC_MODE
+  constexpr std::uint32_t kPassingAfter = kPassingBefore + (sizeof(cluster_judge::SideEvidence) / sizeof(float));
+  for (auto& record : result) {
+    // Of either side the window, the cluster found and the rows passing.
+    std::vector<float> whole{record[kPassingBefore - 2U], record[kPassingBefore - 1U], record[kPassingBefore], record[kPassingAfter - 2U], record[kPassingAfter - 1U], record[kPassingAfter]};
+    const auto layers = record.begin() + kNFollowedTrackInputs<Det> + cluster_judge::kNClusterValues;
+    whole.insert(whole.end(), layers, layers + Detector<Det>::nLayers);
+    record = std::move(whole);
+  }
+#endif
+  std::ranges::sort(result);
+  return result;
+}
+
 /// The host tracker's whole timeframe and the device's, in lockstep over one
 /// plan: every slice compared pass by pass, every iteration's selection,
 /// proposals, tracks and used mask, then the timeframe's tracks.
 Totals compare(DeviceTracker<Det>& device, const Options& options)
 {
-  const Fixture fixture{hits(options.kinkSigma > 1., options.minClusters != 0), kDurationNS};
+  const Fixture fixture{hits(options.kinkSigma > 1. ? options.twins : 0U, options.minClusters != 0), kDurationNS};
   const auto vertexList = trackVertices();
   const std::span<const SeedingVertex> vertices = options.source == VertexSource::kSeedingVertices ? std::span<const SeedingVertex>{vertexList} : std::span<const SeedingVertex>{};
   const auto tracker = makeHost(options);
@@ -532,6 +566,13 @@ Totals compare(DeviceTracker<Det>& device, const Options& options)
     BOOST_TEST((onHost->refused != 0U) == options.judged);
     BOOST_TEST(onHost->refused == onDevice->refused);
   }
+  BOOST_TEST(hostJudge.clusters->seen.empty() != options.judged);
+  BOOST_TEST((judgedInputs(*hostJudge.clusters) == judgedInputs(*deviceJudge.clusters)));
+  if (options.judged && options.kinkSigma > 1.) {
+    // Windows with the rows of all twins: more than a search has lanes, fewer
+    // than the inputs count to.
+    BOOST_TEST(std::ranges::any_of(deviceJudge.clusters->seen, [&](const auto& record) { return record[kPassingBefore] > static_cast<float>(options.twins); }));
+  }
   if (options.judged) {
     const auto view = tracker->workingTracks().view();
     BOOST_TEST(std::all_of(view.count, view.count + tracker->workingTracks().size(), [](std::uint8_t count) { return count + 1U == static_cast<std::uint32_t>(Detector<Det>::nLayers); }));
@@ -559,6 +600,7 @@ std::vector<Options> configurations()
     result.push_back({.source = source, .width = 13, .emptyIteration = true});
     result.push_back({.source = source, .width = 13, .kinkSigma = 5., .scored = true});
     result.push_back({.source = source, .width = 13, .judged = true});
+    result.push_back({.source = source, .width = 13, .kinkSigma = 5., .twins = 18U, .judged = true});
     result.push_back({.source = source, .width = 1000, .emptyIteration = true, .judged = true});
   }
   return result;
@@ -696,7 +738,7 @@ BOOST_AUTO_TEST_CASE(ARunAloneGivesTheHostsTracks)
   for (const auto& options : configurations()) {
     BOOST_TEST_CONTEXT(describe(options))
     {
-      const Fixture fixture{hits(options.kinkSigma > 1., options.minClusters != 0), kDurationNS};
+      const Fixture fixture{hits(options.kinkSigma > 1. ? options.twins : 0U, options.minClusters != 0), kDurationNS};
       const std::span<const SeedingVertex> vertices = options.source == VertexSource::kSeedingVertices ? std::span<const SeedingVertex>{vertexList} : std::span<const SeedingVertex>{};
       const auto host = makeHost(options);
       configure(*tracker, *host);

@@ -338,9 +338,8 @@ BOOST_AUTO_TEST_CASE(TheJudgeRefusesAnUnlikelyInactiveRow)
     const Fixture fixture{hits, 20., test::toyGridParameters(), [&](const Hit& hit) { return TimeEstPS{.start = hit.point.layer == 7 && !inTime ? 0U : 5'000U, .width = 4'000U}; }};
     const HeldOccupancy<Det> occupancy{*fixture.frame, trackingGeometry()};
     const auto widths = frameBounds(*fixture.frame).widthPS;
-    const std::vector<std::uint8_t> free(fixture.frame->size(), kFree);
     std::vector<std::uint8_t> used(fixture.frame->size(), kExclusive);
-    const cluster_judge::Judging<Det> in{.parameters = &parameters, .frame = fixture.frame.get(), .geometry = &trackingGeometry(), .propagator = Propagator{}, .used = used.data(), .allFree = free.data(), .maxCandidateWidthPS = widths.data(), .cells = toybarrel8::toyCells<Det>().view(), .occupancy = occupancy.view()};
+    const cluster_judge::Judging<Det> in{.parameters = &parameters, .frame = fixture.frame.get(), .geometry = &trackingGeometry(), .propagator = Propagator{}, .used = used.data(), .maxCandidateWidthPS = widths.data(), .cells = toybarrel8::toyCells<Det>().view(), .occupancy = occupancy.view()};
     if (inTime) {
       auto tracks = fittedTrack(fixture, {0, 1, 2, 3, 4, 5, 6, 7}, pool);
       tracks.view().addedInward[0] = 4U;

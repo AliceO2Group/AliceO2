@@ -63,6 +63,8 @@ void startSession(o2::ml::OrtModel& model, std::span<const char> onnx)
     ~KeptMode() { std::fesetenv(&mMode); }
     KeptMode(const KeptMode&) = delete;
     KeptMode& operator=(const KeptMode&) = delete;
+    KeptMode(KeptMode&&) = delete;
+    KeptMode& operator=(KeptMode&&) = delete;
 
    private:
     std::fenv_t mMode{};
@@ -139,6 +141,8 @@ class CUDATrackSelectionModel final : public DeviceTrackSelectionModel
     Ort::CUDAProviderOptions cuda;
     cuda.Update({{"device_id", std::to_string(device)}, {"use_tf32", "0"}, {"arena_extend_strategy", "kSameAsRequested"}});
     auto& session = *mModel.getSessionOptions();
+    // Every node runs on the card: no pool of host threads per session.
+    session.SetIntraOpNumThreads(1);
     session.AppendExecutionProvider_CUDA_V2(*cuda);
     // A node left to the host would copy its tensors there and back.
     session.AddConfigEntry(kOrtSessionOptionsDisableCPUEPFallback, "1");
@@ -203,17 +207,17 @@ std::shared_ptr<const Models> judgeModels(const ClusterJudgeFiles& files, std::u
     try {
       auto model = make(onnx, nInputs, name);
       if (const auto found = model->metadata("role"); found != role) {
-        throw std::runtime_error(std::format("the {} model: its file says role \"{}\"", name, found));
+        throw std::runtime_error(std::format(R"(the {} model: its file says role "{}")", name, found));
       }
       const auto own = model->metadata("set");
       if (own.empty() || (!set.empty() && own != set)) {
-        throw std::runtime_error(std::format("the {} model: trained in the set \"{}\", the others in \"{}\"", name, own, set));
+        throw std::runtime_error(std::format(R"(the {} model: trained in the set "{}", the others in "{}")", name, own, set));
       }
       set = own;
       const auto text = model->metadata("cut");
       const auto cut = parseNumber<float>(text);
-      if (!cut || !(*cut > 0.F && *cut < 1.F)) {
-        throw std::runtime_error(std::format("the {} model: the cut \"{}\" in its file is not between 0 and 1", name, text));
+      if (!cut || !(*cut > 0.F) || !(*cut < 1.F)) {
+        throw std::runtime_error(std::format(R"(the {} model: the cut "{}" in its file is not between 0 and 1)", name, text));
       }
       return decltype(Models::clusters){.model = std::move(model), .cut = *cut};
     } catch (const Ort::Exception& failed) {

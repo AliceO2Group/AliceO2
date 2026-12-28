@@ -96,7 +96,7 @@ class TrackSelectionStudy
  public:
   /// Writes `<prefix>-records.csv` and `<prefix>-particles.csv`; each run of
   /// the bench writes them anew, the last run's stay.
-  TrackSelectionStudy(std::string prefix, const TrackingTruth& truth, const ComparisonSettings& settings) : mPrefix(std::move(prefix)), mTruth(&truth), mSettings(settings) {}
+  TrackSelectionStudy(std::string prefix, const TrackingTruth& truth, ComparisonSettings settings) : mPrefix(std::move(prefix)), mTruth(&truth), mSettings(std::move(settings)) {}
 
   /// An iteration's slice, \a used the mask it read: the selection's.
   void observeSlice(std::uint32_t iteration, std::span<const std::uint8_t> used)

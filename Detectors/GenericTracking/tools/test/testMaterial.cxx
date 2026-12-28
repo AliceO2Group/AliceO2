@@ -25,7 +25,7 @@
 #include <array>
 #include <cstdint>
 
-BOOST_AUTO_TEST_CASE(partOfALut)
+BOOST_AUTO_TEST_CASE(PartOfALut)
 {
   constexpr float kZHalf = 4.3F;
   // Two shells that touch, one apart from them and one outside the part; an

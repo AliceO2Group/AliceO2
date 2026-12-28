@@ -646,15 +646,11 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
         return StageStatus::kComplete;
       }
       // Those the cluster judge refuses out again (the host: ClusterJudge::refuse).
-      DeviceSpan<std::uint8_t> allFree;
-      if (!allFree.allocate(mArena, rows, ArenaEnd::kScratch)) {
-        return StageStatus::kOutOfMemory;
-      }
       cluster_judge_glue::Shapes shapes;
       for (std::uint32_t iteration = 0; iteration < mIterationCount; ++iteration) {
         (mHostParameters[iteration].shapeTest ? shapes.with : shapes.without) = true;
       }
-      return cluster_judge_glue::refuse<Det>(judgePlace(readbacks), judging(0U, mUsed, allFree), shapes, *mClusterJudgeModels, all.view(), mMatched, kSlots, mUsed.data());
+      return cluster_judge_glue::refuse<Det>(judgePlace(readbacks), judging(0U, mUsed), shapes, *mClusterJudgeModels, all.view(), mMatched, kSlots, mUsed.data());
     }
   }
 
@@ -1322,12 +1318,7 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
       }
       runFollow(mIteration, tracks, trackCount, false, proposals.data(), followRows, followCounts, selected.slots, rows, working);
       if (judged) {
-        auto scratch = mArena.scope(ArenaEnd::kScratch);
-        DeviceSpan<std::uint8_t> allFree;
-        if (!allFree.allocate(mArena, rows, ArenaEnd::kScratch)) {
-          return StageStatus::kOutOfMemory;
-        }
-        status = cluster_judge_glue::run<Det>(judgePlace(report.readbacks), judging(mIteration, before, allFree), hostParameters.shapeTest, *mClusterJudgeModels, tracks.view(), trackCount, proposals.data(), scores.data());
+        status = cluster_judge_glue::run<Det>(judgePlace(report.readbacks), judging(mIteration, before), hostParameters.shapeTest, *mClusterJudgeModels, tracks.view(), trackCount, proposals.data(), scores.data());
         if (status != StageStatus::kComplete) {
           return status;
         }
@@ -1336,9 +1327,10 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
 
     // The drop after the follow (the host: Tracker::dropTracks): the
     // iteration's tracks whose refit failed, or which are below a length or a
-    // pT floor after the follow or below the judge's cut, dropped, the kept ones and their proposals compacted, and the mask
-    // rebuilt as the one before the selection plus the kept tracks' rows as
-    // the follow left them. Any refit may fail, so it runs in every iteration.
+    // pT floor after the follow or below the judge's cut, dropped, the kept
+    // ones and their proposals compacted, and the mask rebuilt as the one
+    // before the selection plus the kept tracks' rows as the follow left them.
+    // Any refit may fail, so it runs in every iteration.
     Index keptCount = trackCount;
     if (trackCount != 0U) {
       auto scratch = mArena.scope(ArenaEnd::kScratch);
@@ -1982,13 +1974,8 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
       return StageStatus::kComplete;
     }
     // Those the cluster judge finds unlikely out again (the host: ClusterJudge::takeOut).
-    auto scratch = mArena.scope(ArenaEnd::kScratch);
-    DeviceSpan<std::uint8_t> allFree;
-    if (!allFree.allocate(mArena, working.size(), ArenaEnd::kScratch)) {
-      return StageStatus::kOutOfMemory;
-    }
     Index out = 0U;
-    status = cluster_judge_glue::takeOut<Det>(judgePlace(report.readbacks), judging(mIteration, working, allFree), mHostParameters[mIteration].shapeTest, *mClusterJudgeModels, view, std::as_const(candidates).data(), std::as_const(choices).data(), std::as_const(order).data(), taken, working.data(), out);
+    status = cluster_judge_glue::takeOut<Det>(judgePlace(report.readbacks), judging(mIteration, working), mHostParameters[mIteration].shapeTest, *mClusterJudgeModels, view, std::as_const(candidates).data(), std::as_const(choices).data(), std::as_const(order).data(), taken, working.data(), out);
     taken -= out;
     return status;
   }
@@ -2118,18 +2105,15 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
   [[nodiscard]] cluster_judge_glue::Place judgePlace(std::uint32_t& readbacks) { return {.runtime = *mRuntime, .arena = mArena, .stream = mStream, .readbacks = readbacks}; }
 
   /// What the tracks of iteration \a iteration are judged with (the host's
-  /// `Tracker::judging`): \a used the mask, \a allFree set to one with every row
-  /// free.
-  [[nodiscard]] cluster_judge::Judging<Det> judging(std::uint32_t iteration, const DeviceSpan<std::uint8_t>& used, DeviceSpan<std::uint8_t>& allFree)
+  /// `Tracker::judging`): \a used the mask.
+  [[nodiscard]] cluster_judge::Judging<Det> judging(std::uint32_t iteration, const DeviceSpan<std::uint8_t>& used) const
   {
-    mRuntime->fill(allFree.data(), kFree, allFree.size(), mStream);
     return {
       .parameters = std::as_const(mParameters).data() + iteration,
       .frame = std::as_const(mFrame).data(),
       .geometry = std::as_const(mGeometry).data(),
       .propagator = mPropagator,
       .used = used.data(),
-      .allFree = std::as_const(allFree).data(),
       .maxCandidateWidthPS = std::as_const(mLayerMaxWidthPS).data(),
       .cells = mSensorCells,
       .occupancy = occupancy(),

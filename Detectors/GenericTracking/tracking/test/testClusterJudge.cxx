@@ -88,6 +88,7 @@ struct OneTrack {
   explicit OneTrack(const std::vector<Hit>& hits = sensorHelixHits(0.42, 0.025, 1.8)) : fixture(hits), occupancy(*fixture.frame, trackingGeometry()), widths(frameBounds(*fixture.frame).widthPS), free(fixture.frame->size(), kFree), parameters(iterationParameters<Det>(settings(), VertexConstraint{}, noMaterial<Det>()))
   {
     std::vector<std::uint32_t> rows;
+    rows.reserve(kLayers);
     for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
       rows.push_back(fixture.row(layer));
     }
@@ -104,20 +105,20 @@ struct OneTrack {
     result.follow = true;
     return result;
   }
-  [[nodiscard]] cluster_judge::Judging<Det> judging() const
+  [[nodiscard]] cluster_judge::Judging<Det> judging(const std::vector<std::uint8_t>& used) const
   {
     return {
       .parameters = &parameters,
       .frame = fixture.frame.get(),
       .geometry = &trackingGeometry(),
       .propagator = Propagator{},
-      .used = free.data(),
-      .allFree = free.data(),
+      .used = used.data(),
       .maxCandidateWidthPS = widths.data(),
       .cells = toyCells<Det>().view(),
       .occupancy = occupancy.view(),
     };
   }
+  [[nodiscard]] cluster_judge::Judging<Det> judging() const { return judging(free); }
   void run(const ClusterJudgeModels& by)
   {
     BOOST_REQUIRE(judge.run(SerialForEach{}, judging(), by, tracks, 0U, std::span{&proposal, 1U}) == StageStatus::kComplete);
@@ -127,6 +128,7 @@ struct OneTrack {
   {
     const auto view = tracks.view();
     std::vector<std::uint32_t> result;
+    result.reserve(view.count[0]);
     for (std::uint32_t i = 0; i < view.count[0]; ++i) {
       result.push_back(fixture.frame->measurement(view.clusters[0].index[i]).clusterIndex);
     }
@@ -217,6 +219,49 @@ BOOST_AUTO_TEST_CASE(ThePredictionFromBothSidesIsTheFitsAtTheEnds)
   for (std::uint32_t i = 2; i + 2U < kLayers; ++i) {
     BOOST_TEST(scratch->evidence[i].sides == 3U);
   }
+}
+
+/// The rows the mask holds for the track itself are read as free ones are, from
+/// both sides; another row within the gate counts where it is free alone.
+BOOST_AUTO_TEST_CASE(TheTracksOwnRowsAreReadThoughTheMaskHoldsThem)
+{
+  auto hits = sensorHelixHits(0.42, 0.025, 1.8);
+  BOOST_REQUIRE(hits.size() == kLayers);
+  auto other = hits[3];
+  other.point = moved(other.point, 0.0005, 0.0005);
+  other.loc0 += 0.0005F;
+  other.loc1 += 0.0005F;
+  hits.push_back(other);
+  const OneTrack track{hits};
+  const auto rows = cluster_judge::judgedRowsOf<Det>(track.tracks.view(), 0U);
+  const auto read = [&](const std::vector<std::uint8_t>& used) {
+    auto scratch = std::make_unique<cluster_judge::ReadScratch<Det>>();
+    BOOST_REQUIRE((cluster_judge::readEvidence<Det, false>(track.judging(used), rows, *scratch).status == PropagationStatus::kOk));
+    return scratch;
+  };
+  const auto free = read(track.free);
+  auto used = track.free;
+  for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
+    used[track.fixture.row(layer)] = kExclusive;
+  }
+  const auto held = read(used);
+  used[track.fixture.row(kLayers)] = kExclusive;
+  const auto bothHeld = read(used);
+  for (std::uint32_t i = 0; i < kLayers; ++i) {
+    for (const auto side : {&cluster_judge::ClusterEvidence::before, &cluster_judge::ClusterEvidence::after}) {
+      const auto& expected = free->evidence[i].*side;
+      BOOST_TEST(expected.passing == expected.found + (i == 3U ? expected.window : 0.F));
+      for (const auto* const by : {&held, &bothHeld}) {
+        const auto& seen = (*by)->evidence[i].*side;
+        BOOST_TEST(seen.found == expected.found);
+        BOOST_TEST(seen.chi2 == expected.chi2);
+        BOOST_TEST(seen.determinant == expected.determinant);
+        BOOST_TEST(seen.passing == (by == &held ? expected.passing : expected.found));
+      }
+    }
+  }
+  BOOST_TEST(free->evidence[3].before.found == 1.F);
+  BOOST_TEST(free->evidence[3].after.found == 1.F);
 }
 
 /// Powers of two, so that every product and sum is exact: the information times

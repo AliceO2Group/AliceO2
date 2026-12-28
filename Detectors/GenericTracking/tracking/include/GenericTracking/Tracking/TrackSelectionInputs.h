@@ -50,7 +50,7 @@ namespace o2::gtrk
 
 /// A record's inputs in the model's order. The model centres and scales them
 /// and takes the long-tailed ones by their logarithm itself.
-enum TrackSelectionInput : std::uint32_t {
+enum TrackSelectionInput : std::uint8_t {
   kInputChi2PerDof,
   kInputPt, ///< [GeV]
   kInputRelErrQOverP,
@@ -67,7 +67,7 @@ enum TrackSelectionInput : std::uint32_t {
 };
 
 /// What the model reads of each layer; all 0 on a layer without a row.
-enum TrackSelectionLayerInput : std::uint32_t {
+enum TrackSelectionLayerInput : std::uint8_t {
   kLayerHasRow,     ///< 1 with a row there
   kLayerRowSpan,    ///< the row's cluster's span in pixel rows
   kLayerColumnSpan, ///< and in columns
@@ -196,13 +196,14 @@ GPUhdi() void fillInputs(const Records& records, std::uint32_t record, std::uint
     contested += place.better != 0U ? 1U : 0U;
     const std::uint32_t row = rows[position];
     const auto crossing = crossingAt<Det>(rows, count, position, measurements, geometry);
-    float* const ofLayer = inputs + kInputFirstLayer + static_cast<std::uint32_t>(geometry.surface(measurements.surface[row]).layer);
+    const auto layer = static_cast<std::uint32_t>(geometry.surface(measurements.surface[row]).layer);
     constexpr auto kLayers = static_cast<std::uint32_t>(Detector<Det>::nLayers);
-    ofLayer[kLayerHasRow * kLayers] = 1.F;
-    ofLayer[kLayerRowSpan * kLayers] = static_cast<float>(measurementRowSpan(measurements.spans[row]));
-    ofLayer[kLayerColumnSpan * kLayers] = static_cast<float>(measurementColumnSpan(measurements.spans[row]));
-    ofLayer[kLayerAlongLoc0 * kLayers] = crossing.loc0;
-    ofLayer[kLayerAlongLoc1 * kLayers] = crossing.loc1;
+    const auto at = [layer](std::uint32_t input) { return kInputFirstLayer + (input * kLayers) + layer; };
+    inputs[at(kLayerHasRow)] = 1.F;
+    inputs[at(kLayerRowSpan)] = static_cast<float>(measurementRowSpan(measurements.spans[row]));
+    inputs[at(kLayerColumnSpan)] = static_cast<float>(measurementColumnSpan(measurements.spans[row]));
+    inputs[at(kLayerAlongLoc0)] = crossing.loc0;
+    inputs[at(kLayerAlongLoc1)] = crossing.loc1;
   }
   inputs[kInputRowHolders] = static_cast<float>(sum.others);
   inputs[kInputRowLonger] = static_cast<float>(sum.longer);

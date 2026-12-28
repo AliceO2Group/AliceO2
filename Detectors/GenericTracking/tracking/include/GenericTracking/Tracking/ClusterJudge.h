@@ -14,7 +14,7 @@
 ///        follow's trim: each cluster's chance to belong to the track from how
 ///        well it fits the rest of it, the least likely one dropped while it is
 ///        below the model's cut, the rest fitted and judged again
-///        (`Walk`, `Read`, `Drop`, `Rewrite`): the host's and a device's.
+///        (`fit`, `searchSides`, `fill`, `drop`): the host's and a device's.
 
 #ifndef GTRK_TRACKING_CLUSTERJUDGE_H_
 #define GTRK_TRACKING_CLUSTERJUDGE_H_
@@ -167,7 +167,7 @@ template <DetectorLayout Det>
 }
 
 /// What a track is judged with: its iteration's parameters, the mask its follow
-/// read, one with every row free, and what the follow's searches read.
+/// read and what the follow's searches read.
 template <DetectorLayout Det>
 struct Judging {
   const IterationParameters<Det>* parameters = nullptr;
@@ -175,7 +175,6 @@ struct Judging {
   const TrackingGeometry<Det>* geometry = nullptr;
   Propagator propagator;
   const std::uint8_t* used = nullptr;
-  const std::uint8_t* allFree = nullptr;
   const std::uint32_t* maxCandidateWidthPS = nullptr;
   SensorCellsView cells;
   follow::LayerOccupancy occupancy{};
@@ -198,48 +197,44 @@ template <DetectorLayout Det, typename Columns>
   return box;
 }
 
-/// Both sides' evidence of every cluster of \a track, whose fit left \a states.
-template <DetectorLayout Det, bool Shape>
-GPUhdi() void readSides(const Judging<Det>& in, const JudgedRows<Det>& track, const PassStates<maxChainLayers<Det>>& states, ClusterEvidence* out)
+/// Both sides' evidence of cluster \a i of \a track, whose fit left \a states,
+/// into \a out, which has its layer. The lanes of \a group search together, and
+/// the first writes.
+template <DetectorLayout Det, bool Shape, typename Group>
+GPUhdi() void readSides(const Judging<Det>& in, const JudgedRows<Det>& track, const PassStates<maxChainLayers<Det>>& states, std::uint32_t i, ClusterEvidence& out, const Group& group)
 {
   using Stage = FollowStage<Det, false, Shape>;
-  const Stage masked{in.parameters, in.frame, in.geometry, in.propagator, typename Stage::TrackView{}, in.used, in.maxCandidateWidthPS, in.cells, nullptr, true, 0U};
-  const Stage open{in.parameters, in.frame, in.geometry, in.propagator, typename Stage::TrackView{}, in.allFree, in.maxCandidateWidthPS, in.cells, nullptr, true, 0U};
+  const Stage search{in.parameters, in.frame, in.geometry, in.propagator, typename Stage::TrackView{}, in.used, in.maxCandidateWidthPS, in.cells, nullptr, true, 0U};
   const auto& measurements = in.frame->measurements();
-  for (std::uint32_t i = 0; i < track.count; ++i) {
-    const std::uint32_t row = track.rows.index[i];
-    const auto layer = static_cast<LayerID>(out[i].layer);
-    const auto box = timeBoxWithout<Det>(measurements, track, i);
-    for (const auto direction : {PropagationDirection::kForward, PropagationDirection::kBackward}) {
-      const bool forward = direction == PropagationDirection::kForward;
-      if (forward ? i == 0U : i + 1U == track.count) {
-        continue;
-      }
-      const auto& from = forward ? states.outward[i - 1U] : states.inward[i + 1U];
-      if (!from.set) {
-        continue;
-      }
-      auto seen = masked.rowEvidence(from.state, from.factors, layer, box, direction, row);
-      if (seen.window && in.used[row] != kFree) {
-        // A row of the road: the mask holds it for this very track.
-        const std::uint32_t others = seen.passing;
-        seen = open.rowEvidence(from.state, from.factors, layer, box, direction, row);
-        seen.passing = others + (seen.found ? 1U : 0U);
-      }
-      auto& into = forward ? out[i].before : out[i].after;
-      into.window = seen.window ? 1.F : 0.F;
-      into.found = seen.found ? 1.F : 0.F;
-      into.passing = static_cast<float>(seen.passing);
-      into.chi2 = seen.chi2;
-      into.determinant = seen.determinant;
-      if (seen.window) {
-        into.density = follow::layerDensity(in.occupancy, layer, seen.box);
-      }
-      if (seen.found && in.frame->shapes() != nullptr) {
-        Scalar along[3]{};
-        unitDirectionOf(seen.phi, seen.theta, along);
-        into.logSize = logSizeRatioAlong<Det>(*in.frame->shapes(), *in.geometry, measurements, row, layer, along);
-      }
+  const std::uint32_t row = track.rows.index[i];
+  const auto layer = static_cast<LayerID>(out.layer);
+  const auto box = timeBoxWithout<Det>(measurements, track, i);
+  for (const auto direction : {PropagationDirection::kForward, PropagationDirection::kBackward}) {
+    const bool forward = direction == PropagationDirection::kForward;
+    if (forward ? i == 0U : i + 1U == track.count) {
+      continue;
+    }
+    const auto& from = forward ? states.outward[i - 1U] : states.inward[i + 1U];
+    if (!from.set) {
+      continue;
+    }
+    const auto seen = search.rowEvidence(from.state, from.factors, layer, box, direction, row, group);
+    if (group.lane() != 0U) {
+      continue;
+    }
+    auto& into = forward ? out.before : out.after;
+    into.window = seen.window ? 1.F : 0.F;
+    into.found = seen.found ? 1.F : 0.F;
+    into.passing = static_cast<float>(seen.passing);
+    into.chi2 = seen.chi2;
+    into.determinant = seen.determinant;
+    if (seen.window) {
+      into.density = follow::layerDensity(in.occupancy, layer, seen.box);
+    }
+    if (seen.found && in.frame->shapes() != nullptr) {
+      Scalar along[3]{};
+      unitDirectionOf(seen.phi, seen.theta, along);
+      into.logSize = logSizeRatioAlong<Det>(*in.frame->shapes(), *in.geometry, measurements, row, layer, along);
     }
   }
 }
@@ -447,38 +442,68 @@ GPUhdi() void clusterValues(const ClusterEvidence& evidence, float* out)
 /// stack of a device's thread.
 template <DetectorLayout Det>
 struct ReadScratch {
-  typename PassStates<maxChainLayers<Det>>::Entry outward[maxChainLayers<Det>];
-  typename PassStates<maxChainLayers<Det>>::Entry inward[maxChainLayers<Det>];
+  PassStates<maxChainLayers<Det>>::Entry outward[maxChainLayers<Det>];
+  PassStates<maxChainLayers<Det>>::Entry inward[maxChainLayers<Det>];
   ClusterEvidence evidence[maxChainLayers<Det>];
+  TrackFitResult fit;
+  [[nodiscard]] GPUhdi() PassStates<maxChainLayers<Det>> states() { return {.outward = outward, .inward = inward}; }
 };
+
+/// \a track fitted into \a scratch, and the evidence of its clusters begun:
+/// their layers and parts, and where the fit succeeds the prediction from both
+/// sides. `searchSides` gives the rest.
+template <DetectorLayout Det>
+GPUhdi() void fitToJudge(const Judging<Det>& in, const JudgedRows<Det>& track, ReadScratch<Det>& scratch)
+{
+  for (std::uint32_t i = 0; i < track.count; ++i) {
+    scratch.outward[i].set = false;
+    scratch.inward[i].set = false;
+  }
+  const auto states = scratch.states();
+  const RowChain<Det> chain{.frame = in.frame, .rows = track.rows.index};
+  scratch.fit = fitMeasurements(in.propagator, *in.geometry, o2::gtrk::detail::LinkSteps{}, chain, static_cast<std::int32_t>(track.count), kinkBudget(*in.parameters), states);
+  const auto& measurements = in.frame->measurements();
+  for (std::uint32_t i = 0; i < track.count; ++i) {
+    auto& out = scratch.evidence[i];
+    out = {};
+    out.layer = static_cast<std::uint8_t>(in.geometry->surface(measurements.surface[track.rows.index[i]]).layer);
+    out.part = i < track.inward ? 1U : (i >= track.count - track.outward ? 2U : 0U);
+  }
+  if (scratch.fit.status == PropagationStatus::kOk) {
+    const auto material = o2::gtrk::detail::spanMaterial(*in.geometry, o2::gtrk::detail::LinkSteps{}, chain, static_cast<std::int32_t>(track.count));
+    for (std::uint32_t i = 0; i < track.count; ++i) {
+      detail::readBoth(in, material, chain, i, track.count, states, scratch.evidence[i]);
+    }
+  }
+}
+
+/// The searches of cluster \a i of \a track, whose fit (`fitToJudge`) succeeded,
+/// into its evidence, by the lanes of \a group together.
+template <DetectorLayout Det, bool Shape, typename Group = SoloGroup>
+GPUhdi() void searchSides(const Judging<Det>& in, const JudgedRows<Det>& track, ReadScratch<Det>& scratch, std::uint32_t i, const Group& group = {})
+{
+  detail::readSides<Det, Shape>(in, track, scratch.states(), i, scratch.evidence[i], group);
+}
+
+/// The searches of all of \a track's clusters, one after the other.
+template <DetectorLayout Det, bool Shape>
+GPUhdi() void searchAll(const Judging<Det>& in, const JudgedRows<Det>& track, ReadScratch<Det>& scratch)
+{
+  for (std::uint32_t i = 0; i < track.count; ++i) {
+    searchSides<Det, Shape>(in, track, scratch, i);
+  }
+}
 
 /// \a track fitted, and the evidence of each of its clusters into \a scratch;
 /// what the evidence rests on is missing where the fit fails.
 template <DetectorLayout Det, bool Shape>
 GPUhdi() TrackFitResult readEvidence(const Judging<Det>& in, const JudgedRows<Det>& track, ReadScratch<Det>& scratch)
 {
-  for (std::uint32_t i = 0; i < track.count; ++i) {
-    scratch.outward[i].set = false;
-    scratch.inward[i].set = false;
+  fitToJudge(in, track, scratch);
+  if (scratch.fit.status == PropagationStatus::kOk) {
+    searchAll<Det, Shape>(in, track, scratch);
   }
-  ClusterEvidence* const out = scratch.evidence;
-  const PassStates<maxChainLayers<Det>> states{.outward = scratch.outward, .inward = scratch.inward};
-  const RowChain<Det> chain{.frame = in.frame, .rows = track.rows.index};
-  const auto fit = fitMeasurements(in.propagator, *in.geometry, o2::gtrk::detail::LinkSteps{}, chain, static_cast<std::int32_t>(track.count), kinkBudget(*in.parameters), states);
-  const auto& measurements = in.frame->measurements();
-  for (std::uint32_t i = 0; i < track.count; ++i) {
-    out[i] = {};
-    out[i].layer = static_cast<std::uint8_t>(in.geometry->surface(measurements.surface[track.rows.index[i]]).layer);
-    out[i].part = i < track.inward ? 1U : (i >= track.count - track.outward ? 2U : 0U);
-  }
-  if (fit.status == PropagationStatus::kOk) {
-    detail::readSides<Det, Shape>(in, track, states, out);
-    const auto material = o2::gtrk::detail::spanMaterial(*in.geometry, o2::gtrk::detail::LinkSteps{}, chain, static_cast<std::int32_t>(track.count));
-    for (std::uint32_t i = 0; i < track.count; ++i) {
-      detail::readBoth(in, material, chain, i, track.count, states, out[i]);
-    }
-  }
-  return fit;
+  return scratch.fit;
 }
 
 } // namespace cluster_judge
@@ -513,7 +538,7 @@ GPUhdi() void fillInputs(const Judging<Det>& in, const JudgedRows<Det>& track, c
   }
   followed_track::versionInputs<Det>(fit, track.rows, track.count, track.outward, track.inward, trackTimeBox(in.frame->measurements(), track.rows.index, track.count), *in.frame, *in.geometry, in.propagator, inputs);
   for (std::uint32_t i = 0; i < track.count; ++i) {
-    float* const own = inputs + (i * kWidth);
+    float* const own = inputs + (std::size_t{i} * kWidth);
     if (i != 0U) {
       for (std::uint32_t k = 0; k < kTrack; ++k) {
         own[k] = inputs[k];
@@ -549,16 +574,25 @@ template <DetectorLayout Det>
   return {.now = rows, .kept = rows, .doubts = {}, .whole = rows.count};
 }
 
-/// \a walk's clusters read into \a inputs (`fillInputs`); a fit that fails
-/// ends the walk, its inputs 0.
-template <DetectorLayout Det, bool Shape>
-GPUhdi() void read(const Judging<Det>& in, Walk<Det>& walk, ReadScratch<Det>& scratch, float* inputs)
+/// \a walk's clusters fitted (`fitToJudge`); a fit that fails ends the walk.
+/// Their searches (`searchSides`) and `fill` follow.
+template <DetectorLayout Det>
+GPUhdi() void fit(const Judging<Det>& in, Walk<Det>& walk, ReadScratch<Det>& scratch)
 {
-  const auto fit = readEvidence<Det, Shape>(in, walk.now, scratch);
-  walk.ended = fit.status != PropagationStatus::kOk;
+  fitToJudge(in, walk.now, scratch);
+  walk.ended = scratch.fit.status != PropagationStatus::kOk;
   if (!walk.ended) {
-    walk.passes = passesRoadChi2(*in.parameters, fit);
-    fillInputs<Det>(in, walk.now, fit, scratch.evidence, inputs);
+    walk.passes = passesRoadChi2(*in.parameters, scratch.fit);
+  }
+}
+
+/// What the model reads of \a walk's clusters, \a scratch its reading, into
+/// \a inputs (`fillInputs`); 0 where its fit failed.
+template <DetectorLayout Det>
+GPUhdi() void fill(const Judging<Det>& in, const Walk<Det>& walk, const ReadScratch<Det>& scratch, float* inputs)
+{
+  if (!walk.ended) {
+    fillInputs<Det>(in, walk.now, scratch.fit, scratch.evidence, inputs);
   } else {
     for (std::uint32_t k = 0; k < walk.now.count * kNClusterJudgeInputs<Det>; ++k) {
       inputs[k] = 0.F;
@@ -716,16 +750,18 @@ template <DetectorLayout Det>
 void append(const Judging<Det>& in, Walk<Det>& walk, std::vector<float>& inputs)
 {
   ReadScratch<Det> scratch;
+  fit(in, walk, scratch);
+  if (walk.ended) {
+    return;
+  }
+  if (in.parameters->shapeTest) {
+    searchAll<Det, true>(in, walk.now, scratch);
+  } else {
+    searchAll<Det, false>(in, walk.now, scratch);
+  }
   const auto first = static_cast<std::uint32_t>(inputs.size());
   inputs.resize(first + (walk.now.count * kNClusterJudgeInputs<Det>));
-  if (in.parameters->shapeTest) {
-    read<Det, true>(in, walk, scratch, &inputs[first]);
-  } else {
-    read<Det, false>(in, walk, scratch, &inputs[first]);
-  }
-  if (walk.ended) {
-    inputs.resize(first);
-  }
+  fill(in, walk, scratch, &inputs[first]);
 }
 
 /// \a walks to their ends on the calling thread: read, judged by \a model, the

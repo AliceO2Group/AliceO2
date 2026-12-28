@@ -123,7 +123,7 @@ template <DetectorLayout Det>
 class FollowedTrackStudy
 {
  public:
-  FollowedTrackStudy(std::string prefix, const TrackingTruth& truth, const ComparisonSettings& settings, bool versions, std::vector<Judge> judges) : mPrefix(std::move(prefix)), mTruth(&truth), mSettings(settings), mVersions(versions), mJudges(std::move(judges)), mSteps(mJudges.size())
+  FollowedTrackStudy(std::string prefix, const TrackingTruth& truth, ComparisonSettings settings, bool versions, std::vector<Judge> judges) : mPrefix(std::move(prefix)), mTruth(&truth), mSettings(std::move(settings)), mVersions(versions), mJudges(std::move(judges)), mSteps(mJudges.size())
   {
     if (versions) {
       mRowsOf = rowsOfParticles(truth.rows);
@@ -174,7 +174,7 @@ class FollowedTrackStudy
       }
     }
     mNext = iteration.iteration + 1U;
-    mInputs.write(reinterpret_cast<const char*>(iteration.followedInputs.data()), static_cast<std::streamsize>(iteration.followedInputs.size_bytes()));
+    writeRaw(mInputs, iteration.followedInputs.data(), iteration.followedInputs.size());
     const auto& measurements = frame.measurements();
     std::string text;
     for (std::size_t at = 0; at < iteration.followEndCount.size(); ++at) {
@@ -231,8 +231,8 @@ class FollowedTrackStudy
         for (const auto row : rows) {
           record.layers |= std::uint64_t{1} << static_cast<std::uint32_t>(geometry.surface(measurements.surface[row]).layer);
         }
-        mVersionRecords.write(reinterpret_cast<const char*>(&record), sizeof(record));
-        mVersionInputs.write(reinterpret_cast<const char*>(version.inputs.data()), static_cast<std::streamsize>(sizeof(version.inputs)));
+        writeRaw(mVersionRecords, &record, 1U);
+        writeRaw(mVersionInputs, version.inputs.data(), version.inputs.size());
       }
     }
     mVersionRecords << std::flush;
@@ -260,8 +260,8 @@ class FollowedTrackStudy
         repair(iteration.trimVersions[wrong[i]].front(), iteration.followUsed, parameters, frame, geometry, propagator, records[i], inputs[i]);
       }
     });
-    mRepairRecords.write(reinterpret_cast<const char*>(records.data()), static_cast<std::streamsize>(records.size() * sizeof(RepairRecord)));
-    mRepairInputs.write(reinterpret_cast<const char*>(inputs.data()), static_cast<std::streamsize>(inputs.size() * sizeof(inputs[0])));
+    writeRaw(mRepairRecords, records.data(), records.size());
+    writeRaw(mRepairInputs, inputs.data(), inputs.size());
     mRepairRecords << std::flush;
     mRepairInputs << std::flush;
   }
@@ -338,10 +338,10 @@ class FollowedTrackStudy
           record.layers |= std::uint64_t{1} << static_cast<std::uint32_t>(geometry.surface(measurements.surface[rows[i]]).layer);
           record.logChances += std::log(std::max(step.chance[i], std::numeric_limits<float>::min()));
           const auto cluster = recorded(evidence[i], hasParticle && mTruth->rows[rows[i]].carries(majority.particle));
-          clusters.write(reinterpret_cast<const char*>(&cluster), sizeof(cluster));
+          writeRaw(clusters, &cluster, 1U);
         }
-        records.write(reinterpret_cast<const char*>(&record), sizeof(record));
-        inputs.write(reinterpret_cast<const char*>(trackInputs.data()), static_cast<std::streamsize>(sizeof(trackInputs)));
+        writeRaw(records, &record, 1U);
+        writeRaw(inputs, trackInputs.data(), trackInputs.size());
       }
     }
     records << std::flush;
@@ -380,8 +380,8 @@ class FollowedTrackStudy
         }
       }
     });
-    mMajorities.write(reinterpret_cast<const char*>(majorities.data()), static_cast<std::streamsize>(majorities.size() * sizeof(std::int64_t)));
-    mClusters.write(reinterpret_cast<const char*>(evidence.data()), static_cast<std::streamsize>(evidence.size() * sizeof(RecordedCluster)));
+    writeRaw(mMajorities, majorities.data(), majorities.size());
+    writeRaw(mClusters, evidence.data(), evidence.size());
     mMajorities << std::flush;
     mClusters << std::flush;
   }

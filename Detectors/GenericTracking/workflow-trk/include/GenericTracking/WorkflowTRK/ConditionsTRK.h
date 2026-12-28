@@ -144,7 +144,7 @@ class Conditions<detectors::TRKFT3>
     LOGP(info, "TRK: the ALICE 3 field's Bz {} kG", o2::base::Propagator::Instance()->getNominalBz());
   }
 
-  void checkUpdates(o2::framework::ProcessingContext& pc) const
+  static void checkUpdates(o2::framework::ProcessingContext& pc)
   {
     o2::base::GRPGeomHelper::instance().checkUpdates(pc);
     pc.inputs().get<o2::trk::AlmiraParam*>("almiraParam"); // the CCDB fetcher updates the singleton
@@ -164,7 +164,7 @@ class Conditions<detectors::TRKFT3>
   }
 
   /// The readout frames of the run's `TRKAlmiraParam` (TRK.h).
-  [[nodiscard]] std::vector<FrameTiming> frameTiming() const { return alice::trkFrameTiming(); }
+  [[nodiscard]] static std::vector<FrameTiming> frameTiming() { return alice::trkFrameTiming(); }
 
   /// The topology dictionaries' (TRK.h).
   [[nodiscard]] std::vector<double> measurementDepthsCM() const { return alice::measurementDepthsCM(*mDictionaries.trk(), *mDictionaries.ft3()); }
@@ -190,12 +190,12 @@ class Conditions<detectors::TRKFT3TOF>
 
   void init(o2::framework::InitContext& ic) { mTrk.init(ic); }
 
-  void checkUpdates(o2::framework::ProcessingContext& pc) const { mTrk.checkUpdates(pc); }
+  static void checkUpdates(o2::framework::ProcessingContext& pc) { Conditions<detectors::TRKFT3>::checkUpdates(pc); }
 
   void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) { mTrk.finaliseCCDB(matcher, obj); }
 
   /// TRKFT3's on its layers, a bunch crossing on the TOF's (TRKTOF.h).
-  [[nodiscard]] std::vector<FrameTiming> frameTiming() const { return alice::trktofFrameTiming(mTrk.frameTiming()); }
+  [[nodiscard]] static std::vector<FrameTiming> frameTiming() { return alice::trktofFrameTiming(Conditions<detectors::TRKFT3>::frameTiming()); }
 
   /// Each layer's hit time resolution [ps]: on the TOF's layers the IOTOF
   /// digitizer's, one for all its layers, as its clusterer reads it (in ns);

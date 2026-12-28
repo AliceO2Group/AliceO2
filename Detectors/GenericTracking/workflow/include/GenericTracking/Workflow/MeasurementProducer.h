@@ -144,8 +144,7 @@ class MeasurementProducerTask : public o2::framework::Task
       }
     }();
     if (!mGrid || beamLine != mBeamLine) {
-      mBeamLine = beamLine;
-      LOGP(info, "the beam line, subtracted from every measurement's x and y: {}", describe(mBeamLine));
+      LOGP(info, "the beam line, subtracted from every measurement's x and y: {}", describe(beamLine));
       // For the link material alone: gone with this block.
       const auto lut = takeMaterialLut<Det>(pc);
       // The link material, filled in the message its consumers read: one
@@ -154,15 +153,16 @@ class MeasurementProducerTask : public o2::framework::Task
       message.resize(1);
       auto& material = message.front();
       const auto filling = std::chrono::steady_clock::now();
-      const auto vertexZ = fillRunLinkMaterial<Det>(material, recoParam<Det>(), beamSpotConstraint(mBeamLine, recoParam<Det>()), *lut);
+      const auto vertexZ = fillRunLinkMaterial<Det>(material, recoParam<Det>(), beamSpotConstraint(beamLine, recoParam<Det>()), *lut);
       LOGP(info, "the link material: {} layers, {} links, vertices at z {:.2f} .. {:.2f} cm, {:.1f} MB, filled in {:.2f} s", LinkMaterial<Det>::kLayers, LinkMaterial<Det>::kLinks, vertexZ.low, vertexZ.high, sizeof(LinkMaterial<Det>) / 1e6, std::chrono::duration<double>(std::chrono::steady_clock::now() - filling).count());
       const auto bands = o2::gtrk::detail::lutBands<Det>(*lut);
       LOGP(info, "its layers' bands in the LUT's cells:\n{}", describeBands(bands, Detector<Det>::nBarrelLayers));
-      mGrid.emplace(makeGridGeometry<Det>(recoParam<Det>(), mBeamLine, mFrames, mConditions->orbitsPerTimeframe(), material));
+      mGrid.emplace(makeGridGeometry<Det>(recoParam<Det>(), beamLine, mFrames, mConditions->orbitsPerTimeframe(), material));
       if (mLinkMaterial) {
         pc.outputs().pruneFromCache(*mLinkMaterial);
       }
       mLinkMaterial = pc.outputs().adoptContainer(linkMaterialOutput(), std::move(message), o2::framework::DataAllocator::CacheStrategy::Always);
+      mBeamLine = beamLine; // last: what throws above is tried again with the next timeframe
       std::string cells;
       std::string frames;
       for (std::uint32_t layer = 0; layer < GridGeometry<Det>::kLayerCount; ++layer) {

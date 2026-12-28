@@ -26,6 +26,8 @@
 #include "GenericTracking/Tracking/Iteration.h"
 #include "GenericTracking/Tracking/TrackRefit.h"
 
+#include "GPUCommonAlgorithmCore.h"
+
 #include <cstdint>
 
 namespace o2::gtrk::gpu::GTRK_BACKEND_NAMESPACE::cluster_judge_glue::detail
@@ -74,27 +76,65 @@ struct Chunk {
   [[nodiscard]] GPUdi() std::uint32_t record(std::uint32_t at) const { return offsets[at] - base; }
 };
 
-/// What the model reads of each walk's clusters (`cluster_judge::read`). With
-/// \a iterationOf the walks are of several iterations, `judging`'s parameters the
-/// first one's, and those of the other \a Shape are another launch's.
-template <DetectorLayout Det, bool Shape>
-struct Read {
+/// Whose parameters a walk is judged with: `judging`'s, or, with \a iterationOf
+/// and the walks of several iterations, `judging`'s are the first one's.
+template <DetectorLayout Det>
+[[nodiscard]] GPUdi() cluster_judge::Judging<Det> judgingOf(const cluster_judge::Judging<Det>& judging, const std::uint8_t* iterationOf, std::uint32_t walk)
+{
+  auto own = judging;
+  if (iterationOf != nullptr) {
+    own.parameters += iterationOf[walk];
+  }
+  return own;
+}
+
+/// Each walk's clusters fitted (`cluster_judge::fit`), or the walk ended.
+template <DetectorLayout Det>
+struct Fit {
   cluster_judge::Judging<Det> judging;
-  const std::uint8_t* iterationOf = nullptr; ///< by walk
+  const std::uint8_t* iterationOf = nullptr; ///< by walk (`judgingOf`)
   Chunk<Det> chunk;
   cluster_judge::ReadScratch<Det>* scratch = nullptr; ///< one per walk of the chunk
-  float* inputs = nullptr;
-  GPUdi() void operator()(std::uint32_t at) const
+  GPUdi() void operator()(std::uint32_t at) const { cluster_judge::fit(judgingOf(judging, iterationOf, chunk.live[at]), chunk.walk(at), scratch[at]); }
+};
+
+/// The lanes that search a cluster's windows together: every round waits for
+/// its longest search, and a short soft track's windows hold far more rows
+/// than most. More lanes cost the rounds of many tracks, whose windows are
+/// small.
+inline constexpr std::uint32_t kSearchLanes = 8U;
+
+/// The searches of each cluster in the chunk (`cluster_judge::searchSides`),
+/// `kSearchLanes` lanes a cluster; with \a iterationOf the clusters of the
+/// other \a Shape are another launch's.
+template <DetectorLayout Det, bool Shape>
+struct Search {
+  cluster_judge::Judging<Det> judging;
+  const std::uint8_t* iterationOf = nullptr; ///< by walk (`judgingOf`)
+  Chunk<Det> chunk;
+  std::uint32_t walks = 0U; ///< the chunk's
+  cluster_judge::ReadScratch<Det>* scratch = nullptr;
+  template <typename Group>
+  GPUdi() void together(std::uint32_t record, const Group& group) const
   {
-    auto own = judging;
-    if (iterationOf != nullptr) {
-      own.parameters += iterationOf[chunk.live[at]];
-      if (own.parameters->shapeTest != Shape) {
-        return;
-      }
+    const auto at = o2::gpu::CAAlgo::partitionPoint(std::uint32_t{0}, walks, [&](std::uint32_t i) { return chunk.record(i) <= record; }) - 1U;
+    const auto& walk = chunk.walk(at);
+    const auto own = judgingOf(judging, iterationOf, chunk.live[at]);
+    if (walk.ended || (iterationOf != nullptr && own.parameters->shapeTest != Shape)) {
+      return;
     }
-    cluster_judge::read<Det, Shape>(own, chunk.walk(at), scratch[at], inputs + (chunk.record(at) * kNClusterJudgeInputs<Det>));
+    cluster_judge::searchSides<Det, Shape>(own, walk.now, scratch[at], record - chunk.record(at), group);
   }
+};
+
+/// What the model reads of each walk's clusters (`cluster_judge::fill`).
+template <DetectorLayout Det>
+struct Fill {
+  cluster_judge::Judging<Det> judging;
+  Chunk<Det> chunk;
+  const cluster_judge::ReadScratch<Det>* scratch = nullptr;
+  float* inputs = nullptr;
+  GPUdi() void operator()(std::uint32_t at) const { cluster_judge::fill(judging, chunk.walk(at), scratch[at], inputs + (std::size_t{chunk.record(at)} * kNClusterJudgeInputs<Det>)); }
 };
 
 /// The least likely cluster of each walk dropped, or the walk ended

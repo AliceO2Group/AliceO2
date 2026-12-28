@@ -579,6 +579,7 @@ BOOST_AUTO_TEST_CASE(ARefusedRoadIsFittedAgainWithoutItsInnermostClusters)
   BOOST_TEST(recordsOf(2, 4, kLayers - 2U) == none, boost::test_tools::per_element()); // two dropped are not enough
   BOOST_TEST(recordsOf(3, static_cast<std::int32_t>(kLayers) - 1, kLayers - 2U) == none,
              boost::test_tools::per_element()); // nor below minClusters
+  BOOST_TEST(recordsOf(static_cast<std::int32_t>(kLayers), 3, 4U) == none, boost::test_tools::per_element()); // nor below two triplets
   // A road the stage takes whole is taken whole.
   BOOST_TEST(recordsOf(3, 4, kLayers + 1U) == std::vector<std::uint32_t>(kTracks, 80U), boost::test_tools::per_element());
 }

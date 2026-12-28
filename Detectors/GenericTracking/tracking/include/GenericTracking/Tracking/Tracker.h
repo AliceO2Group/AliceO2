@@ -149,9 +149,8 @@ class Tracker
     std::uint32_t tracksFollowedEarlier = 0U;
     std::uint32_t clustersFollowedEarlierOutward = 0U;
     std::uint32_t clustersFollowedEarlierInward = 0U;
-    /// Tracks below the iteration's length after the follow or, judged, below the
-    /// score's cut, dropped;
-    /// `tracks` counts them.
+    /// Tracks below the iteration's length after the follow or, judged, below
+    /// the score's cut, dropped; `tracks` counts them.
     std::uint32_t tracksDropped = 0U;
     /// The iteration's tracks joined to an earlier iteration's (TrackJoin.h),
     /// which takes their rows; `tracks` counts them.
@@ -264,7 +263,7 @@ class Tracker
     mInactiveRows.setMemoryPool(mMemoryPool);
     mMatch.setMemoryPool(mMemoryPool);
     mClusterJudge.setMemoryPool(mMemoryPool);
-    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeTrackSelection, mFollowUsed, mAllFree, mKeptTracks, mChangedTracks, mClaims, mPartnerCandidates);
+    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeTrackSelection, mFollowUsed, mKeptTracks, mChangedTracks, mClaims, mPartnerCandidates);
     mDropScratch.setMemoryResource(mMemoryPool.get());
   }
 
@@ -303,9 +302,6 @@ class Tracker
       if (mGeometry != nullptr && std::ranges::any_of(mIterations, [](const auto& iteration) { return iteration.follow; })) {
         buildOccupancy(frame);
       }
-      if (mClusterJudgeModels) {
-        clearResizeBoundedVector(mAllFree, frame.size(), mMemoryPool.get(), std::uint8_t{kFree});
-      }
       if (mClusterJudgeModels || mIterationObserver) {
         clearResizeBoundedVector(mFollowUsed, frame.size(), mMemoryPool.get(), std::uint8_t{kFree});
       }
@@ -335,7 +331,7 @@ class Tracker
     mRefit.clearStorage();
     mStore.clearStorage();
     mClusterJudge.clearStorage();
-    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeTrackSelection, mFollowUsed, mAllFree, mClaims);
+    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeTrackSelection, mFollowUsed, mClaims);
     deepVectorClear(mMemoryPool.get(), mOccupancyOffsets, mOccupancyLower, mOccupancyUpper);
     deepVectorClear(mMemoryPool.get(), mInactiveCandidates, mPartnerCandidates);
     deepVectorClear(mTouched);
@@ -1131,7 +1127,6 @@ class Tracker
       .geometry = mGeometry,
       .propagator = mPropagator,
       .used = used,
-      .allFree = mAllFree.data(),
       .maxCandidateWidthPS = plan.layerMaxWidthPS.data(),
       .cells = mSensorCells.view(),
       .occupancy = occupancy(),
@@ -1831,7 +1826,6 @@ class Tracker
   BoundedVector<std::uint8_t> mUsed;
   BoundedVector<std::uint8_t> mUsedBeforeTrackSelection; ///< the mask as the selection found it (`dropTracks`)
   BoundedVector<std::uint8_t> mFollowUsed;               ///< the mask as the follow found it, for the judge or an iteration observer
-  BoundedVector<std::uint8_t> mAllFree;                  ///< every row free, for the judge
   BoundedVector<Index> mKeptTracks;                      ///< `dropTracks`' kept tracks
   TrackRefit<Det>::Tracks mDropScratch;                  ///< `dropTracks`' moved tracks
   BoundedVector<Index> mChangedTracks;                   ///< `TrackStore::recommitChanged`'s scratch

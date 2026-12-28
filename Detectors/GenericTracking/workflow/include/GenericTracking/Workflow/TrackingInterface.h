@@ -295,8 +295,8 @@ class TrackingInterface
       mTracking = std::make_unique<TrackingGeometry<Det>>(*mGeometry);
     }
     mTracking->material() = material;
-    // One pool for the seeding vertexer and the tracker: memoryLimitGB bounds what
-    // both hold at once (the seeding vertexer's pass stays while the tracking runs).
+    // One pool for the seeding vertexer and the tracker: memoryLimitGB bounds
+    // what both hold.
     mPool = trackerMemoryPool(param);
     if (param.seedingVertexer) {
       mSeedingVertexing = std::make_unique<SeedingVertexing>(seedingVertexPassSettings(param), seedingVertexerSettings(param), beamSpot, mTracking->material(), mPool, chunkSize, std::max(param.threads, 0));
@@ -613,7 +613,6 @@ class TrackingInterface
   double mBzKiloGauss = 0.;
   std::unique_ptr<const Geometry<Det>> mGeometry;
   std::unique_ptr<TrackingGeometry<Det>> mTracking;
-  /// The LUT the tracking geometry's material tables were filled from.
   BeamLine mBeamLine;                                              ///< the producer's, the trackers were built for
   std::optional<GridGeometry<Det>> mGrid;                          ///< the grid's layout, the producer's (MeasurementGeometry)
   std::vector<FrameTiming> mFrames;                                ///< each layer's readout frames, the grid's

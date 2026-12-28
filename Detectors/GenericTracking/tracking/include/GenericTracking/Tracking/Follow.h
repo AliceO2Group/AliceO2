@@ -287,9 +287,10 @@ struct RateInputs<true> {
 };
 
 /// What the nominal step from a state sees of one row on its layer
-/// (`FollowStage::rowEvidence`): whether the window could be made, the free
-/// rows passing the gate, and the row's own update -- its chi2 and the
-/// innovation covariance's determinant [cm^4] -- where it passes.
+/// (`FollowStage::rowEvidence`): whether the window could be made, how many
+/// rows pass the gate, the free ones and the row itself, and the row's own
+/// update -- its chi2 and the innovation covariance's determinant [cm^4] --
+/// where it passes.
 struct RowEvidence {
   bool window = false;
   bool found = false;
@@ -306,14 +307,20 @@ struct RowEvidence {
 [[nodiscard]] GPUhdi() GPUAlwaysInline() Scalar* determinantOf(Child& /*child*/) { return nullptr; }
 [[nodiscard]] GPUhdi() GPUAlwaysInline() Scalar* determinantOf(DensityChild& child) { return &child.determinant; }
 
+/// The rows a search sees though the mask holds them (`visitInline`): none.
+struct NoHeldRow {
+  GPUhdi() GPUAlwaysInline() constexpr bool operator()(std::uint32_t /*row*/) const { return false; }
+};
+
 /// One search of a step: each row of \a layer the grid holds in \a window, in
 /// the grid's order, through the step's tests in the order `StepOutcome`
-/// names them: free, inside the window's spatial bounds, its segment from
-/// (\a r, \a z) -- where the track stands -- crossing none of \a holes (0: no
-/// test, LinkHoles.h), and the update of \a state (its covariance \a factors)
-/// with it under the gate (`updateCandidate`), every row's step taking
-/// \a traversed, the window's material (`predictedWindow`). With
-/// \a Determinant a candidate holds its update's determinant.
+/// names them: free, or held by the mask and \a heldToo(row), inside the
+/// window's spatial bounds, its segment from (\a r, \a z) -- where the track
+/// stands -- crossing none of \a holes (0: no test, LinkHoles.h), and the
+/// update of \a state (its covariance \a factors) with it under the gate
+/// (`updateCandidate`), every row's step taking \a traversed, the window's
+/// material (`predictedWindow`). With \a Determinant a candidate holds its
+/// update's determinant.
 /// \a report(row, outcome, chi2) sees every row; \a counter counts the
 /// updates made.
 ///
@@ -333,8 +340,8 @@ struct RowEvidence {
 /// layer in \a window (`unlikelyRow`, StepOutcome::kRate); its candidate then
 /// holds the update's determinant. The body, inlined where it is called; the
 /// follow calls `visit`.
-template <bool Determinant = false, bool Inlined = false, bool Shape = false, bool Rate = false, DetectorLayout Det, typename Group, typename Report, typename Step>
-GPUhdi() GPUAlwaysInline() void visitInline(const StepContext<Det, Rate>& context, const BoundParameters& state, const CovarianceFactors& factors, Scalar r, Scalar z, LayerID layer, PropagationDirection direction, const CandidateWindow& window, const detail::StepMaterial& traversed, std::uint64_t holes, WorkCounter counter, const Group& group, const Report& report, const Step& step)
+template <bool Determinant = false, bool Inlined = false, bool Shape = false, bool Rate = false, DetectorLayout Det, typename Group, typename Report, typename Step, typename HeldToo = NoHeldRow>
+GPUhdi() GPUAlwaysInline() void visitInline(const StepContext<Det, Rate>& context, const BoundParameters& state, const CovarianceFactors& factors, Scalar r, Scalar z, LayerID layer, PropagationDirection direction, const CandidateWindow& window, const detail::StepMaterial& traversed, std::uint64_t holes, WorkCounter counter, const Group& group, const Report& report, const Step& step, const HeldToo& heldToo = {})
 {
   constexpr bool kDeterminant = Determinant || Rate;
   const auto& parameters = *context.parameters;
@@ -346,7 +353,7 @@ GPUhdi() GPUAlwaysInline() void visitInline(const StepContext<Det, Rate>& contex
   [[maybe_unused]] bool densityTaken = false; // NOLINT(misc-const-correctness): as rho
   // The tests before the update, each reported where it refuses the row.
   const auto reaches = [&](std::uint32_t row) {
-    if (context.used[row] != kFree) {
+    if (context.used[row] != kFree && !heldToo(row)) {
       report(row, StepOutcome::kUsed, 0.F);
       return false;
     }
@@ -501,6 +508,23 @@ struct Witness {
 /// NaN) a strict total order on the rows, so the choice does not depend on
 /// the order the rows come in.
 [[nodiscard]] GPUhdi() GPUAlwaysInline() bool beats(std::uint32_t row, Scalar chi2, const Witness& best) { return best.row == std::numeric_limits<std::uint32_t>::max() || chi2 < best.chi2 || (!(best.chi2 < chi2) && row < best.row); }
+
+/// The sum of the lanes' \a own, below 2^32, on every lane of \a group: bit by
+/// bit, each counted over the lanes.
+template <typename Group>
+[[nodiscard]] GPUhdi() GPUAlwaysInline() std::uint32_t sumOf(const Group& group, std::uint32_t own)
+{
+  if constexpr (Group::kLanes == 1U) {
+    static_cast<void>(group);
+    return own;
+  } else {
+    std::uint32_t sum = 0U;
+    for (std::uint32_t bit = 0; bit < 32U && group.ballot((own >> bit) != 0U) != 0U; ++bit) {
+      sum += o2::gpu::CAMath::Popcount64(group.ballot(((own >> bit) & 1U) != 0U)) << bit;
+    }
+    return sum;
+  }
+}
 
 /// The best of the lanes' \a own witnesses (`beats`), on every lane of
 /// \a group.
@@ -684,10 +708,13 @@ class FollowStage : private follow::RateInputs<Rate>
 
   /// What a nominal step from \a state, its covariance \a factors, in
   /// \a direction within the time \a box would see on \a layer: the free rows
-  /// passing the gate and \a row's own update among them
-  /// (`follow::TrimAmbiguous`). No window where no link of the layout leads
-  /// from the state's layer to \a layer, or the window cannot be made.
-  [[nodiscard]] GPUhdi() GPUAlwaysInline() follow::RowEvidence rowEvidence(const BoundParameters& state, const CovarianceFactors& factors, LayerID layer, const TimeEstPS& box, PropagationDirection direction, std::uint32_t row) const
+  /// passing the gate and \a row's own update among them, free or held by the
+  /// mask, as a row of the track itself is. No window where no link of the
+  /// layout leads from the state's layer to \a layer, or the window cannot be
+  /// made. The lanes of \a group search the window each its own rows, and each
+  /// has the whole evidence after it.
+  template <typename Group = SoloGroup>
+  [[nodiscard]] GPUhdi() GPUAlwaysInline() follow::RowEvidence rowEvidence(const BoundParameters& state, const CovarianceFactors& factors, LayerID layer, const TimeEstPS& box, PropagationDirection direction, std::uint32_t row, const Group& group = {}) const
   {
     follow::RowEvidence evidence;
     follow::Target targets[follow::maxDegree<Det>];
@@ -705,9 +732,9 @@ class FollowStage : private follow::RateInputs<Rate>
       evidence.window = true;
       const FollowSearchScope searchCounts{FollowSearch::kTrim, target.layer, direction, evidence.box.phiHalfWidth, evidence.box.secondHalfWidth};
       follow::visitInline<true, true, Shape, Rate>(
-        context(), state, factors, 0.F, 0.F, target.layer, direction, evidence.box, traversed, 0U, WorkCounter::kFollowTrimUpdates, SoloGroup{}, [](std::uint32_t /*row*/, StepOutcome /*outcome*/, Scalar /*chi2*/) {},
+        context(), state, factors, 0.F, 0.F, target.layer, direction, evidence.box, traversed, 0U, WorkCounter::kFollowTrimUpdates, group, [](std::uint32_t /*row*/, StepOutcome /*outcome*/, Scalar /*chi2*/) {},
         [&](const follow::DensityChild& candidate) {
-          ++evidence.passing;
+          evidence.passing += candidate.row != ClusterList<kMaxClusters>::kNoCluster ? 1U : 0U;
           if (candidate.row == row) {
             evidence.found = true;
             evidence.chi2 = candidate.chi2;
@@ -715,7 +742,23 @@ class FollowStage : private follow::RateInputs<Rate>
             evidence.phi = candidate.state.phi();
             evidence.theta = candidate.state.theta();
           }
-        });
+        },
+        [row](std::uint32_t at) { return at == row; });
+      evidence.passing = follow::sumOf(group, evidence.passing);
+      if constexpr (Group::kLanes > 1U) {
+        // One lane had the row itself, where it passes.
+        if (const auto had = group.ballot(evidence.found); had != 0U) {
+          struct Update {
+            Scalar chi2, determinant, phi, theta;
+          };
+          const auto update = group.broadcast(Update{evidence.chi2, evidence.determinant, evidence.phi, evidence.theta}, o2::gpu::CAMath::Ctz64(had));
+          evidence.found = true;
+          evidence.chi2 = update.chi2;
+          evidence.determinant = update.determinant;
+          evidence.phi = update.phi;
+          evidence.theta = update.theta;
+        }
+      }
       return evidence;
     }
     return evidence;

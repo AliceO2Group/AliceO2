@@ -37,7 +37,7 @@ namespace o2::gtrk
 
 /// A track's inputs in the model's order, as they are: the model takes the
 /// logarithms, centres and scales.
-enum FollowedTrackInput : std::uint32_t {
+enum FollowedTrackInput : std::uint8_t {
   kFollowedChi2PerDof,        ///< the inward pass's
   kFollowedOutwardChi2PerDof, ///< the outward pass's
   kFollowedPt,                ///< [GeV]
@@ -51,7 +51,7 @@ enum FollowedTrackInput : std::uint32_t {
 };
 
 /// What the model reads of each layer; all 0 on a layer without a row.
-enum FollowedTrackLayerInput : std::uint32_t {
+enum FollowedTrackLayerInput : std::uint8_t {
   kFollowedRoadRow,    ///< 1 with a row of the road there
   kFollowedAddedRow,   ///< 1 with a row the follow added there
   kFollowedRowSpan,    ///< the row's cluster's span in pixel rows
@@ -115,12 +115,13 @@ GPUhdi() void fillInputs(const Tracks& tracks, std::uint32_t track, const TimeFr
   for (std::uint32_t position = 0; position < count; ++position) {
     const std::uint32_t row = rows[position];
     const auto crossing = track_selection::crossingAt<Det>(rows, count, position, measurements, geometry);
-    float* const ofLayer = inputs + kFollowedFirstLayer + static_cast<std::uint32_t>(geometry.surface(measurements.surface[row]).layer);
-    ofLayer[(position >= road && position < roadEnd ? kFollowedRoadRow : kFollowedAddedRow) * kLayers] = 1.F;
-    ofLayer[kFollowedRowSpan * kLayers] = static_cast<float>(measurementRowSpan(measurements.spans[row]));
-    ofLayer[kFollowedColumnSpan * kLayers] = static_cast<float>(measurementColumnSpan(measurements.spans[row]));
-    ofLayer[kFollowedAlongLoc0 * kLayers] = crossing.loc0;
-    ofLayer[kFollowedAlongLoc1 * kLayers] = crossing.loc1;
+    const auto layer = static_cast<std::uint32_t>(geometry.surface(measurements.surface[row]).layer);
+    const auto at = [layer](std::uint32_t input) { return kFollowedFirstLayer + (input * kLayers) + layer; };
+    inputs[at(position >= road && position < roadEnd ? kFollowedRoadRow : kFollowedAddedRow)] = 1.F;
+    inputs[at(kFollowedRowSpan)] = static_cast<float>(measurementRowSpan(measurements.spans[row]));
+    inputs[at(kFollowedColumnSpan)] = static_cast<float>(measurementColumnSpan(measurements.spans[row]));
+    inputs[at(kFollowedAlongLoc0)] = crossing.loc0;
+    inputs[at(kFollowedAlongLoc1)] = crossing.loc1;
   }
 }
 

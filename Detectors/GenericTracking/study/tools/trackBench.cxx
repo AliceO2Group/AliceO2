@@ -63,7 +63,7 @@ static double loadField(const std::string& url)
 static std::int32_t run(std::int32_t argc, char** argv)
 {
   // A fatal line ends the run, as in a DPL device: on its own the logger goes on.
-  fair::Logger::OnFatal([]() { throw std::runtime_error("a fatal error, the line above"); });
+  fair::Logger::OnFatal([] { throw std::runtime_error("a fatal error, the line above"); });
   Options options;
   bpo::options_description description("Track a dumped tracking input");
   description.add_options()                                                                                                                                                       //

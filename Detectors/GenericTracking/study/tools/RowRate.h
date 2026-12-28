@@ -131,7 +131,7 @@ void writeRowRate(const std::string& path, const TrackStore<Det>& store, const T
             const std::uint32_t part = i < addedIn ? 1U : (i >= n - addedOut ? 2U : 0U);
             const auto spans = measurements.spans[row];
             std::string line = std::format("{},{},{},{},{},{},{},{},{},{}", track, iteration, good ? 1 : 0, n, i, part, static_cast<std::int32_t>(layer), kind, measurementRowSpan(spans), measurementColumnSpan(spans));
-            const auto side = [&](const typename States::Entry* from, PropagationDirection direction) {
+            const auto side = [&](const States::Entry* from, PropagationDirection direction) {
               if (from == nullptr || !from->set) {
                 line += ",-1,0,0,0,0,0,0,0";
                 return;

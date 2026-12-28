@@ -265,7 +265,8 @@ struct Prune {
 inline constexpr float kMinTrackSelectionScore = 0.5F;
 
 /// The scorer of a selection in the quality order: none.
-struct NoScorer {};
+struct NoScorer {
+};
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS // the host stage, not in a kernel unit
 /// One iteration's global selection over the records of every slice.
@@ -306,21 +307,6 @@ class GlobalTrackSelection
     });
   }
 
-  /// Append every record of \a other: an iteration's records made by the
-  /// previous iteration's slices (one graph for both rounds). Records whose rows an earlier track holds are out before the
-  /// selection's first round, as any.
-  template <typename ForEach>
-  [[nodiscard]] StageStatus append(const GlobalTrackSelection& other, const ForEach& forEach)
-  {
-    return guardOutOfMemory([&] {
-      const Index begin = mRecords.size();
-      const Index count = other.mRecords.size();
-      mRecords.resize(begin + count);
-      copyRows(other.mRecords.view(), begin, count, forEach);
-      return StageStatus::kComplete;
-    });
-  }
-
   /// Select into \a mask, one entry per measurement row, which holds the
   /// earlier iterations' tracks. A record's `k` innermost clusters are
   /// shareable, \a sharedInnermost. \a forEach(elements, body) runs
@@ -346,8 +332,6 @@ class GlobalTrackSelection
       // record in each.
       {
         const profile::Zone zone{Phase::kTrackSelectionKeys};
-        // The arrays are kept from iteration to iteration and filled in
-        // parallel, not reallocated.
         resizeBoundedVector(mKeys, total, mMemoryPool.get());
         forEach(total, [&](Index record) { mKeys[record] = track_selection::sortedKey(records.clusters[record], records.count[record]); });
       }

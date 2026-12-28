@@ -681,11 +681,11 @@ void writeFitResults(const std::string& path, const TrackStore<Det>& tracks, con
 /// each part raw -- the first iterations' settings, which --resume-state
 /// checks against its own, their summaries, the used mask, the tracks, the
 /// overlap partners claimed and the looper tag's ghosts and legs. The header's
-/// fingerprints hold what else the iterations read:
-/// the frame (every measurement column, so also the grid's row order, which
-/// the configuration's every iteration sizes) and the conditions (the beam
-/// line, the dump's vertices, the slicing, the track selection model). Read back by the same build only
-/// (the header's sizes; the caller's file names carry the build).
+/// fingerprints hold what else the iterations read: the frame (every
+/// measurement column, so also the grid's row order, which the configuration's
+/// every iteration sizes) and the conditions (the beam line, the dump's
+/// vertices, the slicing, the track selection model). Read back by the same
+/// build only (the header's sizes; the caller's file names carry the build).
 struct CheckpointHeader {
   std::array<char, 8> magic{'G', 'T', 'R', 'K', 'C', 'K', 'P', '5'};
   std::uint64_t frame = 0U;
@@ -2478,6 +2478,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
       throw std::runtime_error("--followed-tracks needs the MC truth");
     }
     std::vector<study::Judge> judges;
+    judges.reserve(options.judgeModels.size());
     for (const auto& path : options.judgeModels) {
       judges.push_back({.name = std::filesystem::path{path}.stem().string(), .model = loadTrackSelectionModel(readModel(path), kNClusterJudgeInputs<Det>)});
     }
@@ -2914,6 +2915,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
         if (last) {
           // The host's list on the same frame, against the device's.
           auto host = vertexing->find(frame, bounds, blocksPerSlice);
+          vertexing->endTimeframe(); // the result is a copy
           if (host.status != StageStatus::kComplete) {
             throw std::runtime_error(std::format("the host's seeding-vertex pass failed with status {}", static_cast<std::int32_t>(host.status)));
           }
