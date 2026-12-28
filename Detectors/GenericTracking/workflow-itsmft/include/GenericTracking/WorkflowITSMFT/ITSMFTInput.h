@@ -149,9 +149,7 @@ template <typename Decode>
   result.reserve(input.size());
   for (std::uint32_t stream = 0; stream < input.streams().size(); ++stream) {
     const auto& source = input.streams()[stream];
-    if (source.rofs.size() > 1U && alice::readoutFrames(source.rofs).lengthBC != timings[stream].lengthBC) {
-      throw std::runtime_error(std::format("ITS/MFT stream {}: ROF spacing differs from the run's frame length {} BC", stream, timings[stream].lengthBC));
-    }
+    alice::checkFrameLength(source.rofs, timings[stream].lengthBC, std::format("ITS/MFT stream {}", stream));
     const auto local = decode(source);
     const auto clusters = alice::toClusters(local, source.rofs, {.lengthBC = timings[stream].lengthBC}, orbit, xOrigin);
     result.insert(result.end(), clusters.begin(), clusters.end());

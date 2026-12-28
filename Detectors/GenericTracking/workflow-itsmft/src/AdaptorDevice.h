@@ -175,7 +175,7 @@ class AdaptorTask : public o2::framework::Task
     const auto frames = adaptor::clusterFrames(input, orbit);
     const auto pixels = adaptor::pixelCounts(input, *mDictionary);
     const auto timings = mConditions->frameTiming();
-    const auto clock = mStaggered ? adaptor::clockLayer(timings) : 0U;
+    const auto clock = mStaggered ? clockLayer(timings) : 0U;
     // The clock layer's frames as O2's tracker times them.
     const auto clockTiming = rofTiming<Det>(static_cast<std::int32_t>(clock), 0U, 0);
     const auto frameRecords = input.streams()[clock].rofs;

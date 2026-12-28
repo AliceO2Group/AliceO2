@@ -1,0 +1,17 @@
+GTRKRecoMFT.iterationMinPtGeV=[0.180904,0.156572,0.1,0.04];
+GTRKRecoMFT.iterationMinClusters=[8,4,4,5];
+GTRKRecoMFT.iterationMaxKinks=[2,2,1,1];
+GTRKRecoMFT.iterationRoadEndLayers=[768,960,0,0];
+GTRKRecoMFT.iterationSharedInnermost=[0,0,0,0];
+GTRKRecoMFT.iterationInnerTrim=[2,1,2,2];
+GTRKRecoMFT.iterationBeamConstraint=[0,0,0,0];
+GTRKRecoMFT.iterationFollow=[1,1,0,0];
+GTRKRecoMFT.iterationFollowHoles=[0,0,1,1];
+GTRKRecoMFT.iterationFollowEndMaxSqrtDet=[0.001,0.0001,0.0003,0.0003];
+GTRKRecoMFT.iterationFollowKeepDensity=[5,5,0,0];
+GTRKRecoMFT.iterationMinClustersAfterFollow=[5,0,0,0];
+GTRKRecoMFT.iterationClusterMinPtGeV=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+GTRKRecoMFT.iterationSkipLinks=[1,1,1,1];
+GTRKRecoMFT.sliceWidthPS=0;
+GTRKRecoMFT.beamZReachNSigma=4;
+GTRKRecoMFT.frameMarginBC=[30,30,30,30,30,30,30,30,30,30];

@@ -257,7 +257,7 @@ bool ITSFrameSelection::cut(std::span<const SeedingVertex> seeds, std::span<cons
 
 std::vector<std::uint8_t> ITSFrameSelection::clockMask() const
 {
-  const auto clock = mState->overlap.getView().getClock();
+  const auto clock = static_cast<std::int32_t>(clockLayer(mState->timing));
   std::vector<std::uint8_t> result(mState->overlap.getLayer(clock).mNROFsTF);
   const auto mask = mState->mask.getView();
   for (std::size_t r = 0; r < result.size(); ++r) {

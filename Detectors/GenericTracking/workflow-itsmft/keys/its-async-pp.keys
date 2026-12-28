@@ -1,0 +1,10 @@
+GTRKRecoITS.sliceWidthPS=0;
+GTRKRecoITS.iterationMinPtGeV=[0.201976,0.0883848,0.39164,0.172078,0.0846937];
+GTRKRecoITS.iterationMinClusters=[7,7,4,4,4];
+GTRKRecoITS.iterationMaxKinks=[2,1,0,0,1];
+GTRKRecoITS.iterationSkipLinks=[0,0,0,0,0];
+GTRKRecoITS.iterationRoadEndLayers=[72,120,72,120,72];
+GTRKRecoITS.iterationClusterMinPtGeV=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.0982537,0.775533,0.404082,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.0309306,0.0599951,0.720594,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.0846708,1.73527,0.0223762,0,0,0,0,0,0,0,0,0,0,0];
+GTRKRecoITS.iterationFollow=[0,0,0,0,0];
+GTRKRecoITS.iterationSharedInnermost=[0,0,0,0,0];
+GTRKRecoITS.frameMarginBC=[30,30,30,30,30,30,30];

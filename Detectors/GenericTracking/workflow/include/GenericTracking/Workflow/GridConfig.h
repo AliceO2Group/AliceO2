@@ -102,19 +102,28 @@ namespace o2::gtrk::workflow
   };
 }
 
-/// Refuse a configuration \a Det's tracking cannot run with: margins of
-/// another length than one per layer or none, a negative margin. Called
-/// where a configuration is first read: the producer's init and the bench.
+/// Refuse a configuration \a Det's tracking cannot run with: a layer-indexed
+/// key of another length than one entry per layer or none, a negative margin
+/// or cluster error. Called where a configuration is first read: the
+/// producer's init and the bench.
 template <DetectorLayout Det>
 inline void checkRecoParam(const RecoSettings& param)
 {
-  const auto margins = param.frameMarginBC.size();
-  if (margins != 0U && margins != static_cast<std::size_t>(Detector<Det>::nLayers)) {
-    throw std::invalid_argument(std::format("{}.frameMarginBC has {} entries for {}'s {} layers", RecoParam<Det>::Instance().getName(), margins, Det::name, Detector<Det>::nLayers));
-  }
+  const auto onePerLayerOrNone = [](const auto& values, const char* key) {
+    if (!values.empty() && values.size() != static_cast<std::size_t>(Detector<Det>::nLayers)) {
+      throw std::invalid_argument(std::format("{}.{} has {} entries for {}'s {} layers", RecoParam<Det>::Instance().getName(), key, values.size(), Det::name, Detector<Det>::nLayers));
+    }
+  };
+  onePerLayerOrNone(param.frameMarginBC, "frameMarginBC");
+  onePerLayerOrNone(param.clusterSystematicSigmaCM, "clusterSystematicSigmaCM");
   for (const auto margin : param.frameMarginBC) {
     if (margin < 0) {
       throw std::invalid_argument(std::format("GTRKReco<DET>.frameMarginBC holds {}: a margin widens a frame", margin));
+    }
+  }
+  for (const auto sigma : param.clusterSystematicSigmaCM) {
+    if (!std::isfinite(sigma) || sigma < 0.) {
+      throw std::invalid_argument(std::format("GTRKReco<DET>.clusterSystematicSigmaCM holds {}: an error is finite and not negative", sigma));
     }
   }
   if (!std::isfinite(param.beamZReachNSigma) || !(param.beamZReachNSigma > 0.) || !(param.windowNSigma > 0.)) {

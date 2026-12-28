@@ -19,5 +19,16 @@ function(gtrk_workflow_itsmft_test name source)
 endfunction()
 
 gtrk_workflow_itsmft_test(alice-layouts testAliceLayouts.cxx O2::ITSBase O2::MFTBase O2::MathUtils)
-gtrk_workflow_itsmft_test(alice-clusters testAliceClusters.cxx O2::DataFormatsITSMFT O2::CommonConstants O2::CommonUtils)
+gtrk_workflow_itsmft_test(alice-clusters testAliceClusters.cxx O2::DataFormatsITSMFT O2::ITSMFTTracking O2::CommonConstants O2::CommonUtils)
 gtrk_workflow_itsmft_test(disc-chain-pulls testDiscChainPulls.cxx O2::MFTBase O2::MathUtils)
+
+# One process per key file: the settings are the process's.
+set(keysDir ${CMAKE_CURRENT_SOURCE_DIR}/../keys)
+o2_add_test(key-files NAME generic-tracking-keys-its-async-pp SOURCES testKeyFiles.cxx COMPONENT_NAME generic-tracking
+            PUBLIC_LINK_LIBRARIES O2::GTrkWorkflowITSMFT O2::CommonUtils
+            COMMAND_LINE_ARGS ${keysDir}/its-async-pp.keys
+            LABELS generic-tracking TARGETVARNAME target)
+foreach(keys its-async-pbpb mft-async-pp mft-async-pbpb)
+  o2_add_test_command(NAME generic-tracking-keys-${keys} COMMAND ${target}
+                      COMMAND_LINE_ARGS -- ${keysDir}/${keys}.keys LABELS generic-tracking)
+endforeach()

@@ -39,4 +39,8 @@ o2_add_executable(mft-reco-workflow
                   COMPONENT_NAME gtrk
                   PUBLIC_LINK_LIBRARIES O2::GTrkWorkflowITSMFT O2::DetectorsRaw O2::ITSMFTWorkflow O2::ITSMFTCAWriter)
 
+# The tracking's settings per detector and collision system, which the
+# production scripts read (prodtests/full-system-test/dpl-workflow.sh).
+install(FILES keys/its-async-pp.keys keys/its-async-pbpb.keys keys/mft-async-pp.keys keys/mft-async-pbpb.keys DESTINATION share/Detectors/GenericTracking/keys)
+
 add_subdirectory(test)

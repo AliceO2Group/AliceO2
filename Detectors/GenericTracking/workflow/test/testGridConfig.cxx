@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 namespace o2::gtrk::workflow
@@ -41,6 +42,24 @@ constexpr std::int64_t kPartsPerPS = kPSPerBCDenominator;
 constexpr std::int64_t kPartsPerBC = kPSPerBCNumerator;
 
 } // namespace
+
+/// A layer-indexed key takes one entry per layer or none; a single number for
+/// all layers is refused.
+BOOST_AUTO_TEST_CASE(LayerIndexedKeysHaveOneEntryPerLayer)
+{
+  using detectors::ITS;
+  RecoSettings param{};
+  BOOST_CHECK_NO_THROW(checkRecoParam<ITS>(param));
+  param.clusterSystematicSigmaCM = {0.03, 0.03, 0.03, 0.1, 0.1, 0.1, 0.1};
+  BOOST_CHECK_NO_THROW(checkRecoParam<ITS>(param));
+  param.clusterSystematicSigmaCM.back() = -0.1;
+  BOOST_CHECK_THROW(checkRecoParam<ITS>(param), std::invalid_argument);
+  param.clusterSystematicSigmaCM = {0.001};
+  BOOST_CHECK_THROW(checkRecoParam<ITS>(param), std::invalid_argument);
+  param.clusterSystematicSigmaCM.clear();
+  param.frameMarginBC = {30};
+  BOOST_CHECK_THROW(checkRecoParam<ITS>(param), std::invalid_argument);
+}
 
 /// With frames of two lengths the blocks are whole frames of the longer,
 /// from its first start; each layer's frames travel with the parameters.

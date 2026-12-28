@@ -61,11 +61,11 @@ struct RecoSettings {
 
   // The grid's cells are derived from the iterations' queries with the
   // material LUT's scattering, with no key of their own (GridSizing.h).
-  /// Added in quadrature to every cluster's local errors [cm], for what the
-  /// cluster shape does not know: the alignment's residuals on real data. O2
-  /// adds 10 um per layer in its async reconstruction (ITSCATrackerParam.sysErrY2,
-  /// sysErrZ2 = 100e-8 cm^2); 0, the default, is the MC's dictionary error alone.
-  double clusterSystematicSigmaCM = 0.;
+  /// Added in quadrature to both local errors of a layer's clusters [cm], for
+  /// what the cluster shape does not know: the alignment's residuals on real
+  /// data (O2's ITSCATrackerParam.sysErrY2 and sysErrZ2, which are variances).
+  /// One entry per layer, or none for the dictionary's errors alone.
+  std::vector<double> clusterSystematicSigmaCM;
   /// The windows' and the cuts' nSigma, the run's (every iteration's, and the
   /// seeding vertexer's transverse cut in a candidate's own error).
   double windowNSigma = 3.;

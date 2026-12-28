@@ -46,6 +46,7 @@
 #include <ranges>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -153,6 +154,20 @@ template <std::ranges::random_access_range ROFRecords>
     throw std::runtime_error("readout frames out of order");
   }
   return {.lengthBC = static_cast<std::int32_t>(length)};
+}
+
+/// Throws std::runtime_error unless the records \a rofs of \a what are the
+/// run's frame length \a lengthBC apart (`readoutFrames`). One record alone
+/// has no spacing to check.
+template <std::ranges::random_access_range ROFRecords>
+void checkFrameLength(const ROFRecords& rofs, std::int32_t lengthBC, std::string_view what)
+{
+  if (std::ranges::size(rofs) < 2U) {
+    return;
+  }
+  if (const auto spacing = readoutFrames(rofs).lengthBC; spacing != lengthBC) {
+    throw std::runtime_error(std::format("{}: the readout frames are {} BC apart, the run's frame length is {} BC", what, spacing, lengthBC));
+  }
 }
 
 } // namespace o2::gtrk::alice

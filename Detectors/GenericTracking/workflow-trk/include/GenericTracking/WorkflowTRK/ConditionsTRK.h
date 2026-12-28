@@ -11,7 +11,7 @@
 
 /// \file ConditionsTRK.h
 /// \brief ALICE 3's run conditions for a GTRK device (Conditions.h), and its
-///        topology dictionaries as CCDB conditions.
+///        readout's -- frames and topology dictionaries -- as CCDB conditions.
 ///
 /// ALICE 3's conditions are CCDB objects, as the ITS's: the aligned geometry
 /// (`GLO/Config/GeometryAligned`, through GRPGeomHelper), the readout frames'
@@ -60,13 +60,15 @@
 namespace o2::gtrk::workflow
 {
 
-/// The TRK's and FT3's topology dictionaries, condition inputs of the device
+/// The TRK's and FT3's readout: the frames' `TRKAlmiraParam`, one object for
+/// both, and each one's topology dictionary, condition inputs of the device
 /// that holds them.
-class TrkDictionaryConditions
+class TrkReadoutConditions
 {
  public:
-  explicit TrkDictionaryConditions(std::vector<o2::framework::InputSpec>& inputs)
+  explicit TrkReadoutConditions(std::vector<o2::framework::InputSpec>& inputs)
   {
+    inputs.emplace_back("almiraParam", detectorOrigin<detectors::TRKFT3>(), "ALMIRAPARAM", 0, o2::framework::Lifetime::Condition, o2::framework::ccdbParamSpec("TRK/Config/AlmiraParam"));
     inputs.emplace_back("trkDictionary", "TRK", "CLUSDICT", 0, o2::framework::Lifetime::Condition, o2::framework::ccdbParamSpec("TRK/Calib/ClusterDictionary"));
     inputs.emplace_back("ft3Dictionary", "FT3", "CLUSDICT", 0, o2::framework::Lifetime::Condition, o2::framework::ccdbParamSpec("FT3/Calib/ClusterDictionary"));
   }
@@ -74,6 +76,7 @@ class TrkDictionaryConditions
   /// At the top of the device's run: delivers a new one through finaliseCCDB.
   static void checkUpdates(o2::framework::ProcessingContext& pc)
   {
+    pc.inputs().get<o2::trk::AlmiraParam*>("almiraParam"); // the CCDB fetcher updates the singleton
     pc.inputs().get<alice::TrkDictionary*>("trkDictionary");
     pc.inputs().get<alice::Ft3Dictionary*>("ft3Dictionary");
   }
@@ -84,6 +87,10 @@ class TrkDictionaryConditions
   bool finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj)
   {
     constexpr std::int32_t kBarrel = Detector<detectors::TRKFT3>::nBarrelLayers;
+    if (matcher == o2::framework::ConcreteDataMatcher(detectorOrigin<detectors::TRKFT3>(), "ALMIRAPARAM", 0)) {
+      LOGP(info, "TRK's AlmiraParam from the CCDB");
+      return true;
+    }
     if (matcher == o2::framework::ConcreteDataMatcher("TRK", "CLUSDICT", 0)) {
       mTrk = checked(static_cast<const alice::TrkDictionary*>(obj), "TRK", kBarrel);
       return true;
@@ -94,6 +101,9 @@ class TrkDictionaryConditions
     }
     return false;
   }
+
+  /// The TRKFT3 layers' readout frames of the run's `TRKAlmiraParam` (TRK.h).
+  [[nodiscard]] static std::vector<FrameTiming> frameTiming() { return alice::trkFrameTiming(); }
 
   /// The CCDB cache's; null before the first timeframe.
   [[nodiscard]] const alice::TrkDictionary* trk() const { return mTrk; }
@@ -121,9 +131,8 @@ class Conditions<detectors::TRKFT3>
  public:
   explicit Conditions(std::vector<o2::framework::InputSpec>& inputs)
     : mRequest(std::make_shared<o2::base::GRPGeomRequest>(false, false, false, false, false, o2::base::GRPGeomRequest::Aligned, inputs)),
-      mDictionaries(inputs)
+      mReadout(inputs)
   {
-    inputs.emplace_back("almiraParam", origin(), "ALMIRAPARAM", 0, o2::framework::Lifetime::Condition, o2::framework::ccdbParamSpec("TRK/Config/AlmiraParam"));
   }
 
   /// The orbits per timeframe of the ALICE 3 simulation's HBFUtils: it
@@ -147,31 +156,24 @@ class Conditions<detectors::TRKFT3>
   static void checkUpdates(o2::framework::ProcessingContext& pc)
   {
     o2::base::GRPGeomHelper::instance().checkUpdates(pc);
-    pc.inputs().get<o2::trk::AlmiraParam*>("almiraParam"); // the CCDB fetcher updates the singleton
-    TrkDictionaryConditions::checkUpdates(pc);
+    TrkReadoutConditions::checkUpdates(pc);
   }
 
   void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj)
   {
-    if (o2::base::GRPGeomHelper::instance().finaliseCCDB(matcher, obj)) {
-      return;
+    if (!o2::base::GRPGeomHelper::instance().finaliseCCDB(matcher, obj)) {
+      mReadout.finaliseCCDB(matcher, obj);
     }
-    if (matcher == o2::framework::ConcreteDataMatcher(origin(), "ALMIRAPARAM", 0)) {
-      LOGP(info, "TRK's AlmiraParam from the CCDB");
-      return;
-    }
-    mDictionaries.finaliseCCDB(matcher, obj);
   }
 
-  /// The readout frames of the run's `TRKAlmiraParam` (TRK.h).
-  [[nodiscard]] static std::vector<FrameTiming> frameTiming() { return alice::trkFrameTiming(); }
+  [[nodiscard]] static std::vector<FrameTiming> frameTiming() { return TrkReadoutConditions::frameTiming(); }
 
   /// The topology dictionaries' (TRK.h).
-  [[nodiscard]] std::vector<double> measurementDepthsCM() const { return alice::measurementDepthsCM(*mDictionaries.trk(), *mDictionaries.ft3()); }
+  [[nodiscard]] std::vector<double> measurementDepthsCM() const { return alice::measurementDepthsCM(*mReadout.trk(), *mReadout.ft3()); }
 
  private:
   std::shared_ptr<o2::base::GRPGeomRequest> mRequest;
-  TrkDictionaryConditions mDictionaries;
+  TrkReadoutConditions mReadout;
 };
 
 /// ALICE 3's with its TOF layers (TRKTOF.h): TRKFT3's, its frames and

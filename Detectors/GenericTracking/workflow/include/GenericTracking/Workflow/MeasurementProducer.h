@@ -208,8 +208,9 @@ class MeasurementProducerTask : public o2::framework::Task
     const auto clusterOf = [&](std::uint32_t row) { return selected ? kept[row] : row; };
     const auto& param = recoParam<Det>();
     const auto& grid = *mGrid;
-    const auto systematic2 = static_cast<Scalar>(param.clusterSystematicSigmaCM * param.clusterSystematicSigmaCM);
-    const auto localVariance = [systematic2](float sigma) { return (sigma * sigma) + systematic2; };
+    std::array<Scalar, Detector<Det>::nLayers> systematic2{};
+    std::ranges::transform(param.clusterSystematicSigmaCM, systematic2.begin(), [](double sigma) { return static_cast<Scalar>(sigma * sigma); });
+    const auto localVariance = [&systematic2](LayerID layer, float sigma) { return (sigma * sigma) + systematic2[layer]; };
     const auto start = std::chrono::steady_clock::now();
     const std::int64_t durationPS = timeframeDurationPS(mConditions->orbitsPerTimeframe());
 
@@ -231,10 +232,11 @@ class MeasurementProducerTask : public o2::framework::Task
     std::vector<std::uint32_t> rowSpans(Detector<Det>::nLayers * kSpans, 0U);
     for (std::uint32_t i = 0; i < n; ++i) {
       const auto& cluster = clusters[clusterOf(i)];
+      const auto layer = mGeometry->sensor(cluster.chipID).layer;
       // The tracking takes every measurement as a point with a positive
       // covariance: none of its steps tests for one that is not.
-      const Scalar varLoc0 = localVariance(cluster.sigmaXLocal);
-      const Scalar varLoc1 = localVariance(cluster.sigmaYLocal);
+      const Scalar varLoc0 = localVariance(layer, cluster.sigmaXLocal);
+      const Scalar varLoc1 = localVariance(layer, cluster.sigmaYLocal);
       if (!std::isfinite(cluster.xLocal) || !std::isfinite(cluster.yLocal) || !std::isfinite(varLoc0) || !std::isfinite(varLoc1) || !(varLoc0 > 0.F) || !(varLoc1 > 0.F)) {
         LOGP(fatal, "a {} cluster on chip {} is not a measurement: local position ({}, {}), sigmas ({}, {})", Det::name, cluster.chipID, cluster.xLocal, cluster.yLocal, cluster.sigmaXLocal, cluster.sigmaYLocal);
         return;
@@ -274,6 +276,7 @@ class MeasurementProducerTask : public o2::framework::Task
 
     for (std::uint32_t i = 0; i < n; ++i) {
       const auto& cluster = clusters[clusterOf(i)];
+      const auto layer = mGeometry->sensor(cluster.chipID).layer;
       const auto at = builder.place(buckets[i]);
       const auto slope = band != nullptr ? slopes[i] : ClusterShapeBand::kEvery;
       writeMeasurement(columns, at,
@@ -282,9 +285,9 @@ class MeasurementProducerTask : public o2::framework::Task
                          .loc1 = cluster.yLocal,
                          .timePS = boxes[i].start,
                          .widthPS = boxes[i].width,
-                         .varLoc0 = localVariance(cluster.sigmaXLocal),
+                         .varLoc0 = localVariance(layer, cluster.sigmaXLocal),
                          .covLoc01 = 0.F,
-                         .varLoc1 = localVariance(cluster.sigmaYLocal),
+                         .varLoc1 = localVariance(layer, cluster.sigmaYLocal),
                          .clusterIndex = clusterOf(i),
                          .surface = cluster.chipID,
                          .x = positions[i][0],
