@@ -17,7 +17,7 @@
 o2_add_library(GTrkWorkflow
                SOURCES src/Placement.cxx src/RecoParam.cxx src/PVertexParam.cxx src/SVertexParam.cxx
                PUBLIC_LINK_LIBRARIES O2::GTrkGPU O2::Framework O2::CommonUtils O2::DataFormatsCalibration O2::DetectorsBase
-                                     O2::DetectorsRaw O2::MathUtils ROOT::Core
+                                     O2::DetectorsRaw O2::GPUDataTypes O2::MathUtils ROOT::Core
                PRIVATE_LINK_LIBRARIES O2::CommonConstants O2::ReconstructionDataFormats
                TARGETVARNAME targetName)
 

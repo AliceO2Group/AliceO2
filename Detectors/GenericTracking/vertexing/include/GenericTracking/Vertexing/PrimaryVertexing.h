@@ -220,7 +220,7 @@ struct AnchoredPaths {
   mutable std::uint64_t seen = 0;    ///< bit i: measurement i has a state its path can take
 
   void operator()(PropagationDirection /*unused*/, std::int32_t /*unused*/, Scalar /*unused*/) const {}
-  void state(PropagationDirection direction, std::int32_t index, const BoundParameters& parameters, const CovarianceFactors& /*unused*/) const
+  void state(PropagationDirection direction, std::int32_t index, const BoundParameters& parameters, const CovarianceFactors& /*unused*/, const o2::gtrk::detail::PassReference& /*unused*/) const
   {
     const auto bit = std::uint64_t{1} << index;
     const bool out = direction == PropagationDirection::kForward;

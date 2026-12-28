@@ -23,8 +23,8 @@
 #ifndef GTRK_TEST_SERIALREFERENCES_H_
 #define GTRK_TEST_SERIALREFERENCES_H_
 
-#include "GenericTracking/Tracking/Selection.h"
 #include "GenericTracking/Tracking/StageOutput.h"
+#include "GenericTracking/Tracking/TrackSelection.h"
 #include "GenericTracking/Tracking/TrackletSort.h"
 #include "GenericTracking/Tracking/Triplet.h"
 
@@ -246,12 +246,12 @@ template <std::size_t K, typename View>
 {
   std::vector<std::uint32_t> selected;
   for (const auto record : ranked) {
-    if (selection::conflicts(records.clusters[record], records.count[record], mask.data(), sharedInnermost)) {
+    if (track_selection::conflicts(records.clusters[record], records.count[record], mask.data(), sharedInnermost)) {
       continue;
     }
     selected.push_back(record);
     for (std::uint32_t position = 0; position < records.count[record]; ++position) {
-      mask[records.clusters[record].index[position]] = selection::shareable(position, sharedInnermost) ? kShared : kExclusive;
+      mask[records.clusters[record].index[position]] = track_selection::shareable(position, sharedInnermost) ? kShared : kExclusive;
     }
   }
   return selected;

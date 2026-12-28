@@ -17,8 +17,8 @@
 #include "FlatStage.cuh"
 #include "GpuStage.cuh"
 #include "RoadGlue.cuh"
-#include "SelectionGlue.cuh"
 #include "SliceGlue.cuh"
+#include "TrackSelectionGlue.cuh"
 #include <cuda_runtime.h>
 
 #include "GenericTracking/Base/ElementaryMath.h"
@@ -462,20 +462,53 @@ StageStatus runOrderedRoadGlue(DeviceRuntime& runtime, DeviceStream& stream, Dev
   return StageStatus::kComplete;
 }
 
-StageStatus runSelectionGlue(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena& arena, const ToyBarrel8Records& records, std::span<const std::uint8_t> mask, std::uint32_t sharedInnermost, SelectionGlueResult& result)
+StageStatus runRowPlaces(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena& arena, const ToyBarrel8Records& records, std::span<const std::uint32_t> ranked, std::uint32_t rows, std::vector<track_selection::RowPlace>& places)
+{
+  auto scope = arena.scope();
+  DeviceColumns<TrackSelectionRecordOf<kToyBarrel8Clusters>::RecordT> deviceRecords;
+  DeviceSpan<std::uint32_t> deviceRanked;
+  DeviceSpan<track_selection::RowPlace> devicePlaces;
+  if (!deviceRecords.allocate(arena, records.size()) || !deviceRanked.allocate(arena, ranked.size()) || !devicePlaces.allocate(arena, ranked.size() * kToyBarrel8Clusters)) {
+    return StageStatus::kOutOfMemory;
+  }
+  upload<TrackSelectionRecordOf<kToyBarrel8Clusters>::RecordT>(records.view(), records.size(), deviceRecords, stream);
+  upload(ranked.data(), deviceRanked, ranked.size(), stream);
+  runtime.fill(devicePlaces.data(), 0U, devicePlaces.size() * sizeof(track_selection::RowPlace), stream);
+  const auto view = std::as_const(deviceRecords).view();
+  std::uint32_t readbacks = 0U;
+  const StageStatus status = track_selection_glue::placeRows<kToyBarrel8Clusters>(runtime, arena, stream, view.clusters, view.count, std::as_const(deviceRanked).data(), static_cast<std::uint32_t>(ranked.size()), rows, devicePlaces.data(), readbacks);
+  if (status == StageStatus::kComplete) {
+    download(devicePlaces, places, devicePlaces.size(), stream);
+  }
+  stream.synchronize();
+  return status;
+}
+
+StageStatus runTrackSelectionGlue(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena& arena, const ToyBarrel8Records& records, std::span<const std::uint8_t> mask, std::uint32_t sharedInnermost, std::span<const float> scoreOf, TrackSelectionGlueResult& result)
 {
   result = {};
   auto scope = arena.scope();
-  DeviceColumns<SelectionRecordOf<kToyBarrel8Clusters>::RecordT> deviceRecords;
+  DeviceColumns<TrackSelectionRecordOf<kToyBarrel8Clusters>::RecordT> deviceRecords;
   DeviceSpan<std::uint8_t> deviceMask;
   const auto count = static_cast<std::uint32_t>(records.size());
   if (!deviceRecords.allocate(arena, count) || !deviceMask.allocate(arena, mask.size())) {
     return StageStatus::kOutOfMemory;
   }
-  upload<SelectionRecordOf<kToyBarrel8Clusters>::RecordT>(records.view(), count, deviceRecords, stream);
+  upload<TrackSelectionRecordOf<kToyBarrel8Clusters>::RecordT>(records.view(), count, deviceRecords, stream);
   upload(mask.data(), deviceMask, mask.size(), stream);
-  selection_glue::Selected selected;
-  const StageStatus status = selection_glue::select<kToyBarrel8Clusters>(runtime, arena, stream, std::as_const(deviceRecords).view(), count, deviceMask.data(), static_cast<std::uint32_t>(mask.size()), sharedInnermost, selected);
+  track_selection_glue::Selected selected;
+  const auto select = [&](const auto& scorer) { return track_selection_glue::select<kToyBarrel8Clusters>(runtime, arena, stream, std::as_const(deviceRecords).view(), count, deviceMask.data(), static_cast<std::uint32_t>(mask.size()), sharedInnermost, selected, scorer); };
+  const auto byScore = [&](const std::uint32_t* ranked, std::uint32_t nRanked, float* scores) {
+    std::vector<std::uint32_t> order(nRanked);
+    runtime.copyToHost(order.data(), ranked, nRanked * sizeof(std::uint32_t), stream);
+    stream.synchronize();
+    std::vector<float> ordered(nRanked);
+    std::ranges::transform(order, ordered.begin(), [&](std::uint32_t record) { return scoreOf[record]; });
+    runtime.copyToDevice(scores, ordered.data(), nRanked * sizeof(float), stream);
+    stream.synchronize();
+    return StageStatus::kComplete;
+  };
+  const StageStatus status = scoreOf.empty() ? select(NoScorer{}) : select(byScore);
   stream.synchronize();
   result.scratchAfter = arena.used(ArenaEnd::kScratch);
   if (status != StageStatus::kComplete) {
@@ -563,7 +596,8 @@ const DeviceTestEntry* testKernelsHIP()
     .sweepChain = &gpu::hip::runSweepChain,
     .copyColumns = &gpu::hip::runCopyColumns,
     .gatherChunks = &gpu::hip::runGatherChunks,
-    .selectionGlue = &gpu::hip::runSelectionGlue,
+    .trackSelectionGlue = &gpu::hip::runTrackSelectionGlue,
+    .rowPlaces = &gpu::hip::runRowPlaces,
     .propagation = &gpu::hip::runPropagation,
     .laneGroups = &gpu::hip::runLaneGroups,
     .orderedRoadGlue = &gpu::hip::runOrderedRoadGlue,
@@ -589,7 +623,8 @@ const DeviceTestEntry* testKernelsCUDA()
     .sweepChain = &gpu::cuda::runSweepChain,
     .copyColumns = &gpu::cuda::runCopyColumns,
     .gatherChunks = &gpu::cuda::runGatherChunks,
-    .selectionGlue = &gpu::cuda::runSelectionGlue,
+    .trackSelectionGlue = &gpu::cuda::runTrackSelectionGlue,
+    .rowPlaces = &gpu::cuda::runRowPlaces,
     .propagation = &gpu::cuda::runPropagation,
     .laneGroups = &gpu::cuda::runLaneGroups,
     .orderedRoadGlue = &gpu::cuda::runOrderedRoadGlue,

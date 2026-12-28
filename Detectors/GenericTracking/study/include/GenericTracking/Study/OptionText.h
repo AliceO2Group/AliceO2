@@ -10,20 +10,12 @@
 // or submit itself to any jurisdiction.
 
 /// \file OptionText.h
-/// \brief Reading the studies' option values: lists and numbers.
+/// \brief Reading the studies' option values: lists.
 
 #ifndef GTRK_STUDY_OPTIONTEXT_H_
 #define GTRK_STUDY_OPTIONTEXT_H_
 
-#include <cctype>
-#include <cerrno>
-#include <charconv>
-#include <cstdlib>
-#include <optional>
-#include <string>
 #include <string_view>
-#include <system_error>
-#include <type_traits>
 #include <vector>
 
 namespace o2::gtrk::study
@@ -45,31 +37,6 @@ namespace o2::gtrk::study
     text.remove_prefix(at + 1U);
   }
   return pieces;
-}
-
-/// The number \a text holds, all of it; none for anything else (an empty
-/// text, trailing characters, a sign on an unsigned type, out of range).
-template <typename T>
-[[nodiscard]] std::optional<T> parseNumber(std::string_view text)
-{
-  T result{};
-  if constexpr (std::is_floating_point_v<T>) {
-    // Floating-point std::from_chars is unavailable in libc++ below macOS 26.
-    const std::string copy{text};
-    char* end = nullptr;
-    errno = 0;
-    result = static_cast<T>(std::strtod(copy.c_str(), &end));
-    // strtod skips leading white space, from_chars does not.
-    if (copy.empty() || std::isspace(static_cast<unsigned char>(copy.front())) != 0 || errno != 0 || end != copy.c_str() + copy.size()) {
-      return std::nullopt;
-    }
-  } else {
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), result);
-    if (error != std::errc{} || end != text.data() + text.size()) {
-      return std::nullopt;
-    }
-  }
-  return result;
 }
 
 } // namespace o2::gtrk::study

@@ -33,6 +33,7 @@
 #include "GenericTracking/Workflow/FrameSelection.h"
 #include "GenericTracking/Workflow/GPURecoTracking.h"
 #include "GenericTracking/Workflow/GridConfig.h"
+#include "GenericTracking/Workflow/ModelConditions.h"
 #include "GenericTracking/Workflow/RecoParam.h"
 #include "GenericTracking/Workflow/TrackerSpec.h"
 #include "GenericTracking/Workflow/TrackingInterface.h"
@@ -96,14 +97,13 @@ template <DetectorLayout Det, class RunConditions>
 void trackTimeframe(o2::framework::ProcessingContext& pc, TrackingInterface<Det>& interface, RunConditions& conditions, bool withVertices)
 {
   conditions.checkUpdates(pc);
+  ModelConditions<Det>::checkUpdates(pc, interface);
   const auto orbit = pc.services().get<o2::framework::TimingInfo>().firstTForbit;
   auto [tracks, trackOffsets, trackReferences, vertices, contributors, selectedROFs] = makeTrackerProducts<Det>(pc);
   // The vertex cut's measurements and the tracking's seeds, alive until the
   // device work on them is synchronised on every way out.
   std::optional<SelectedMeasurements> afterVertices;
   std::vector<SeedingVertex> trackingSeeds;
-  const auto ended = interface.endTimeframeOnExit();
-
   const auto input = readTimeframe<Det>(pc, withVertices);
   interface.configureFor(conditions, input.shipped);
   // The detector's frame selection (FrameSelection.h): the mask's frames,
@@ -118,16 +118,18 @@ void trackTimeframe(o2::framework::ProcessingContext& pc, TrackingInterface<Det>
     LOGP(fatal, "{}", invalid);
     return;
   }
-  if (input.columns.loc0.empty()) {
-    LOGP(info, "{}: the timeframe at orbit {}: no measurements, empty products", Det::name, orbit);
-    return;
-  }
 
   auto measurements = measurementView(input.columns);
   auto offsets = input.offsets;
   std::span<const std::uint32_t> originalRows;
-  const TimeFrame<Det> vertexFrame{measurements, interface.grid(), offsets};
-  const auto found = interface.vertices(vertexFrame, input.shipped.bounds, input.seeds, false);
+  // The vertices' and the tracking's: a device keeps the one it was given first.
+  TimeFrame<Det> frame{measurements, interface.grid(), offsets, &input.shipped.shapes};
+  const auto ended = interface.endTimeframeOnExit(); // before the frame and its rows go
+  if (input.columns.loc0.empty()) {
+    LOGP(info, "{}: the timeframe at orbit {}: no measurements, empty products", Det::name, orbit);
+    return;
+  }
+  const auto found = interface.vertices(frame, input.shipped.bounds, input.seeds, false);
   if (found.dropped) {
     return;
   }
@@ -147,11 +149,11 @@ void trackTimeframe(o2::framework::ProcessingContext& pc, TrackingInterface<Det>
       measurements = measurementView(afterVertices->columns);
       offsets = afterVertices->offsets;
       originalRows = afterVertices->originalRows;
+      frame = TimeFrame<Det>{measurements, interface.grid(), offsets, &input.shipped.shapes};
     }
     const auto mask = selection.clockMask();
     selectedROFs.assign(mask.begin(), mask.end());
   }
-  const TimeFrame<Det> frame{measurements, interface.grid(), offsets, &input.shipped.shapes};
   // The vertex cut's frames are fewer rows than the producer bounded.
   const auto tracked = interface.track(frame, afterVertices ? frameBounds(frame) : input.shipped.bounds, trackingSeeds);
   if (tracked.dropped) {
@@ -216,7 +218,12 @@ class TrackerTask : public o2::framework::Task
   /// The GPU released here: the task itself is never destroyed at the exit.
   void stop() final { mInterface.releaseDevice(); }
 
-  void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) final { mConditions->finaliseCCDB(matcher, obj); }
+  void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) final
+  {
+    if (!ModelConditions<Det>::finaliseCCDB(matcher, obj, mInterface)) {
+      mConditions->finaliseCCDB(matcher, obj);
+    }
+  }
 
   void run(o2::framework::ProcessingContext& pc) final { trackTimeframe<Det>(pc, mInterface, *mConditions, mWithVertices); }
 
@@ -235,6 +242,7 @@ o2::framework::DataProcessorSpec getTrackerSpec(bool withVertices)
   auto inputs = measurementInputs<Det>(withVertices);
   FrameSelectionOf<Det>::type::addMaskInputs(inputs);
   const auto conditions = std::make_shared<Conditions<Det, true>>(inputs);
+  ModelConditions<Det>::declare(inputs);
   return DataProcessorSpec{
     .name = deviceName<Det>("tracker"),
     .inputs = inputs,
@@ -262,6 +270,7 @@ class GPURecoTrackingOf final : public GPURecoTracking
     auto own = measurementInputs<Det>(false);
     FrameSelectionOf<Det>::type::addMaskInputs(own);
     mConditions = std::make_unique<RunConditions>(own);
+    ModelConditions<Det>::declare(own);
     inputs.insert(inputs.end(), own.begin(), own.end());
   }
 
@@ -278,7 +287,7 @@ class GPURecoTrackingOf final : public GPURecoTracking
     mInterface.initDevice(reconstruction);
   }
 
-  bool finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) final { return mConditions->finaliseCCDB(matcher, obj); }
+  bool finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) final { return ModelConditions<Det>::finaliseCCDB(matcher, obj, mInterface) || mConditions->finaliseCCDB(matcher, obj); }
 
   void run(o2::framework::ProcessingContext& pc, bool reconstructed) final
   {

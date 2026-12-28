@@ -20,8 +20,8 @@
 #include "GenericTracking/Tracking/Material.h"
 #include "GenericTracking/Tracking/RoadCount.h"
 #include "GenericTracking/Tracking/RoadFit.h"
-#include "GenericTracking/Tracking/Selection.h"
 #include "GenericTracking/Tracking/TrackRefit.h"
+#include "GenericTracking/Tracking/TrackSelection.h"
 #include "GenericTracking/Study/Validation.h"
 
 #include "BandMaterial.h"
@@ -54,7 +54,7 @@ namespace
 
 using namespace toybarrel8;
 using Stage = RoadFitStage<Det, false, false, false>;
-using RecordOutput = StageOutput<SelectionRecordOf<maxChainLayers<Det>>::template RecordT>;
+using RecordOutput = StageOutput<TrackSelectionRecordOf<maxChainLayers<Det>>::template RecordT>;
 constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
 /// A road cut that passes everything, per degree of freedom.
 constexpr std::array<Scalar, (3U * kMaxClusters) - 5U> kNoCut = [] {
@@ -483,7 +483,7 @@ BOOST_AUTO_TEST_CASE(TheStageEmitsOneRecordPerRoad)
     parallel.setMemoryPool(parallelPool);
     parallel.prepare(count.roadCount());
     detail::TaskArena cpuArena{threads};
-    CpuStage<SelectionRecordOf<kMaxClusters>::template RecordT> cpu{cpuArena};
+    CpuStage<TrackSelectionRecordOf<kMaxClusters>::template RecordT> cpu{cpuArena};
     cpu.setMemoryPool(parallelPool);
     BOOST_REQUIRE(cpu.run(parallel, 1U, stage) == StageStatus::kComplete);
     BOOST_REQUIRE(parallel.size() == records.size());
@@ -599,7 +599,7 @@ BOOST_AUTO_TEST_CASE(SelectedTracksAreRefittedWithBothPasses)
   records.setMemoryPool(std::make_shared<BoundedMemoryResource>());
   records.prepare(count.roadCount());
   BOOST_REQUIRE(runSerial(records, stage) == StageStatus::kComplete);
-  GlobalSelection<kMaxClusters> selection;
+  GlobalTrackSelection<kMaxClusters> selection;
   selection.setMemoryPool(std::make_shared<BoundedMemoryResource>());
   BOOST_REQUIRE(selection.append(records, SerialForEach{}) == StageStatus::kComplete);
   std::vector<std::uint8_t> mask(fixture.frame->size(), kFree);

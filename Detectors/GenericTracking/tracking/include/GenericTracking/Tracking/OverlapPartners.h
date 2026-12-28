@@ -168,7 +168,7 @@ template <std::size_t K>
 struct RowStateObserver {
   RowStates<K>* states = nullptr;
   GPUhdi() void operator()(PropagationDirection /*direction*/, std::int32_t /*index*/, Scalar /*chi2*/) const {}
-  GPUhdi() void state(PropagationDirection direction, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors) const
+  GPUhdi() void state(PropagationDirection direction, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors, const o2::gtrk::detail::PassReference& /*reference*/) const
   {
     const auto at = static_cast<std::uint32_t>(index);
     const std::uint8_t pass = direction == PropagationDirection::kBackward ? 2U : 1U;

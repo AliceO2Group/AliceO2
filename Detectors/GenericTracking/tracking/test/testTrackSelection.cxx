@@ -9,14 +9,15 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file testSelection.cxx
+/// \file testTrackSelection.cxx
 /// \brief The global selection's rounds of bidding against hand-made cases
 ///        and the sequential greedy walk, with and without shared clusters.
 
 #define BOOST_TEST_DYN_LINK
-#define BOOST_TEST_MODULE Test GTRK Selection
+#define BOOST_TEST_MODULE Test GTRK TrackSelection
 #include "GenericTracking/Tracking/CpuBackend.h"
-#include "GenericTracking/Tracking/Selection.h"
+#include "GenericTracking/Tracking/TrackSelection.h"
+#include "GenericTracking/Tracking/TrackSelectionInputs.h"
 
 #include "PortableShuffle.h"
 #include "SerialReferences.h"
@@ -31,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <numeric>
 #include <span>
 #include <vector>
 
@@ -41,9 +43,9 @@ namespace
 {
 
 constexpr std::uint32_t kCapacity = 8U;
-using Selection = GlobalSelection<kCapacity>;
-using Records = Selection::Records;
-using Record = BoundedColumns<SelectionRecordOf<kCapacity>::template RecordT>::Record;
+using TrackSelection = GlobalTrackSelection<kCapacity>;
+using Records = TrackSelection::Records;
+using Record = BoundedColumns<TrackSelectionRecordOf<kCapacity>::template RecordT>::Record;
 
 struct Road {
   std::vector<std::uint32_t> rows; ///< innermost first
@@ -68,7 +70,7 @@ Record record(const Road& road)
 }
 
 /// One slice's records.
-void append(Selection& selection, const std::vector<Road>& roads)
+void append(TrackSelection& selection, const std::vector<Road>& roads)
 {
   Records records;
   records.setMemoryPool(std::make_shared<BoundedMemoryResource>());
@@ -86,7 +88,7 @@ const auto kSerial = [](std::uint32_t elements, const auto& body) {
 const auto kSerialSort = [](std::span<std::uint32_t> indices, const auto& less) { std::ranges::sort(indices, less); };
 
 /// The selected roads, each as its rows.
-std::vector<std::vector<std::uint32_t>> selectedRows(const Selection& selection)
+std::vector<std::vector<std::uint32_t>> selectedRows(const TrackSelection& selection)
 {
   std::vector<std::vector<std::uint32_t>> result;
   const auto records = selection.records();
@@ -104,7 +106,7 @@ struct Outcome {
 
 Outcome run(const std::vector<std::vector<Road>>& slices, std::uint32_t sharedInnermost, std::vector<std::uint8_t> mask)
 {
-  Selection selection;
+  TrackSelection selection;
   selection.setMemoryPool(std::make_shared<BoundedMemoryResource>());
   for (const auto& slice : slices) {
     append(selection, slice);
@@ -141,7 +143,7 @@ BOOST_AUTO_TEST_CASE(MoreClustersBeatALowerChi2)
 BOOST_AUTO_TEST_CASE(ARoadFoundByTwoSlicesIsOneRecord)
 {
   const Road road{.rows = {0, 1, 2, 3}, .chi2 = 1.F};
-  Selection selection;
+  TrackSelection selection;
   selection.setMemoryPool(std::make_shared<BoundedMemoryResource>());
   append(selection, {road});
   append(selection, {road});
@@ -219,7 +221,7 @@ BOOST_AUTO_TEST_CASE(TheRoundsAreTheSequentialGreedyWalk)
   for (const std::uint32_t sharedInnermost : {0U, 1U, 2U}) {
     BOOST_TEST_CONTEXT("k " << sharedInnermost)
     {
-      Selection selection;
+      TrackSelection selection;
       selection.setMemoryPool(std::make_shared<BoundedMemoryResource>());
       append(selection, roads);
       auto mask = initial;
@@ -237,7 +239,7 @@ BOOST_AUTO_TEST_CASE(TheRoundsAreTheSequentialGreedyWalk)
       for (const std::int32_t threads : {1, 2, 4}) {
         for (const std::uint32_t chunk : {1U, 7U, 64U}) {
           detail::TaskArena cpuArena{threads};
-          CpuStage<SelectionRecordOf<kCapacity>::template RecordT> cpu{cpuArena};
+          CpuStage<TrackSelectionRecordOf<kCapacity>::template RecordT> cpu{cpuArena};
           cpu.setMemoryPool(std::make_shared<BoundedMemoryResource>());
           auto parallelMask = initial;
           BOOST_REQUIRE(selection.select([&](std::uint32_t elements, const auto& body) { cpu.forEachElement(elements, chunk, body); }, [&](std::span<std::uint32_t> indices, const auto& less) { cpu.sortIndices(indices, less); }, sharedInnermost, parallelMask) == StageStatus::kComplete);
@@ -267,9 +269,102 @@ BOOST_AUTO_TEST_CASE(TheRoundsAreTheSequentialGreedyWalk)
 /// ranking score below its chi2, below zero where they are much likelier.
 BOOST_AUTO_TEST_CASE(TheQualityOrderKeepsNegativeScores)
 {
-  BOOST_TEST(selection::qualityKey(8, 0, -2.F) < selection::qualityKey(8, 0, -1.F));
-  BOOST_TEST(selection::qualityKey(8, 0, -1.F) < selection::qualityKey(8, 0, 0.F));
-  BOOST_TEST(selection::qualityKey(8, 0, 0.F) < selection::qualityKey(8, 0, 1.F));
+  BOOST_TEST(track_selection::qualityKey(8, 0, -2.F) < track_selection::qualityKey(8, 0, -1.F));
+  BOOST_TEST(track_selection::qualityKey(8, 0, -1.F) < track_selection::qualityKey(8, 0, 0.F));
+  BOOST_TEST(track_selection::qualityKey(8, 0, 0.F) < track_selection::qualityKey(8, 0, 1.F));
+}
+
+/// With a scorer the record of the higher score goes first whatever its length,
+/// one below the cut is refused though its rows are free, and equal scores fall
+/// back to the quality order.
+BOOST_AUTO_TEST_CASE(AScorerOrdersAndRefusesTheRecords)
+{
+  TrackSelection selection;
+  selection.setMemoryPool(std::make_shared<BoundedMemoryResource>());
+  append(selection, {{.rows = {0, 1, 2, 3, 4}, .chi2 = 1.F}, // the longest, the lower score
+                     {.rows = {4, 5, 6, 7}, .chi2 = 9.F},
+                     {.rows = {10, 11, 12, 13}, .chi2 = 1.F}, // below the cut
+                     {.rows = {20, 21, 22, 23}, .chi2 = 5.F}, // two of one score
+                     {.rows = {23, 24, 25, 26}, .chi2 = 2.F}});
+  const std::array<float, 5> scoreOf{0.6F, 0.9F, 0.4999F, 0.5F, 0.5F};
+  std::vector<std::uint8_t> mask(30U, kFree);
+  const auto scorer = [&](std::span<const std::uint32_t> ranked, std::span<float> scores) {
+    BOOST_REQUIRE(ranked.size() == scores.size());
+    for (std::uint32_t rank = 0; rank < ranked.size(); ++rank) {
+      scores[rank] = scoreOf[ranked[rank]];
+    }
+  };
+  BOOST_REQUIRE(selection.select(kSerial, kSerialSort, 0U, mask, scorer) == StageStatus::kComplete);
+  const std::vector<std::uint32_t> selected(selection.selected().begin(), selection.selected().end());
+  const std::vector<std::uint32_t> expected{1U, 4U};
+  BOOST_TEST(selected == expected, boost::test_tools::per_element());
+  const std::vector<std::uint32_t> quality(selection.qualityOrder().begin(), selection.qualityOrder().end());
+  const std::vector<std::uint32_t> byQuality{0U, 2U, 4U, 3U, 1U};
+  BOOST_TEST(quality == byQuality, boost::test_tools::per_element());
+}
+
+/// A record's place among the holders of each of its rows, against a count
+/// over all pairs of records.
+BOOST_AUTO_TEST_CASE(TheHoldersOfARowAreCounted)
+{
+  boost::random::mt19937 generator{7U};
+  constexpr std::uint32_t kRows = 40U;
+  const boost::random::uniform_int_distribution<std::uint32_t> length(4U, 7U);
+  const boost::random::uniform_real_distribution<float> chi2(0.F, 20.F);
+  std::vector<Road> roads;
+  for (std::uint32_t i = 0; i < 100U; ++i) {
+    std::vector<std::uint32_t> rows(kRows);
+    std::iota(rows.begin(), rows.end(), 0U);
+    test::portableShuffle(rows, generator);
+    rows.resize(length(generator));
+    roads.push_back({.rows = rows, .chi2 = chi2(generator)});
+  }
+  TrackSelection selection;
+  selection.setMemoryPool(std::make_shared<BoundedMemoryResource>());
+  append(selection, roads);
+  std::vector<std::uint8_t> mask(kRows, kFree);
+  BOOST_REQUIRE(selection.select(kSerial, kSerialSort, 0U, mask) == StageStatus::kComplete);
+  const auto ranked = selection.qualityOrder();
+  const auto rowsOf = [&](std::uint32_t rank) -> const std::vector<std::uint32_t>& { return roads[ranked[rank]].rows; };
+
+  std::vector<std::uint64_t> keys;
+  for (std::uint32_t rank = 0; rank < ranked.size(); ++rank) {
+    for (std::uint32_t position = 0; position < rowsOf(rank).size(); ++position) {
+      keys.push_back(track_selection::holderKey<kCapacity>(rowsOf(rank)[position], rank, position));
+    }
+  }
+  std::ranges::sort(keys);
+  std::vector<track_selection::RowPlace> places(ranked.size() * kCapacity);
+  for (std::uint32_t begin = 0, end = 0; begin < keys.size(); begin = end) {
+    while (end < keys.size() && track_selection::holderRow(keys[end]) == track_selection::holderRow(keys[begin])) {
+      ++end;
+    }
+    track_selection::placeHolders<kCapacity>(keys.data(), begin, end, [&](std::uint32_t rank) { return static_cast<std::uint32_t>(rowsOf(rank).size()); }, places.data());
+  }
+
+  for (std::uint32_t rank = 0; rank < ranked.size(); ++rank) {
+    for (std::uint32_t position = 0; position < rowsOf(rank).size(); ++position) {
+      track_selection::RowPlace expected;
+      for (std::uint32_t other = 0; other < ranked.size(); ++other) {
+        if (other == rank || std::ranges::find(rowsOf(other), rowsOf(rank)[position]) == rowsOf(other).end()) {
+          continue;
+        }
+        const auto clusters = static_cast<std::uint32_t>(rowsOf(other).size());
+        ++expected.others;
+        expected.longer += clusters > rowsOf(rank).size() ? 1U : 0U;
+        expected.better += other < rank ? 1U : 0U;
+        expected.longestOther = std::max(expected.longestOther, clusters);
+      }
+      const auto& place = places[(rank * kCapacity) + position];
+      BOOST_TEST_CONTEXT("rank " << rank << ", position " << position)
+      {
+        BOOST_TEST(place.others == expected.others);
+        BOOST_TEST(place.longer == expected.longer);
+        BOOST_TEST(place.better == expected.better);
+        BOOST_TEST(place.longestOther == expected.longestOther);
+      }
+    }
+  }
 }
 
 } // namespace o2::gtrk

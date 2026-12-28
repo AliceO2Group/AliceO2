@@ -25,12 +25,17 @@
 #define BOOST_TEST_DYN_LINK
 #define BOOST_TEST_MODULE Test GTRK device tracker
 #include "GenericTracking/Base/ElementaryMath.h"
+#include "GenericTracking/Tracking/ClusterJudge.h"
 #include "GenericTracking/Tracking/Definitions.h"
+#include "GenericTracking/Tracking/FollowedTrackInputs.h"
 #include "GenericTracking/Tracking/GPU/DeviceRuntime.h"
+#include "GenericTracking/Tracking/GPU/DeviceTrackSelectionModel.h"
 #include "GenericTracking/Tracking/GPU/DeviceTracker.h"
 #include "GenericTracking/Tracking/Material.h"
 #include "GenericTracking/Tracking/SeedingVertexPass.h"
+#include "GenericTracking/Tracking/TrackSelectionModel.h"
 #include "GenericTracking/Tracking/Tracker.h"
+#include "GenericTracking/Study/HostScoredTrackSelection.h"
 #include "GenericTracking/Study/StageComparison.h"
 
 #include "DeviceTestFixture.h"
@@ -43,6 +48,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -195,9 +201,76 @@ struct Options {
   /// Between the two iterations one that finds no record (`kNoTrackPtGeV`),
   /// at whose end the first's tracks are followed again (`followEarlier`).
   bool emptyIteration = false;
+  /// The selections by a score of the records' inputs (`InputsModel`).
+  bool scored = false;
+  /// The follow's tracks by the cluster judge (`InputModel`), in place of its trim.
+  bool judged = false;
 };
 
-std::string describe(const Options& options) { return std::string{options.source == VertexSource::kBeamLine ? "beam line" : "seeding-vertex list"} + ", width " + std::to_string(options.width) + ", shared " + std::to_string(options.sharedInnermost) + (options.extension ? ", follow" : ", no follow") + (options.kinkSigma > 1. ? ", kink allowance " + std::to_string(options.kinkSigma) + " sigma" : "") + (options.minClusters != 0 ? ", " + std::to_string(options.minClusters) + " clusters" : "") + (options.emptyIteration ? ", an iteration without records" : ""); }
+/// A score that depends on every input and refuses nothing, and the inputs it
+/// was given.
+class InputsModel final : public TrackSelectionModel
+{
+ public:
+  void score(std::vector<float>& inputs, std::span<float> scores) const final
+  {
+    const std::size_t width = inputs.size() / scores.size();
+    for (std::size_t record = 0; record < scores.size(); ++record) {
+      float sum = 0.F;
+      for (std::size_t input = 0; input < width; ++input) {
+        sum += inputs[(record * width) + input] * static_cast<float>(input + 1U);
+      }
+      scores[record] = 0.5F + (0.5F / (1.F + std::abs(sum)));
+    }
+    seen.insert(seen.end(), inputs.begin(), inputs.end());
+  }
+  mutable std::vector<float> seen;
+};
+
+/// A chance that falls with the size of one of the inputs, and how many were
+/// below \a cut.
+class InputModel final : public TrackSelectionModel
+{
+ public:
+  InputModel(std::uint32_t input, float cut) : mInput(input), mCut(cut) {}
+  void score(std::vector<float>& inputs, std::span<float> scores) const final
+  {
+    const std::size_t width = inputs.size() / scores.size();
+    for (std::size_t record = 0; record < scores.size(); ++record) {
+      scores[record] = 1.F / (1.F + std::abs(inputs[(record * width) + mInput]));
+      refused += scores[record] < mCut ? 1U : 0U;
+    }
+  }
+  mutable std::atomic<std::uint32_t> refused{0U};
+
+ private:
+  std::uint32_t mInput = 0U;
+  float mCut = 0.F;
+};
+
+/// A judge that takes the cluster of one layer off every track and refuses the
+/// stiff ones (`hits`): the same for the host and the device.
+struct TestJudge {
+  static constexpr float kClusterCut = 0.6F; ///< between a cluster on the layer, 1/2, and one elsewhere, 1
+  static constexpr float kTrackCut = 0.5F;   ///< at 1 GeV, between the soft tracks and the stiff
+  static constexpr std::uint32_t kLayer = kNFollowedTrackInputs<Det> + cluster_judge::kNClusterValues + 4U;
+  std::shared_ptr<const InputModel> clusters = std::make_shared<const InputModel>(kLayer, kClusterCut);
+  std::shared_ptr<const InputModel> tracks = std::make_shared<const InputModel>(kFollowedPt, kTrackCut);
+
+  [[nodiscard]] std::shared_ptr<const ClusterJudgeModels> host() const { return std::make_shared<const ClusterJudgeModels>(ClusterJudgeModels{.clusters = {clusters, kClusterCut}, .tracks = {tracks, kTrackCut}, .inactiveRows = {}}); }
+  [[nodiscard]] std::shared_ptr<const DeviceClusterJudgeModels> device() const
+  {
+    return std::make_shared<const DeviceClusterJudgeModels>(DeviceClusterJudgeModels{
+      .clusters = {std::make_shared<study::HostScoredTrackSelection>(clusters, kNClusterJudgeInputs<Det>), kClusterCut},
+      .tracks = {std::make_shared<study::HostScoredTrackSelection>(tracks, kNJudgedTrackInputs<Det>), kTrackCut},
+      .inactiveRows = {}});
+  }
+};
+
+/// Every track of `hits`; with the judge the soft half.
+std::uint32_t expectedTracks(const Options& options) { return options.judged ? kTracks / 2U : kTracks; }
+
+std::string describe(const Options& options) { return std::string{options.source == VertexSource::kBeamLine ? "beam line" : "seeding-vertex list"} + ", width " + std::to_string(options.width) + ", shared " + std::to_string(options.sharedInnermost) + (options.extension ? ", follow" : ", no follow") + (options.kinkSigma > 1. ? ", kink allowance " + std::to_string(options.kinkSigma) + " sigma" : "") + (options.minClusters != 0 ? ", " + std::to_string(options.minClusters) + " clusters" : "") + (options.emptyIteration ? ", an iteration without records" : "") + (options.scored ? ", scored" : "") + (options.judged ? ", judged" : ""); }
 
 std::unique_ptr<Host> makeHost(const Options& options)
 {
@@ -346,7 +419,19 @@ Totals compare(DeviceTracker<Det>& device, const Options& options)
   const auto vertexList = trackVertices();
   const std::span<const SeedingVertex> vertices = options.source == VertexSource::kSeedingVertices ? std::span<const SeedingVertex>{vertexList} : std::span<const SeedingVertex>{};
   const auto tracker = makeHost(options);
+  const TestJudge hostJudge;
+  const TestJudge deviceJudge;
+  tracker->setClusterJudge(options.judged ? hostJudge.host() : nullptr);
+  device.setClusterJudge(options.judged ? deviceJudge.device() : nullptr);
   configure(device, *tracker);
+  const auto hostModel = std::make_shared<const InputsModel>();
+  const auto deviceModel = std::make_shared<const InputsModel>();
+  if (options.scored) {
+    tracker->setTrackSelectionModel(hostModel);
+    device.setTrackSelectionModel(std::make_shared<study::HostScoredTrackSelection>(deviceModel, kNTrackSelectionInputs<Det>));
+  } else {
+    device.setTrackSelectionModel(nullptr);
+  }
   const auto plan = tracker->planTimeframe(*fixture.frame, frameBounds(*fixture.frame), vertices, options.width);
   BOOST_REQUIRE((device.beginTimeframe(*fixture.frame, plan) == StageStatus::kComplete));
 
@@ -366,7 +451,7 @@ Totals compare(DeviceTracker<Det>& device, const Options& options)
     BOOST_TEST_CONTEXT("iteration " << iteration.iteration)
     {
       // The records of every slice, gathered in slice order: the host's appended ones.
-      const auto records = study::compareColumns<SelectionRecordOf<maxChainLayers<Det>>::RecordT>(selection.records(), selection.recordCount(), std::as_const(onDevice.records).view(), onDevice.records.size());
+      const auto records = study::compareColumns<TrackSelectionRecordOf<maxChainLayers<Det>>::RecordT>(selection.records(), selection.recordCount(), std::as_const(onDevice.records).view(), onDevice.records.size());
 #ifdef GPUCA_DETERMINISTIC_MODE
       BOOST_TEST(records.identical());
       BOOST_TEST(std::ranges::equal(selection.ranked(), onDevice.ranked));
@@ -381,7 +466,7 @@ Totals compare(DeviceTracker<Det>& device, const Options& options)
       BOOST_TEST(report.tracks == selection.selected().size());
       BOOST_TEST(std::ranges::equal(iteration.used, onDevice.used));
       BOOST_TEST(sameProposals(iteration.proposals, onDevice.proposals));
-      BOOST_TEST(onDevice.proposals.size() == (options.extension ? onDevice.selected.size() : 0U));
+      BOOST_TEST(onDevice.proposals.size() == (!options.extension ? 0U : (options.judged ? onDevice.tracks.size() : onDevice.selected.size())));
       const auto hostTracks = std::as_const(*iteration.tracks).view() + static_cast<std::ptrdiff_t>(iteration.trackOffset);
       BOOST_TEST(sameTracks(hostTracks, iteration.tracks->size() - iteration.trackOffset, std::as_const(onDevice.tracks).view(), onDevice.tracks.size()));
     }
@@ -436,6 +521,21 @@ Totals compare(DeviceTracker<Det>& device, const Options& options)
   BOOST_REQUIRE(result.status == StageStatus::kComplete);
   BOOST_TEST(result.store->size() > 0U);
   BOOST_TEST(totals.iterations == tracker->iterationCount());
+  // What the model read of every record, in the quality order.
+  BOOST_TEST(hostModel->seen.empty() != options.scored);
+  BOOST_TEST(hostModel->seen.size() == deviceModel->seen.size());
+#ifdef GPUCA_DETERMINISTIC_MODE
+  BOOST_TEST(hostModel->seen == deviceModel->seen, boost::test_tools::per_element());
+#endif
+  // The judge took clusters off tracks and refused tracks, as many on the device.
+  for (const auto& [onHost, onDevice] : {std::pair{hostJudge.clusters, deviceJudge.clusters}, std::pair{hostJudge.tracks, deviceJudge.tracks}}) {
+    BOOST_TEST((onHost->refused != 0U) == options.judged);
+    BOOST_TEST(onHost->refused == onDevice->refused);
+  }
+  if (options.judged) {
+    const auto view = tracker->workingTracks().view();
+    BOOST_TEST(std::all_of(view.count, view.count + tracker->workingTracks().size(), [](std::uint8_t count) { return count + 1U == static_cast<std::uint32_t>(Detector<Det>::nLayers); }));
+  }
   // The timeframe's tracks: every iteration's, in order.
   TrackRefit<Det>::Tracks tracks;
   tracks.setMemoryResource(pool.get());
@@ -457,6 +557,9 @@ std::vector<Options> configurations()
     result.push_back({.source = source, .width = 13, .minClusters = 6});
     result.push_back({.source = source, .width = 1000, .minClusters = 8});
     result.push_back({.source = source, .width = 13, .emptyIteration = true});
+    result.push_back({.source = source, .width = 13, .kinkSigma = 5., .scored = true});
+    result.push_back({.source = source, .width = 13, .judged = true});
+    result.push_back({.source = source, .width = 1000, .emptyIteration = true, .judged = true});
   }
   return result;
 }
@@ -478,8 +581,10 @@ BOOST_AUTO_TEST_CASE(EverySliceAndIterationMatchesTheHostTracker)
       BOOST_TEST(totals.roads > 0U);
       BOOST_TEST(totals.records > 0U);
       BOOST_TEST(totals.gathered == totals.records);
-      BOOST_TEST(totals.tracks == kTracks);
-      BOOST_TEST(totals.maskedSlices > 0U);
+      BOOST_TEST(totals.tracks == expectedTracks(options));
+      // The judge refuses every track of the first iteration, the stiff ones: their
+      // rows are free again.
+      BOOST_TEST((totals.maskedSlices > 0U) == !options.judged);
       if (options.kinkSigma > 1.) {
         BOOST_TEST(totals.extended > 0U);
       }
@@ -505,7 +610,7 @@ BOOST_AUTO_TEST_CASE(ChunkedFlatRunsMatchTheHostTracker)
     {
       const auto totals = compare(*tracker, options);
       BOOST_TEST(totals.triplets > 0U);
-      BOOST_TEST(totals.tracks == kTracks);
+      BOOST_TEST(totals.tracks == expectedTracks(options));
     }
   }
 }
@@ -523,7 +628,7 @@ BOOST_AUTO_TEST_CASE(RoadsFittedSliceBySliceGiveTheSameIterations)
       const auto totals = compare(*tracker, options);
       BOOST_TEST(totals.records > 0U);
       BOOST_TEST(totals.gathered == totals.records);
-      BOOST_TEST(totals.tracks == kTracks);
+      BOOST_TEST(totals.tracks == expectedTracks(options));
     }
   }
 }

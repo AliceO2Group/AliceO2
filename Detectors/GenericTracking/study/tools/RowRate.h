@@ -20,6 +20,7 @@
 #ifndef GTRK_STUDY_TOOLS_ROWRATE_H_
 #define GTRK_STUDY_TOOLS_ROWRATE_H_
 
+#include "GenericTracking/Tracking/ClusterJudge.h"
 #include "GenericTracking/Tracking/Definitions.h"
 #include "GenericTracking/Tracking/Follow.h"
 #include "GenericTracking/Tracking/KFTrackFitter.h"
@@ -47,24 +48,6 @@
 
 namespace o2::gtrk::study
 {
-
-/// Each pass's filtered states of a fit, by measurement: what the outward pass
-/// holds after each row (the rows before it and itself), and the inward one.
-struct PassStates {
-  struct Entry {
-    bool set = false;
-    BoundParameters state;
-    CovarianceFactors factors;
-  };
-  mutable std::vector<Entry> outward;
-  mutable std::vector<Entry> inward;
-  void operator()(PropagationDirection /*direction*/, std::int32_t /*index*/, Scalar /*chi2*/) const {}
-  void state(PropagationDirection direction, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors) const
-  {
-    auto& entries = direction == PropagationDirection::kForward ? outward : inward;
-    entries[static_cast<std::uint32_t>(index)] = {.set = true, .state = state, .factors = factors};
-  }
-};
 
 /// For every track of \a store whose iteration is at least \a fromIteration,
 /// every row: from the outward pass's state on the row before it (the rows
@@ -116,9 +99,10 @@ void writeRowRate(const std::string& path, const TrackStore<Det>& store, const T
       const auto& parameters = parametersOf(iteration);
       const auto majority = majorityParticle(truth.rows, own);
       const bool good = goodParticle(truth.rows, own) != kNoTrackParticle;
-      PassStates states;
-      states.outward.assign(n, {});
-      states.inward.assign(n, {});
+      using States = cluster_judge::PassStates<kMaxClusters>;
+      std::array<typename States::Entry, kMaxClusters> outward{};
+      std::array<typename States::Entry, kMaxClusters> inward{};
+      const States states{.outward = outward.data(), .inward = inward.data()};
       std::array<std::uint32_t, kMaxClusters> chain{};
       std::copy(own.begin(), own.end(), chain.begin());
       static_cast<void>(fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(n), kinkBudget(parameters), states));
@@ -147,7 +131,7 @@ void writeRowRate(const std::string& path, const TrackStore<Det>& store, const T
             const std::uint32_t part = i < addedIn ? 1U : (i >= n - addedOut ? 2U : 0U);
             const auto spans = measurements.spans[row];
             std::string line = std::format("{},{},{},{},{},{},{},{},{},{}", track, iteration, good ? 1 : 0, n, i, part, static_cast<std::int32_t>(layer), kind, measurementRowSpan(spans), measurementColumnSpan(spans));
-            const auto side = [&](const PassStates::Entry* from, PropagationDirection direction) {
+            const auto side = [&](const typename States::Entry* from, PropagationDirection direction) {
               if (from == nullptr || !from->set) {
                 line += ",-1,0,0,0,0,0,0,0";
                 return;

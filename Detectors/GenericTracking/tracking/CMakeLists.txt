@@ -16,11 +16,12 @@
 o2_add_library(GTrkTracking
                SOURCES src/Parallel.cxx
                        src/Profile.cxx
+                       src/TrackSelectionModel.cxx
                        src/WorkCounters.cxx
                        src/GPU/DeviceArena.cxx
                        src/GPU/DeviceStream.cxx
                PUBLIC_LINK_LIBRARIES O2::GTrkBase O2::GPUCommon O2::CommonConstants O2::MathUtils O2::DetectorsBase O2::SimulationDataFormat
-               PRIVATE_LINK_LIBRARIES TBB::tbb
+               PRIVATE_LINK_LIBRARIES TBB::tbb O2::ML onnxruntime::onnxruntime
                TARGETVARNAME targetName)
 
 # The work counters (Tracking/WorkCounters.h) count only where this is on: a

@@ -142,12 +142,12 @@ namespace
 {
 
 constexpr std::size_t kRoadRows = 17U;
-using Records = StageOutput<SelectionRecordOf<kRoadRows>::RecordT>;
-using SelectionRecord = Records::Record;
+using Records = StageOutput<TrackSelectionRecordOf<kRoadRows>::RecordT>;
+using TrackSelectionRecord = Records::Record;
 
-SelectionRecord selectionRecord(std::uint32_t first, std::uint8_t count, float chi2)
+TrackSelectionRecord trackSelectionRecord(std::uint32_t first, std::uint8_t count, float chi2)
 {
-  SelectionRecord record;
+  TrackSelectionRecord record;
   for (std::uint32_t i = 0; i < kRoadRows; ++i) {
     record.clusters.index[i] = i < count ? first + i : ClusterList<kRoadRows>::kNoCluster;
   }
@@ -157,7 +157,7 @@ SelectionRecord selectionRecord(std::uint32_t first, std::uint8_t count, float c
   return record;
 }
 
-std::unique_ptr<Records> recordsOf(const std::vector<SelectionRecord>& records)
+std::unique_ptr<Records> recordsOf(const std::vector<TrackSelectionRecord>& records)
 {
   auto output = std::make_unique<Records>();
   output->setMemoryPool(std::make_shared<BoundedMemoryResource>());
@@ -172,7 +172,7 @@ std::unique_ptr<Records> recordsOf(const std::vector<SelectionRecord>& records)
 /// bytes; it has no numeric difference.
 BOOST_AUTO_TEST_CASE(AWideColumnIsComparedByItsBytes)
 {
-  const std::vector<SelectionRecord> records{selectionRecord(10U, 8U, 1.5F), selectionRecord(40U, 11U, 2.5F), selectionRecord(70U, 17U, 0.5F)};
+  const std::vector<TrackSelectionRecord> records{trackSelectionRecord(10U, 8U, 1.5F), trackSelectionRecord(40U, 11U, 2.5F), trackSelectionRecord(70U, 17U, 0.5F)};
   auto changed = records;
   changed[1].clusters.index[9] += 1U;
   const auto comparison = compareStageOutputs(*recordsOf(records), *recordsOf(changed));
@@ -192,20 +192,20 @@ BOOST_AUTO_TEST_CASE(AWideColumnIsComparedByItsBytes)
 /// row.
 BOOST_AUTO_TEST_CASE(ColumnsCompareRowByRow)
 {
-  const std::vector<SelectionRecord> records{selectionRecord(1U, 4U, 1.F), selectionRecord(9U, 5U, 3.F)};
+  const std::vector<TrackSelectionRecord> records{trackSelectionRecord(1U, 4U, 1.F), trackSelectionRecord(9U, 5U, 3.F)};
   auto changed = records;
   changed[1].chi2 = 3.25F;
   const auto reference = recordsOf(records);
   const auto other = recordsOf(changed);
-  const auto same = compareColumns<SelectionRecordOf<kRoadRows>::RecordT>(reference->view(), reference->size(), reference->view(), reference->size());
+  const auto same = compareColumns<TrackSelectionRecordOf<kRoadRows>::RecordT>(reference->view(), reference->size(), reference->view(), reference->size());
   BOOST_TEST(same.identical());
-  const auto comparison = compareColumns<SelectionRecordOf<kRoadRows>::RecordT>(reference->view(), reference->size(), other->view(), other->size());
+  const auto comparison = compareColumns<TrackSelectionRecordOf<kRoadRows>::RecordT>(reference->view(), reference->size(), other->view(), other->size());
   BOOST_TEST(comparison.recordsDiffering == 1U);
   BOOST_TEST(comparison.differingByColumn[2] == 1U);
   BOOST_TEST(comparison.maxAbsDifference[2] == 0.25);
   BOOST_REQUIRE(comparison.first.size() == 1U);
   BOOST_TEST(comparison.first[0].element == 1U);
-  const auto shorter = compareColumns<SelectionRecordOf<kRoadRows>::RecordT>(reference->view(), reference->size(), other->view(), 1U);
+  const auto shorter = compareColumns<TrackSelectionRecordOf<kRoadRows>::RecordT>(reference->view(), reference->size(), other->view(), 1U);
   BOOST_TEST(!shorter.sameElements);
 }
 

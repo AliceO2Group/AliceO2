@@ -84,7 +84,7 @@ BOOST_AUTO_TEST_CASE(AParticleIsLostAtTheFirstStageShortOfTheMinimum)
 {
   BOOST_TEST((firstLoss({3, 3, 3, 3, 3}, 4, false) == FunnelStage::kTracklets));
   BOOST_TEST((firstLoss({7, 7, 7, 3, 0}, 4, false) == FunnelStage::kRoads));
-  BOOST_TEST((firstLoss({7, 7, 7, 7, 4}, 4, false) == FunnelStage::kSelection));
+  BOOST_TEST((firstLoss({7, 7, 7, 7, 4}, 4, false) == FunnelStage::kTrackSelection));
   BOOST_TEST((firstLoss({0, 0, 0, 0, 0}, 4, true) == FunnelStage::kFound));
 }
 
@@ -148,7 +148,7 @@ BOOST_AUTO_TEST_CASE(APairCountsAsLostOnlyIfNoIterationKeptIt)
   // NOLINTBEGIN(bugprone-unchecked-optional-access): BOOST_REQUIRE checks them, which the check does not model
   // Kept by iteration 0: iteration 1's "used" does not count.
   BOOST_TEST(!one->pairLoss.has_value());
-  BOOST_TEST((one->lostAt == FunnelStage::kSelection)); // as if not found: every stage reached
+  BOOST_TEST((one->lostAt == FunnelStage::kTrackSelection)); // as if not found: every stage reached
   // Iteration 0 is above its pT, iteration 1 kept its pairs.
   BOOST_TEST(!two->pairLoss.has_value());
   BOOST_REQUIRE(three->pairLoss.has_value());

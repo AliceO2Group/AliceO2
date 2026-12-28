@@ -28,9 +28,9 @@
 #include "GenericTracking/Tracking/KFTrackFitter.h"
 #include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/RoadFit.h"
-#include "GenericTracking/Tracking/Selection.h"
 #include "GenericTracking/Tracking/StageOutput.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
+#include "GenericTracking/Tracking/TrackSelection.h"
 #include "GenericTracking/Tracking/TrackingSurface.h"
 
 #include <memlayout/wrapper.h>
@@ -119,6 +119,19 @@ template <std::size_t K>
     with.index[k] = k == at ? row : rows.index[j++];
   }
   return with;
+}
+
+/// The row just put at the place \a at of track \a track of \a tracks, whose
+/// count holds it, counted among those added to the track: next to or among the
+/// outward ones to them, among the inward ones to them, else to neither.
+template <typename Tracks>
+GPUhdi() void countAddedRow(const Tracks& tracks, std::uint32_t track, std::uint32_t at)
+{
+  if (at + tracks.addedOutward[track] + 1U >= tracks.count[track]) {
+    tracks.addedOutward[track] = static_cast<std::uint8_t>(tracks.addedOutward[track] + 1U);
+  } else if (at < tracks.addedInward[track]) {
+    tracks.addedInward[track] = static_cast<std::uint8_t>(tracks.addedInward[track] + 1U);
+  }
 }
 
 /// The layers of the \a count rows \a rows of \a measurements, a bit each.
@@ -226,7 +239,7 @@ class TrackRefit
   /// the tracks already held. \a forEach(elements, body) runs body(element)
   /// for every element, serially or in parallel.
   template <typename ForEach>
-  [[nodiscard]] StageStatus run(ForEach forEach, const GlobalSelection<kMaxClusters>& selection, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, std::uint8_t iteration)
+  [[nodiscard]] StageStatus run(ForEach forEach, const GlobalTrackSelection<kMaxClusters>& selection, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, std::uint8_t iteration)
   {
     return guardOutOfMemory([&] {
       const auto selected = selection.selected();

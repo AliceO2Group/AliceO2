@@ -106,7 +106,8 @@ JoinResult joinLast(const Fixture& fixture, const IterationParameters<Det>& para
 
 /// The piece's inward search finds the earlier track's outermost row on the
 /// layer before its own; the pair's joined refit passes the road's cut, and
-/// the earlier track takes the eight rows in path order.
+/// the earlier track takes the eight rows in path order, with the added rows'
+/// counts of the two ends.
 BOOST_AUTO_TEST_CASE(APieceJoinsTheEarlierTrackItContinues)
 {
   const auto hits = toybarrel8::sensorHelixHits(0.42, 0.025, 1.8);
@@ -115,6 +116,10 @@ BOOST_AUTO_TEST_CASE(APieceJoinsTheEarlierTrackItContinues)
   const auto pool = std::make_shared<BoundedMemoryResource>();
   const auto parameters = joinParameters();
   auto tracks = fittedTracks(fixture, parameters, {rowsOn(fixture, 0U, kSplit), rowsOn(fixture, kSplit, kLayers)}, pool);
+  tracks.view().addedInward[0] = 1U;
+  tracks.view().addedOutward[0] = 2U;
+  tracks.view().addedInward[1] = 2U;
+  tracks.view().addedOutward[1] = 1U;
 
   const auto result = joinLast(fixture, parameters, tracks, pool);
   BOOST_REQUIRE_EQUAL(result.joined.size(), 1U);
@@ -126,6 +131,8 @@ BOOST_AUTO_TEST_CASE(APieceJoinsTheEarlierTrackItContinues)
   for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
     BOOST_TEST(view.clusters[0].index[layer] == fixture.row(layer));
   }
+  BOOST_TEST(view.addedInward[0] == 1U);
+  BOOST_TEST(view.addedOutward[0] == 1U);
 }
 
 /// The same helix's outer rows from a collision 60 ns later: the time

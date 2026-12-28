@@ -40,7 +40,7 @@ The pieces:
     holds neither elsewhere), no other unit holds one, and no listed kernel goes unused.
 - **The bodies** live in headers that kernel units can include without the host stages:
   - `ElementBodies`, `StageBodies`, `FlatBodies`, `TrackerBodies`, `RoadBodies`, `RoadSummaryBodies`,
-    `SelectionBodies`, `SliceBodies`, `SeedingVertexBodies`, `PathBodies`, `CopyBodies`, and
+    `TrackSelectionBodies`, `SliceBodies`, `SeedingVertexBodies`, `PathBodies`, `CopyBodies`, and
     `SecondaryFitBodies` for the decay fits;
   - the algorithm headers in `tracking/include` and `vertexing/include` for the bodies they define.
 

@@ -323,7 +323,12 @@ struct Apply {
     std::uint8_t count = 0U;
     // The double solve: the fit is written as the track.
     const auto fit = joinedFit<ExactScalar>(parameters[tracks.iteration[inner]], *frame, *geometry, propagator, tracks, inner, outer, rows, count);
+    // Of the two tracks' added rows those at the joined one's ends.
+    const auto inward = tracks.addedInward[inner];
+    const auto outward = tracks.addedOutward[outer];
     writeFit(tracks, choice.partner, fit, rows, count, trackTimeBox(frame->measurements(), rows.index, count));
+    tracks.addedInward[choice.partner] = inward;
+    tracks.addedOutward[choice.partner] = outward;
   }
 };
 

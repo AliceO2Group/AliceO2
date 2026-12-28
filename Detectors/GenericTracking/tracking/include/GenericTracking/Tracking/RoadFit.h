@@ -58,7 +58,7 @@ struct ClusterList {
 /// its chi2; and the outward pass's end state, which the refit of a selected
 /// road takes instead of running that pass again, and runs only the inward one.
 template <std::size_t K>
-struct SelectionRecordOf {
+struct TrackSelectionRecordOf {
   template <template <class> class C>
   struct RecordT {
     // NOLINTNEXTLINE(readability-identifier-naming): the columns are named after the fields
@@ -245,7 +245,7 @@ class RoadRowsFit
 {
  public:
   static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
-  using Record = memlayout::Wrapper<SelectionRecordOf<kMaxClusters>::template RecordT, memlayout::value>;
+  using Record = memlayout::Wrapper<TrackSelectionRecordOf<kMaxClusters>::template RecordT, memlayout::value>;
 
   /// Every argument is only stored: the inputs may be a device's copies.
   RoadRowsFit(const IterationParameters<Det>* parameters, const TimeFrame<Det>* frame, const TrackingGeometry<Det>* geometry, const Propagator& propagator)

@@ -899,7 +899,7 @@ class CompleteAnatomy
       one = std::max<std::uint8_t>(one, chosen[record] != 0U ? kSeedSelected : kSeedRecord);
       if (chosen[record] != 0U) {
         selectedRecord[found->second] = record;
-      } else if (auto& best = bestRecord[found->second]; best == kNoTrack || selection::qualityKeyOf(records, record) < selection::qualityKeyOf(records, best)) {
+      } else if (auto& best = bestRecord[found->second]; best == kNoTrack || track_selection::qualityKeyOf(records, record) < track_selection::qualityKeyOf(records, best)) {
         best = record;
       }
     }
@@ -983,9 +983,9 @@ class CompleteAnatomy
         continue;
       }
       const auto own = bestRecord[index];
-      const auto ownKey = selection::qualityKeyOf(records, own);
+      const auto ownKey = track_selection::qualityKeyOf(records, own);
       // The selection prunes a record holding a row an earlier iteration's
-      // track took before its first round (`selection::Prune`); read on the
+      // track took before its first round (`track_selection::Prune`); read on the
       // mask the previous iteration left, which misses the rows a
       // followEarlier follow takes before the seeds.
       if (!mSnapshotUsed.empty() && std::ranges::any_of(std::span<const std::uint32_t>{records.clusters[own].index, records.count[own]}, [&](std::uint32_t row) { return mSnapshotUsed[row] != kFree; })) {
@@ -1000,7 +1000,7 @@ class CompleteAnatomy
           continue;
         }
         ++shared;
-        if (winner == kNoTrack || selection::qualityKeyOf(records, at->second) < selection::qualityKeyOf(records, winner)) {
+        if (winner == kNoTrack || track_selection::qualityKeyOf(records, at->second) < track_selection::qualityKeyOf(records, winner)) {
           winner = at->second;
         }
       }
@@ -1012,7 +1012,7 @@ class CompleteAnatomy
       const auto good = goodParticle(mTruth->rows, rows);
       const char* kind = good != kNoTrackParticle ? "another's good record" : majorityParticle(mTruth->rows, rows).particle == mFindable[index] ? "a fake mostly its own"
                                                                                                                                                 : "another's fake";
-      const auto winnerKey = selection::qualityKeyOf(records, winner);
+      const auto winnerKey = track_selection::qualityKeyOf(records, winner);
       const char* why = winnerKey > ownKey ? "ranked below it" : records.count[winner] > records.count[own]                                                      ? "longer"
                                                                : records.kinks[winner] + records.allowance[winner] < records.kinks[own] + records.allowance[own] ? "as long, fewer kinks"
                                                                : winnerKey < ownKey                                                                              ? "as long, lower score"
@@ -1658,21 +1658,21 @@ class CompleteAnatomy
     const auto shared = parameters.sharedInnermost;
     std::vector<std::uint32_t> candidates;
     for (std::uint32_t record = 0; record < chosen.size(); ++record) {
-      if (chosen[record] == 0U && !selection::conflicts(records.clusters[record], records.count[record], iteration.used.data(), shared)) {
+      if (chosen[record] == 0U && !track_selection::conflicts(records.clusters[record], records.count[record], iteration.used.data(), shared)) {
         candidates.push_back(record);
       }
     }
-    const auto key = [&](std::uint32_t record) { return selection::qualityKeyOf(records, record); };
+    const auto key = [&](std::uint32_t record) { return track_selection::qualityKeyOf(records, record); };
     std::ranges::stable_sort(candidates, {}, key);
     std::vector<std::uint8_t> mask(iteration.used.begin(), iteration.used.end());
     std::vector<std::uint32_t> accepted;
     for (const auto record : candidates) {
-      if (selection::conflicts(records.clusters[record], records.count[record], mask.data(), shared)) {
+      if (track_selection::conflicts(records.clusters[record], records.count[record], mask.data(), shared)) {
         continue;
       }
       accepted.push_back(record);
       for (std::uint32_t position = 0; position < records.count[record]; ++position) {
-        mask[records.clusters[record].index[position]] = static_cast<std::uint8_t>(selection::shareable(position, shared) ? kShared : kExclusive);
+        mask[records.clusters[record].index[position]] = static_cast<std::uint8_t>(track_selection::shareable(position, shared) ? kShared : kExclusive);
       }
     }
     const auto cut = [&](std::uint32_t count, bool good, const BoundTrackState& state) {
@@ -5270,7 +5270,7 @@ class CompleteAnatomy
     {
       keep(index, state, factors, false);
     }
-    void state(PropagationDirection /*direction*/, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors) const { keep(index, state, factors, true); }
+    void state(PropagationDirection /*direction*/, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors, const o2::gtrk::detail::PassReference& /*reference*/) const { keep(index, state, factors, true); }
 
    private:
     void keep(std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors, bool determined) const

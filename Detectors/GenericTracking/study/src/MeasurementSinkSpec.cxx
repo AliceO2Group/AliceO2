@@ -34,6 +34,7 @@
 #include "GenericTracking/Workflow/BeamLine.h"
 #include "GenericTracking/Workflow/DataSpecs.h"
 #include "GenericTracking/Workflow/GridConfig.h"
+#include "GenericTracking/Workflow/ModelConditions.h"
 #include "GenericTracking/Workflow/RecoParam.h"
 #include "GenericTracking/Workflow/TrackingInterface.h"
 #include "GenericTracking/WorkflowITSMFT/ConditionsITSMFT.h"
@@ -1960,7 +1961,7 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
                             kWhyFreeNeighbours,
                             kWhyFreeRoads,
                             kWhyFreeFit,
-                            kWhyFreeSelection,
+                            kWhyFreeTrackSelection,
                             kWhyFreeLater,
                             kWhys };
   constexpr std::array<const char*, kWhys> kWhyNames{"below the iteration's floors", "a lacking cluster taken by another track", "free, chain lost at tracklets", "free, at triplets", "free, at neighbours", "free, at roads", "free, at the road fit", "free, in the selection", "free, not in the funnel"};
@@ -2114,7 +2115,7 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
           why = kWhyFreeFit;
           break;
         default:
-          why = kWhyFreeSelection;
+          why = kWhyFreeTrackSelection;
           break;
       }
     }
@@ -2522,9 +2523,9 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
                              kNeighbours,
                              kRoads,
                              kFit,
-                             kSelectionOwnFake,
-                             kSelectionOtherFake,
-                             kSelectionElse,
+                             kTrackSelectionOwnFake,
+                             kTrackSelectionOtherFake,
+                             kTrackSelectionElse,
                              kLosses };
   struct SetTally {
     explicit SetTally(const VertexConstraint& beamSpot) : byOriginZ{beamSpot} {}
@@ -2601,7 +2602,7 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
     if (!survived.has_value()) {
       continue;
     }
-    Loss loss = kSelectionElse;
+    Loss loss = kTrackSelectionElse;
     switch (firstLoss(survived->longest, minLayers, false)) {
       case FunnelStage::kTracklets:
         loss = kTracklets;
@@ -2623,9 +2624,9 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
         break;
       default:
         if (heldByOwnFake.contains(id)) {
-          loss = kSelectionOwnFake;
+          loss = kTrackSelectionOwnFake;
         } else if (heldByOtherFake.contains(id)) {
-          loss = kSelectionOtherFake;
+          loss = kTrackSelectionOtherFake;
         }
         break;
     }
@@ -2866,7 +2867,7 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
          "  missed {} above the first iteration's pT_min {} ({:.2f}% of their findable): the first stage without a chain of {} clusters "
          "entirely theirs -- tracklets {}, triplets {}, neighbours {}, roads {} ({} raised by another's predecessor), fit {}; lost in the "
          "selection to a fake of their own {}, to another's fake {}, otherwise {}; missed below it {}",
-         kSetNames[index], missed, percent(missed, set.findableAboveFirst), minLayers, losses[kTracklets], losses[kTriplets], losses[kNeighbours], losses[kRoads], set.lostAtRoadsRaised, losses[kFit], losses[kSelectionOwnFake], losses[kSelectionOtherFake], losses[kSelectionElse], set.missedBelowFirst);
+         kSetNames[index], missed, percent(missed, set.findableAboveFirst), minLayers, losses[kTracklets], losses[kTriplets], losses[kNeighbours], losses[kRoads], set.lostAtRoadsRaised, losses[kFit], losses[kTrackSelectionOwnFake], losses[kTrackSelectionOtherFake], losses[kTrackSelectionElse], set.missedBelowFirst);
     LOGP(info, "    the tracklet losses' adjacent-layer pairs of their own the first iteration did not keep, by the first test:{}", describeLostPairs(set.trackletLossPairs, set.trackletLossNone));
     set.byOriginZ.report(kSetNames[index]);
   }
@@ -2998,7 +2999,12 @@ class MeasurementSinkTask : public Task
     mConditions->init(ic);
   }
 
-  void finaliseCCDB(ConcreteDataMatcher& matcher, void* obj) final { mConditions->finaliseCCDB(matcher, obj); }
+  void finaliseCCDB(ConcreteDataMatcher& matcher, void* obj) final
+  {
+    if (!workflow::ModelConditions<Det>::finaliseCCDB(matcher, obj, mInterface)) {
+      mConditions->finaliseCCDB(matcher, obj);
+    }
+  }
 
   /// The study's observers on the tracker, again whenever the interface
   /// builds one (TrackingInterface.h's `configureFor`).
@@ -3035,9 +3041,8 @@ class MeasurementSinkTask : public Task
   void run(ProcessingContext& pc) final
   {
     mConditions->checkUpdates(pc);
+    workflow::ModelConditions<Det>::checkUpdates(pc, mInterface);
     LOGP(info, "{}: the timeframe at orbit {}", Det::name, pc.services().get<o2::framework::TimingInfo>().firstTForbit);
-    // The tracking's timeframe ends on every way out of this one.
-    const auto ended = mInterface.endTimeframeOnExit();
     // The trackers are built for the timeframe's beam line and grid, again when they change.
     const auto input = workflow::readTimeframe<Det>(pc, mWithVertices);
     if (mInterface.configureFor(*mConditions, input.shipped)) {
@@ -3089,6 +3094,8 @@ class MeasurementSinkTask : public Task
     }
 
     const Frame frame{view, geometry, offsets, &input.shipped.shapes};
+    // The tracking's timeframe ends on every way out, before the frame and its rows go.
+    const auto ended = mInterface.endTimeframeOnExit();
     // The shipped bounds, the frame's as the producer took them, compared
     // with a scan of the rows.
     const auto& bounds = input.shipped.bounds;
@@ -4569,6 +4576,7 @@ DataProcessorSpec getMeasurementSinkSpec<Det>(bool useMC, bool withVertices, Tra
     inputs.emplace_back("deviceSeedingContributors", workflow::gDataOrigin, workflow::description<Det>(workflow::kSeedingVertexContributors), 0, Lifetime::Timeframe);
   }
   const auto conditions = std::make_shared<workflow::Conditions<Det, true>>(inputs);
+  workflow::ModelConditions<Det>::declare(inputs);
 
   DataProcessorSpec spec{
     .name = workflow::deviceName<Det>("measurement-sink"),

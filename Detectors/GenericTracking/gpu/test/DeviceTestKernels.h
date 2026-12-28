@@ -23,6 +23,7 @@
 #include "GenericTracking/Tracking/Neighbour.h"
 #include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/StageOutput.h"
+#include "GenericTracking/Tracking/TrackSelectionInputs.h"
 #include "GenericTracking/Tracking/TrackingSurface.h"
 #include "GenericTracking/Tracking/Tracklet.h"
 #include "GenericTracking/Tracking/Triplet.h"
@@ -129,12 +130,12 @@ struct RoadGlueResult {
 
 inline constexpr std::uint32_t kToyBarrel8Clusters = maxChainLayers<ToyBarrel8Det>;
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS
-using ToyBarrel8Records = BoundedColumns<SelectionRecordOf<kToyBarrel8Clusters>::RecordT>;
+using ToyBarrel8Records = BoundedColumns<TrackSelectionRecordOf<kToyBarrel8Clusters>::RecordT>;
 #endif
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS // the tests' host side, not in a kernel unit
 /// What the selection glue left, read back.
-struct SelectionGlueResult {
+struct TrackSelectionGlueResult {
   std::vector<std::uint32_t> ranked;
   std::vector<std::uint32_t> selected;
   std::vector<std::uint8_t> mask;
@@ -254,7 +255,11 @@ struct DeviceTestEntry {
   bool (*gatherChunks)(DeviceRuntime&, DeviceStream&, DeviceArena&, const StageOutput<TrackletT>& source, std::span<const std::uint32_t> chunkRows, std::vector<Tracklet>& gathered) = nullptr;
   /// The selection glue over \a records into a copy of \a mask, in an arena
   /// scope closed on return.
-  StageStatus (*selectionGlue)(DeviceRuntime&, DeviceStream&, DeviceArena&, const ToyBarrel8Records& records, std::span<const std::uint8_t> mask, std::uint32_t sharedInnermost, SelectionGlueResult& result) = nullptr;
+  /// With \a scoreOf, one score a record, the selection by it.
+  StageStatus (*trackSelectionGlue)(DeviceRuntime&, DeviceStream&, DeviceArena&, const ToyBarrel8Records& records, std::span<const std::uint8_t> mask, std::uint32_t sharedInnermost, std::span<const float> scoreOf, TrackSelectionGlueResult& result) = nullptr;
+  /// `track_selection_glue::placeRows` of the records in the order \a ranked, over
+  /// \a rows rows.
+  StageStatus (*rowPlaces)(DeviceRuntime&, DeviceStream&, DeviceArena&, const ToyBarrel8Records& records, std::span<const std::uint32_t> ranked, std::uint32_t rows, std::vector<track_selection::RowPlace>& places) = nullptr;
   /// Exact helix propagation on the device for independent closure validation.
   StageStatus (*propagation)(DeviceRuntime&, DeviceStream&, DeviceArena&, std::span<const PropagationProbe>, std::vector<PropagationAnswer>&) = nullptr;
   /// `lane_group_script::run` for \a items items in groups of \a lanes lanes

@@ -62,9 +62,11 @@
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS
 #include "GenericTracking/Base/BoundedAllocator.h"
+#include "GenericTracking/Tracking/FollowedTrackInputs.h"
 #include "GenericTracking/Tracking/Profile.h"
 
 #include <memory>
+#include <vector>
 #endif
 
 namespace o2::gtrk
@@ -617,7 +619,7 @@ class FollowStage : private follow::RateInputs<Rate>
   using Branch = follow::Branch<kMaxClusters>;
   using Child = follow::DensityChild;
 
-  FollowStage(const IterationParameters<Det>* parameters, const TimeFrame<Det>* frame, const TrackingGeometry<Det>* geometry, const Propagator& propagator, TrackView tracks, const std::uint8_t* used, const std::uint32_t* maxCandidateWidthPS, SensorCellsView cells, Proposal* proposals, bool inward, std::uint32_t trackOffset, follow::LayerOccupancy occupancy = {})
+  GPUhdi() FollowStage(const IterationParameters<Det>* parameters, const TimeFrame<Det>* frame, const TrackingGeometry<Det>* geometry, const Propagator& propagator, TrackView tracks, const std::uint8_t* used, const std::uint32_t* maxCandidateWidthPS, SensorCellsView cells, Proposal* proposals, bool inward, std::uint32_t trackOffset, follow::LayerOccupancy occupancy = {})
     : follow::RateInputs<Rate>(occupancy),
       mParameters(parameters),
       mFrame(frame),
@@ -1720,6 +1722,114 @@ class Follow;
 namespace follow
 {
 
+/// What the trim reads of the row next beyond a version's end, from that
+/// version's state there (`TrimAmbiguous`).
+struct TrimEvidence {
+  std::uint32_t tested = 0U; ///< 0 where the version holds every added row there
+  std::uint32_t window = 0U;
+  std::uint32_t found = 0U;
+  std::uint32_t passing = 0U;
+  std::uint32_t unlikely = 0U; ///< `unlikelyRow`
+  float chi2 = 0.F;
+  float determinant = 0.F;
+  float logSize = 0.F;
+  float density = 0.F;
+};
+
+/// A track the trim could leave: the refitted track with the first \a outward
+/// of the rows added outward and the first \a inward of those added inward,
+/// fitted anew, with a trained score's inputs.
+template <DetectorLayout Det>
+struct TrimVersion {
+  std::uint32_t outward = 0U;
+  std::uint32_t inward = 0U;
+  std::uint32_t count = 0U;
+  std::uint32_t passes = 0U; ///< the road's chi2 cut
+  TrimEvidence beyondOuter{};
+  TrimEvidence beyondInner{};
+  float pt = 0.F;
+  ClusterList<maxChainLayers<Det>> rows{};
+  std::array<float, kNFollowedTrackInputs<Det>> inputs{};
+};
+
+/// Every version of each track the trim is about to read, the whole track
+/// first, for a study's replay of the trim.
+template <DetectorLayout Det, bool Shape>
+struct RecordTrimVersions {
+  static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
+
+  TrimAmbiguous<Det, Shape> trim;
+  std::vector<TrimVersion<Det>>* versions = nullptr;
+
+  void operator()(std::uint32_t element) const
+  {
+    const std::uint32_t track = trim.trackOffset + element;
+    auto& own = versions[element];
+    own.clear();
+    if (trim.tracks.status[track] != PropagationStatus::kOk) {
+      return;
+    }
+    const auto& proposal = trim.proposals[element];
+    const std::uint32_t outwardAdded = proposal.outwardCount;
+    const std::uint32_t inwardAdded = proposal.inwardCount;
+    const std::uint32_t count = trim.tracks.count[track];
+    const ClusterList<kMaxClusters> all = trim.tracks.clusters[track];
+    own.reserve(std::size_t{outwardAdded + 1U} * (inwardAdded + 1U));
+    for (std::uint32_t outward = outwardAdded + 1U; outward-- > 0U;) {
+      for (std::uint32_t inward = inwardAdded + 1U; inward-- > 0U;) {
+        auto& version = own.emplace_back();
+        version.outward = outward;
+        version.inward = inward;
+        const std::uint32_t first = inwardAdded - inward;
+        version.count = count - first - (outwardAdded - outward);
+        for (std::uint32_t i = 0; i < kMaxClusters; ++i) {
+          version.rows.index[i] = i < version.count ? all.index[first + i] : ClusterList<kMaxClusters>::kNoCluster;
+        }
+        fit(version, all, first, count);
+      }
+    }
+  }
+
+ private:
+  void fit(TrimVersion<Det>& version, const ClusterList<kMaxClusters>& all, std::uint32_t first, std::uint32_t count) const
+  {
+    const auto fit = fitMeasurements(trim.propagator, *trim.geometry, detail::LinkSteps{}, RowChain<Det>{.frame = trim.frame, .rows = version.rows.index}, static_cast<std::int32_t>(version.count), kinkBudget(*trim.parameters));
+    version.passes = passesRoadChi2(*trim.parameters, fit) ? 1U : 0U;
+    if (fit.status != PropagationStatus::kOk) {
+      return;
+    }
+    const auto box = trackTimeBox(trim.frame->measurements(), version.rows.index, version.count);
+    if (first + version.count < count) {
+      version.beyondOuter = evidence(fit.outwardState, box, PropagationDirection::kForward, all.index[first + version.count]);
+    }
+    if (first != 0U) {
+      version.beyondInner = evidence(fit.state, box, PropagationDirection::kBackward, all.index[first - 1U]);
+    }
+    version.pt = o2::gpu::CAMath::Abs(sinOf(fit.state.theta()) / fit.state.qOverP());
+    followed_track::versionInputs(fit, version.rows, version.count, version.outward, version.inward, box, *trim.frame, *trim.geometry, trim.propagator, version.inputs.data());
+  }
+
+  [[nodiscard]] TrimEvidence evidence(const BoundTrackState& from, const TimeEstPS& box, PropagationDirection direction, std::uint32_t row) const
+  {
+    const auto& measurements = trim.frame->measurements();
+    const LayerID layer = trim.geometry->surface(measurements.surface[row]).layer;
+    const auto seen = trim.search.rowEvidence(from, factorCovariance(from.cov), layer, box, direction, row);
+    TrimEvidence evidence{.tested = 1U, .window = seen.window ? 1U : 0U, .found = seen.found ? 1U : 0U, .passing = seen.passing, .chi2 = seen.chi2, .determinant = seen.determinant};
+    if (seen.window) {
+      evidence.density = layerDensity(trim.occupancy, layer, seen.box);
+    }
+    if (seen.found) {
+      evidence.unlikely = unlikelyRow(*trim.frame, *trim.geometry, row, layer, seen.chi2, seen.determinant, seen.phi, seen.theta, evidence.density) ? 1U : 0U;
+      if (trim.frame->shapes() != nullptr) {
+        Scalar dir[3]{};
+        unitDirectionOf(seen.phi, seen.theta, dir);
+        evidence.logSize = logSizeRatioAlong<Det>(*trim.frame->shapes(), *trim.geometry, measurements, row, layer, dir);
+      }
+    }
+    return evidence;
+  }
+};
+
 /// What the follow's passes read and write (`runSequence`): the iteration's
 /// parameters as the passes read them and as the host decides on them (one
 /// object on the host, the device's copy and the host's on a device), the
@@ -1751,7 +1861,9 @@ struct Inputs {
   std::uint32_t* bids = nullptr;
   ClusterList<kMaxClusters>* rows = nullptr;
   std::uint8_t* counts = nullptr;
-  LayerOccupancy occupancy{}; ///< the layers' rows in time (`TrimAmbiguous`)
+  LayerOccupancy occupancy{};                        ///< the layers' rows in time (`TrimAmbiguous`)
+  std::vector<TrimVersion<Det>>* versions = nullptr; ///< one per track, where a study records them (`RecordTrimVersions`)
+  bool trim = true;                                  ///< false where the cluster judge shortens the tracks instead (ClusterJudge.h)
 };
 
 /// The host's launches of the follow's passes: each in its profile zone,
@@ -1781,6 +1893,15 @@ struct HostLaunch {
   {
     const profile::Zone zone{phase(profile::Phase::kFollowPropose)};
     (*forEach)(rows, [bids](std::uint32_t row) { bids[row] = 0U; });
+  }
+
+  /// A study's record of each track before the trim (`RecordTrimVersions`).
+  template <typename Record>
+  void record(std::uint32_t count, const Record& record) const
+  {
+    if (record.versions != nullptr) {
+      (*forEach)(count, record);
+    }
   }
 };
 
@@ -1815,18 +1936,21 @@ void runSequence(const Launch& launch, const Inputs<Det>& in)
   if (!in.earlier) {
     withBools([&]<bool Shape>(std::bool_constant<Shape>) {
       const FollowStage<Det, false, Shape> search{in.parameters, in.frame, in.geometry, in.propagator, in.constTracks, in.used, in.maxCandidateWidthPS, in.cells, nullptr, false, in.trackOffset};
-      launch.pass(Phase::kFollowRefit, elements,
-                  TrimAmbiguous<Det, Shape>{
-                    .search = search,
-                    .parameters = in.parameters,
-                    .frame = in.frame,
-                    .geometry = in.geometry,
-                    .propagator = in.propagator,
-                    .tracks = in.tracks,
-                    .proposals = in.proposals,
-                    .trackOffset = in.trackOffset,
-                    .occupancy = in.occupancy,
-                  });
+      const TrimAmbiguous<Det, Shape> trim{
+        .search = search,
+        .parameters = in.parameters,
+        .frame = in.frame,
+        .geometry = in.geometry,
+        .propagator = in.propagator,
+        .tracks = in.tracks,
+        .proposals = in.proposals,
+        .trackOffset = in.trackOffset,
+        .occupancy = in.occupancy,
+      };
+      launch.record(elements, RecordTrimVersions<Det, Shape>{.trim = trim, .versions = in.versions});
+      if (in.trim) {
+        launch.pass(Phase::kFollowRefit, elements, trim);
+      }
     },
               choices.shapeTest);
   }
@@ -1868,7 +1992,7 @@ class Follow
   /// tracks (`followEarlier`), counted and timed apart -- within the
   /// caller's `kFollowEarlier` zone, no phase of its own.
   template <typename ForEach>
-  [[nodiscard]] StageStatus run(ForEach forEach, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, Tracks& tracks, std::uint32_t trackOffset, bool inward, bool earlier, std::span<std::uint8_t> used, std::span<const std::uint32_t, kLayerCount> maxCandidateWidthPS, SensorCellsView cells, follow::LayerOccupancy occupancy)
+  [[nodiscard]] StageStatus run(ForEach forEach, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, Tracks& tracks, std::uint32_t trackOffset, bool inward, bool earlier, std::span<std::uint8_t> used, std::span<const std::uint32_t, kLayerCount> maxCandidateWidthPS, SensorCellsView cells, follow::LayerOccupancy occupancy, std::vector<follow::TrimVersion<Det>>* versions = nullptr, bool trim = true)
   {
     using profile::Phase;
     return guardOutOfMemory([&] {
@@ -1904,6 +2028,8 @@ class Follow
                                                                                                   .rows = mRows.data(),
                                                                                                   .counts = mCounts.data(),
                                                                                                   .occupancy = occupancy,
+                                                                                                  .versions = versions,
+                                                                                                  .trim = trim,
                                                                                                 });
       return StageStatus::kComplete;
     });
@@ -1911,6 +2037,7 @@ class Follow
 
   /// Each track's proposal after the passes: the rows it took.
   [[nodiscard]] std::span<const Proposal> proposals() const { return mProposals; }
+  [[nodiscard]] std::span<Proposal> proposals() { return mProposals; }
 
   /// Proposal \a first + i taken from proposal kept[i], for every i, as the
   /// tracker drops short tracks in parallel: \a kept ascends
