@@ -47,17 +47,6 @@ using namespace toybarrel8;
 constexpr auto kLayerCount = static_cast<std::uint32_t>(Detector<Det>::nLayers);
 constexpr std::uint32_t kRowsPerLayer = 1000U;
 
-const auto kSerial = [](std::uint32_t elements, const auto& body) {
-  for (std::uint32_t element = 0; element < elements; ++element) {
-    body(element);
-  }
-};
-
-IterationParameters<Det> parameters()
-{
-  return iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, noMaterial<Det>());
-}
-
 /// The first half of every layer's rows is the slice's core.
 std::array<MeasurementRange, kLayerCount> core()
 {
@@ -79,7 +68,7 @@ struct Graph {
   std::vector<std::uint32_t> chained;
 };
 
-Graph graph(const IterationParameters<Det>& iteration, const std::vector<Tracklet>& tracklets, const std::vector<std::uint32_t>& firstTracklet, const std::vector<std::vector<std::uint32_t>>& predecessors)
+Graph graph(const std::vector<Tracklet>& tracklets, const std::vector<std::uint32_t>& firstTracklet, const std::vector<std::vector<Neighbour>>& predecessors)
 {
   Graph result;
   result.tracklets = recordsOf<TrackletT>(tracklets);
@@ -88,17 +77,9 @@ Graph graph(const IterationParameters<Det>& iteration, const std::vector<Trackle
     triplets[i] = Triplet{.first = firstTracklet[i], .second = firstTracklet[i], .curvature = 0.F, .varCurvature = 0.F, .level = 1U, .kinked = 0U};
   }
   result.triplets = recordsOf<TripletT>(triplets);
-  result.neighbours = std::make_unique<StageOutput<NeighbourT>>();
-  result.neighbours->setMemoryPool(std::make_shared<BoundedMemoryResource>());
-  result.neighbours->prepare(static_cast<std::uint32_t>(predecessors.size()));
-  BOOST_REQUIRE(runSerial(*result.neighbours, [&](std::uint32_t element, auto& emitter) {
-                  for (const auto from : predecessors[element]) {
-                    emitter.emit(Neighbour{.from = from});
-                  }
-                }) == StageStatus::kComplete);
+  result.neighbours = recordsOf<NeighbourT>(predecessors);
   result.chained = chainedTriplets(*result.neighbours);
-  static_cast<void>(fixedPointLevels(kSerial, *result.neighbours, *result.triplets));
-  static_cast<void>(iteration);
+  static_cast<void>(fixedPointLevels(SerialForEach{}, *result.neighbours, *result.triplets));
   return result;
 }
 
@@ -109,7 +90,7 @@ StageStatus compare(const IterationParameters<Det>& iteration, const Graph& inpu
   const auto cores = core();
   RoadCount host;
   host.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-  const auto hostStatus = fixedPointRoads(host, kSerial, iteration.linkSources, cores.data(), roadStartRule(iteration), *input.tracklets, *input.triplets, *input.neighbours);
+  const auto hostStatus = fixedPointRoads(host, SerialForEach{}, iteration.linkSources, cores.data(), roadStartRule(iteration), *input.tracklets, *input.triplets, *input.neighbours);
   BOOST_TEST_MESSAGE("host: " << host.starts().size() << " starts, " << host.roadCount() << " roads, status " << static_cast<std::int32_t>(hostStatus));
   Device device;
   RoadGlueResult ordered;
@@ -134,16 +115,16 @@ Graph ladder(const IterationParameters<Det>& iteration, std::uint32_t levels)
   const std::uint32_t tripletCount = 2U * levels;
   std::vector<Tracklet> tracklets(tripletCount);
   std::vector<std::uint32_t> first(tripletCount);
-  std::vector<std::vector<std::uint32_t>> predecessors(tripletCount);
+  std::vector<std::vector<Neighbour>> predecessors(tripletCount);
   for (std::uint32_t triplet = 0; triplet < 2U * levels; ++triplet) {
     tracklets[triplet] = Tracklet{.source = coreRow, .target = coreRow, .link = 0U, .lambda = 0.F};
     first[triplet] = triplet;
     if (triplet >= 2U) {
       const std::uint32_t below = ((triplet / 2U) - 1U) * 2U;
-      predecessors[triplet] = {below, below + 1U};
+      predecessors[triplet] = {Neighbour{.from = below}, Neighbour{.from = below + 1U}};
     }
   }
-  return graph(iteration, tracklets, first, predecessors);
+  return graph(tracklets, first, predecessors);
 }
 
 } // namespace
@@ -152,7 +133,7 @@ Graph ladder(const IterationParameters<Det>& iteration, std::uint32_t levels)
 /// with up to three predecessors.
 BOOST_AUTO_TEST_CASE(RandomGraphsGiveTheHostsRoads)
 {
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   boost::random::mt19937 random{21U};
   for (const std::uint32_t tripletCount : {0U, 1U, 50U, 3000U, 40000U}) {
     constexpr std::uint32_t kTracklets = 5000U;
@@ -164,15 +145,15 @@ BOOST_AUTO_TEST_CASE(RandomGraphsGiveTheHostsRoads)
       tracklet = Tracklet{.source = source, .target = source, .link = link, .lambda = 0.F};
     }
     std::vector<std::uint32_t> first(tripletCount);
-    std::vector<std::vector<std::uint32_t>> predecessors(tripletCount);
+    std::vector<std::vector<Neighbour>> predecessors(tripletCount);
     for (std::uint32_t triplet = 0; triplet < tripletCount; ++triplet) {
       first[triplet] = random() % kTracklets;
       const auto count = triplet == 0U ? 0U : random() % 4U;
       for (std::uint32_t i = 0; i < count; ++i) {
-        predecessors[triplet].push_back(random() % triplet);
+        predecessors[triplet].push_back(Neighbour{.from = random() % triplet});
       }
     }
-    const auto input = graph(iteration, tracklets, first, predecessors);
+    const auto input = graph(tracklets, first, predecessors);
     BOOST_TEST_CONTEXT("triplets " << tripletCount) { BOOST_TEST((compare(iteration, input) == StageStatus::kComplete)); }
   }
 }
@@ -181,7 +162,7 @@ BOOST_AUTO_TEST_CASE(RandomGraphsGiveTheHostsRoads)
 /// the starts' that is, each count still fitting.
 BOOST_AUTO_TEST_CASE(OverflowsAreStatusesAsOnTheHost)
 {
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   BOOST_TEST((compare(iteration, ladder(iteration, 31U)) == StageStatus::kComplete));      // two starts of 2^30
   BOOST_TEST((compare(iteration, ladder(iteration, 32U)) == StageStatus::kIndexOverflow)); // two of 2^31: the total
   BOOST_TEST((compare(iteration, ladder(iteration, 33U)) == StageStatus::kIndexOverflow)); // 2^32 each
@@ -194,16 +175,16 @@ BOOST_AUTO_TEST_CASE(OverflowsAreStatusesAsOnTheHost)
 /// Only level-1 triplets, below the start level: no roads, one offset.
 BOOST_AUTO_TEST_CASE(NoStartsGiveOneOffset)
 {
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   BOOST_REQUIRE(iteration.minRoadStartLevel > 1U);
   const auto coreRow = static_cast<std::uint32_t>(iteration.linkSources[0]) * kRowsPerLayer;
   const std::vector<Tracklet> tracklets(4U, Tracklet{.source = coreRow, .target = coreRow, .link = 0U, .lambda = 0.F});
-  const auto input = graph(iteration, tracklets, {0U, 1U, 2U, 3U}, std::vector<std::vector<std::uint32_t>>(4U));
+  const auto input = graph(tracklets, {0U, 1U, 2U, 3U}, std::vector<std::vector<Neighbour>>(4U));
   BOOST_TEST((compare(iteration, input) == StageStatus::kComplete));
   RoadCount host;
   host.setMemoryPool(std::make_shared<BoundedMemoryResource>());
   const auto cores = core();
-  BOOST_REQUIRE(fixedPointRoads(host, kSerial, iteration.linkSources, cores.data(), roadStartRule(iteration), *input.tracklets, *input.triplets, *input.neighbours) == StageStatus::kComplete);
+  BOOST_REQUIRE(fixedPointRoads(host, SerialForEach{}, iteration.linkSources, cores.data(), roadStartRule(iteration), *input.tracklets, *input.triplets, *input.neighbours) == StageStatus::kComplete);
   BOOST_TEST(host.starts().empty());
   BOOST_TEST(host.roadOffsets().size() == 1U);
 }

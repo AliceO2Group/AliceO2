@@ -190,7 +190,7 @@ template <DetectorLayout Det>
     .slots = slots.data(),
     .taken = taken.data(),
   };
-  const auto deduplicated = algorithms::sweepToFixedPoint<1U>(runtime, arena, stream, acceptedCount + 1U, [&](Index* changed) {
+  const auto deduplicated = algorithms::sweepToFixedPoint(runtime, arena, stream, acceptedCount + 1U, [&](Index* changed) {
     algorithms::forEach(runtime, stream, acceptedCount, Reopen{deduplication});
     algorithms::forEach(runtime, stream, acceptedCount, Bid{deduplication});
     algorithms::forEach(runtime, stream, acceptedCount, Decide{deduplication, changed});
@@ -368,7 +368,7 @@ template <DetectorLayout Det>
   std::vector<RoundStorage> rounds;
   bool outOfMemory = false;
   // The rounds to the fixed point.
-  const auto swept = algorithms::sweepToFixedPoint<1U>(runtime, arena, stream, count + 1U, [&](Index* changed) {
+  const auto swept = algorithms::sweepToFixedPoint(runtime, arena, stream, count + 1U, [&](Index* changed) {
     if (outOfMemory) {
       return;
     }
@@ -479,7 +479,7 @@ template <DetectorLayout Det>
     };
     algorithms::forEach(runtime, stream, count, CoreStart{selection, std::as_const(centres).data(), static_cast<float>(window)});
     algorithms::forEach(runtime, stream, vertexSlots, Moments{selection});
-    const auto grown = algorithms::sweepToFixedPoint<1U>(runtime, arena, stream, count + 1U, [&](Index* changed) {
+    const auto grown = algorithms::sweepToFixedPoint(runtime, arena, stream, count + 1U, [&](Index* changed) {
       algorithms::forEach(runtime, stream, count, Grow{selection, settings.clipNSigma, changed});
       algorithms::forEach(runtime, stream, vertexSlots, Moments{selection});
     });

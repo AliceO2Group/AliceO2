@@ -11,8 +11,8 @@
 
 /// \file DeviceTestFixture.h
 /// \brief What every device test needs: the backend it is built for, its
-///        test kernels, the device on O2's GPU route with arenas on it and a
-///        stream, and host stage outputs made from record lists.
+///        test kernels, and the device on O2's GPU route with arenas on it and
+///        a stream.
 ///
 /// A device test is built once per backend with GTRK_TEST_HIP or without it,
 /// for CUDA. Include it after <boost/test/unit_test.hpp>, with the test's
@@ -31,7 +31,6 @@
 #include "GenericTracking/GPU/DeviceContext.h"
 
 #include "DeviceTestKernels.h"
-#include "SerialReferences.h"
 
 #include <boost/test/tree/observer.hpp>
 #include <boost/test/unit_test.hpp>
@@ -41,7 +40,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <vector>
 
 namespace o2::gtrk::device_test
 {
@@ -142,26 +140,6 @@ struct Device {
   std::unique_ptr<DeviceArena> arena;
   DeviceStream stream;
 };
-
-/// The host stage output the serial reference makes of \a generate over
-/// \a elements elements, its run ending in \a expected.
-template <template <template <class> class> class S, typename Generate>
-std::unique_ptr<StageOutput<S>> serialOutput(Generate generate, std::uint32_t elements, StageStatus expected = StageStatus::kComplete)
-{
-  auto output = std::make_unique<StageOutput<S>>();
-  output->setMemoryPool(std::make_shared<BoundedMemoryResource>());
-  output->prepare(elements);
-  BOOST_REQUIRE((runSerial(*output, generate) == expected));
-  return output;
-}
-
-/// A host stage output of one record per element, made by the serial
-/// reference.
-template <template <template <class> class> class S, typename Record>
-std::unique_ptr<StageOutput<S>> recordsOf(const std::vector<Record>& records)
-{
-  return serialOutput<S>([&](std::uint32_t element, auto& emitter) { emitter.emit(records[element]); }, static_cast<std::uint32_t>(records.size()));
-}
 
 /// A device run of a synthetic stage, downloaded into a host StageOutput,
 /// with the run's report \a Info.

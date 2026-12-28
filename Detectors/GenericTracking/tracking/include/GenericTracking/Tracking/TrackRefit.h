@@ -121,6 +121,17 @@ template <std::size_t K>
   return with;
 }
 
+/// The \a count rows of \a rows without the one at the place \a at.
+template <std::size_t K>
+[[nodiscard]] GPUhdi() ClusterList<K> withoutRowAt(const ClusterList<K>& rows, std::uint32_t count, std::uint32_t at)
+{
+  ClusterList<K> without;
+  for (std::uint32_t k = 0; k < K; ++k) {
+    without.index[k] = k + 1U < count ? rows.index[k < at ? k : k + 1U] : ClusterList<K>::kNoCluster;
+  }
+  return without;
+}
+
 /// The row just put at the place \a at of track \a track of \a tracks, whose
 /// count holds it, counted among those added to the track: next to or among the
 /// outward ones to them, among the inward ones to them, else to neither.
@@ -214,6 +225,21 @@ class TrackRefitElement
 };
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS // the host stage, not in a kernel unit
+/// Where the rows of each track begin in \a rows, which are ordered by track,
+/// and after the last one their number, into \a begins.
+template <typename Rows, typename Begins>
+void trackBegins(const Rows& rows, Begins& begins)
+{
+  begins.clear();
+  const auto count = static_cast<std::uint32_t>(rows.size());
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (i == 0U || rows[i].track != rows[i - 1U].track) {
+      begins.push_back(i);
+    }
+  }
+  begins.push_back(count);
+}
+
 /// The timeframe's tracks: each iteration's appended after the ones before,
 /// one per selected record, in the selection's order, best first.
 template <DetectorLayout Det>

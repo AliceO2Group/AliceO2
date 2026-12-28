@@ -87,8 +87,6 @@ static std::int32_t run(std::int32_t argc, char** argv)
     ("findable-min-pt", bpo::value(&options.findableMinPtGeV)->default_value(0.1), "the score's findable floor [GeV]")                                 //
     ("findable-all-layers", bpo::value(&options.findableAllLayers)->default_value(0U),
      "the layers the score's \"on every layer\" classes ask, a bit per layer; 0 for all") //
-    ("seed-coverage", bpo::value(&options.seedCoverage)->default_value(""),
-     "layer masks, comma separated: the findable with a measurement on every layer of each, and on all but one") //
     ("seeding-strategy", bpo::value(&options.seedingStrategy)->default_value(""),
      "instead of the runs: each iteration's graph alone, on the rows the earlier ones' seeded particles left, its coverage and cost; one JSON line per pass "
      "here") //
@@ -160,8 +158,6 @@ static std::int32_t run(std::int32_t argc, char** argv)
      "with --complete-anatomy: a CSV of the beam-line test on the class's own roads, every iteration with the beam constraint, against the MC") //
     ("anatomy-follow-loss", bpo::value(&options.anatomyFollowLoss)->default_value(""),
      "with --complete-anatomy and --hits: a CSV of the class's selected records dropped or kept as a fake, against the MC momentum along the leg") //
-    ("anatomy-retry", bpo::bool_switch(&options.anatomyRetry),
-     "with --complete-anatomy: a second selection round on the rows each iteration's length cut released, replayed and scored") //
     ("anatomy-pair-loss", bpo::value(&options.anatomyPairLoss)->default_value(""),
      "with --complete-anatomy and --hits: a CSV of the pair cut on the class's consecutive own pairs, by particle and link, against the MC momentum") //
     ("anatomy-pair-sample", bpo::value(&options.anatomyPairSample)->default_value(1U),
@@ -244,8 +240,8 @@ static std::int32_t run(std::int32_t argc, char** argv)
      "every track each iteration's follow left, before the cut after it: its inputs of a trained score into <this>-inputs.f32, its truth into "
      "<this>-tracks.csv, the particles into <this>-particles.csv (study/tools/FollowedTrackStudy.h)") //
     ("trim-versions", bpo::bool_switch(&options.trimVersions),
-     "with --followed-tracks: also every version of each track the follow's trim could leave (<this>-versions.*), each version's clusters against the rest of it "
-     "(<this>-clusters.bin), and the truth's repair of each track (<this>-repairs.*)") //
+     "with --followed-tracks: also every version of each track the follow's trim could leave (<this>-versions.*), and each version's clusters against the rest of it "
+     "(<this>-clusters.bin)") //
     ("judge-models", bpo::value(&options.judgeModels)->multitoken(),
      "with --followed-tracks: ONNX models that give the chance of each cluster of a track; every track the follow left is shortened by each, its least likely cluster "
      "dropped and the rest fitted and judged again, all steps into <this>-<the model's name>-steps*") //

@@ -155,7 +155,6 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
     : mRuntime(&runtime),
       mArena(runtime, block),
       mStream(runtime.createStream()),
-      mTrackletStage(runtime, mArena, mStream),
       mNeighbourStage(runtime, mArena, mStream),
       mRecordStage(runtime, mArena, mStream),
       mPartnerStage(runtime, mArena, mStream),
@@ -311,7 +310,6 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
 
   void setStagingCapacity(std::uint32_t records) final
   {
-    mTrackletStage.prepareStaging(records);
     mNeighbourStage.prepareStaging(records);
     mRecordStage.prepareStaging(records);
   }
@@ -2238,7 +2236,6 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
   DeviceRuntime* mRuntime = nullptr;
   DeviceArena mArena;
   DeviceStream mStream;
-  GpuStage<TrackletT> mTrackletStage;
   GpuStage<NeighbourT> mNeighbourStage;
   GpuStage<TrackSelectionRecordOf<kMaxClusters>::template RecordT> mRecordStage;
   std::shared_ptr<DeviceTrackSelectionModel> mTrackSelectionModel;     ///< scores the selections' records; null, the quality order

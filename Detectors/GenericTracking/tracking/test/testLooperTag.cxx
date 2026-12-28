@@ -27,6 +27,7 @@
 #include "GenericTracking/Tracking/TrackingSurface.h"
 
 #include "BandMaterial.h"
+#include "FollowFixture.h"
 #include "GridTestSupport.h"
 #include "SerialReferences.h"
 #include "ToyBarrel8Fixture.h"
@@ -51,6 +52,7 @@ namespace
 using toybarrel8::Det;
 using toybarrel8::Fixture;
 using toybarrel8::Hit;
+using toybarrel8::OriginHelix;
 using Tracks = TrackRefit<Det>::Tracks;
 using Rows = ClusterList<maxChainLayers<Det>>;
 /// The layers below the turn: layer 6 sits at 14 cm.
@@ -59,110 +61,43 @@ constexpr double kPtGeV = 0.04;
 constexpr double kSlope = 0.01;
 constexpr double kPhi0 = 0.42;
 
-/// A helix from the origin: its direction, dip slope and signed curvature [1/cm].
-struct Helix {
-  double phi0 = 0.;
-  double slope = 0.;
-  double curvature = 0.;
-
-  void at(double arc, double (&position)[3]) const
-  {
-    const double direction = phi0 + (curvature * arc);
-    position[0] = (std::sin(direction) - std::sin(phi0)) / curvature;
-    position[1] = (std::cos(phi0) - std::cos(direction)) / curvature;
-    position[2] = slope * arc;
-  }
-
-  /// The hit on \a layer where the helix crosses it on the way out, or with
-  /// \a back on the way back, \a turns turns later: on the first sensor
-  /// whose plane it meets inside the sensor's bounds, within a quarter of the
-  /// arc between the two crossings (or the way out's) of where it crosses the
-  /// layer's radius.
-  [[nodiscard]] Hit hitOn(LayerID layer, bool back, std::uint32_t turns = 0U) const
-  {
-    const auto& geometry = toybarrel8::trackingGeometry();
-    const double turn = kTwoPi<double> / std::abs(curvature);
-    const double out = 2. * std::asin(0.5 * std::abs(curvature) * layerDistance<Det>(layer)) / std::abs(curvature);
-    const double crossing = (turns * turn) + (back ? turn - out : out);
-    const double reach = 0.25 * std::min(out, turn - (2. * out));
-    for (SensorID sensor = firstSensorOfLayer<Det>(layer); sensor < firstSensorOfLayer<Det>(static_cast<LayerID>(layer + 1)); ++sensor) {
-      const auto& surface = geometry.surface(sensor);
-      const auto height = [&](double arc) {
-        double position[3]{};
-        at(arc, position);
-        double local[3];
-        surfaceToLocal(surface, position, local);
-        return local[2];
-      };
-      double low = crossing - reach;
-      double high = crossing + reach;
-      if ((height(low) < 0.) == (height(high) < 0.)) {
-        continue;
-      }
-      for (std::uint32_t i = 0; i < 100; ++i) {
-        const double middle = 0.5 * (low + high);
-        ((height(middle) < 0.) == (height(low) < 0.) ? low : high) = middle;
-      }
-      const double arc = 0.5 * (low + high);
-      double position[3]{};
-      at(arc, position);
-      const Scalar global[3]{static_cast<Scalar>(position[0]), static_cast<Scalar>(position[1]), static_cast<Scalar>(position[2])};
-      Scalar local[3]{};
-      surfaceToLocal(surface, global, local);
-      if (!surface.bounds.isInside(local[0], local[1])) {
-        continue;
-      }
-      return {
-        .point = {.layer = layer, .x = global[0], .y = global[1], .z = global[2], .r = static_cast<Scalar>(std::hypot(position[0], position[1])), .phi = static_cast<Scalar>(to02PiOf(std::atan2(position[1], position[0])))},
-        .timeNS = test::kToyTrackTimeNS + (arc * std::hypot(1., slope) / static_cast<double>(constants::physics::LightSpeedCm2NS)),
-        .surface = sensor,
-        .loc0 = local[0],
-        .loc1 = local[1],
-      };
-    }
-    BOOST_FAIL("no sensor crossed");
-    return {};
-  }
-};
+/// The hit of \a helix on \a layer where it crosses it on the way out, or with
+/// \a back on the way back, \a turns turns later: within a quarter of the
+/// arc between the two crossings (or the way out's) of where it crosses the
+/// layer's radius.
+Hit hitOn(const OriginHelix& helix, LayerID layer, bool back, std::uint32_t turns = 0U)
+{
+  const double curvature = std::abs(helix.curvature);
+  const double turn = kTwoPi<double> / curvature;
+  const double out = 2. * std::asin(0.5 * curvature * layerDistance<Det>(layer)) / curvature;
+  const double crossing = (turns * turn) + (back ? turn - out : out);
+  const double reach = 0.25 * std::min(out, turn - (2. * out));
+  const auto hit = toybarrel8::hitBetween(helix, layer, crossing - reach, crossing + reach, test::kToyTrackTimeNS);
+  BOOST_REQUIRE_MESSAGE(hit, "no sensor crossed");
+  return *hit; // NOLINT(bugprone-unchecked-optional-access): BOOST_REQUIRE checks it, which the check does not model
+}
 
 /// The looper of the file's description, its charge's sign \a sign.
-Helix looperHelix(double phi0, double slope, double sign) { return {.phi0 = phi0, .slope = slope, .curvature = sign / curvatureRadius(kPtGeV, 20.)}; }
+OriginHelix looperHelix(double phi0, double slope, double sign) { return {.phi0 = phi0, .slope = slope, .curvature = sign / curvatureRadius(kPtGeV, 20.)}; }
 
 /// \a helix's hits on layers \a first to 5 on the way out, or back, \a turns
 /// turns later, appended to \a hits; their indices, innermost first.
-std::vector<std::uint32_t> addPiece(std::vector<Hit>& hits, const Helix& helix, bool back, std::uint32_t turns = 0U, std::uint32_t first = 0U)
+std::vector<std::uint32_t> addPiece(std::vector<Hit>& hits, const OriginHelix& helix, bool back, std::uint32_t turns = 0U, std::uint32_t first = 0U)
 {
   std::vector<std::uint32_t> indices;
   for (std::uint32_t layer = first; layer < kCrossed; ++layer) {
     indices.push_back(static_cast<std::uint32_t>(hits.size()));
-    hits.push_back(helix.hitOn(static_cast<LayerID>(layer), back, turns));
+    hits.push_back(hitOn(helix, static_cast<LayerID>(layer), back, turns));
   }
   return indices;
 }
 
-IterationParameters<Det> tagParameters() { return iterationParameters<Det>(test::toyIteration(test::toyWindows()), VertexConstraint{}, noMaterial<Det>()); }
-
-/// A track per list of \a fixture's hits, fitted as the iteration's refit
-/// fits them (`refitRows`, without a kink), all of iteration 0.
-Tracks fittedTracks(const Fixture& fixture, const IterationParameters<Det>& parameters, const std::vector<std::vector<std::uint32_t>>& lists, const std::shared_ptr<BoundedMemoryResource>& pool)
+/// \a fixture's rows of \a hits, in their order.
+std::vector<std::uint32_t> rowsOf(const Fixture& fixture, const std::vector<std::uint32_t>& hits)
 {
-  Tracks tracks;
-  tracks.setMemoryResource(pool.get());
-  tracks.resize(static_cast<std::uint32_t>(lists.size()));
-  const auto view = tracks.view();
-  for (std::uint32_t track = 0; track < tracks.size(); ++track) {
-    Rows rows;
-    std::ranges::fill(rows.index, Rows::kNoCluster);
-    std::ranges::transform(lists[track], rows.index, [&](std::uint32_t hit) { return fixture.row(hit); });
-    const auto count = static_cast<std::uint8_t>(lists[track].size());
-    const auto fit = refitRows<ExactScalar>(parameters, *fixture.frame, toybarrel8::trackingGeometry(), Propagator{}, detail::LinkSteps{}, rows.index, count, 0U);
-    BOOST_REQUIRE(fit.status == PropagationStatus::kOk);
-    writeFit(view, track, fit, rows, count, trackTimeBox(fixture.frame->measurements(), rows.index, count));
-    view.iteration[track] = 0U;
-    view.addedOutward[track] = 0U;
-    view.addedInward[track] = 0U;
-  }
-  return tracks;
+  std::vector<std::uint32_t> rows(hits.size());
+  std::ranges::transform(hits, rows.begin(), [&](std::uint32_t hit) { return fixture.row(hit); });
+  return rows;
 }
 
 /// The iteration's tag of \a tracks' last (the new track) against the ones
@@ -281,8 +216,8 @@ BOOST_AUTO_TEST_CASE(TheWayBackOfALooperIsAbsorbed)
   const auto back = addPiece(hits, helix, true);
   const Fixture fixture{hits};
   const auto pool = std::make_shared<BoundedMemoryResource>();
-  const auto parameters = tagParameters();
-  const auto tracks = fittedTracks(fixture, parameters, {out, back}, pool);
+  const auto parameters = toybarrel8::followParameters();
+  const auto tracks = toybarrel8::fittedTracks(fixture, parameters, {rowsOf(fixture, out), rowsOf(fixture, back)}, pool);
 
   const auto removed = removedByTag(parameters, tracks, kVertex, pool);
   BOOST_REQUIRE_EQUAL(removed.size(), 1U);
@@ -300,8 +235,8 @@ BOOST_AUTO_TEST_CASE(TwoPrimariesOnOneCircleThroughTheirVertexStayApart)
   const auto second = addPiece(hits, looperHelix(kPhi0 + kPi<double>, -kSlope, -1.), false);
   const Fixture fixture{hits};
   const auto pool = std::make_shared<BoundedMemoryResource>();
-  const auto parameters = tagParameters();
-  const auto tracks = fittedTracks(fixture, parameters, {first, second}, pool);
+  const auto parameters = toybarrel8::followParameters();
+  const auto tracks = toybarrel8::fittedTracks(fixture, parameters, {rowsOf(fixture, first), rowsOf(fixture, second)}, pool);
 
   BOOST_TEST(removedByTag(parameters, tracks, kVertex, pool).empty());
   const auto removed = removedByTag(parameters, tracks, {}, pool);
@@ -327,6 +262,7 @@ BOOST_AUTO_TEST_CASE(TwoTreesKeptInOneSlotSwapOnce)
   tracks.resize(static_cast<std::uint32_t>(rows.size()));
   const auto view = tracks.view();
   for (std::uint32_t track = 0; track < tracks.size(); ++track) {
+    tracks.write(track, {});
     std::ranges::fill(view.clusters[track].index, Rows::kNoCluster);
     std::ranges::copy(rows[track], view.clusters[track].index);
     view.count[track] = static_cast<std::uint8_t>(rows[track].size());
@@ -335,6 +271,7 @@ BOOST_AUTO_TEST_CASE(TwoTreesKeptInOneSlotSwapOnce)
   }
   LooperTag<Det>::Ghosts ghosts;
   ghosts.resize(1U);
+  ghosts.write(0U, {});
   const auto ghostView = ghosts.view();
   ghostView.timePS[0] = 150U;
   ghostView.widthPS[0] = 10U;

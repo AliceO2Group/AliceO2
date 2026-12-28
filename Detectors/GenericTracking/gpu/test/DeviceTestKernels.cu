@@ -312,7 +312,7 @@ StageStatus runScan32(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena&
 
 StageStatus runScan64(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena& arena, std::span<const std::uint64_t> input, std::vector<std::uint64_t>& result) { return runScan(runtime, stream, arena, input, result); }
 
-StageStatus runSweepChain(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena& arena, std::uint32_t length, std::uint32_t threshold, std::uint32_t maxChangingSweeps, std::vector<std::uint32_t>& values, std::array<std::uint32_t, 2>& flags, std::uint32_t& changingSweeps)
+StageStatus runSweepChain(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena& arena, std::uint32_t length, std::uint32_t maxChangingSweeps, std::vector<std::uint32_t>& values, std::uint32_t& changingSweeps)
 {
   if (length == 0U) {
     throw std::invalid_argument("a chain has at least one value");
@@ -325,8 +325,7 @@ StageStatus runSweepChain(DeviceRuntime& runtime, DeviceStream& stream, DeviceAr
   runtime.fill(deviceValues.data(), 0U, std::size_t{length} * sizeof(std::uint32_t), stream);
   const std::uint32_t one = 1U;
   upload(&one, deviceValues, 1U, stream);
-  const auto swept = algorithms::sweepToFixedPoint<2U>(runtime, arena, stream, maxChangingSweeps, [&](std::uint32_t* deviceFlags) { algorithms::forEach(runtime, stream, length - 1U, test_detail::ChainStep{.values = deviceValues.data(), .threshold = threshold, .flags = deviceFlags}); });
-  flags = swept.flags;
+  const auto swept = algorithms::sweepToFixedPoint(runtime, arena, stream, maxChangingSweeps, [&](std::uint32_t* changed) { algorithms::forEach(runtime, stream, length - 1U, test_detail::ChainStep{.values = deviceValues.data(), .changed = changed}); });
   changingSweeps = swept.changingSweeps;
   values.resize(length);
   download(deviceValues, values.data(), length, stream);
@@ -579,57 +578,32 @@ namespace o2::gtrk
 {
 #ifdef GTRK_BACKEND_HIP
 const DeviceTestEntry* testKernelsHIP()
-{
-  static const DeviceTestEntry entry{
-    .trig = &gpu::hip::runTrig,
-    .runSynthetic = &gpu::hip::runSynthetic,
-    .runSyntheticListed = &gpu::hip::runSyntheticListed,
-    .runFlatSynthetic = &gpu::hip::runFlatSynthetic,
-    .makeToyBarrel8Tracker = &gpu::hip::makeToyBarrel8Tracker,
-    .permutation = &gpu::hip::runPermutation,
-    .pathBounds = &gpu::hip::runPathBounds,
-    .endIndex = &gpu::hip::runEndIndex,
-    .chained = &gpu::hip::runChained,
-    .selectIndices = &gpu::hip::runSelectIndices,
-    .scan32 = &gpu::hip::runScan32,
-    .scan64 = &gpu::hip::runScan64,
-    .sweepChain = &gpu::hip::runSweepChain,
-    .copyColumns = &gpu::hip::runCopyColumns,
-    .gatherChunks = &gpu::hip::runGatherChunks,
-    .trackSelectionGlue = &gpu::hip::runTrackSelectionGlue,
-    .rowPlaces = &gpu::hip::runRowPlaces,
-    .propagation = &gpu::hip::runPropagation,
-    .laneGroups = &gpu::hip::runLaneGroups,
-    .orderedRoadGlue = &gpu::hip::runOrderedRoadGlue,
-  };
-  return &entry;
-}
 #else
 const DeviceTestEntry* testKernelsCUDA()
+#endif
 {
   static const DeviceTestEntry entry{
-    .trig = &gpu::cuda::runTrig,
-    .runSynthetic = &gpu::cuda::runSynthetic,
-    .runSyntheticListed = &gpu::cuda::runSyntheticListed,
-    .runFlatSynthetic = &gpu::cuda::runFlatSynthetic,
-    .makeToyBarrel8Tracker = &gpu::cuda::makeToyBarrel8Tracker,
-    .permutation = &gpu::cuda::runPermutation,
-    .pathBounds = &gpu::cuda::runPathBounds,
-    .endIndex = &gpu::cuda::runEndIndex,
-    .chained = &gpu::cuda::runChained,
-    .selectIndices = &gpu::cuda::runSelectIndices,
-    .scan32 = &gpu::cuda::runScan32,
-    .scan64 = &gpu::cuda::runScan64,
-    .sweepChain = &gpu::cuda::runSweepChain,
-    .copyColumns = &gpu::cuda::runCopyColumns,
-    .gatherChunks = &gpu::cuda::runGatherChunks,
-    .trackSelectionGlue = &gpu::cuda::runTrackSelectionGlue,
-    .rowPlaces = &gpu::cuda::runRowPlaces,
-    .propagation = &gpu::cuda::runPropagation,
-    .laneGroups = &gpu::cuda::runLaneGroups,
-    .orderedRoadGlue = &gpu::cuda::runOrderedRoadGlue,
+    .trig = &gpu::GTRK_BACKEND_NAMESPACE::runTrig,
+    .runSynthetic = &gpu::GTRK_BACKEND_NAMESPACE::runSynthetic,
+    .runSyntheticListed = &gpu::GTRK_BACKEND_NAMESPACE::runSyntheticListed,
+    .runFlatSynthetic = &gpu::GTRK_BACKEND_NAMESPACE::runFlatSynthetic,
+    .makeToyBarrel8Tracker = &gpu::GTRK_BACKEND_NAMESPACE::makeToyBarrel8Tracker,
+    .permutation = &gpu::GTRK_BACKEND_NAMESPACE::runPermutation,
+    .pathBounds = &gpu::GTRK_BACKEND_NAMESPACE::runPathBounds,
+    .endIndex = &gpu::GTRK_BACKEND_NAMESPACE::runEndIndex,
+    .chained = &gpu::GTRK_BACKEND_NAMESPACE::runChained,
+    .selectIndices = &gpu::GTRK_BACKEND_NAMESPACE::runSelectIndices,
+    .scan32 = &gpu::GTRK_BACKEND_NAMESPACE::runScan32,
+    .scan64 = &gpu::GTRK_BACKEND_NAMESPACE::runScan64,
+    .sweepChain = &gpu::GTRK_BACKEND_NAMESPACE::runSweepChain,
+    .copyColumns = &gpu::GTRK_BACKEND_NAMESPACE::runCopyColumns,
+    .gatherChunks = &gpu::GTRK_BACKEND_NAMESPACE::runGatherChunks,
+    .trackSelectionGlue = &gpu::GTRK_BACKEND_NAMESPACE::runTrackSelectionGlue,
+    .rowPlaces = &gpu::GTRK_BACKEND_NAMESPACE::runRowPlaces,
+    .propagation = &gpu::GTRK_BACKEND_NAMESPACE::runPropagation,
+    .laneGroups = &gpu::GTRK_BACKEND_NAMESPACE::runLaneGroups,
+    .orderedRoadGlue = &gpu::GTRK_BACKEND_NAMESPACE::runOrderedRoadGlue,
   };
   return &entry;
 }
-#endif
 } // namespace o2::gtrk

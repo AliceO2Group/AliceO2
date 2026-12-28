@@ -22,8 +22,7 @@
 #include "GenericTracking/Tracking/TrackJoin.h"
 #include "GenericTracking/Tracking/TrackRefit.h"
 
-#include "BandMaterial.h"
-#include "GridTestSupport.h"
+#include "FollowFixture.h"
 #include "SerialReferences.h"
 #include "ToyBarrel8Fixture.h"
 
@@ -42,11 +41,8 @@ namespace
 using toybarrel8::Det;
 using toybarrel8::Fixture;
 using Tracks = TrackRefit<Det>::Tracks;
-using Rows = ClusterList<maxChainLayers<Det>>;
 constexpr std::uint32_t kLayers = 8U;
 constexpr std::uint32_t kSplit = 4U; ///< the piece's first layer
-
-IterationParameters<Det> joinParameters() { return iterationParameters<Det>(test::toyIteration(test::toyWindows()), VertexConstraint{}, noMaterial<Det>()); }
 
 /// \a fixture's rows on the layers from \a first up to \a last, innermost first.
 std::vector<std::uint32_t> rowsOn(const Fixture& fixture, std::uint32_t first, std::uint32_t last)
@@ -56,33 +52,6 @@ std::vector<std::uint32_t> rowsOn(const Fixture& fixture, std::uint32_t first, s
     rows.push_back(fixture.row(layer));
   }
   return rows;
-}
-
-/// A track per list of \a fixture's rows, fitted as the iteration's refit
-/// fits them (`refitRows`, without a kink), all of iteration 0.
-Tracks fittedTracks(const Fixture& fixture, const IterationParameters<Det>& parameters, const std::vector<std::vector<std::uint32_t>>& lists, const std::shared_ptr<BoundedMemoryResource>& pool)
-{
-  Tracks tracks;
-  tracks.setMemoryResource(pool.get());
-  tracks.resize(static_cast<std::uint32_t>(lists.size()));
-  const auto view = tracks.view();
-  for (std::uint32_t track = 0; track < tracks.size(); ++track) {
-    Rows rows;
-    if (lists[track].size() > std::size(rows.index)) {
-      BOOST_ERROR("track " << track << " has more rows than a road holds");
-      return tracks;
-    }
-    std::ranges::fill(rows.index, Rows::kNoCluster);
-    std::ranges::copy(lists[track], rows.index);
-    const auto count = static_cast<std::uint8_t>(lists[track].size());
-    const auto fit = refitRows<ExactScalar>(parameters, *fixture.frame, toybarrel8::trackingGeometry(), Propagator{}, detail::LinkSteps{}, rows.index, count, 0U);
-    BOOST_REQUIRE(fit.status == PropagationStatus::kOk);
-    writeFit(view, track, fit, rows, count, trackTimeBox(fixture.frame->measurements(), rows.index, count));
-    view.iteration[track] = 0U;
-    view.addedOutward[track] = 0U;
-    view.addedInward[track] = 0U;
-  }
-  return tracks;
 }
 
 struct JoinResult {
@@ -114,8 +83,8 @@ BOOST_AUTO_TEST_CASE(APieceJoinsTheEarlierTrackItContinues)
   BOOST_REQUIRE(hits.size() == kLayers);
   const Fixture fixture{hits};
   const auto pool = std::make_shared<BoundedMemoryResource>();
-  const auto parameters = joinParameters();
-  auto tracks = fittedTracks(fixture, parameters, {rowsOn(fixture, 0U, kSplit), rowsOn(fixture, kSplit, kLayers)}, pool);
+  const auto parameters = toybarrel8::followParameters();
+  auto tracks = toybarrel8::fittedTracks(fixture, parameters, {rowsOn(fixture, 0U, kSplit), rowsOn(fixture, kSplit, kLayers)}, pool);
   tracks.view().addedInward[0] = 1U;
   tracks.view().addedOutward[0] = 2U;
   tracks.view().addedInward[1] = 2U;
@@ -146,8 +115,8 @@ BOOST_AUTO_TEST_CASE(APieceOfAnotherCollisionIsNotJoined)
   std::copy(later.begin() + kSplit, later.end(), hits.begin() + kSplit);
   const Fixture fixture{hits, 100.};
   const auto pool = std::make_shared<BoundedMemoryResource>();
-  const auto parameters = joinParameters();
-  auto tracks = fittedTracks(fixture, parameters, {rowsOn(fixture, 0U, kSplit), rowsOn(fixture, kSplit, kLayers)}, pool);
+  const auto parameters = toybarrel8::followParameters();
+  auto tracks = toybarrel8::fittedTracks(fixture, parameters, {rowsOn(fixture, 0U, kSplit), rowsOn(fixture, kSplit, kLayers)}, pool);
   const auto view = tracks.view();
   const TimeEstPS earlier{.start = view.timePS[0], .width = view.widthPS[0]};
   const TimeEstPS piece{.start = view.timePS[1], .width = view.widthPS[1]};

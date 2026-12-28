@@ -44,7 +44,6 @@ namespace
 
 constexpr std::uint32_t kCapacity = 8U;
 using TrackSelection = GlobalTrackSelection<kCapacity>;
-using Records = TrackSelection::Records;
 using Record = BoundedColumns<TrackSelectionRecordOf<kCapacity>::template RecordT>::Record;
 
 struct Road {
@@ -72,18 +71,9 @@ Record record(const Road& road)
 /// One slice's records.
 void append(TrackSelection& selection, const std::vector<Road>& roads)
 {
-  Records records;
-  records.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-  records.prepare(static_cast<Records::Index>(roads.size()));
-  BOOST_REQUIRE(runSerial(records, [&](Records::Index element, auto& emitter) { emitter.emit(record(roads[element])); }) == StageStatus::kComplete);
-  BOOST_REQUIRE(selection.append(records, SerialForEach{}) == StageStatus::kComplete);
+  const auto records = serialOutput<TrackSelectionRecordOf<kCapacity>::RecordT>([&](std::uint32_t element, auto& emitter) { emitter.emit(record(roads[element])); }, static_cast<std::uint32_t>(roads.size()));
+  BOOST_REQUIRE(selection.append(*records, SerialForEach{}) == StageStatus::kComplete);
 }
-
-const auto kSerial = [](std::uint32_t elements, const auto& body) {
-  for (std::uint32_t element = 0; element < elements; ++element) {
-    body(element);
-  }
-};
 
 const auto kSerialSort = [](std::span<std::uint32_t> indices, const auto& less) { std::ranges::sort(indices, less); };
 
@@ -111,7 +101,7 @@ Outcome run(const std::vector<std::vector<Road>>& slices, std::uint32_t sharedIn
   for (const auto& slice : slices) {
     append(selection, slice);
   }
-  BOOST_REQUIRE(selection.select(kSerial, kSerialSort, sharedInnermost, mask) == StageStatus::kComplete);
+  BOOST_REQUIRE(selection.select(SerialForEach{}, kSerialSort, sharedInnermost, mask) == StageStatus::kComplete);
   BOOST_TEST(selection.mismatches() == 0U);
   return {.selected = selectedRows(selection), .mask = mask, .rounds = selection.rounds()};
 }
@@ -148,7 +138,7 @@ BOOST_AUTO_TEST_CASE(ARoadFoundByTwoSlicesIsOneRecord)
   append(selection, {road});
   append(selection, {road});
   std::vector<std::uint8_t> mask(4U, kFree);
-  BOOST_REQUIRE(selection.select(kSerial, kSerialSort, 0U, mask) == StageStatus::kComplete);
+  BOOST_REQUIRE(selection.select(SerialForEach{}, kSerialSort, 0U, mask) == StageStatus::kComplete);
   BOOST_TEST(selection.duplicates() == 1U);
   BOOST_TEST(selection.mismatches() == 0U);
   BOOST_TEST(selection.selected().size() == 1U);
@@ -156,7 +146,7 @@ BOOST_AUTO_TEST_CASE(ARoadFoundByTwoSlicesIsOneRecord)
   // The same rows with another chi2: a road that depends on its slice.
   append(selection, {{.rows = {0, 1, 2, 3}, .chi2 = 2.F}});
   std::ranges::fill(mask, kFree);
-  BOOST_REQUIRE(selection.select(kSerial, kSerialSort, 0U, mask) == StageStatus::kComplete);
+  BOOST_REQUIRE(selection.select(SerialForEach{}, kSerialSort, 0U, mask) == StageStatus::kComplete);
   BOOST_TEST(selection.mismatches() == 1U);
 }
 
@@ -225,7 +215,7 @@ BOOST_AUTO_TEST_CASE(TheRoundsAreTheSequentialGreedyWalk)
       selection.setMemoryPool(std::make_shared<BoundedMemoryResource>());
       append(selection, roads);
       auto mask = initial;
-      BOOST_REQUIRE(selection.select(kSerial, kSerialSort, sharedInnermost, mask) == StageStatus::kComplete);
+      BOOST_REQUIRE(selection.select(SerialForEach{}, kSerialSort, sharedInnermost, mask) == StageStatus::kComplete);
       BOOST_TEST(selection.duplicates() == 177U);
       BOOST_TEST(selection.mismatches() == 0U);
       auto oracleMask = initial;
@@ -294,7 +284,7 @@ BOOST_AUTO_TEST_CASE(AScorerOrdersAndRefusesTheRecords)
       scores[rank] = scoreOf[ranked[rank]];
     }
   };
-  BOOST_REQUIRE(selection.select(kSerial, kSerialSort, 0U, mask, scorer) == StageStatus::kComplete);
+  BOOST_REQUIRE(selection.select(SerialForEach{}, kSerialSort, 0U, mask, scorer) == StageStatus::kComplete);
   const std::vector<std::uint32_t> selected(selection.selected().begin(), selection.selected().end());
   const std::vector<std::uint32_t> expected{1U, 4U};
   BOOST_TEST(selected == expected, boost::test_tools::per_element());
@@ -323,7 +313,7 @@ BOOST_AUTO_TEST_CASE(TheHoldersOfARowAreCounted)
   selection.setMemoryPool(std::make_shared<BoundedMemoryResource>());
   append(selection, roads);
   std::vector<std::uint8_t> mask(kRows, kFree);
-  BOOST_REQUIRE(selection.select(kSerial, kSerialSort, 0U, mask) == StageStatus::kComplete);
+  BOOST_REQUIRE(selection.select(SerialForEach{}, kSerialSort, 0U, mask) == StageStatus::kComplete);
   const auto ranked = selection.qualityOrder();
   const auto rowsOf = [&](std::uint32_t rank) -> const std::vector<std::uint32_t>& { return roads[ranked[rank]].rows; };
 

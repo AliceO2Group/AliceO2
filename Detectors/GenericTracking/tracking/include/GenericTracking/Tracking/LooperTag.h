@@ -446,7 +446,7 @@ GPUhdi() PropagationStatus carryStep(const Prop& prop, const TrackingSurface& fr
   SolenoidJacobian jacobian;
   // A float solve: the carry's chi2 only picks a looper's edges.
   const auto propagated = jacobianAnalytic<Scalar, Scalar>(prop, state, from, to, direction, jacobian, &state);
-  if (propagated != PropagationStatus::kOk && propagated != PropagationStatus::kOutOfBounds) {
+  if (propagated != PropagationStatus::kOk) {
     return propagated;
   }
   const Scalar momentum = prop.momentum(lossQOverP);
@@ -1413,16 +1413,12 @@ class LooperTag
       const auto found = std::ranges::lower_bound(keptOffsets, slot - trackOffset);
       return trackOffset + static_cast<std::uint32_t>(found - keptOffsets.begin());
     };
-    const auto ghosts = std::as_const(mNewGhosts).view();
     const auto first = mGhosts.size();
     mGhosts.resize(first + mNewGhosts.size());
-    const auto all = mGhosts.view();
     for (std::uint32_t k = 0; k < mNewGhosts.size(); ++k) {
-      all.inner[first + k] = ghosts.inner[k];
-      all.outward[first + k] = ghosts.outward[k];
-      all.timePS[first + k] = ghosts.timePS[k];
-      all.widthPS[first + k] = ghosts.widthPS[k];
-      all.survivor[first + k] = remap(ghosts.survivor[k]);
+      auto ghost = mNewGhosts.read(k);
+      ghost.survivor = remap(ghost.survivor);
+      mGhosts.write(first + k, ghost);
     }
     const auto legs = std::as_const(mNewLegs).view();
     for (std::uint32_t j = 0; j < mNewLegs.size(); ++j) {

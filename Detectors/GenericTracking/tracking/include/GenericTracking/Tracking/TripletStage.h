@@ -93,28 +93,21 @@ class TripletWalk
     Index end = 0U;
   };
 
-  /// \a element's context: false when it has no continuation -- its middle
-  /// outside the slice, or without a tracklet. Never inlined on a device, as
+  /// \a element's context: its middle is a source of the slice with tracklets
+  /// of its own (`firstTrackletEligible`). Never inlined on a device, as
   /// `window`: a flat run counts the candidates in one kernel and lists them
   /// in another (TripletWindow.h on the edges); the run's fill-mismatch check
   /// catches what still differs.
-  [[nodiscard]] GPUhdnii() bool prepareFirst(Index element, FirstContext& context) const
+  GPUhdnii() void prepareFirst(Index element, FirstContext& context) const
   {
     context.firstIndex = mPermutation[element];
     const std::uint32_t firstLink = mTracklets.link[context.firstIndex];
     context.middleLayer = mParameters->linkTargets[firstLink];
     const Index middleRow = mTracklets.target[context.firstIndex];
     countWork(WorkCounter::kTripletFirsts);
-    if (!mSources->contains(context.middleLayer, middleRow)) {
-      countWork(WorkCounter::kTripletNoMiddle);
-      return false;
-    }
     const Index middleElement = mSources->element(context.middleLayer, middleRow);
     context.begin = mOffsets[middleElement];
     context.end = mOffsets[middleElement + 1U];
-    if (context.begin == context.end) {
-      return false;
-    }
     // The first tracklet is on a path of minClusters (TripletPermutation);
     // each third must be too.
     const Index sourceRow = mTracklets.source[context.firstIndex];
@@ -124,7 +117,6 @@ class TripletWalk
     context.middle = timedPointAt(columns, middleRow);
     context.lambda = mTracklets.lambda[context.firstIndex];
     context.material = tripletWindowMaterial(*mParameters, firstLink, context.first.point, context.middle.point, context.middlePhi, context.middleSecond);
-    return true;
   }
 
   /// \a body(candidateIndex) for every tracklet of the middle in the first
@@ -160,9 +152,7 @@ class TripletWalk
   [[nodiscard]] GPUhdi() GPUAlwaysInline() std::uint32_t candidateCount(Index element) const
   {
     FirstContext context;
-    if (!prepareFirst(element, context)) {
-      return 0U;
-    }
+    prepareFirst(element, context);
     std::uint32_t count = 0U;
     const auto one = [&](Index) { ++count; };
     forEachWindowCandidate(context, one);
@@ -230,9 +220,7 @@ class TripletStage : public TripletWalk<Det>
   GPUhdi() void operator()(Index element, Emitter& emitter) const
   {
     FirstContext context;
-    if (!this->prepareFirst(element, context)) {
-      return;
-    }
+    this->prepareFirst(element, context);
     GapRowMemo memo;
     const auto one = [&](Index candidateIndex) {
       TripletFitResult fit;

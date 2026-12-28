@@ -163,7 +163,7 @@ template <DetectorLayout Det>
     if (!refitRow(ref)) {
       continue;
     }
-    const TimeEstPS row{.start = rows.timePS[ref.row], .width = rows.widthPS[ref.row]};
+    const auto row = timeBoxAt(rows, ref.row);
     if constexpr (requires { Det::kInnerTOFLayer; }) {
       const auto layer = geometry.surface(rows.surface[ref.row]).layer;
       if (layer == Det::kInnerTOFLayer) {
@@ -194,7 +194,7 @@ struct TrackTruth {
   if (!label.isSet()) {
     return -1;
   }
-  return static_cast<std::int64_t>((static_cast<std::uint64_t>(label.getSourceID()) << o2::MCCompLabel::nbitsEvID) | static_cast<std::uint64_t>(label.getEventID()));
+  return static_cast<std::int64_t>(collisionOf(label));
 }
 
 } // namespace pv_association

@@ -97,9 +97,8 @@ class TripletPaths
   }
 
   /// Whether triplet (\a first, \a second) is on a triplet path of the
-  /// iteration's minClusters: the neighbour stage's test of its element
-  /// (NeighbourStage.h), which refuses every other triplet as element and as
-  /// predecessor.
+  /// iteration's minClusters: only those reach the neighbour stage
+  /// (`Tracker::OnPathTriplets`).
   [[nodiscard]] bool onPath(Index first, Index second) const { return bounds().onPath(first, second); }
 
   [[nodiscard]] TrackletPathBounds bounds() const { return {.prefix = mPrefix.data(), .suffix = mSuffix.data(), .minClusters = mMinClusters}; }

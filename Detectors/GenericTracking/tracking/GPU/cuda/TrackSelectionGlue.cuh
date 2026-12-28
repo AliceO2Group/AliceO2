@@ -90,7 +90,8 @@ template <std::size_t K>
   if (!counts.allocate(arena, std::size_t{nRanked} + 1U, ArenaEnd::kScratch) || !offsets.allocate(arena, std::size_t{nRanked} + 1U, ArenaEnd::kScratch)) {
     return StageStatus::kOutOfMemory;
   }
-  algorithms::forEach(runtime, stream, nRanked, detail::RankCounts{.count = count, .ranked = ranked, .counts = counts.data()});
+  const detail::ClustersOfRank clustersOf{.count = count, .ranked = ranked};
+  algorithms::forEach(runtime, stream, nRanked, detail::RankCounts{.clusters = clustersOf, .counts = counts.data()});
   Index holders = 0U;
   StageStatus status = algorithms::scanCounts(runtime, arena, stream, counts.data(), offsets.data(), nRanked, holders);
   ++readbacks;
@@ -112,7 +113,6 @@ template <std::size_t K>
   if (status != StageStatus::kComplete) {
     return status;
   }
-  const detail::ClustersOfRank clustersOf{.count = count, .ranked = ranked};
   algorithms::forEach(runtime, stream, holders, detail::MarkHolders<K>{.keys = std::as_const(sorted).data(), .clusters = clustersOf, .rowFirst = rowFirst.data(), .lengthFirst = lengthFirst.data()});
   status = algorithms::inclusiveScan(runtime, arena, stream, std::as_const(rowFirst).data(), begin.data(), holders, algorithms::MaxOf{});
   if (status != StageStatus::kComplete) {
@@ -355,14 +355,14 @@ template <std::size_t K, typename RecordView, typename Scorer = NoScorer>
   // flag, so the raising passes are the host's rounds; each round accepts at
   // least the best live record, so there are at most `uniqueCount`.
   bool first = true;
-  const auto rounds = algorithms::sweepToFixedPoint<1U>(runtime, arena, stream, uniqueCount, [&](Index* flags) {
+  const auto rounds = algorithms::sweepToFixedPoint(runtime, arena, stream, uniqueCount, [&](Index* changed) {
     if (!first) {
       algorithms::forEach(runtime, stream, uniqueCount, reset);
       algorithms::forEach(runtime, stream, uniqueCount, bid);
       algorithms::forEach(runtime, stream, uniqueCount, decide);
     }
     first = false;
-    algorithms::forEach(runtime, stream, uniqueCount, track_selection::Prune<K>{rankClusters.data(), rankCount.data(), live.data(), mask, sharedInnermost, flags});
+    algorithms::forEach(runtime, stream, uniqueCount, track_selection::Prune<K>{rankClusters.data(), rankCount.data(), live.data(), mask, sharedInnermost, changed});
   });
   if (rounds.status != StageStatus::kComplete) {
     return rounds.status;

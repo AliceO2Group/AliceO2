@@ -10,7 +10,8 @@
 // or submit itself to any jurisdiction.
 
 /// \file GridTestSupport.h
-/// \brief Test grids of a known shape, and the toys' time boxes and frames.
+/// \brief Test grids of a known shape, and the toys' time boxes, frames and
+///        layer crossings.
 ///
 /// The grid has no caps; tests that need a small grid set its counts
 /// explicitly. `cappedGrid` gives
@@ -24,14 +25,18 @@
 #include "GenericTracking/Base/FrameTiming.h"
 #include "GenericTracking/Base/LayerSpec.h"
 #include "GenericTracking/Base/TimeEstPS.h"
+#include "GenericTracking/Tracking/BoundTrackState.h"
 #include "GenericTracking/Tracking/GridSizing.h"
 #include "GenericTracking/Tracking/Iteration.h"
 #include "GenericTracking/Tracking/MathUtils.h"
 #include "GenericTracking/Tracking/MeasurementGrid.h"
 #include "GenericTracking/Tracking/MeasurementGridBuilder.h"
+#include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/SearchWindow.h"
 #include "GenericTracking/Tracking/SlicePlan.h"
+#include "GenericTracking/Tracking/TrackingSurface.h"
 
+#include "AnalyticLayout.h"
 #include "BandMaterial.h"
 
 #include <algorithm>
@@ -154,14 +159,14 @@ struct FramePoint {
 };
 
 /// Where a track from the origin with direction \a phi0, dip slope \a slope
-/// and \a ptGeV in the toys' 2 T field crosses barrel layer \a layer, its
+/// and \a ptGeV in the toys' 2 T field crosses \a layer, a disc by its z, its
 /// azimuth in [0, 2 pi).
 template <DetectorLayout Det>
 [[nodiscard]] FramePoint toyHelixAt(double phi0, double slope, double ptGeV, LayerID layer)
 {
-  const double radius = layerDistance<Det>(layer);
+  const bool barrel = Detector<Det>::isBarrelLayer(layer);
   const double curvature = 1. / curvatureRadius(ptGeV, 20.);
-  const double arc = 2. * std::asin(0.5 * curvature * radius) / curvature;
+  const double arc = barrel ? 2. * std::asin(0.5 * curvature * layerDistance<Det>(layer)) / curvature : discZ<Det>(layer) / slope;
   const double direction = phi0 + (curvature * arc);
   const double x = (std::sin(direction) - std::sin(phi0)) / curvature;
   const double y = (std::cos(phi0) - std::cos(direction)) / curvature;
@@ -170,9 +175,25 @@ template <DetectorLayout Det>
     .x = static_cast<Scalar>(x),
     .y = static_cast<Scalar>(y),
     .z = static_cast<Scalar>(slope * arc),
-    .r = static_cast<Scalar>(radius),
+    .r = static_cast<Scalar>(barrel ? layerDistance<Det>(layer) : std::hypot(x, y)),
     .phi = static_cast<Scalar>(to02PiOf(std::atan2(y, x))),
   };
+}
+
+/// \a state, on the plane \a from, carried forward to the first sensor of the
+/// toy's \a layer whose bounds it meets: the sensors of a layer overlap, so
+/// more than one may. False, the state as it was, where it meets none.
+template <AnalyticToy Toy>
+[[nodiscard]] bool crossLayer(const Propagator& propagator, const TrackingGeometry<Toy>& geometry, const TrackingSurface& from, BoundTrackState& state, LayerID layer)
+{
+  for (SensorID sensor = firstSensorOfLayer<Toy>(layer); sensor < firstSensorOfLayer<Toy>(static_cast<LayerID>(layer + 1)); ++sensor) {
+    BoundTrackState probe = state;
+    if (propagate(propagator, probe, from, geometry.surface(sensor), PropagationDirection::kForward).status == PropagationStatus::kOk) {
+      state = probe;
+      return true;
+    }
+  }
+  return false;
 }
 
 /// The cluster index of track \a track's hit on \a layer in a fixture that
@@ -185,42 +206,62 @@ struct PointVariances {
   Scalar rPhi = 0.F;
 };
 
+/// Variances that differ between input \a i and its neighbours.
+[[nodiscard]] constexpr PointVariances variedVariances(std::uint32_t i)
+{
+  const auto scale = static_cast<Scalar>(1U + (i % 3U));
+  return {.z = scale * 1.e-6F, .r = scale * 2.e-6F, .rPhi = scale * 3.e-6F};
+}
+
 struct NoLocalMeasurement {
-  void operator()(std::uint32_t /*input*/, std::uint32_t /*row*/) const {}
+  void operator()(MeasurementStore& /*columns*/, std::uint32_t /*input*/, std::uint32_t /*row*/) const {}
 };
 
-/// Build a frame in caller-owned columns and offsets. Logical input indices
-/// become cluster indices; optional local measurements follow the same placement.
-template <DetectorLayout Det, typename PointOf, typename BoxOf, typename VarianceOf, typename FillLocal = NoLocalMeasurement>
-std::unique_ptr<TimeFrame<Det>> frameOf(const GridGeometry<Det>& geometry, std::uint32_t size, const PointOf& pointOf, const BoxOf& boxOf, const VarianceOf& varianceOf, MeasurementStore& columns, std::vector<std::uint32_t>& offsets, const FillLocal& fillLocal = {})
-{
-  resizeMeasurementColumns(columns, size);
-  offsets.resize(static_cast<std::size_t>(geometry.bucketCount()) + 1U);
-  buildGridRows(
-    size, offsets,
-    [&](std::uint32_t i) {
-      const auto p = pointOf(i);
-      return geometry.bucketAt(p.layer, boxOf(i).start, p.phi, secondCoordinate<Det>(p.layer, p.r, p.z));
-    },
-    [&](std::uint32_t i, std::uint32_t row) {
-      const auto p = pointOf(i);
-      const auto box = boxOf(i);
-      const auto variance = varianceOf(i);
-      columns.timePS[row] = box.start;
-      columns.widthPS[row] = box.width;
-      columns.clusterIndex[row] = i;
-      columns.x[row] = p.x;
-      columns.y[row] = p.y;
-      columns.z[row] = p.z;
-      columns.r[row] = p.r;
-      columns.phi[row] = p.phi;
-      columns.varZ[row] = variance.z;
-      columns.varR[row] = variance.r;
-      columns.varRPhi[row] = variance.rPhi;
-      fillLocal(i, row);
-    });
-  return std::make_unique<TimeFrame<Det>>(measurementView(columns), geometry, std::span<const std::uint32_t>{offsets});
-}
+/// A frame of \a size inputs on \a grid with the columns and offsets it
+/// reads: the base of the stage tests' fixtures. The inputs' indices are the
+/// cluster indices; \a fillLocal(columns, input, row) adds what else a test
+/// reads, such as the local measurements.
+template <DetectorLayout Det>
+struct FrameFixture {
+  template <typename PointOf, typename BoxOf, typename VarianceOf, typename FillLocal = NoLocalMeasurement>
+  FrameFixture(const GridGeometry<Det>& grid, std::uint32_t size, const PointOf& pointOf, const BoxOf& boxOf, const VarianceOf& varianceOf, const FillLocal& fillLocal = {})
+    : geometry(grid), offsets(static_cast<std::size_t>(grid.bucketCount()) + 1U)
+  {
+    resizeMeasurementColumns(columns, size);
+    buildGridRows(
+      size, offsets,
+      [&](std::uint32_t i) {
+        const auto p = pointOf(i);
+        return geometry.bucketAt(p.layer, boxOf(i).start, p.phi, secondCoordinate<Det>(p.layer, p.r, p.z));
+      },
+      [&](std::uint32_t i, std::uint32_t row) {
+        const auto p = pointOf(i);
+        const auto box = boxOf(i);
+        const auto variance = varianceOf(i);
+        columns.timePS[row] = box.start;
+        columns.widthPS[row] = box.width;
+        columns.clusterIndex[row] = i;
+        columns.x[row] = p.x;
+        columns.y[row] = p.y;
+        columns.z[row] = p.z;
+        columns.r[row] = p.r;
+        columns.phi[row] = p.phi;
+        columns.varZ[row] = variance.z;
+        columns.varR[row] = variance.r;
+        columns.varRPhi[row] = variance.rPhi;
+        fillLocal(columns, i, row);
+      });
+    frame = std::make_unique<TimeFrame<Det>>(measurementView(columns), geometry, std::span<const std::uint32_t>{offsets}); // NOLINT(cppcoreguidelines-prefer-member-initializer): of the rows placed above
+  }
+
+  /// The row input \a logical was placed in.
+  [[nodiscard]] std::uint32_t row(std::uint32_t logical) const { return static_cast<std::uint32_t>(std::ranges::find(columns.clusterIndex, logical) - columns.clusterIndex.begin()); }
+
+  GridGeometry<Det> geometry;
+  std::vector<std::uint32_t> offsets;
+  MeasurementStore columns;
+  std::unique_ptr<TimeFrame<Det>> frame;
+};
 
 /// Iteration \a iteration of \a tracker over \a slice alone
 /// (`Tracker::runSlice`), with the frame's bounds and the windows of

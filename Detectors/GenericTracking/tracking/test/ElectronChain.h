@@ -22,10 +22,11 @@
 #include "GenericTracking/Tracking/TrackFitterUtils.h"
 
 #include "BandMaterial.h"
+#include "GridTestSupport.h"
 #include "ScatteringKick.h"
 #include "ToyBarrel8.h"
+#include "TruthPhysics.h"
 
-#include <boost/random/gamma_distribution.hpp>
 #include <boost/random/mersenne_twister.hpp>
 #include <boost/random/normal_distribution.hpp>
 
@@ -33,7 +34,6 @@
 #include <array>
 #include <cmath>
 #include <memory>
-#include <numbers>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -103,38 +103,12 @@ struct ElectronChain {
     return 1. - kept;
   }
 
-  [[nodiscard]] bool cross(BoundTrackState& state, LayerID layer) const
-  {
-    const auto& from = tracking->surface(state.surface);
-    for (SensorID id = firstSensorOfLayer<Barrel>(layer); id < firstSensorOfLayer<Barrel>(static_cast<LayerID>(layer + 1)); ++id) {
-      BoundTrackState probe = state;
-      if (propagate(propagator, probe, from, tracking->surface(id), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-        state = probe;
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static Scalar fraction(double x2X0, boost::random::mt19937& rng)
-  {
-    if (!(x2X0 > 0.)) {
-      return 1.F;
-    }
-    const boost::random::gamma_distribution<double> gamma(x2X0 / std::numbers::ln2, 1.);
-    return static_cast<Scalar>(std::exp(-gamma(rng)));
-  }
-
   /// A track of \a qOverP through \a bands; false if it does not reach
   /// every layer.
   bool generate(Scalar qOverP, const ChainBands& bands, bool radiate, boost::random::mt19937& rng, bool fromVertex = false)
   {
     if (!exactlyEqual(bands.x2X0, held.x2X0) || !exactlyEqual(bands.xRho, held.xRho)) {
-      std::array<double, kLayers> x{};
-      std::array<double, kLayers> rho{};
-      x.fill(bands.x2X0);
-      rho.fill(bands.xRho);
-      tracking->material() = *bandMaterial<Barrel>(x, {}, {.low = -20., .high = 20.}, rho);
+      tracking->material() = *bandMaterial<Barrel>(bands.x2X0, {}, {.low = -20., .high = 20.}, bands.xRho);
       held = bands;
     }
     BoundTrackState start{};
@@ -152,6 +126,8 @@ struct ElectronChain {
       const Scalar k = (front ? share : 1.F - share) * path;
       return std::pair{bands.x2X0 * k, bands.xRho * k};
     };
+    // The fraction kept after \a x2X0, as the fit's float holds it.
+    const auto kept = [&](Scalar x2X0) { return static_cast<Scalar>(truth::drawRadiationFraction(static_cast<double>(x2X0), rng)); };
     // The ionisation of \a xRho with the straggling the filter takes.
     const auto lose = [&](BoundTrackState& state, Scalar xRho) {
       Scalar lossQOverP = state.qOverP();
@@ -171,12 +147,8 @@ struct ElectronChain {
       vertex.par[kQOverP] = qOverP;
       vertexPlane = beamLinePlane(vertexX, vertexY, vertex.phi());
       vertex.surface = vertexPlane.id;
-      bool crossed = false;
-      for (SensorID id = firstSensorOfLayer<Barrel>(0); id < firstSensorOfLayer<Barrel>(1) && !crossed; ++id) {
-        start = vertex;
-        crossed = propagate(propagator, start, vertexPlane, tracking->surface(id), PropagationDirection::kForward).status == PropagationStatus::kOk;
-      }
-      if (!crossed) {
+      start = vertex;
+      if (!crossLayer(propagator, *tracking, vertexPlane, start, 0)) {
         return false;
       }
       const Scalar a[3] = {vertexX, vertexY, 0.F};
@@ -189,7 +161,7 @@ struct ElectronChain {
       }
       scatteringKickKickedTheta(start, highlandTheta0(x, x, propagator.momentum(qOverP), propagator.massGeV, propagator.absCharge), gauss, rng);
       if (radiate) {
-        before[0] = fraction(static_cast<double>(x), rng);
+        before[0] = kept(x);
         start.par[kQOverP] /= static_cast<Scalar>(before[0]);
       }
     }
@@ -204,7 +176,7 @@ struct ElectronChain {
     surfaceToGlobal(tracking->surface(state.surface), state.loc0(), state.loc1(), previous);
     Scalar span = 0.F;
     for (std::uint32_t layer = 1; layer < kLayers; ++layer) {
-      if (!cross(state, static_cast<LayerID>(layer))) {
+      if (!crossLayer(propagator, *tracking, tracking->surface(state.surface), state, static_cast<LayerID>(layer))) {
         return false;
       }
       Scalar point[3];
@@ -218,7 +190,7 @@ struct ElectronChain {
     state = start;
     for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
       if (layer > 0) {
-        if (!cross(state, static_cast<LayerID>(layer))) {
+        if (!crossLayer(propagator, *tracking, tracking->surface(state.surface), state, static_cast<LayerID>(layer))) {
           return false;
         }
         if (!lose(state, reachingRho[layer])) {
@@ -226,7 +198,7 @@ struct ElectronChain {
         }
         scatteringKick(state, highlandTheta0(reaching[layer], span, propagator.momentum(state.qOverP()), propagator.massGeV, propagator.absCharge), gauss, rng);
         if (radiate) {
-          before[layer] = fraction(static_cast<double>(reaching[layer]), rng);
+          before[layer] = kept(reaching[layer]);
           state.par[kQOverP] /= static_cast<Scalar>(before[layer]);
         }
       }
@@ -242,7 +214,7 @@ struct ElectronChain {
       if (layer + 1 < kLayers) {
         scatteringKick(state, highlandTheta0(leaving[layer], span, propagator.momentum(state.qOverP()), propagator.massGeV, propagator.absCharge), gauss, rng);
         if (radiate) {
-          after[layer] = fraction(static_cast<double>(leaving[layer]), rng);
+          after[layer] = kept(leaving[layer]);
           state.par[kQOverP] /= static_cast<Scalar>(after[layer]);
         }
         if (!lose(state, leavingRho[layer])) {

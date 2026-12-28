@@ -71,15 +71,13 @@ constexpr std::uint32_t kTracks = 4U;
 constexpr std::uint32_t kNoisePerLayer = 3U;
 constexpr std::uint32_t kMeasurements = (3U * kTracks) + (3U * kNoisePerLayer);
 
-using InputPoint = test::FramePoint;
-
 SearchWindowParams windowParameters() { return test::toyWindows(); }
 
 /// The toy's three layers make triplets and no road: its chains are 3
 /// clusters, or no link would be taken (`takenLinks`).
 IterationSettings iterationSettings() { return test::toyIteration(windowParameters(), 3); }
 
-InputPoint helixPoint(std::uint32_t track, LayerID layer)
+test::FramePoint helixPoint(std::uint32_t track, LayerID layer)
 {
   constexpr std::array<double, kTracks> kPhi{{0.10, 1.35, 3.05, 4.75}};
   constexpr std::array<double, kTracks> kSlope{{0.04, -0.06, 0.08, -0.03}};
@@ -90,52 +88,30 @@ InputPoint helixPoint(std::uint32_t track, LayerID layer)
 /// The cluster index of track \a track's hit on \a layer, three per track.
 constexpr std::uint32_t logicalIndex(std::uint32_t track, std::uint32_t layer) { return test::logicalIndex(3U, track, layer); }
 
-class Fixture
-{
- public:
+struct Fixture : test::FrameFixture<Det> {
   static constexpr VertexConstraint kBeamConstraint{.z = 0., .sigmaZ = 0.02, .sigmaTransverse = 0.001};
 
-  Fixture()
-    : geometry(test::cappedGrid<Det>(20., test::toyGridParameters(), windowParameters(), kBeamConstraint, 16, 8)),
-      offsets(static_cast<std::size_t>(geometry.bucketCount()) + 1U)
+  Fixture() : FrameFixture(test::cappedGrid<Det>(20., test::toyGridParameters(), windowParameters(), kBeamConstraint, 16, 8), kMeasurements, pointOf, [](std::uint32_t /*i*/) { return test::toyTimeBox(10.); }, test::variedVariances) {}
+
+  /// The tracks' hits, then the noise, layer after layer.
+  static test::FramePoint pointOf(std::uint32_t logical)
   {
-    std::array<InputPoint, kMeasurements> input{};
-    for (std::uint32_t track = 0; track < kTracks; ++track) {
-      for (std::uint32_t layer = 0; layer < 3U; ++layer) {
-        input[logicalIndex(track, layer)] = helixPoint(track, static_cast<LayerID>(layer));
-      }
+    if (logical < 3U * kTracks) {
+      return helixPoint(logical / 3U, static_cast<LayerID>(logical % 3U));
     }
-    for (std::uint32_t layer = 0; layer < 3U; ++layer) {
-      const double radius = layerDistance<Det>(static_cast<LayerID>(layer));
-      for (std::uint32_t noise = 0; noise < kNoisePerLayer; ++noise) {
-        const double phi = 0.55 + (1.85 * static_cast<double>(noise)) + (0.23 * static_cast<double>(layer));
-        const std::uint32_t index = (3U * kTracks) + (layer * kNoisePerLayer) + noise;
-        input[index] = {
-          .layer = static_cast<LayerID>(layer),
-          .x = static_cast<Scalar>(radius * std::cos(phi)),
-          .y = static_cast<Scalar>(radius * std::sin(phi)),
-          .z = static_cast<Scalar>((noise % 2U == 0U ? 0.65 : -0.55) + (0.1 * static_cast<double>(layer))),
-          .r = static_cast<Scalar>(radius),
-          .phi = static_cast<Scalar>(phi),
-        };
-      }
-    }
-
-    frame = test::frameOf(
-      geometry, kMeasurements, [&](std::uint32_t i) { return input[i]; }, [&](std::uint32_t /*i*/) { return test::toyTimeBox(10.); },
-      [&](std::uint32_t i) {
-        const auto scale = static_cast<Scalar>(1U + (i % 3U));
-        return test::PointVariances{.z = scale * 1.e-6F, .r = scale * 2.e-6F, .rPhi = scale * 3.e-6F};
-      },
-      columns, offsets);
+    const std::uint32_t layer = (logical - (3U * kTracks)) / kNoisePerLayer;
+    const std::uint32_t noise = (logical - (3U * kTracks)) % kNoisePerLayer;
+    const double radius = layerDistance<Det>(static_cast<LayerID>(layer));
+    const double phi = 0.55 + (1.85 * static_cast<double>(noise)) + (0.23 * static_cast<double>(layer));
+    return {
+      .layer = static_cast<LayerID>(layer),
+      .x = static_cast<Scalar>(radius * std::cos(phi)),
+      .y = static_cast<Scalar>(radius * std::sin(phi)),
+      .z = static_cast<Scalar>((noise % 2U == 0U ? 0.65 : -0.55) + (0.1 * static_cast<double>(layer))),
+      .r = static_cast<Scalar>(radius),
+      .phi = static_cast<Scalar>(phi),
+    };
   }
-
-  [[nodiscard]] std::uint32_t row(std::uint32_t logical) const { return static_cast<std::uint32_t>(std::ranges::find(columns.clusterIndex, logical) - columns.clusterIndex.begin()); }
-
-  GridGeometry<Det> geometry;
-  std::vector<std::uint32_t> offsets;
-  MeasurementStore columns;
-  std::unique_ptr<Frame> frame;
 };
 
 using Mixed = detectors::ToyBarrel4Disc8;
@@ -143,43 +119,8 @@ using MixedFrame = TimeFrame<Mixed>;
 using MixedSources = LayerRowMap<Mixed>;
 using MixedScratch = TimeFrameScratch<Mixed>;
 using MixedController = Tracker<Mixed>;
-constexpr std::uint32_t kMixedMeasurements = 10U;
-
-struct MixedInputPoint {
-  LayerID layer = kInvalidLayerID;
-  double timeNS = 0.;
-  Scalar x = 0.F;
-  Scalar y = 0.F;
-  Scalar z = 0.F;
-  Scalar r = 0.F;
-  Scalar phi = 0.F;
-};
 
 IterationSettings mixedIterationSettings() { return test::toyIteration(windowParameters()); }
-
-MixedInputPoint mixedHelixPoint(LayerID layer, double phiAtOrigin, double slope, double ptGeV, double timeNS)
-{
-  const double curvature = 1. / curvatureRadius(ptGeV, 20.);
-  double arc = 0.;
-  if (Detector<Mixed>::isBarrelLayer(layer)) {
-    const double radius = layerDistance<Mixed>(layer);
-    arc = 2. * std::asin(0.5 * curvature * radius) / curvature;
-  } else {
-    arc = discZ<Mixed>(layer) / slope;
-  }
-  const double direction = phiAtOrigin + (curvature * arc);
-  const double x = (std::sin(direction) - std::sin(phiAtOrigin)) / curvature;
-  const double y = (std::cos(phiAtOrigin) - std::cos(direction)) / curvature;
-  return {
-    .layer = layer,
-    .timeNS = timeNS,
-    .x = static_cast<Scalar>(x),
-    .y = static_cast<Scalar>(y),
-    .z = static_cast<Scalar>(slope * arc),
-    .r = static_cast<Scalar>(std::hypot(x, y)),
-    .phi = static_cast<Scalar>(to02PiOf(std::atan2(y, x))),
-  };
-}
 
 std::uint16_t mixedLink(LayerID from, LayerID to)
 {
@@ -190,9 +131,16 @@ std::uint16_t mixedLink(LayerID from, LayerID to)
   return static_cast<std::uint16_t>(link);
 }
 
-class MixedFixture
-{
- public:
+/// A hit of a track from the origin.
+struct MixedHit {
+  LayerID layer = kInvalidLayerID;
+  double phi0 = 0.;
+  double slope = 0.;
+  double ptGeV = 0.;
+  double timeNS = 0.;
+};
+
+struct MixedFixture : test::FrameFixture<Mixed> {
   static constexpr VertexConstraint kBeamConstraint{.z = 0., .sigmaZ = 0.02, .sigmaTransverse = 0.001};
   static constexpr std::uint32_t kCentral1 = 0U;
   static constexpr std::uint32_t kCentral2 = 1U;
@@ -205,79 +153,50 @@ class MixedFixture
   static constexpr std::uint32_t kLate2 = 8U;
   static constexpr std::uint32_t kLate3 = 9U;
 
+  // Flight times between the layers: a nanosecond or less, one tick for all.
+  // From layer 2 the forward track continues to layer 3 and to the +22 cm
+  // disc, and from the disc to layer 3: its points lie on its helix; that
+  // it would cross the disc first does not matter to the stages.
+  static constexpr double kTime12 = 0.1;
+  static constexpr double kTime23 = 0.1;
+  static constexpr double kTime28 = 0.2;
+  static constexpr std::array<MixedHit, 10> kHits{{
+    {.layer = 1, .phi0 = 0.2, .slope = 0.15, .ptGeV = 2., .timeNS = 10.},
+    {.layer = 2, .phi0 = 0.2, .slope = 0.15, .ptGeV = 2., .timeNS = 10. + kTime12},
+    {.layer = 3, .phi0 = 0.2, .slope = 0.15, .ptGeV = 2., .timeNS = 10. + kTime12 + kTime23},
+    {.layer = 1, .phi0 = 2.2, .slope = 1.3, .ptGeV = 2.5, .timeNS = 10.},
+    {.layer = 2, .phi0 = 2.2, .slope = 1.3, .ptGeV = 2.5, .timeNS = 10. + kTime12},
+    {.layer = 3, .phi0 = 2.2, .slope = 1.3, .ptGeV = 2.5, .timeNS = 10. + kTime12 + kTime23},
+    {.layer = 8, .phi0 = 2.2, .slope = 1.3, .ptGeV = 2.5, .timeNS = 10. + kTime12 + kTime28},
+    {.layer = 1, .phi0 = 4.5, .slope = 0.25, .ptGeV = 2., .timeNS = 10.},
+    {.layer = 2, .phi0 = 4.5, .slope = 0.25, .ptGeV = 2., .timeNS = 35. + kTime12},
+    {.layer = 3, .phi0 = 4.5, .slope = 0.25, .ptGeV = 2., .timeNS = 60. + kTime12 + kTime23},
+  }};
+
   MixedFixture()
-    : geometry(test::cappedGrid<Mixed>(80., test::toyGridParameters(), windowParameters(), kBeamConstraint, 32, 16)),
-      offsets(static_cast<std::size_t>(geometry.bucketCount()) + 1U)
+    : FrameFixture(
+        test::cappedGrid<Mixed>(80., test::toyGridParameters(), windowParameters(), kBeamConstraint, 32, 16), static_cast<std::uint32_t>(kHits.size()), [](std::uint32_t i) { return test::toyHelixAt<Mixed>(kHits[i].phi0, kHits[i].slope, kHits[i].ptGeV, kHits[i].layer); }, [](std::uint32_t i) { return test::toyTimeBox(kHits[i].timeNS); }, [](std::uint32_t /*i*/) { return test::PointVariances{.z = 9.e-6F, .r = 9.e-6F, .rPhi = 9.e-6F}; })
   {
-    // Flight times between the layers: a nanosecond or less, one tick for all.
-    // From layer 2 the forward track continues to layer 3 and to the +22 cm
-    // disc, and from the disc to layer 3: its points lie on its helix; that
-    // it would cross the disc first does not matter to the stages.
-    constexpr double time12 = 0.1;
-    constexpr double time23 = 0.1;
-    constexpr double time28 = 0.2;
-    const std::array<MixedInputPoint, kMixedMeasurements> input{{
-      mixedHelixPoint(1, 0.2, 0.15, 2., 10.),
-      mixedHelixPoint(2, 0.2, 0.15, 2., 10. + time12),
-      mixedHelixPoint(3, 0.2, 0.15, 2., 10. + time12 + time23),
-      mixedHelixPoint(1, 2.2, 1.3, 2.5, 10.),
-      mixedHelixPoint(2, 2.2, 1.3, 2.5, 10. + time12),
-      mixedHelixPoint(3, 2.2, 1.3, 2.5, 10. + time12 + time23),
-      mixedHelixPoint(8, 2.2, 1.3, 2.5, 10. + time12 + time28),
-      mixedHelixPoint(1, 4.5, 0.25, 2., 10.),
-      mixedHelixPoint(2, 4.5, 0.25, 2., 35. + time12),
-      mixedHelixPoint(3, 4.5, 0.25, 2., 60. + time12 + time23),
-    }};
-
-    frame = test::frameOf(geometry, kMixedMeasurements, [&](std::uint32_t i) { return input[i]; }, [&](std::uint32_t i) { return test::toyTimeBox(input[i].timeNS); }, [&](std::uint32_t /*i*/) { return test::PointVariances{.z = 9.e-6F, .r = 9.e-6F, .rPhi = 9.e-6F}; }, columns, offsets);
   }
-
-  [[nodiscard]] std::uint32_t row(std::uint32_t logical) const { return static_cast<std::uint32_t>(std::ranges::find(columns.clusterIndex, logical) - columns.clusterIndex.begin()); }
-
-  GridGeometry<Mixed> geometry;
-  std::vector<std::uint32_t> offsets;
-  MeasurementStore columns;
-  std::unique_ptr<MixedFrame> frame;
 };
 
 constexpr std::uint32_t kSliceTracks = 4U;
-constexpr std::uint32_t kSliceMeasurements = 3U * kSliceTracks;
 
-class SliceFixture
-{
- public:
+struct SliceFixture : test::FrameFixture<Det> {
   static constexpr VertexConstraint kBeamConstraint = Fixture::kBeamConstraint;
 
-  SliceFixture()
-    : geometry(test::cappedGrid<Det>(140., test::toyGridParameters(), windowParameters(), kBeamConstraint, 16, 8)),
-      offsets(static_cast<std::size_t>(geometry.bucketCount()) + 1U)
+  SliceFixture() : FrameFixture(test::cappedGrid<Det>(140., test::toyGridParameters(), windowParameters(), kBeamConstraint, 16, 8), 3U * kSliceTracks, [](std::uint32_t i) { return helixPoint(i / 3U, static_cast<LayerID>(i % 3U)); }, [](std::uint32_t i) { return test::toyTimeBox(timeNSOf(i / 3U, i % 3U)); }, [](std::uint32_t /*i*/) { return test::PointVariances{.z = 1.e-6F, .r = 2.e-6F, .rPhi = 3.e-6F}; }) {}
+
+  static double timeNSOf(std::uint32_t track, std::uint32_t layer)
   {
     constexpr double flight01 = 0.2; // [ns], a few centimetres at c
     constexpr double flight12 = 0.2;
     // Track 1 crosses the 40 ns block edge: its first hit in the 25-50 ns
     // tick, whose box starts at 17 ns, its others in the next, starting at
     // 42 ns (the toys' boxes, GridTestSupport.h).
-    const std::array<double, kSliceTracks> start{{10., 50. - (0.5 * flight01), 70., 110.}};
-
-    std::array<InputPoint, kSliceMeasurements> input{};
-    std::array<double, kSliceMeasurements> times{};
-    for (std::uint32_t track = 0; track < kSliceTracks; ++track) {
-      for (std::uint32_t layer = 0; layer < 3U; ++layer) {
-        const std::uint32_t logical = logicalIndex(track, layer);
-        input[logical] = helixPoint(track, static_cast<LayerID>(layer));
-        times[logical] = start[track] + (layer == 0U ? 0. : flight01) + (layer == 2U ? flight12 : 0.);
-      }
-    }
-
-    frame = test::frameOf(geometry, kSliceMeasurements, [&](std::uint32_t i) { return input[i]; }, [&](std::uint32_t i) { return test::toyTimeBox(times[i]); }, [&](std::uint32_t /*i*/) { return test::PointVariances{.z = 1.e-6F, .r = 2.e-6F, .rPhi = 3.e-6F}; }, columns, offsets);
+    constexpr std::array<double, kSliceTracks> start{{10., 50. - (0.5 * flight01), 70., 110.}};
+    return start[track] + (layer == 0U ? 0. : flight01) + (layer == 2U ? flight12 : 0.);
   }
-
-  [[nodiscard]] std::uint32_t row(std::uint32_t logical) const { return static_cast<std::uint32_t>(std::ranges::find(columns.clusterIndex, logical) - columns.clusterIndex.begin()); }
-
-  GridGeometry<Det> geometry;
-  std::vector<std::uint32_t> offsets;
-  MeasurementStore columns;
-  std::unique_ptr<Frame> frame;
 };
 
 /// Compare a tracker result with the triplet-stage output that preceded its
@@ -417,24 +336,7 @@ struct TripletStageChecks {
     checkOutputOrder(*mParameters, *mTracklets, permutation, serial);
   }
 
-  void checkBackends() const
-  {
-    const auto theStage = stage(permutation);
-    for (const std::int32_t threads : {1, 2, 4}) {
-      for (const Triplets::Index chunk : {1U, 2U, 3U, 7U, 16U}) {
-        Triplets parallel;
-        const auto parallelPool = std::make_shared<BoundedMemoryResource>();
-        parallel.setMemoryPool(parallelPool);
-        parallel.prepare(permutation.size());
-        detail::TaskArena cpuArena{threads};
-        CpuStage<TripletT> cpu{cpuArena};
-        cpu.setMemoryPool(parallelPool);
-        BOOST_REQUIRE(cpu.run(parallel, chunk, theStage) == StageStatus::kComplete);
-        BOOST_TEST_INFO("threads " << threads << ", chunk " << chunk);
-        BOOST_TEST(sameStageOutput(parallel, serial));
-      }
-    }
-  }
+  void checkBackends() const { checkCpuSchedules(stage(permutation), serial, {1U, 2U, 3U, 7U, 16U}); }
 
  private:
   [[nodiscard]] TripletStage<Layout> stage(const PermutationT& order) const { return {*mParameters, *mSources, *mFrame, *mTracklets, mTargetBounds, order.data(), bounds}; }

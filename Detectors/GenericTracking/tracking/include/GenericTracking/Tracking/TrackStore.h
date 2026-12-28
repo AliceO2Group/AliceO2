@@ -227,9 +227,8 @@ struct CommittedTrack {
     C<std::uint8_t> addedOutward;
     C<std::uint8_t> addedInward;
     C<std::uint8_t> kinks;       ///< the inward pass's
-    C<std::uint8_t> kinkCluster; ///< its last kink's position among its layer rows; kNoKink without
+    C<std::uint8_t> kinkCluster; ///< its last kink's position among its layer rows; `TrackOf::kNoKink` without
   };
-  static constexpr std::uint8_t kNoKink = 0xFFU;
 };
 
 /// Track \a from's fields of \a tracks (a `TrackOf` view) into track \a to
@@ -385,16 +384,20 @@ class TrackStore
   [[nodiscard]] const References& references() const { return mReferences; }
   [[nodiscard]] References& references() { return mReferences; }
   /// \a track's layer rows alone, one per layer, in path order, into \a out
-  /// (a chain's length): how many.
+  /// (a chain's length): how many; std::length_error for more.
   [[nodiscard]] std::uint32_t layerRows(std::uint32_t track, std::span<std::uint32_t, kMaxClusters> out) const
   {
     const auto range = mReferences.range(track);
     const auto records = mReferences.view().records;
     std::uint32_t count = 0U;
     for (std::uint32_t at = range.first; at < range.first + range.count; ++at) {
-      if ((records.role[at] & static_cast<std::uint8_t>(ReferenceRole::kLayerRow)) != 0U) {
-        out[count++] = records.row[at];
+      if ((records.role[at] & static_cast<std::uint8_t>(ReferenceRole::kLayerRow)) == 0U) {
+        continue;
       }
+      if (count == kMaxClusters) {
+        throw std::length_error("a committed track with more layer rows than a chain holds");
+      }
+      out[count++] = records.row[at];
     }
     return count;
   }
@@ -520,12 +523,7 @@ class TrackStore
   {
     // Each matched track's first entry in \a matched.
     std::vector<std::uint32_t> firsts;
-    for (std::uint32_t i = 0; i < matched.size(); ++i) {
-      if (i == 0U || matched[i].track != matched[i - 1U].track) {
-        firsts.push_back(i);
-      }
-    }
-    firsts.push_back(static_cast<std::uint32_t>(matched.size()));
+    trackBegins(matched, firsts);
     const auto n = static_cast<std::uint32_t>(firsts.size() - 1U);
     std::vector<TrackRange> before(n);
     // Whether each entry adds its row: not among the track's references, nor its previous entry's.
@@ -707,8 +705,7 @@ class TrackStore
   {
     const auto mine = mTrackColumns.read(track);
     TrackRecord theirs{};
-    const typename TrackColumns::View one{CommittedTrack::RecordT<memlayout::pointer>{.state = &theirs.state, .outwardState = &theirs.outwardState, .timePS = &theirs.timePS, .widthPS = &theirs.widthPS, .chi2 = &theirs.chi2, .outwardChi2 = &theirs.outwardChi2, .ndf = &theirs.ndf, .status = &theirs.status, .iteration = &theirs.iteration, .addedOutward = &theirs.addedOutward, .addedInward = &theirs.addedInward, .kinks = &theirs.kinks, .kinkCluster = &theirs.kinkCluster}};
-    copyTrackFields(view, track, one, 0U);
+    copyTrackFields(view, track, viewOf<CommittedTrack::RecordT>(theirs), 0U);
     bool same = true;
     // Bit for bit is the comparison asked for: a column's bytes as stored.
     // NOLINTNEXTLINE(bugprone-suspicious-memory-comparison)
@@ -782,19 +779,7 @@ template <DetectorLayout Det>
   for (std::uint32_t track = 0; track < store.size(); ++track) {
     copyTrackFields<true>(view, track, committed, track);
     std::fill(std::begin(view.clusters[track].index), std::end(view.clusters[track].index), ClusterList<kClusters>::kNoCluster);
-    const auto range = store.references().range(track);
-    const auto references = store.references().view().records;
-    std::uint8_t count = 0U;
-    for (std::uint32_t at = range.first; at < range.first + range.count; ++at) {
-      if ((references.role[at] & static_cast<std::uint8_t>(ReferenceRole::kLayerRow)) == 0U) {
-        continue;
-      }
-      if (count == kClusters) {
-        throw std::length_error("a committed track with more layer rows than a chain holds");
-      }
-      view.clusters[track].index[count++] = references.row[at];
-    }
-    view.count[track] = count;
+    view.count[track] = static_cast<std::uint8_t>(store.layerRows(track, view.clusters[track].index));
   }
   return tracks;
 }

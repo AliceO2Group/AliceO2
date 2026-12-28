@@ -159,31 +159,15 @@ BOOST_AUTO_TEST_CASE(TheSerialReferenceDefinesTheCanonicalOutput)
 
 BOOST_AUTO_TEST_CASE(TheCpuBackendMatchesTheSerialReference)
 {
-  constexpr Index kElements = 97;
-  for (const bool uneven : {true, false}) {
+  const auto check = [](const auto& generate) {
     Output serial;
     serial.setMemoryPool(freshPool());
-    serial.prepare(kElements);
-    const StageStatus serialStatus = uneven ? runSerial(serial, generator(kUneven)) : runSerial(serial, generator(kIrregular));
-    BOOST_REQUIRE((serialStatus == StageStatus::kComplete));
-
-    for (const std::int32_t threads : {1, 2, 4}) {
-      for (const Index chunk : {1U, 3U, 8U, 64U, 1000U}) {
-        Output parallel;
-        const auto parallelPool = freshPool();
-        parallel.setMemoryPool(parallelPool);
-        parallel.prepare(kElements);
-        detail::TaskArena cpuArena{threads};
-        Cpu cpu{cpuArena};
-        BOOST_TEST(cpu.maxConcurrency() == threads);
-        cpu.setMemoryPool(parallelPool);
-        const StageStatus status = uneven ? cpu.run(parallel, chunk, generator(kUneven)) : cpu.run(parallel, chunk, generator(kIrregular));
-        BOOST_REQUIRE_MESSAGE(status == StageStatus::kComplete, "threads " << threads << ", chunk " << chunk << ", uneven " << uneven);
-        BOOST_TEST_INFO("threads " << threads << ", chunk " << chunk << ", uneven " << uneven);
-        BOOST_TEST(sameStageOutput(parallel, serial));
-      }
-    }
-  }
+    serial.prepare(97U);
+    BOOST_REQUIRE((runSerial(serial, generate) == StageStatus::kComplete));
+    checkCpuSchedules(generate, serial, {1U, 3U, 8U, 64U, 1000U});
+  };
+  BOOST_TEST_CONTEXT("uneven counts") { check(generator(kUneven)); }
+  BOOST_TEST_CONTEXT("irregular counts") { check(generator(kIrregular)); }
 }
 
 BOOST_AUTO_TEST_CASE(AStagingOverflowGivesTheExactRetrySize)

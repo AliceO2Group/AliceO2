@@ -109,7 +109,7 @@ inline constexpr const char* kClassNames[] = {"own", "swap", "refused", "not-in-
 /// with dashes, a word each, for the `F` lines split at whitespace.
 inline constexpr const char* kEndNames[] = {"no-target", "holes", "no-row", "capacity"};
 
-template <DetectorLayout Det, typename Material>
+template <DetectorLayout Det>
 class FollowAnatomy
 {
  public:
@@ -127,7 +127,7 @@ class FollowAnatomy
 
   /// One iteration of the tracking, seen by its observer.
   template <typename Observation>
-  void observe(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  void observe(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     // One run's steps: a repetition writes its own from the start.
     if (iteration.iteration == 0U) {
@@ -149,7 +149,7 @@ class FollowAnatomy
     // The follow as the iteration ran it, on the mask as the follow read it:
     // the tracker's copy, taken with the starting states.
     std::vector<std::uint8_t> used(iteration.followUsed.begin(), iteration.followUsed.end());
-    withFollowStage(iteration, parameters, frame, geometry, propagator, used.data(), mWidths.data(), mCells.view(), iteration.trackOffset, [&](const auto& stage) { replay(stage, used, iteration, parameters, frame, geometry, material, propagator); });
+    withFollow(iteration, parameters, frame, geometry, propagator, used.data(), mWidths.data(), mCells.view(), iteration.trackOffset, [&](const auto& refollow) { replay(refollow, used, iteration, parameters, frame, geometry, propagator); });
   }
 
   /// Why the directions of the correct roads ended (`--follow-stops`): per
@@ -177,14 +177,13 @@ class FollowAnatomy
     const IterationParameters<Det>* parameters = nullptr;
     const TimeFrame<Det>* frame = nullptr;
     const TrackingGeometry<Det>* geometry = nullptr;
-    const Material* material = nullptr;
     const Propagator* propagator = nullptr;
     const std::vector<std::uint8_t>* used = nullptr;
   };
 
-  /// The iteration's follow again, through its \a stage reading \a used.
-  template <typename Stage, typename Observation>
-  void replay(const Stage& stage, const std::vector<std::uint8_t>& used, const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  /// The iteration's follow again, by \a refollow (`withFollow`) reading \a used.
+  template <typename Refollow, typename Observation>
+  void replay(const Refollow& refollow, const std::vector<std::uint8_t>& used, const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     const auto view = std::as_const(*iteration.tracks).view();
     const auto trackCount = static_cast<std::uint32_t>(std::min(iteration.followKept.size(), iteration.proposals.size()));
@@ -198,18 +197,15 @@ class FollowAnatomy
       // The track's selected record, which the follow started from.
       const auto record = iteration.followKept[i];
       const std::uint32_t before = iteration.followStartCount[record];
-      ClusterList<kMaxClusters> road;
-      std::ranges::fill(road.index, ClusterList<kMaxClusters>::kNoCluster);
-      for (std::uint32_t at = 0; at < before; ++at) {
-        road.index[at] = view.clusters[track].index[kept.inwardCount + at];
-      }
-      const auto particle = goodParticle(mTruth->rows, std::span<const std::uint32_t>{road.index, before});
+      const std::span<const std::uint32_t> roadRows{view.clusters[track].index + kept.inwardCount, before};
+      const auto particle = goodParticle(mTruth->rows, roadRows);
       if (particle == kNoTrackParticle) {
         continue;
       }
       FollowWalk inward;
       FollowWalk outward;
-      const auto proposal = recordFollow(stage, iteration.followStartInner[record], iteration.followStart[record], inwardStartOf(propagator, parameters, geometry, frame, iteration.followStartInner[record], road.index[0]), road, before, inward, outward);
+      const auto road = paddedRoad<kMaxClusters>(roadRows);
+      const auto proposal = recordFollow(refollow, iteration.followStartInner[record], iteration.followStart[record], road, before, inward, outward);
       const Context context{
         .iteration = iteration.iteration,
         .track = track,
@@ -217,7 +213,6 @@ class FollowAnatomy
         .parameters = &parameters,
         .frame = &frame,
         .geometry = &geometry,
-        .material = &material,
         .propagator = &propagator,
         .used = &used,
       };
@@ -241,12 +236,12 @@ class FollowAnatomy
     BoundTrackState updated;
     CovarianceFactors updatedFactors;
     Scalar chi2 = 0.F;
-    if (followUpdateAt(*context.propagator, *context.parameters, *context.geometry, *context.material, state, factors, measurement, direction, updated, updatedFactors, chi2)) {
+    if (followUpdateAt(*context.propagator, *context.parameters, *context.geometry, state, factors, measurement, direction, updated, updatedFactors, chi2)) {
       result[0] = chi2;
     }
     BoundTrackState predicted;
     CovarianceFactors predictedFactors;
-    if (followStepTo(*context.propagator, *context.parameters, *context.geometry, *context.material, state, factors, context.geometry->planeOf(measurement), direction, predicted, predictedFactors)) {
+    if (followStepTo(*context.propagator, *context.parameters, *context.geometry, state, factors, context.geometry->planeOf(measurement), direction, predicted, predictedFactors)) {
       covarianceFromFactors(predictedFactors, predicted.cov);
       result[1] = (measurement.loc0 - predicted.loc0()) / std::sqrt(predicted.variance(kLoc0) + measurement.varLoc0);
       result[2] = (measurement.loc1 - predicted.loc1()) / std::sqrt(predicted.variance(kLoc1) + measurement.varLoc1);

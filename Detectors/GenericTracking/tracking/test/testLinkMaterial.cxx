@@ -22,6 +22,7 @@
 #include "GenericTracking/Tracking/TrackingSurface.h"
 
 #include "BandMaterial.h"
+#include "GridTestSupport.h"
 #include "ToyBarrel4Disc8.h"
 #include "ToyBarrel8.h"
 
@@ -58,24 +59,14 @@ BOOST_AUTO_TEST_CASE(ACurvedStepsBandsTakeTheTracksIncidence, *boost::unit_test:
   state.par[kTheta] = 1.55F;
   state.par[kQOverP] = 1.F / 0.1F;
   state.surface = kInvalidSensorID;
-  const auto crossing = [&](BoundTrackState& s, LayerID layer, const TrackingSurface& from) {
-    for (SensorID id = firstSensorOfLayer<Barrel>(layer); id < firstSensorOfLayer<Barrel>(static_cast<LayerID>(layer + 1)); ++id) {
-      BoundTrackState probe = s;
-      if (propagate(prop, probe, from, tracking->surface(id), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-        s = probe;
-        return true;
-      }
-    }
-    return false;
-  };
   const auto origin = beamLinePlane(0.F, 0.F, state.phi());
   state.surface = origin.id;
-  BOOST_REQUIRE(crossing(state, 0, origin));
+  BOOST_REQUIRE(test::crossLayer(prop, *tracking, origin, state, 0));
   for (LayerID layer = 1; layer <= 6; ++layer) {
-    BOOST_REQUIRE(crossing(state, layer, tracking->surface(state.surface)));
+    BOOST_REQUIRE(test::crossLayer(prop, *tracking, tracking->surface(state.surface), state, layer));
   }
   const BoundTrackState at6 = state;
-  BOOST_REQUIRE(crossing(state, 7, tracking->surface(state.surface)));
+  BOOST_REQUIRE(test::crossLayer(prop, *tracking, tracking->surface(state.surface), state, 7));
   const BoundTrackState at7 = state;
   Scalar start[3];
   Scalar end[3];

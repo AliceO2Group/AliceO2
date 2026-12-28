@@ -58,6 +58,20 @@ GPUhdi() void fillN(T* to, std::size_t n, const V& value)
   }
 }
 
+/// u^T C v over \a n entries of u and v, C's entry (a, b) \a at(a, b): a
+/// projection's variance, or two projections' covariance.
+template <typename U, typename V, typename At>
+[[nodiscard]] GPUhdi() double quadraticForm(const U& u, const V& v, std::uint32_t n, const At& at)
+{
+  double sum = 0.;
+  for (std::uint32_t a = 0; a < n; ++a) {
+    for (std::uint32_t b = 0; b < n; ++b) {
+      sum += static_cast<double>(u[a]) * at(a, b) * static_cast<double>(v[b]);
+    }
+  }
+  return sum;
+}
+
 /// q/p's numerator for a particle of \a charge: |q|, 1 for a neutral one
 /// (its q/p is 1/p).
 [[nodiscard]] GPUhdi() double numeratorOf(double charge) { return !exactlyEqual(charge, 0.) ? o2::gpu::CAMath::Abs(charge) : 1.; }

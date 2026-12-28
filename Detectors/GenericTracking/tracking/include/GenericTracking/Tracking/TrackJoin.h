@@ -149,8 +149,8 @@ GPUhdi() bool pairAdmitted(const TimeFrame<Det>& frame, const TrackingGeometry<D
   if ((innerLayers & outerLayers) != 0U || std::uint32_t{tracks.count[inner]} + tracks.count[outer] > maxChainLayers<Det>) {
     return false;
   }
-  const TimeEstPS innerBox{.start = tracks.timePS[inner], .width = tracks.widthPS[inner]};
-  const TimeEstPS outerBox{.start = tracks.timePS[outer], .width = tracks.widthPS[outer]};
+  const auto innerBox = timeBoxAt(tracks, inner);
+  const auto outerBox = timeBoxAt(tracks, outer);
   return innerBox.isCompatible(outerBox) && (tracks.outwardState[inner].qOverP() > 0.F) == (tracks.state[outer].qOverP() > 0.F);
 }
 
@@ -216,7 +216,7 @@ struct Find {
     }
     const auto& measurements = frame->measurements();
     const auto& own = parameters[tracks.iteration[piece]];
-    const TimeEstPS box{.start = tracks.timePS[piece], .width = tracks.widthPS[piece]};
+    const auto box = timeBoxAt(tracks, piece);
     const auto pieceLayers = rowLayers(measurements, *geometry, tracks.clusters[piece].index, tracks.count[piece]);
     for (std::int32_t side = 0; side < 2; ++side) {
       const bool inward = side == 0;

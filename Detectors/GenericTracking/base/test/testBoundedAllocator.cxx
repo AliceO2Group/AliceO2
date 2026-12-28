@@ -16,7 +16,10 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <memory>
 #include <stdexcept>
 
 using namespace o2::gtrk;
@@ -135,6 +138,48 @@ BOOST_AUTO_TEST_CASE(ResizeReusesCapacityAndHonorsResourceChanges)
   resizeBoundedVector(values, 4, &second);
   BOOST_CHECK(values.get_allocator().resource() == &second);
   BOOST_CHECK_EQUAL(first.getUsedMemory(), 0U);
+}
+
+/// Memory that holds `kHeld` in every byte.
+class HeldMemory final : public std::pmr::memory_resource
+{
+ public:
+  static constexpr std::uint8_t kHeld = 0x5AU;
+
+ private:
+  void* do_allocate(std::size_t bytes, std::size_t alignment) final
+  {
+    return std::memset(std::pmr::new_delete_resource()->allocate(bytes, alignment), kHeld, bytes);
+  }
+  void do_deallocate(void* p, std::size_t bytes, std::size_t alignment) final { std::pmr::new_delete_resource()->deallocate(p, bytes, alignment); }
+  [[nodiscard]] bool do_is_equal(const std::pmr::memory_resource& other) const noexcept final { return this == &other; }
+};
+
+/// An element with a default member initialiser, which must not run either.
+struct Initialised {
+  std::uint32_t value = 7U;
+};
+
+BOOST_AUTO_TEST_CASE(ElementsToRewriteAreLeftAsTheMemoryHoldsThem)
+{
+  constexpr std::uint32_t kHeld = 0x5A5A5A5AU;
+  BoundedMemoryResource pool{std::make_unique<HeldMemory>()};
+  BoundedVector<Initialised> values{&pool};
+  resizeBoundedVector(values, 4);
+  BOOST_CHECK(std::ranges::all_of(values, [](const Initialised& element) { return element.value == kHeld; }));
+  BOOST_CHECK_EQUAL(pool.getUsedMemory(), 4U * sizeof(Initialised));
+  // Grown past the capacity: the old elements move, the added ones stay unwritten.
+  for (auto& element : values) {
+    element.value = 1U;
+  }
+  resizeUnwritten(values, 9);
+  BOOST_REQUIRE_EQUAL(values.size(), 9U);
+  for (std::uint32_t i = 0; i < values.size(); ++i) {
+    BOOST_CHECK_EQUAL(values[i].value, i < 4U ? 1U : kHeld);
+  }
+  // A plain resize writes what it adds.
+  values.resize(20);
+  BOOST_CHECK_EQUAL(values.back().value, 7U);
 }
 
 BOOST_AUTO_TEST_CASE(NestedVectorsAndArraysRetainLegacyClearSemantics)

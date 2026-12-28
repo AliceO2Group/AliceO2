@@ -1440,9 +1440,8 @@ class Tracker
 
   /// The triplet stage, its staged triplets kept only where they are on a
   /// triplet path of the iteration's minClusters: the bounds built from the staged triplets, then each chunk's
-  /// compacted before the place. The others make no neighbour, as element or
-  /// as predecessor (NeighbourStage.h), and in a low-pT pass they are most of
-  /// the triplets.
+  /// compacted before the place. The others belong to no road of minClusters,
+  /// and in a low-pT pass they are most of the triplets.
   template <typename Stage>
   struct OnPathTriplets {
     Tracker* tracker = nullptr;

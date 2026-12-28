@@ -159,6 +159,27 @@ template <DetectorLayout Det, typename Columns>
   return {.loc0 = dotOf(chord, plane.normal) < 0.F ? -loc0 : loc0, .loc1 = CAMath::Abs(dotOf(chord, plane.axis1)) / length};
 }
 
+/// What the networks read of a track's state.
+struct StateInputs {
+  Scalar pt = 0.F; ///< [GeV]
+  Scalar relErrQOverP = 0.F;
+  Scalar absEta = 0.F;
+  Scalar sinTheta = 0.F;
+};
+
+[[nodiscard]] GPUhdi() StateInputs stateInputs(const BoundTrackState& state)
+{
+  using o2::gpu::CAMath;
+  Scalar sinTheta = 0.F;
+  Scalar cosTheta = 0.F;
+  sincosOf(state.theta(), sinTheta, cosTheta);
+  const Scalar absQOverP = CAMath::Abs(state.qOverP());
+  return {.pt = absQOverP > 0.F ? CAMath::Abs(sinTheta) / absQOverP : 0.F,
+          .relErrQOverP = absQOverP > 0.F ? CAMath::Sqrt(CAMath::Max(state.variance(kQOverP), 0.F)) / absQOverP : 0.F,
+          .absEta = logOf((1.F + CAMath::Abs(cosTheta)) / CAMath::Abs(sinTheta)),
+          .sinTheta = sinTheta};
+}
+
 /// The inputs of record \a record of \a records, at \a rank of \a nRanked in
 /// the quality order, into \a inputs; \a places its rows' places.
 template <DetectorLayout Det, typename Records>
@@ -166,19 +187,15 @@ GPUhdi() void fillInputs(const Records& records, std::uint32_t record, std::uint
 {
   using o2::gpu::CAMath;
   const std::uint32_t count = records.count[record];
-  const auto& state = records.outwardState[record];
-  const Scalar absQOverP = CAMath::Abs(state.qOverP());
+  const auto state = stateInputs(records.outwardState[record]);
   // The state's five parameters less than the clusters' two coordinates each.
   const std::int32_t dof = CAMath::Max((2 * static_cast<std::int32_t>(count)) - 5, 1);
   inputs[kInputChi2PerDof] = records.chi2[record] / static_cast<Scalar>(dof);
-  Scalar sinTheta = 0.F;
-  Scalar cosTheta = 0.F;
-  sincosOf(state.theta(), sinTheta, cosTheta);
-  inputs[kInputPt] = absQOverP > 0.F ? CAMath::Abs(sinTheta) / absQOverP : 0.F;
-  inputs[kInputRelErrQOverP] = absQOverP > 0.F ? CAMath::Sqrt(CAMath::Max(state.variance(kQOverP), 0.F)) / absQOverP : 0.F;
+  inputs[kInputPt] = state.pt;
+  inputs[kInputRelErrQOverP] = state.relErrQOverP;
   inputs[kInputCount] = static_cast<float>(count);
   inputs[kInputKinks] = static_cast<float>(records.kinks[record] + records.allowance[record]);
-  inputs[kInputAbsEta] = logOf((1.F + CAMath::Abs(cosTheta)) / CAMath::Abs(sinTheta));
+  inputs[kInputAbsEta] = state.absEta;
   inputs[kInputRankFraction] = static_cast<float>(rank) / static_cast<float>(nRanked);
   for (std::uint32_t input = kInputFirstLayer; input < kNTrackSelectionInputs<Det>; ++input) {
     inputs[input] = 0.F;
@@ -239,8 +256,8 @@ void scoreRecords(const TrackSelectionModel& model, const Records& records, std:
       offsets[rank + 1U] = offsets[rank] + records.count[ranked[rank]];
     }
     BoundedVector<std::uint64_t> keys(std::pmr::polymorphic_allocator<std::uint64_t>{pool});
-    keys.resize(offsets[nRanked]);
-    places.resize(std::size_t{nRanked} * K);
+    resizeBoundedVector(keys, offsets[nRanked]);
+    resizeBoundedVector(places, std::size_t{nRanked} * K);
     forEachTask(tasks(nRanked), [&](Index task) {
       for (Index rank = task * kScoreBatch; rank < std::min((task + 1U) * kScoreBatch, nRanked); ++rank) {
         const Index record = ranked[rank];

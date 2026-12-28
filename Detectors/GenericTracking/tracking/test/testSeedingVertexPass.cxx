@@ -29,8 +29,6 @@
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
-#include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -45,41 +43,8 @@ namespace
 {
 
 using namespace toybarrel8;
+using namespace toybarrel8::collisions;
 using Pass = SeedingVertexPass<Det>;
-
-/// Two collisions of eight tracks each, 500 ns apart, every track 0.5 to 2.6
-/// GeV from the origin.
-constexpr std::uint32_t kCollisions = 2U;
-constexpr std::uint32_t kTracksPerCollision = 8U;
-constexpr std::uint32_t kTracks = kCollisions * kTracksPerCollision;
-constexpr std::array<double, kCollisions> kStartNS{37., 537.};
-constexpr double kDurationNS = 600.;
-
-std::vector<Hit> hits()
-{
-  std::vector<Hit> result;
-  for (std::uint32_t track = 0; track < kTracks; ++track) {
-    const auto k = static_cast<double>(track);
-    const double pt = 0.5 + (0.3 * static_cast<double>(track % kTracksPerCollision));
-    const auto one = sensorHelixHits(std::fmod(0.3 + (2.1 * k), kTwoPi<double>), 0.03 * std::cos(1.3 * k), pt, kStartNS[track / kTracksPerCollision]);
-    BOOST_REQUIRE(one.size() == kLayers);
-    result.insert(result.end(), one.begin(), one.end());
-  }
-  return result;
-}
-
-/// The pass: the beam line, the three innermost layers, no holes, 0.3 GeV.
-IterationSettings passSettings()
-{
-  auto settings = iterationSettings();
-  settings.windows.minPtGeV = 0.3;
-  settings.minClusters = 3;
-  settings.maxKinks = 0;
-  settings.skipLinks = false;
-  settings.layerMask = 0b111U;
-  settings.follow = false;
-  return settings;
-}
 
 const LinkMaterial<Det>& noScattering() { return noMaterial<Det>(); }
 
@@ -94,39 +59,15 @@ Pass::Result findVertices(const Fixture& fixture, std::int32_t threads, std::int
   return result;
 }
 
-/// A track as compared: its iteration, its rows and its chi2's bits.
-struct Found {
-  std::uint8_t iteration = 0U;
-  std::vector<std::uint32_t> rows;
-  std::uint32_t chi2 = 0U;
-  bool operator==(const Found&) const = default;
-};
-
 /// The tracks of two seeding-vertex iterations, at 1 and 0.3 GeV, seeded from
 /// \a vertices.
 std::vector<Found> trackFrom(const Fixture& fixture, std::span<const SeedingVertex> vertices)
 {
-  auto first = iterationSettings();
-  first.vertexSource = VertexSource::kSeedingVertices;
-  auto second = first;
-  second.windows.minPtGeV = 0.3;
-  const std::vector<IterationSettings> settings{first, second};
-  Tracker<Det> tracker{settings, Fixture::kBeamConstraint, noScattering(), std::make_shared<BoundedMemoryResource>(), 2U, 1};
+  Tracker<Det> tracker{iterated::iterations(VertexSource::kSeedingVertices), Fixture::kBeamConstraint, noScattering(), std::make_shared<BoundedMemoryResource>(), 2U, 1};
   tracker.setTrackModel(trackingGeometry(), Propagator{});
   const auto result = tracker.run(*fixture.frame, tracker.planTimeframe(*fixture.frame, frameBounds(*fixture.frame), vertices, 3));
   BOOST_REQUIRE(result.status == StageStatus::kComplete);
-  std::vector<Found> tracks;
-  tracks.reserve(result.store->size());
-  const auto view = result.store->tracks().view();
-  for (std::uint32_t i = 0; i < result.store->size(); ++i) {
-    const auto rows = result.store->rows(i);
-    tracks.push_back({
-      .iteration = view.iteration[i],
-      .rows = {rows.begin(), rows.end()},
-      .chi2 = std::bit_cast<std::uint32_t>(view.chi2[i]),
-    });
-  }
-  return tracks;
+  return found(result);
 }
 
 } // namespace

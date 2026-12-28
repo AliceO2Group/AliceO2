@@ -49,6 +49,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory_resource>
 #include <new>
 #include <span>
 #include <vector>
@@ -80,6 +81,10 @@ struct VertexFitDiagnostics {
 class WorkspaceBuffer
 {
  public:
+  WorkspaceBuffer() = default;
+  /// Its memory from \a pool.
+  explicit WorkspaceBuffer(std::pmr::memory_resource& pool) : mWords(&pool) {}
+
   /// \a bytes of it.
   [[nodiscard]] std::span<std::byte> take(std::size_t bytes)
   {
@@ -91,7 +96,7 @@ class WorkspaceBuffer
   }
 
  private:
-  std::vector<std::max_align_t> mWords;
+  std::pmr::vector<std::max_align_t> mWords;
 };
 
 } // namespace o2::gtrk

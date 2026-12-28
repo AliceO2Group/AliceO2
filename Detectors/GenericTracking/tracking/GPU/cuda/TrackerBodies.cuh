@@ -446,9 +446,7 @@ struct FlatTripletWalk {
   GPUdi() void fill(std::uint32_t element, std::uint32_t position, Sink& sink) const
   {
     typename FlatTripletChunk<Det>::Context context;
-    if (!walk.prepareFirst(element, context)) {
-      return; // no candidates: the context is never read
-    }
+    walk.prepareFirst(element, context);
     chunk.contexts[position - chunk.sourceBegin] = context;
     const auto one = [&](std::uint32_t candidateIndex) { sink.put(candidateIndex, position); };
     walk.forEachWindowCandidate(context, one);

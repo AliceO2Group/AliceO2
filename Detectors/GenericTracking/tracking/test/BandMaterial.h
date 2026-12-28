@@ -232,13 +232,15 @@ template <DetectorLayout Det>
   return table;
 }
 
-/// The same with \a x2X0 in every layer's band.
+/// The same with \a x2X0, and \a xRho, in every layer's band.
 template <DetectorLayout Det>
-[[nodiscard]] std::unique_ptr<LinkMaterial<Det>> bandMaterial(double x2X0, std::span<const ThinCylinder> cylinders = {}, Interval vertexZ = {.low = -20., .high = 20.})
+[[nodiscard]] std::unique_ptr<LinkMaterial<Det>> bandMaterial(double x2X0, std::span<const ThinCylinder> cylinders = {}, Interval vertexZ = {.low = -20., .high = 20.}, double xRho = 0.)
 {
   std::array<double, static_cast<std::size_t>(Detector<Det>::nLayers)> layers;
+  std::array<double, static_cast<std::size_t>(Detector<Det>::nLayers)> layersRho;
   layers.fill(x2X0);
-  return bandMaterial<Det>(layers, cylinders, vertexZ);
+  layersRho.fill(xRho);
+  return bandMaterial<Det>(layers, cylinders, vertexZ, layersRho);
 }
 
 /// The share of layer \a layer's band in front of \a point (its depth in the

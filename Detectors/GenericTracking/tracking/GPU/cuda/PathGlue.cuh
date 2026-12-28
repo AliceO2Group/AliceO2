@@ -138,7 +138,7 @@ template <DetectorLayout Det>
   }
   algorithms::forEach(runtime, stream, total, algorithms::GatherColumns<TripletConstView, DeviceColumns<TripletT>::View>{view, indices.data(), kept.view()});
   kept.setSize(total);
-  algorithms::forEach(runtime, stream, static_cast<std::uint32_t>(bounds.layerElements.size()), path_detail::LayerTriplets{bounds.layerElements.data(), kept.offsets().data(), bounds.layerTriplets.data()});
+  algorithms::forEach(runtime, stream, static_cast<std::uint32_t>(bounds.layerElements.size()), algorithms::Gather<std::uint32_t>{.from = kept.offsets().data(), .indices = bounds.layerElements.data(), .to = bounds.layerTriplets.data()});
   return StageStatus::kComplete;
 }
 } // namespace o2::gtrk::gpu::GTRK_BACKEND_NAMESPACE::glue

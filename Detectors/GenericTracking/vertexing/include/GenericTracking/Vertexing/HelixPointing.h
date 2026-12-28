@@ -146,15 +146,7 @@ template <typename Material>
   out.residual = {local[0].v - target[0], local[1].v - target[1]};
   // The state's covariance onto the crossing (J C J^T), the point's onto the
   // plane's axes, the scattering across the flight.
-  const auto propagated = [&](const D& u, const D& v) {
-    double sum = 0.;
-    for (std::uint32_t k = 0; k < 6; ++k) {
-      for (std::uint32_t l = 0; l < 6; ++l) {
-        sum += u.d[k] * covariance[covIndex(k, l)] * v.d[l];
-      }
-    }
-    return sum;
-  };
+  const auto propagated = [&](const D& u, const D& v) { return decay_fit_detail::quadraticForm(u.d, v.d, 6, [&](std::uint32_t k, std::uint32_t l) { return covariance[covIndex(k, l)]; }); };
   double sinAt = 0.;
   double cosAt = 1.;
   sincosOf(to[3].v, sinAt, cosAt);

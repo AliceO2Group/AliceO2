@@ -334,11 +334,7 @@ struct ProposePartners {
       return false;
     };
     // A track with no row on a layer whose sensors overlap has no partner.
-    bool anyLayer = false;
-    for (std::uint8_t k = 0; k < count; ++k) {
-      anyLayer = anyLayer || ((overlapLayers<Det> >> geometry->surface(columns.surface[rows.index[k]]).layer) & 1U) != 0U;
-    }
-    if (!anyLayer) {
+    if ((rowLayers(columns, *geometry, rows.index, count) & overlapLayers<Det>) == 0U) {
       return;
     }
     overlap::RowStates<kChainLayers> states;
@@ -348,7 +344,7 @@ struct ProposePartners {
     if (fit.failedPass == FitPass::kOutward) {
       return;
     }
-    const TimeEstPS box{.start = tracks.timePS[track], .width = tracks.widthPS[track]};
+    const auto box = timeBoxAt(tracks, track);
     const Scalar nSigma = sqrtOf(parameters->clusterChi2Max);
     for (std::uint8_t k = 0; k < count; ++k) {
       if (states.pass[k] == 0U) {
@@ -414,13 +410,9 @@ struct ProposePartners {
         // Its rows about the crossing.
         Scalar point[3]{};
         surfaceToGlobal(plane, at.loc0(), at.loc1(), point);
-        const Scalar x = point[0] - parameters->beamX;
-        const Scalar y = point[1] - parameters->beamY;
-        const Scalar r = hypotOf(x, y);
         CandidateWindow window = timeWindow(box, maxWidthPS[layer]);
-        window.phiCentre = azimuth(x, y);
+        const Scalar r = follow::aboutBeamLine(*parameters, layer, point, window.phiCentre, window.secondCentre);
         window.phiHalfWidth = Math::Min(spread / r, kPi<Scalar>);
-        window.secondCentre = secondCoordinate<Det>(layer, r, point[2]);
         window.secondHalfWidth = spread;
         const auto towards = crossed.pathLength > 0.F ? PropagationDirection::kForward : PropagationDirection::kBackward;
         Record best{};
@@ -739,16 +731,13 @@ class OverlapPartners
       mPartners.clear();
       resizeBoundedVector(mOffsets, 1U, mMemoryPool.get());
       mOffsets[0] = 0U;
-      std::vector<std::uint32_t> listed;
-      std::vector<std::uint32_t> offsets{0U};
-      for (std::uint32_t at = 0; at < claims.size(); ++at) {
-        if (at == 0U || claims[at].track != claims[at - 1U].track) {
-          listed.push_back(claims[at].track);
-          offsets.push_back(offsets.back());
-        }
-        ++offsets.back();
+      std::vector<std::uint32_t> offsets;
+      trackBegins(claims, offsets);
+      const auto m = static_cast<std::uint32_t>(offsets.size() - 1U);
+      std::vector<std::uint32_t> listed(m);
+      for (std::uint32_t e = 0; e < m; ++e) {
+        listed[e] = claims[offsets[e]].track;
       }
-      const auto m = static_cast<std::uint32_t>(listed.size());
       std::vector<std::uint32_t> rows(claims.size());
       std::vector<Scalar> paths(claims.size());
       for (std::uint32_t at = 0; at < claims.size(); ++at) {

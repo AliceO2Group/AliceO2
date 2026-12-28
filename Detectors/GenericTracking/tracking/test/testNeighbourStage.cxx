@@ -142,7 +142,7 @@ Levels sweepLevels(const Triplets& triplets, const NeighbourOutput& neighbours, 
   Levels result;
   if (threads == 0) {
     result.sweeps = fixedPointLevels(
-      [](std::uint32_t elements, const LevelUpdate& update) {
+      [](std::uint32_t elements, const auto& update) {
         for (std::uint32_t element = 0; element < elements; ++element) {
           update(element);
         }
@@ -152,7 +152,7 @@ Levels sweepLevels(const Triplets& triplets, const NeighbourOutput& neighbours, 
     detail::TaskArena cpuArena{threads};
     CpuStage<NeighbourT> cpu{cpuArena};
     cpu.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-    result.sweeps = fixedPointLevels([&](std::uint32_t elements, const LevelUpdate& update) { cpu.forEachElement(elements, chunk, update); }, neighbours, copy);
+    result.sweeps = fixedPointLevels([&](std::uint32_t elements, const auto& update) { cpu.forEachElement(elements, chunk, update); }, neighbours, copy);
   }
   const auto view = copy.view();
   result.level.assign(view.level, view.level + copy.size());
@@ -230,54 +230,54 @@ struct PathBounds {
   }
 };
 
-/// Tracklets, triplets, the end index and the neighbours of \a fixture's
-/// whole timeframe, with the tracker's path bounds; \a tracker owns the
-/// tracklets and triplets.
-void buildNeighbours(const Fixture& fixture, const IterationParameters<Det>& parameters, Controller& tracker, TripletEndIndex& ending, NeighbourOutput& neighbours, const TrackletOutput*& tracklets, const Triplets*& triplets)
-{
-  const Frame::TimeSlice slice{*fixture.frame, fixture.geometry.allBlocks(), 0};
-  BOOST_REQUIRE(tracker.beginTimeframe(*fixture.frame) == StageStatus::kComplete);
-  const auto result = test::runSlice(tracker, 0U, *fixture.frame, slice, {});
-  BOOST_REQUIRE(result.status == StageStatus::kComplete);
-  tracklets = result.tracklets;
-  triplets = result.triplets;
-  ending.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-  BOOST_REQUIRE(ending.build(tracklets->size(), *triplets, SerialForEach{}, std::numeric_limits<std::uint32_t>::max()) == StageStatus::kComplete);
+/// The tracker's run over \a fixture's whole timeframe, and on its tracklets
+/// and triplets the stage by hand: the end index, the path bounds at
+/// \a pathClusters clusters and the serial reference's neighbours.
+struct NeighbourRun {
+  NeighbourRun(const Fixture& fixture, std::uint32_t pathClusters) : frame(fixture.frame.get())
+  {
+    const Frame::TimeSlice slice{*frame, fixture.geometry.allBlocks(), 0};
+    BOOST_REQUIRE(tracker.beginTimeframe(*frame) == StageStatus::kComplete);
+    const auto result = test::runSlice(tracker, 0U, *frame, slice, {});
+    BOOST_REQUIRE(result.status == StageStatus::kComplete);
+    BOOST_REQUIRE(result.neighbours != nullptr);
+    tracklets = result.tracklets;
+    triplets = result.triplets;
+    trackerNeighbours = result.neighbours;
+    ending.setMemoryPool(std::make_shared<BoundedMemoryResource>());
+    BOOST_REQUIRE(ending.build(tracklets->size(), *triplets, SerialForEach{}, std::numeric_limits<std::uint32_t>::max()) == StageStatus::kComplete);
+    bounds = paths.build(parameters, pathClusters, tracker.sources(), *tracklets, *triplets);
+    neighbours.setMemoryPool(std::make_shared<BoundedMemoryResource>());
+    neighbours.prepare(triplets->size());
+    BOOST_REQUIRE(runSerial(neighbours, stage()) == StageStatus::kComplete);
+  }
+
+  [[nodiscard]] NeighbourStage<Det> stage() const { return {parameters, *frame, *tracklets, *triplets, ending, bounds}; }
+
+  const Frame* frame;
+  IterationParameters<Det> parameters = defaultParameters();
+  Controller tracker{iterationSettings(), Fixture::kBeamConstraint, noMaterial<Det>(), std::make_shared<BoundedMemoryResource>(), 2U, 2};
+  const TrackletOutput* tracklets = nullptr;
+  const Triplets* triplets = nullptr;
+  const NeighbourOutput* trackerNeighbours = nullptr;
+  TripletEndIndex ending;
   PathBounds paths;
-  const auto bounds = paths.build(parameters, parameters.minClusters, tracker.sources(), *tracklets, *triplets);
-  const NeighbourStage<Det> stage{parameters, *fixture.frame, *tracklets, *triplets, ending, bounds};
-  neighbours.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-  neighbours.prepare(triplets->size());
-  BOOST_REQUIRE(runSerial(neighbours, stage) == StageStatus::kComplete);
-}
+  TrackletPathBounds bounds;
+  NeighbourOutput neighbours;
+};
 
 } // namespace
 
 BOOST_AUTO_TEST_CASE(NeighboursMatchBruteForceAndEveryTrueChainIsLinked)
 {
   const Fixture fixture{neighbourHits()};
-  const Frame::TimeSlice slice{*fixture.frame, fixture.geometry.allBlocks(), 0};
-  const auto& scattering = noMaterial<Det>();
-  const auto parameters = iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, scattering);
-  Controller tracker{iterationSettings(), Fixture::kBeamConstraint, scattering, std::make_shared<BoundedMemoryResource>(), 2U, 2};
-  BOOST_REQUIRE(tracker.beginTimeframe(*fixture.frame) == StageStatus::kComplete);
-  const auto result = test::runSlice(tracker, 0U, *fixture.frame, slice, {});
-  BOOST_REQUIRE(result.status == StageStatus::kComplete);
-  const auto& tracklets = *result.tracklets;
-  const auto& triplets = *result.triplets;
-  BOOST_REQUIRE(triplets.size() > 0U);
-
-  TripletEndIndex ending;
-  ending.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-  BOOST_REQUIRE(ending.build(tracklets.size(), triplets, SerialForEach{}, std::numeric_limits<std::uint32_t>::max()) == StageStatus::kComplete);
   // At 3 clusters no triplet path is too short: the stage's own cut alone.
-  PathBounds paths;
-  const auto bounds = paths.build(parameters, 3U, tracker.sources(), tracklets, triplets);
-  const NeighbourStage<Det> stage{parameters, *fixture.frame, tracklets, triplets, ending, bounds};
-  NeighbourOutput serial;
-  serial.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-  serial.prepare(triplets.size());
-  BOOST_REQUIRE(runSerial(serial, stage) == StageStatus::kComplete);
+  const NeighbourRun run{fixture, 3U};
+  const auto& parameters = run.parameters;
+  const auto& tracklets = *run.tracklets;
+  const auto& triplets = *run.triplets;
+  const auto& serial = run.neighbours;
+  BOOST_REQUIRE(triplets.size() > 0U);
 
   // Brute force: every pair T1, T2 with T1.second == T2.first, the whole cut,
   // predecessors in arena order.
@@ -345,20 +345,7 @@ BOOST_AUTO_TEST_CASE(NeighboursMatchBruteForceAndEveryTrueChainIsLinked)
     }
   }
 
-  for (const std::int32_t threads : {1, 2, 4}) {
-    for (const NeighbourOutput::Index chunk : {1U, 2U, 3U, 7U, 16U}) {
-      NeighbourOutput parallel;
-      const auto parallelPool = std::make_shared<BoundedMemoryResource>();
-      parallel.setMemoryPool(parallelPool);
-      parallel.prepare(triplets.size());
-      detail::TaskArena cpuArena{threads};
-      CpuStage<NeighbourT> cpu{cpuArena};
-      cpu.setMemoryPool(parallelPool);
-      BOOST_REQUIRE(cpu.run(parallel, chunk, stage) == StageStatus::kComplete);
-      BOOST_TEST_INFO("threads " << threads << ", chunk " << chunk);
-      BOOST_TEST(sameStageOutput(parallel, serial));
-    }
-  }
+  checkCpuSchedules(run.stage(), serial, {1U, 2U, 3U, 7U, 16U});
 
   // The levels over this graph -- branches, noise, a broken track -- are a
   // fixed point, and every schedule reaches the same one.
@@ -368,8 +355,7 @@ BOOST_AUTO_TEST_CASE(NeighboursMatchBruteForceAndEveryTrueChainIsLinked)
   checkScheduleInvariance(triplets, serial, levels);
 
   // The tracker runs the same stages itself.
-  BOOST_REQUIRE(result.neighbours != nullptr);
-  checkTrackerOutput(triplets, *result.neighbours, serial, levels);
+  checkTrackerOutput(triplets, *run.trackerNeighbours, serial, levels);
 }
 
 namespace
@@ -386,14 +372,10 @@ BOOST_AUTO_TEST_CASE(LevelsOnTheDeepBarrelMatchTheirHandCount)
 {
   using namespace toybarrel8::levels;
   const Fixture fixture{levelHits()};
-  const auto& scattering = noMaterial<Det>();
-  const auto parameters = iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, scattering);
-  Controller tracker{iterationSettings(), Fixture::kBeamConstraint, scattering, std::make_shared<BoundedMemoryResource>(), 2U, 2};
-  TripletEndIndex ending;
-  NeighbourOutput neighbours;
-  const StageOutput<TrackletT>* tracklets = nullptr;
-  const Triplets* triplets = nullptr;
-  buildNeighbours(fixture, parameters, tracker, ending, neighbours, tracklets, triplets);
+  const NeighbourRun run{fixture, static_cast<std::uint32_t>(iterationSettings().minClusters)};
+  const auto& tracklets = *run.tracklets;
+  const auto& triplets = *run.triplets;
+  const auto& neighbours = run.neighbours;
 
   // Track 0: six triplets in a row, levels 1 to 6, and a branch through the
   // second hit on layer 3 that runs alongside from level 2 to 4 and rejoins
@@ -414,16 +396,16 @@ BOOST_AUTO_TEST_CASE(LevelsOnTheDeepBarrelMatchTheirHandCount)
     {.hits = {kTrack1[4], kTrack1[5], kTrack1[6]}, .level = 1},
     {.hits = {kTrack1[5], kTrack1[6], kTrack1[7]}, .level = 2},
   }};
-  BOOST_REQUIRE(triplets->size() == expected.size());
-  const auto levels = sweepLevels(*triplets, neighbours);
+  BOOST_REQUIRE(triplets.size() == expected.size());
+  const auto levels = sweepLevels(triplets, neighbours);
   // The tracker's own sweep left the same levels on its triplets.
-  const auto swept = triplets->view();
-  BOOST_TEST(std::vector<std::uint32_t>(swept.level, swept.level + triplets->size()) == levels.level, boost::test_tools::per_element());
+  const auto swept = triplets.view();
+  BOOST_TEST(std::vector<std::uint32_t>(swept.level, swept.level + triplets.size()) == levels.level, boost::test_tools::per_element());
   for (const auto& triplet : expected) {
-    const auto index = findTriplet(*tracklets, *triplets, fixture.row(triplet.hits[0]), fixture.row(triplet.hits[1]), fixture.row(triplet.hits[2]));
+    const auto index = findTriplet(tracklets, triplets, fixture.row(triplet.hits[0]), fixture.row(triplet.hits[1]), fixture.row(triplet.hits[2]));
     BOOST_TEST_CONTEXT("triplet " << triplet.hits[0] << " " << triplet.hits[1] << " " << triplet.hits[2])
     {
-      BOOST_REQUIRE(index < triplets->size());
+      BOOST_REQUIRE(index < triplets.size());
       BOOST_TEST(levels.level[index] == triplet.level);
     }
   }
@@ -433,7 +415,7 @@ BOOST_AUTO_TEST_CASE(LevelsOnTheDeepBarrelMatchTheirHandCount)
   BOOST_TEST(levels.sweeps >= 1U);
   BOOST_TEST(levels.sweeps <= maxChainLayers<Det> - 3U);
   checkFixedPoint(levels, neighbours);
-  checkScheduleInvariance(*triplets, neighbours, levels);
+  checkScheduleInvariance(triplets, neighbours, levels);
 }
 
 } // namespace o2::gtrk

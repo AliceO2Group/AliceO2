@@ -18,13 +18,10 @@
 /// determined. testKFTrackFitter's pull tests
 /// run on the barrel, where q/p is well determined; these run where it is not.
 ///
-/// The chains are generated as `BarrelChain` in testKFTrackFitter.cxx does:
-/// a straight line from the origin picks the first disc's sensor, then the
-/// helix scatters at every sensor but the last as a thin scatterer carrying
-/// the material of the step outward of it -- the Highland theta0 of the chord
-/// in `UniformMaterial`, which is the fit's own model -- and truth[0] is the
-/// state on the vertex side of the first sensor, which the inward pass
-/// estimates. Only the positions are smeared.
+/// A straight line from the origin picks the first disc's sensor, then the
+/// helix crosses disc by disc, scattering on each step's material as the fit
+/// takes it (`SensorChain::kickStep`); truth[0], the state on the first
+/// sensor, is what the inward pass estimates. Only the positions are smeared.
 ///
 /// They run on the MFT's placed faces, with `GTRK_ALICE_GEOMETRY` naming an
 /// o2sim geometry file.
@@ -40,7 +37,6 @@
 
 #include "BandMaterial.h"
 #include "PullStatistics.h"
-#include "ScatteringKick.h"
 #include "UniformMaterial.h"
 
 #include "DetectorsBase/GeometryManager.h"
@@ -56,6 +52,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -112,15 +109,17 @@ struct DiscChain : SensorChain<MFT, DiscChain> {
     }
   }
 
-  [[nodiscard]] SensorID crossed(const BoundTrackState& state, const TrackingSurface& from, std::uint32_t step) const
+  /// The state on the first sensor of \a step's disc the track crosses from
+  /// \a state, on \a from; nothing if it crosses none.
+  [[nodiscard]] std::optional<BoundTrackState> cross(const BoundTrackState& state, const TrackingSurface& from, std::uint32_t step) const
   {
     for (const SensorID id : sensorsOfStep[step]) {
       BoundTrackState probe = state;
       if (propagate(propagator, probe, from, tracking->surface(id), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-        return id;
+        return probe;
       }
     }
-    return kInvalidSensorID;
+    return std::nullopt;
   }
 
   /// truth[0] on the first disc's sensor that a straight line from the
@@ -160,34 +159,16 @@ struct DiscChain : SensorChain<MFT, DiscChain> {
     boost::random::normal_distribution<double> gauss(0., 1.);
     truth.resize(1);
     for (std::uint32_t step = 1; step < setup.layers.size(); ++step) {
-      const auto& from = tracking->surface(truth.back().surface);
-      BoundTrackState outgoing = truth.back();
-      const auto unkicked = crossed(outgoing, from, step);
-      if (unkicked == kInvalidSensorID) {
+      const BoundTrackState outgoing = truth.back();
+      const auto unkicked = cross(outgoing, tracking->planeOf(outgoing), step);
+      if (!unkicked) {
         continue;
       }
-      TrackingSurface left = from;
-      Scalar theta0Farther = 0.F;
-      if (scatter) {
-        BoundTrackState probe = outgoing;
-        (void)propagate(propagator, probe, from, tracking->surface(unkicked), PropagationDirection::kForward);
-        const auto farther = kickStep(outgoing, left, probe, spanX2X0, gauss, rng);
-        if (!farther) {
-          return false;
-        }
-        theta0Farther = *farther;
-      }
-      const auto id = crossed(outgoing, left, step);
-      if (id == kInvalidSensorID) {
+      const auto arrived = scatter ? scattered(outgoing, *unkicked, spanX2X0, gauss, rng, [&](const BoundTrackState& state, const TrackingSurface& from) { return cross(state, from, step); }) : unkicked;
+      if (!arrived) {
         return false;
       }
-      truth.push_back(outgoing);
-      if (propagate(propagator, truth.back(), left, tracking->surface(id), PropagationDirection::kForward).status != PropagationStatus::kOk) {
-        return false;
-      }
-      if (scatter) {
-        test::scatteringKickKickedTheta(truth.back(), theta0Farther, gauss, rng);
-      }
+      truth.push_back(*arrived);
     }
     if (truth.size() < setup.minMeasurements) {
       return false;
@@ -272,20 +253,7 @@ BOOST_AUTO_TEST_CASE(MftPullsWithoutMaterialAreUnit)
     BOOST_TEST_MESSAGE("GTRK_ALICE_GEOMETRY not set: the MFT's chains are not fitted");
     return;
   }
-  for (const auto& p : scans->clean) {
-    BOOST_TEST_CONTEXT("pT " << p.ptGeV << " eta " << p.eta)
-    {
-      BOOST_TEST(p.failed == 0);
-      for (std::size_t i = 0; i < kNames.size(); ++i) {
-        const auto& w = p.width[i];
-        BOOST_TEST_CONTEXT(kNames[i] << " plain " << w.plain << " +- " << w.plainError << " robust " << w.robust << " +- " << w.robustError)
-        {
-          BOOST_TEST(std::abs(w.plain - 1.) < 5. * w.plainError);
-          BOOST_TEST(std::abs(w.robust - 1.) < 5. * w.robustError);
-        }
-      }
-    }
-  }
+  checkUnit(scans->clean, true);
 }
 
 /// The MFT with scattering: the fit takes its scattering at the pass's

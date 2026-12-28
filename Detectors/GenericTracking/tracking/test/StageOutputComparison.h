@@ -12,12 +12,20 @@
 #ifndef GTRK_TEST_STAGEOUTPUTCOMPARISON_H_
 #define GTRK_TEST_STAGEOUTPUTCOMPARISON_H_
 
+#include "GenericTracking/Base/BoundedAllocator.h"
 #include "GenericTracking/Base/Definitions.h"
+#include "GenericTracking/Tracking/CpuBackend.h"
+#include "GenericTracking/Tracking/StageOutput.h"
 #include "GenericTracking/Tracking/Tracklet.h"
+
+#include <boost/test/unit_test.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <initializer_list>
+#include <memory>
 #include <ranges>
 
 namespace o2::gtrk
@@ -59,6 +67,30 @@ template <typename Output>
     });
   });
   return same;
+}
+
+/// The CPU backend's output of \a generate is \a serial's, on one, two and
+/// four threads in chunks of each of \a chunks elements.
+template <template <template <class> class> class S, typename Generate>
+void checkCpuSchedules(const Generate& generate, const StageOutput<S>& serial, std::initializer_list<std::uint32_t> chunks)
+{
+  for (const std::int32_t threads : {1, 2, 4}) {
+    for (const auto chunk : chunks) {
+      BOOST_TEST_CONTEXT("threads " << threads << ", chunk " << chunk)
+      {
+        const auto pool = std::make_shared<BoundedMemoryResource>();
+        StageOutput<S> parallel;
+        parallel.setMemoryPool(pool);
+        parallel.prepare(serial.elementCount());
+        detail::TaskArena arena{threads};
+        CpuStage<S> cpu{arena};
+        BOOST_TEST(cpu.maxConcurrency() == threads);
+        cpu.setMemoryPool(pool);
+        BOOST_REQUIRE(cpu.run(parallel, chunk, generate) == StageStatus::kComplete);
+        BOOST_TEST(sameStageOutput(parallel, serial));
+      }
+    }
+  }
 }
 
 } // namespace o2::gtrk

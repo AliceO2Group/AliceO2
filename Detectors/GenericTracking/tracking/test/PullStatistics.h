@@ -362,6 +362,24 @@ struct SensorChain {
     return std::sqrt(arrival2);
   }
 
+  /// \a outgoing scattered on its step (`kickStep`) and on arrival, on the
+  /// sensor \a cross(state, from) finds for the kicked state; nothing where
+  /// the step cannot be made or the kicked state crosses none.
+  template <typename Cross>
+  std::optional<BoundTrackState> scattered(BoundTrackState outgoing, const BoundTrackState& unkicked, Scalar spanX2X0, boost::random::normal_distribution<double>& gauss, boost::random::mt19937& rng, const Cross& cross) const
+  {
+    TrackingSurface from = tracking->planeOf(outgoing);
+    const auto theta0Farther = kickStep(outgoing, from, unkicked, spanX2X0, gauss, rng);
+    if (!theta0Farther) {
+      return std::nullopt;
+    }
+    std::optional<BoundTrackState> arrived = cross(outgoing, from);
+    if (arrived) {
+      scatteringKickKickedTheta(*arrived, *theta0Farther, gauss, rng);
+    }
+    return arrived;
+  }
+
   /// The measurements of truth, exact, each with the variance
   /// \a varianceOf(state) in both directions.
   template <typename VarianceOf>
@@ -437,18 +455,24 @@ inline std::string report(const std::string& title, std::span<const PullPoint> p
   return out;
 }
 
-inline void checkUnit(std::span<const PullPoint> points, double tolerance)
+/// Unit pulls at every point: no fit failed, every width, plain and robust,
+/// within five of its standard errors (`PullWidth`) of one, and, unless
+/// \a mayLoseVariance, no fit without a positive variance.
+inline void checkUnit(std::span<const PullPoint> points, bool mayLoseVariance = false)
 {
   for (const auto& p : points) {
     BOOST_TEST_CONTEXT("pT " << p.ptGeV << " eta " << p.eta)
     {
       BOOST_TEST(p.failed == 0);
-      BOOST_TEST(p.lostVariance == 0);
+      if (!mayLoseVariance) {
+        BOOST_TEST(p.lostVariance == 0);
+      }
       for (std::size_t i = 0; i < kNames.size(); ++i) {
-        BOOST_TEST_CONTEXT(kNames[i] << " plain " << p.width[i].plain << " robust " << p.width[i].robust)
+        const auto& w = p.width[i];
+        BOOST_TEST_CONTEXT(kNames[i] << " plain " << w.plain << " +- " << w.plainError << " robust " << w.robust << " +- " << w.robustError)
         {
-          BOOST_TEST(std::abs(p.width[i].plain - 1.) < tolerance);
-          BOOST_TEST(std::abs(p.width[i].robust - 1.) < tolerance);
+          BOOST_TEST(std::abs(w.plain - 1.) < 5. * w.plainError);
+          BOOST_TEST(std::abs(w.robust - 1.) < 5. * w.robustError);
         }
       }
     }

@@ -69,9 +69,6 @@ struct TrackletInputs {
   BlockRange targetBlocks{};
   std::array<std::uint32_t, LayerRowMap<Det>::kLayerCount> maxCandidateWidthPS{};
   SourceGate gate{};
-  /// The slice's halo rows on every layer, source or not: what the later
-  /// stages' variance bounds cover.
-  std::array<MeasurementRange, LayerRowMap<Det>::kLayerCount> halo{};
 };
 
 /// Where a tracklet stage's inputs are for a run somewhere else: the same

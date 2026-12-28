@@ -55,19 +55,23 @@ class TrackSelectionModel
 [[nodiscard]] std::shared_ptr<const TrackSelectionModel> loadTrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs);
 
 /// A trained model and its cut: what scores below it is refused.
-struct CutModel {
-  std::shared_ptr<const TrackSelectionModel> model;
+template <typename Model>
+struct CutModelOf {
+  std::shared_ptr<Model> model;
   float cut = 0.F;
 };
+using CutModel = CutModelOf<const TrackSelectionModel>;
 
 /// The cluster judge's models (ClusterJudge.h), trained together: of a track's
 /// clusters, of the track after it, and of an inactive layer's row matched to a
 /// track later (none for a layout without inactive layers).
-struct ClusterJudgeModels {
-  CutModel clusters;
-  CutModel tracks;
-  CutModel inactiveRows;
+template <typename Model>
+struct ClusterJudgeModelsOf {
+  CutModelOf<Model> clusters;
+  CutModelOf<Model> tracks;
+  CutModelOf<Model> inactiveRows;
 };
+using ClusterJudgeModels = ClusterJudgeModelsOf<const TrackSelectionModel>;
 
 /// Which of them.
 enum class ClusterJudgeRole : std::uint8_t { kClusters,

@@ -69,6 +69,7 @@
 #include "GenericTracking/Base/Statistics.h"
 #include "GenericTracking/Tracking/Iteration.h"
 #include "GenericTracking/Tracking/RoadCount.h"
+#include "GenericTracking/Study/StudyHelpers.h"
 #include "GenericTracking/Study/TrackComparison.h"
 #include "GenericTracking/Study/TrackingInput.h"
 #include "GenericTracking/Study/Validation.h"
@@ -84,6 +85,7 @@
 #include <optional>
 #include <ostream>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -575,8 +577,9 @@ class SeedingStrategy
   /// passes (`startAfter`); its PDG
   /// code, eta and production vertex (radius, z [cm]); with the fit, the passes whose fit refused its pure road
   /// and the last refusal (`FitRefusal`, -1 none); its mother's PDG code (0 none).
-  void writeParticles(std::ostream& out) const
+  void writeParticles(const std::string& path) const
   {
+    auto out = openOutput(path);
     const auto pass = [](std::uint32_t at) { return at == kUnseeded ? std::string{"-1"} : (at == kByRun ? std::string{"-2"} : std::to_string(at)); };
     out << "id,pt,class,layers,seededBy,roadBy,shadowBy,mechanism,pdg,eta,vr,vz,refusals,refusal,motherPdg\n";
     for (const auto& particle : mFindable) {
@@ -584,6 +587,10 @@ class SeedingStrategy
       const auto found = mTruth->particles.find(mIds[number]);
       const auto truth = found == mTruth->particles.end() ? study::ParticleTruth{} : found->second;
       out << std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", mIds[number], particle.pt, static_cast<std::int32_t>(particle.kind), particle.layers, pass(mSeededBy[number]), pass(mRoadBy[number]), pass(mShadowBy[number]), mSeededBy[number] == kUnseeded ? static_cast<std::int32_t>(mEver[number]) : -1, truth.pdg, truth.eta, std::hypot(truth.vx, truth.vy), truth.vz, mRefusals[number], mRefusal[number], truth.motherPdg);
+    }
+    out.close();
+    if (!out) {
+      throw std::runtime_error("cannot write " + path);
     }
   }
 

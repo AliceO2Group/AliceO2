@@ -397,7 +397,7 @@ PrimaryVertexRefitReport fitPrimaryVertices(const Propagator& prop, const Tracki
   BoundedVector<std::uint32_t> released(vertices.size(), 0U, &pool);
   detail::parallelFor(arena, 0, vertices.size(), 1, [&](auto first, auto last) {
     BoundedVector<VertexTrack> fitted(&pool);
-    BoundedVector<std::max_align_t> workspace(&pool);
+    WorkspaceBuffer workspace(pool);
     for (auto v = first; v < last; ++v) {
       auto& vertex = vertices[v];
       // The vertex's tracks, compacted in place as the test releases them.
@@ -411,10 +411,8 @@ PrimaryVertexRefitReport fitPrimaryVertices(const Propagator& prop, const Tracki
           fitted.push_back({.innermost = state, .surface = TrackingSurface(geometry.planeOf(state)), .propagator = prop});
         }
         PrimaryVertexFitter<Material> fitter(std::span<const VertexTrack>{fitted}, geometry.material(), prior);
-        const auto bytes = fitter.workspace();
-        workspace.resize(std::max(workspace.size(), (bytes + sizeof(std::max_align_t) - 1U) / sizeof(std::max_align_t)));
         PrimaryVertexFitResult result;
-        fitter.fit(start, std::as_writable_bytes(std::span{workspace}).first(bytes), result);
+        fitter.fit(start, workspace.take(fitter.workspace()), result);
         status[v] = result.status;
         if (result.status != VertexFitStatus::kOk) {
           break;

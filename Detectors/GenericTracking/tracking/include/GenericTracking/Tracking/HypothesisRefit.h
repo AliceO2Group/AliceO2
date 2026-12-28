@@ -95,8 +95,8 @@ GPUdi() bool planeAhead(const BoundTrackState& state, const TrackingSurface& fro
 /// straight segment between (its `segment`, LinkMaterial::segment: the band in front of
 /// \a from's measurement and the share of its vertex gap down to the plane's
 /// crossing), the ionisation over the segment undone. The perigee plane is no
-/// sensor: its bounds are empty, and the propagation's out-of-bounds status
-/// is the crossing (`predictBeamLine`); kNoMaterial if the table holds no
+/// sensor: its bounds are empty, and a crossing outside them is kOk
+/// (`jacobianAnalytic`); kNoMaterial if the table holds no
 /// such segment. A plane ahead (`planeAhead`): the state carried forward
 /// along its helix, no material on the way (none was crossed).
 template <typename Material>
@@ -105,10 +105,9 @@ GPUdi() PropagationStatus carryInward(const Propagator& prop, const Material& ma
   if (planeAhead(state, from, to)) {
     SolenoidJacobian jacobian;
     const auto status = jacobianAnalytic(prop, state, from, to, PropagationDirection::kForward, jacobian, &state);
-    if (status != PropagationStatus::kOk && status != PropagationStatus::kOutOfBounds) {
+    if (status != PropagationStatus::kOk) {
       return status;
     }
-    state.surface = to.id;
     return transportFactors(jacobian, StepNoise{}, factors) ? PropagationStatus::kOk : PropagationStatus::kNotFinite;
   }
   Scalar start[3]{};
@@ -116,10 +115,9 @@ GPUdi() PropagationStatus carryInward(const Propagator& prop, const Material& ma
   const Scalar leaving = state.theta();
   SolenoidJacobian jacobian;
   const auto status = jacobianAnalytic(prop, state, from, to, PropagationDirection::kBackward, jacobian, &state);
-  if (status != PropagationStatus::kOk && status != PropagationStatus::kOutOfBounds) {
+  if (status != PropagationStatus::kOk) {
     return status;
   }
-  state.surface = to.id;
   Scalar end[3]{};
   surfaceToGlobal(to, state.loc0(), state.loc1(), end);
   const auto step = o2::gtrk::detail::stepMaterialOf(material.segment(from.layer, start, kInvalidLayerID, end));
@@ -145,7 +143,7 @@ GPUdi() Scalar segmentRadiation(const Propagator& prop, const Material& material
   SolenoidJacobian unused;
   // A float solve: the crossing only ends the segment the material is read along.
   const auto status = jacobianAnalytic<Scalar, Scalar>(prop, state, surface, plane, PropagationDirection::kBackward, unused, &probe);
-  if (status != PropagationStatus::kOk && status != PropagationStatus::kOutOfBounds) {
+  if (status != PropagationStatus::kOk) {
     return -1.F;
   }
   Scalar start[3]{};

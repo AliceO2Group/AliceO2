@@ -22,6 +22,8 @@
 #ifndef GTRK_BASE_COLUMNS_H_
 #define GTRK_BASE_COLUMNS_H_
 
+#include "GPUCommonDef.h"
+
 #include <memlayout/wrapper.h>
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS
@@ -43,6 +45,13 @@ using ColumnsView = memlayout::Wrapper<S, memlayout::pointer, memlayout::Layout:
 template <template <template <class> class> class S>
 using ColumnsConstView = memlayout::Wrapper<S, memlayout::const_pointer, memlayout::Layout::soa>;
 
+/// The view of \a record alone, as columns of one element.
+template <template <template <class> class> class S>
+[[nodiscard]] GPUhdi() ColumnsView<S> viewOf(S<memlayout::value>& record)
+{
+  return record.apply([](auto&... field) { return ColumnsView<S>{S<memlayout::pointer>{&field...}}; });
+}
+
 // The owner on the host, not in a kernel's unit (GPUCA_GPUCODE_COMPILEKERNELS).
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS
 template <template <template <class> class> class S>
@@ -59,7 +68,9 @@ class BoundedColumns
     mColumns.apply([resource](auto&... column) { (deepVectorClear(column, resource), ...); });
   }
 
-  /// Every column to \a size live elements; capacity is kept when shrinking.
+  /// Every column to \a size elements, the old rows kept and the added ones
+  /// left for the caller to write whole (`resizeUnwritten`); capacity is kept
+  /// when shrinking.
   /// All or nothing: if a column's allocation throws, every column goes back
   /// to its size before -- which allocates nothing -- and the exception goes
   /// on. Columns of different sizes would let `size()`, which reads the first,
@@ -68,7 +79,7 @@ class BoundedColumns
   {
     const std::uint32_t before = this->size();
     try {
-      mColumns.apply([size](auto&... column) { (column.resize(size), ...); });
+      mColumns.apply([size](auto&... column) { (resizeUnwritten(column, size), ...); });
     } catch (...) {
       mColumns.apply([before](auto&... column) { (column.resize(before), ...); });
       throw;

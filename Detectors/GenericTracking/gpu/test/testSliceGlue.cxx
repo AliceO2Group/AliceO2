@@ -72,11 +72,6 @@ Sources sourceMap(std::uint32_t total)
   return Sources{ranges, presented};
 }
 
-IterationParameters<Det> parameters()
-{
-  return iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, noMaterial<Det>());
-}
-
 } // namespace
 
 /// Tracklets from every source to rows inside the target layer's source range
@@ -86,16 +81,13 @@ IterationParameters<Det> parameters()
 BOOST_AUTO_TEST_CASE(ThePermutationIsTheHostOrder)
 {
   Device device;
-  auto iteration = parameters();
+  auto iteration = defaultParameters();
   boost::random::mt19937 random{2024U};
   for (const std::uint32_t sourceCount : {37U, 256U, 1000U, 1024U}) {
     const auto sources = sourceMap(sourceCount);
     constexpr std::uint32_t kTracklets = 100000U;
     const std::uint32_t perSource = kTracklets / sources.size();
     const auto pool = std::make_shared<BoundedMemoryResource>();
-    StageOutput<TrackletT> tracklets;
-    tracklets.setMemoryPool(pool);
-    tracklets.prepare(sources.size());
     const auto generate = [&](std::uint32_t element, auto& emitter) {
       const auto row = sources.row(element);
       const auto outBegin = iteration.outLinkOffsets[row.layer];
@@ -112,7 +104,8 @@ BOOST_AUTO_TEST_CASE(ThePermutationIsTheHostOrder)
         emitter.emit(Tracklet{.source = row.row, .target = target, .link = link, .lambda = 0.F});
       }
     };
-    BOOST_REQUIRE(runSerial(tracklets, generate) == StageStatus::kComplete);
+    const auto made = serialOutput<TrackletT>(generate, sources.size());
+    const auto& tracklets = *made;
     for (const std::uint32_t length : {3U, 5U, 8U}) {
       iteration.minClusters = length;
       TrackletPaths<Det> paths;
@@ -176,17 +169,10 @@ BOOST_AUTO_TEST_CASE(TheChainedTripletsAreTheHostOnes)
       predecessors.push_back(Neighbour{.from = random() % kTriplets});
     }
   }
-  StageOutput<NeighbourT> neighbours;
-  neighbours.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-  neighbours.prepare(kTriplets);
-  BOOST_REQUIRE(runSerial(neighbours, [&](std::uint32_t element, auto& emitter) {
-                  for (const auto& neighbour : perTriplet[element]) {
-                    emitter.emit(neighbour);
-                  }
-                }) == StageStatus::kComplete);
-  const auto host = chainedTriplets(neighbours);
+  const auto neighbours = recordsOf<NeighbourT>(perTriplet);
+  const auto host = chainedTriplets(*neighbours);
   std::vector<std::uint32_t> onDevice;
-  BOOST_REQUIRE((kernels().chained(*device.runtime, device.stream, *device.arena, neighbours.offsets(), onDevice) == StageStatus::kComplete));
+  BOOST_REQUIRE((kernels().chained(*device.runtime, device.stream, *device.arena, neighbours->offsets(), onDevice) == StageStatus::kComplete));
   BOOST_TEST(host.size() > 0U);
   BOOST_TEST(std::ranges::equal(onDevice, host));
 }
@@ -200,7 +186,7 @@ BOOST_AUTO_TEST_CASE(ThePathBoundsAndPrunedPermutationMatchTheHost)
   const auto pool = std::make_shared<BoundedMemoryResource>();
   boost::random::mt19937 random{9102026U};
   for (std::uint32_t graph = 0U; graph < 12U; ++graph) {
-    auto iteration = parameters();
+    auto iteration = defaultParameters();
     std::array<MeasurementRange, kLayerCount> ranges{};
     std::array<bool, kLayerCount> presented{};
     for (std::uint32_t layer = 0U; layer < kLayerCount; ++layer) {
@@ -209,9 +195,6 @@ BOOST_AUTO_TEST_CASE(ThePathBoundsAndPrunedPermutationMatchTheHost)
       presented[layer] = layer + 1U < kLayerCount;
     }
     const Sources sources{ranges, presented};
-    StageOutput<TrackletT> tracklets;
-    tracklets.setMemoryPool(pool);
-    tracklets.prepare(sources.size());
     std::vector<std::vector<Tracklet>> outgoing(sources.size());
     for (std::uint32_t element = 0U; element < sources.size(); ++element) {
       const auto row = sources.row(element);
@@ -221,11 +204,8 @@ BOOST_AUTO_TEST_CASE(ThePathBoundsAndPrunedPermutationMatchTheHost)
         }
       }
     }
-    BOOST_REQUIRE(runSerial(tracklets, [&](std::uint32_t element, auto& emitter) {
-                    for (const auto& edge : outgoing[element]) {
-                      emitter.emit(edge);
-                    }
-                  }) == StageStatus::kComplete);
+    const auto madeTracklets = recordsOf<TrackletT>(outgoing);
+    const auto& tracklets = *madeTracklets;
     // The first tracklets whose middle has tracklets: at 3 clusters and any
     // end, no path is too short.
     iteration.minClusters = 3U;
@@ -236,9 +216,6 @@ BOOST_AUTO_TEST_CASE(ThePathBoundsAndPrunedPermutationMatchTheHost)
     TripletPermutation<Det> permutation;
     permutation.setMemoryPool(pool);
     BOOST_REQUIRE(permutation.build(iteration, sources, tracklets, firsts.bounds(), SerialForEach{}, 256U) == StageStatus::kComplete);
-    StageOutput<TripletT> triplets;
-    triplets.setMemoryPool(pool);
-    triplets.prepare(permutation.size());
     std::vector<std::vector<Triplet>> accepted(permutation.size());
     const auto view = tracklets.view();
     for (std::uint32_t element = 0U; element < permutation.size(); ++element) {
@@ -250,11 +227,8 @@ BOOST_AUTO_TEST_CASE(ThePathBoundsAndPrunedPermutationMatchTheHost)
         }
       }
     }
-    BOOST_REQUIRE(runSerial(triplets, [&](std::uint32_t element, auto& emitter) {
-                    for (const auto& edge : accepted[element]) {
-                      emitter.emit(edge);
-                    }
-                  }) == StageStatus::kComplete);
+    const auto madeTriplets = recordsOf<TripletT>(accepted);
+    const auto& triplets = *madeTriplets;
     TrackletPaths<Det> measurements;
     TripletPaths<Det> acceptedPaths;
     TripletPermutation<Det> pruned;

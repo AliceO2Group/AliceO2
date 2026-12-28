@@ -106,11 +106,6 @@ std::array<std::uint32_t, kLayers> trackRows(const Fixture& fixture, std::uint32
 const Propagator kPropagator{};
 const UniformMaterial kNoMaterial{};
 
-IterationParameters<Det> parameters()
-{
-  return iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, noMaterial<Det>());
-}
-
 } // namespace
 
 /// The beam-line update: a primary's road on
@@ -121,7 +116,7 @@ IterationParameters<Det> parameters()
 BOOST_AUTO_TEST_CASE(TheBeamLineConstrainsAPrimarysOuterRoad)
 {
   const Fixture fixture{trackHits(6U)};
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   const auto& tracking = trackingGeometry();
   for (std::uint32_t track = 0; track < 6U; ++track) {
     const auto all = trackRows(fixture, track);
@@ -164,7 +159,7 @@ BOOST_AUTO_TEST_CASE(TheOutwardPassStopsWhereTheFullOneWouldReject)
   moved.point.y = global[1];
   moved.point.z = global[2];
   const Fixture fixture{hits};
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   const auto cut = study::roadChi2Cut(iteration, kPropagator, kLayers);
   BOOST_TEST(cut > 0.F);
 
@@ -204,7 +199,7 @@ BOOST_AUTO_TEST_CASE(TheOutwardPassStopsWhereTheFullOneWouldReject)
 /// road on every layer at zero field: 2 N - 4.
 BOOST_AUTO_TEST_CASE(TheRoadCutCoversAZeroFieldRoadOnEveryLayer)
 {
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   constexpr std::int32_t kMost = (2 * static_cast<std::int32_t>(maxChainLayers<Det>)) - 4;
   BOOST_REQUIRE(std::size(iteration.roadChi2MaxByNdf) == static_cast<std::size_t>(kMost + 1));
   BOOST_TEST(iteration.roadChi2MaxByNdf[kMost] > iteration.roadChi2MaxByNdf[kMost - 1]);
@@ -230,7 +225,7 @@ BOOST_AUTO_TEST_CASE(SmearedRoadsHaveTheirDegreesOfFreedom)
     hit.point.z = global[2];
   }
   const Fixture fixture{hits, 100.};
-  const auto cut = study::roadChi2Cut(parameters(), kPropagator, kLayers);
+  const auto cut = study::roadChi2Cut(defaultParameters(), kPropagator, kLayers);
   double sum = 0.;
   std::uint32_t accepted = 0U;
   for (std::uint32_t track = 0; track < kTracks; ++track) {
@@ -287,16 +282,7 @@ static std::array<Measurement, kLayers> kinkedChain(std::uint32_t kink, double t
   auto state = fitMeasurements(kPropagator, trackingGeometry(), kNoMaterial, chain.data(), static_cast<std::int32_t>(kink + 1U)).outwardState;
   state.par[kPhi] += static_cast<Scalar>(turn);
   for (std::uint32_t layer = kink + 1U; layer < kLayers; ++layer) {
-    const auto& from = trackingGeometry().surface(state.surface);
-    bool crossed = false;
-    for (SensorID sensor = firstSensorOfLayer<Det>(static_cast<LayerID>(layer)); sensor < firstSensorOfLayer<Det>(static_cast<LayerID>(layer + 1U)) && !crossed; ++sensor) {
-      BoundTrackState probe = state;
-      if (propagate(kPropagator, probe, from, trackingGeometry().surface(sensor), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-        state = probe;
-        crossed = true;
-      }
-    }
-    BOOST_REQUIRE(crossed);
+    BOOST_REQUIRE(test::crossLayer(kPropagator, trackingGeometry(), trackingGeometry().surface(state.surface), state, static_cast<LayerID>(layer)));
     chain[layer] = measurementOf(state, layer);
   }
   return chain;
@@ -305,7 +291,7 @@ static std::array<Measurement, kLayers> kinkedChain(std::uint32_t kink, double t
 BOOST_AUTO_TEST_CASE(AKinkRecoversAScatteredRoadWithTwoDegreesOfFreedom)
 {
   constexpr std::uint32_t kKink = 3U;
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   const auto budget = kinkBudget(iteration);
   BOOST_REQUIRE(budget.max == 1);
   const auto chain = kinkedChain(kKink, 0.05);
@@ -354,7 +340,7 @@ BOOST_AUTO_TEST_CASE(KinksLeaveTheFitADegreeOfFreedom)
   // the start (`startPass`) with a measurement after it is a kink while the
   // budget lasts. The start's own measurements are never tested: they
   // determine the state, nothing is there yet to test them against.
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   auto chain = kinkedChain(kLayers - 1U, 0.);
   chain[3].loc0 += 40.F * std::sqrt(chain[3].varLoc0);
   chain[4].loc0 -= 40.F * std::sqrt(chain[4].varLoc0);
@@ -372,7 +358,7 @@ BOOST_AUTO_TEST_CASE(KinksLeaveTheFitADegreeOfFreedom)
 
 BOOST_AUTO_TEST_CASE(AKinkCannotAbsorbAWrongLastCluster)
 {
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   auto chain = kinkedChain(kLayers - 1U, 0.);
   chain[kLayers - 1U].loc0 += 30.F * std::sqrt(chain[kLayers - 1U].varLoc0);
   const auto fit = fitOutward(kPropagator, trackingGeometry(), kNoMaterial, chain.data(), static_cast<std::int32_t>(kLayers), iteration.roadChi2MaxByNdf, kinkBudget(iteration));
@@ -400,7 +386,7 @@ BOOST_AUTO_TEST_CASE(TheLastStepTakesTheAllowanceNotAFreeDirection)
   }();
   const detail::LinkSteps material;
   const auto& tracking = *geometry;
-  auto iteration = parameters();
+  auto iteration = defaultParameters();
   const auto road = [&](const std::array<Measurement, kLayers>& chain) { return takesLastStepAllowance(iteration) ? fitRoad<true>(iteration, kPropagator, tracking, material, chain.data(), static_cast<std::int32_t>(kLayers)) : fitRoad<false>(iteration, kPropagator, tracking, material, chain.data(), static_cast<std::int32_t>(kLayers)); };
   const auto inside = kinkedChain(kLayers - 2U, 0.014);
   const auto beyond = kinkedChain(kLayers - 2U, 0.08);
@@ -439,7 +425,7 @@ struct RoadsRun {
     result = test::runSlice(tracker, 0U, *fixture.frame, slice, {});
     BOOST_REQUIRE(result.status == StageStatus::kComplete);
     count.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-    const auto iteration = parameters();
+    const auto iteration = defaultParameters();
     BOOST_REQUIRE(fixedPointRoads(count, SerialForEach{}, iteration.linkSources, slice.core.data(), roadStartRule(iteration), *result.tracklets, *result.triplets, *result.neighbours) == StageStatus::kComplete);
   }
 };
@@ -449,7 +435,7 @@ BOOST_AUTO_TEST_CASE(TheStageEmitsOneRecordPerRoad)
 {
   constexpr std::uint32_t kTracks = 6U;
   const Fixture fixture{trackHits(kTracks)};
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   const RoadsRun roads{fixture};
   const auto& run = roads.result;
   const auto& count = roads.count;
@@ -578,7 +564,7 @@ BOOST_AUTO_TEST_CASE(ARefusedRoadIsFittedAgainWithoutItsInnermostClusters)
   BOOST_TEST(recordsOf(3, 4, kLayers - 2U) == five, boost::test_tools::per_element());
   BOOST_TEST(recordsOf(2, 4, kLayers - 2U) == none, boost::test_tools::per_element()); // two dropped are not enough
   BOOST_TEST(recordsOf(3, static_cast<std::int32_t>(kLayers) - 1, kLayers - 2U) == none,
-             boost::test_tools::per_element()); // nor below minClusters
+             boost::test_tools::per_element());                                                               // nor below minClusters
   BOOST_TEST(recordsOf(static_cast<std::int32_t>(kLayers), 3, 4U) == none, boost::test_tools::per_element()); // nor below two triplets
   // A road the stage takes whole is taken whole.
   BOOST_TEST(recordsOf(3, 4, kLayers + 1U) == std::vector<std::uint32_t>(kTracks, 80U), boost::test_tools::per_element());
@@ -590,7 +576,7 @@ BOOST_AUTO_TEST_CASE(SelectedTracksAreRefittedWithBothPasses)
   // fit, the selection, the refit.
   constexpr std::uint32_t kTracks = 6U;
   const Fixture fixture{trackHits(kTracks)};
-  const auto iteration = parameters();
+  const auto iteration = defaultParameters();
   const RoadsRun roads{fixture};
   const auto& run = roads.result;
   const auto& count = roads.count;

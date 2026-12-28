@@ -86,6 +86,7 @@ void appendTracks(Tracks& tracks, const std::vector<std::uint8_t>& counts)
   const auto view = tracks.view();
   for (std::uint32_t i = 0; i < added; ++i) {
     const auto track = begin + i;
+    tracks.write(track, {});
     view.count[track] = counts[i];
     std::ranges::fill(view.clusters[track].index, ClusterList<kClusters>::kNoCluster);
     for (std::uint8_t k = 0; k < counts[i]; ++k) {

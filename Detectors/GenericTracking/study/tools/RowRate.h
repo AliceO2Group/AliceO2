@@ -34,6 +34,8 @@
 #include "GenericTracking/Study/TrackComparison.h"
 #include "GenericTracking/Study/TrackingInput.h"
 
+#include "FollowRecord.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -63,7 +65,6 @@ template <DetectorLayout Det, typename ParametersOf>
 void writeRowRate(const std::string& path, const TrackStore<Det>& store, const TrackingTruth& truth, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, ParametersOf parametersOf, std::uint32_t fromIteration, detail::TaskArena& arena)
 {
   constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
-  constexpr auto kLayers = static_cast<std::uint32_t>(Detector<Det>::nLayers);
   auto out = openOutput(path);
   out << "track,iteration,good,count,position,part,layer,truth,rowSpan,colSpan,"
          "outWindow,outFound,outChi2,outDet,outSize,outRho,outPassing,outUnlikely,"
@@ -73,16 +74,8 @@ void writeRowRate(const std::string& path, const TrackStore<Det>& store, const T
   const SensorCells<Det> cells(geometry);
   const auto widths = frameBounds(frame).widthPS;
   const std::vector<std::uint8_t> used(frame.size(), 0U);
-  std::vector<std::uint32_t> offsets(kLayers + 1U);
-  std::vector<std::uint32_t> lower(frame.size());
-  std::vector<std::uint32_t> upper(frame.size());
-  follow::fillLayerOccupancy(frame, geometry, std::span{offsets}, std::span{lower}, std::span{upper}, [](std::uint32_t count, const auto& body) {
-    for (std::uint32_t layer = 0; layer < count; ++layer) {
-      body(layer);
-    }
-  });
-  const auto areas = follow::layerAreas(geometry);
-  const follow::LayerOccupancy occupancy{.offsets = offsets.data(), .lower = lower.data(), .upper = upper.data(), .area = areas.data()};
+  const LayerRows<Det> layerRows(frame, geometry);
+  const auto occupancy = layerRows.view();
   const auto view = store.tracks().view();
   const auto rows = trackRows(store);
   const auto measurements = frame.measurements();

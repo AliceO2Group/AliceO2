@@ -51,12 +51,6 @@ constexpr std::uint32_t kK = kToyBarrel8Clusters;
 using Record = ToyBarrel8Records::Record;
 using TrackSelection = GlobalTrackSelection<kK>;
 
-const auto kSerial = [](std::uint32_t elements, const auto& body) {
-  for (std::uint32_t element = 0; element < elements; ++element) {
-    body(element);
-  }
-};
-
 /// \a count random records over \a rows rows: 3 to K clusters, the chi2 from
 /// four values and the kinks from two, so that every tie of the quality
 /// order occurs; every seventh an exact duplicate of an earlier record, and
@@ -83,7 +77,7 @@ std::vector<Record> generate(std::uint32_t count, std::uint32_t rows, bool diffe
       records.push_back(copy);
       continue;
     }
-    Record record;
+    Record record{};
     const auto clusters = length(random);
     std::vector<std::uint32_t> chosen;
     while (chosen.size() < clusters) {
@@ -108,12 +102,8 @@ std::unique_ptr<ToyBarrel8Records> columnsOf(const std::vector<Record>& records,
   auto columns = std::make_unique<ToyBarrel8Records>();
   columns->setMemoryResource(pool.get());
   columns->resize(static_cast<std::uint32_t>(records.size()));
-  const auto view = columns->view();
-  for (std::size_t i = 0; i < records.size(); ++i) {
-    view.clusters[i] = records[i].clusters;
-    view.count[i] = records[i].count;
-    view.chi2[i] = records[i].chi2;
-    view.kinks[i] = records[i].kinks;
+  for (std::uint32_t i = 0; i < records.size(); ++i) {
+    columns->write(i, records[i]);
   }
   return columns;
 }
@@ -134,12 +124,8 @@ HostOutcome host(const std::vector<Record>& records, std::vector<std::uint8_t> m
   TrackSelection selection;
   selection.setMemoryPool(std::make_shared<BoundedMemoryResource>());
   selection.clear();
-  TrackSelection::Records output;
-  output.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-  output.prepare(static_cast<std::uint32_t>(records.size()));
-  BOOST_REQUIRE(runSerial(output, [&](std::uint32_t element, auto& emitter) { emitter.emit(records[element]); }) == StageStatus::kComplete);
-  BOOST_REQUIRE(selection.append(output, SerialForEach{}) == StageStatus::kComplete);
-  const auto select = [&](const auto& scorer) { return selection.select(kSerial, [](std::span<std::uint32_t> indices, const auto& less) { std::ranges::sort(indices, less); }, sharedInnermost, mask, scorer); };
+  BOOST_REQUIRE(selection.append(*recordsOf<TrackSelectionRecordOf<kK>::RecordT>(records), SerialForEach{}) == StageStatus::kComplete);
+  const auto select = [&](const auto& scorer) { return selection.select(SerialForEach{}, [](std::span<std::uint32_t> indices, const auto& less) { std::ranges::sort(indices, less); }, sharedInnermost, mask, scorer); };
   const auto byScore = [&](std::span<const std::uint32_t> ranked, std::span<float> scores) { std::ranges::transform(ranked, scores.begin(), [&](std::uint32_t record) { return scoreOf[record]; }); };
   BOOST_REQUIRE((scoreOf.empty() ? select(NoScorer{}) : select(byScore)) == StageStatus::kComplete);
   return {

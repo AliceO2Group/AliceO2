@@ -45,7 +45,6 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
-#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -76,31 +75,12 @@ struct OverlapFitRecord {
   std::uint8_t status = 0U;
   float chi2 = 0.F;
   std::int16_t ndf = 0;
-  float p = 0.F;     ///< |p| at the innermost row's crossing [GeV]
-  float dLoc0 = 0.F; ///< fitted less true at the innermost row
-  float dLoc1 = 0.F;
-  float dPhi = 0.F;
-  float dTheta = 0.F;
-  float dQOverP = 0.F;
-  float sLoc0 = 0.F; ///< the fit's sigmas there
-  float sLoc1 = 0.F;
-  float sPhi = 0.F;
-  float sTheta = 0.F;
-  float sQOverP = 0.F;
-  float dPtRel = 0.F; ///< fitted pT over the crossing's, less 1
+  float p = 0.F;        ///< |p| at the innermost row's crossing [GeV]
+  StateColumns state{}; ///< at the innermost row
   /// The carry to the perigee's PropagationStatus (255 without a fit), and
   /// with kOk the state there less the MC at production, and its sigmas.
   std::uint8_t perigeeStatus = 255U;
-  float perigeeD0 = std::numeric_limits<float>::quiet_NaN();
-  float perigeeZ = std::numeric_limits<float>::quiet_NaN();
-  float perigeePhi = std::numeric_limits<float>::quiet_NaN();
-  float perigeeTheta = std::numeric_limits<float>::quiet_NaN();
-  float perigeeQOverP = std::numeric_limits<float>::quiet_NaN();
-  float perigeeSD0 = std::numeric_limits<float>::quiet_NaN();
-  float perigeeSZ = std::numeric_limits<float>::quiet_NaN();
-  float perigeeSPhi = std::numeric_limits<float>::quiet_NaN();
-  float perigeeSTheta = std::numeric_limits<float>::quiet_NaN();
-  float perigeeSQOverP = std::numeric_limits<float>::quiet_NaN();
+  PerigeeColumns perigee{};
 
   template <typename Visit>
   void columns(const Visit& visit) const
@@ -121,28 +101,9 @@ struct OverlapFitRecord {
     visit("chi2", chi2);
     visit("ndf", ndf);
     visit("p", p);
-    visit("dLoc0", dLoc0);
-    visit("dLoc1", dLoc1);
-    visit("dPhi", dPhi);
-    visit("dTheta", dTheta);
-    visit("dQOverP", dQOverP);
-    visit("sLoc0", sLoc0);
-    visit("sLoc1", sLoc1);
-    visit("sPhi", sPhi);
-    visit("sTheta", sTheta);
-    visit("sQOverP", sQOverP);
-    visit("dPtRel", dPtRel);
+    state.columns(visit);
     visit("perigeeStatus", perigeeStatus);
-    visit("perigeeD0", perigeeD0);
-    visit("perigeeZ", perigeeZ);
-    visit("perigeePhi", perigeePhi);
-    visit("perigeeTheta", perigeeTheta);
-    visit("perigeeQOverP", perigeeQOverP);
-    visit("perigeeSD0", perigeeSD0);
-    visit("perigeeSZ", perigeeSZ);
-    visit("perigeeSPhi", perigeeSPhi);
-    visit("perigeeSTheta", perigeeSTheta);
-    visit("perigeeSQOverP", perigeeSQOverP);
+    perigee.columns(visit);
   }
 };
 
@@ -265,7 +226,7 @@ void OverlapFitStudy<Det>::fitChain(const TruthEvent<Det>& event, ChainSource so
     record.rows = static_cast<std::uint8_t>(count);
     const RowChain<Det> measurements{.frame = &frame, .rows = rows.data()};
     const auto refit = refitWithHypothesis(event.propagator, geometry, material, measurements, count, work.species, truth.vx, truth.vy);
-    const bool fitted = refit.status == PropagationStatus::kOk || refit.failedPass == FitPass::kNone;
+    const bool fitted = refit.failedPass == FitPass::kNone;
     record.chi2 = refit.chi2;
     record.ndf = refit.ndf;
     record.status = static_cast<std::uint8_t>(fitted ? PropagationStatus::kOk : refit.status);
@@ -276,31 +237,11 @@ void OverlapFitStudy<Det>::fitChain(const TruthEvent<Det>& event, ChainSource so
         record.status = OverlapFitRecord::kNoCrossing;
       } else {
         record.p = static_cast<float>(at->momentum);
-        record.dPtRel = static_cast<float>((at->fittedPt / at->pt) - 1.);
-        record.dLoc0 = static_cast<float>(at->residual[0]);
-        record.dLoc1 = static_cast<float>(at->residual[1]);
-        record.dPhi = static_cast<float>(at->residual[2]);
-        record.dTheta = static_cast<float>(at->residual[3]);
-        record.dQOverP = static_cast<float>(at->residual[4]);
-        record.sLoc0 = static_cast<float>(at->sigma[0]);
-        record.sLoc1 = static_cast<float>(at->sigma[1]);
-        record.sPhi = static_cast<float>(at->sigma[2]);
-        record.sTheta = static_cast<float>(at->sigma[3]);
-        record.sQOverP = static_cast<float>(at->sigma[4]);
+        record.state = stateColumns(*at);
       }
     }
     if (refit.status == PropagationStatus::kOk) {
-      const auto perigee = perigeeTruth(refit.perigee, truth, work.charge);
-      record.perigeeD0 = static_cast<float>(perigee.residual[0]);
-      record.perigeeZ = static_cast<float>(perigee.residual[1]);
-      record.perigeePhi = static_cast<float>(perigee.residual[2]);
-      record.perigeeTheta = static_cast<float>(perigee.residual[3]);
-      record.perigeeQOverP = static_cast<float>(perigee.residual[4]);
-      record.perigeeSD0 = static_cast<float>(perigee.sigma[0]);
-      record.perigeeSZ = static_cast<float>(perigee.sigma[1]);
-      record.perigeeSPhi = static_cast<float>(perigee.sigma[2]);
-      record.perigeeSTheta = static_cast<float>(perigee.sigma[3]);
-      record.perigeeSQOverP = static_cast<float>(perigee.sigma[4]);
+      record.perigee = perigeeTruth(refit.perigee, truth, work.charge);
     }
     work.records.push_back(record);
   }

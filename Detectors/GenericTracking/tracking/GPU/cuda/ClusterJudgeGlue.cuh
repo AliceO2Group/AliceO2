@@ -249,12 +249,9 @@ template <DetectorLayout Det>
   for (Index i = 0; i < count; ++i) {
     hostTracks[i] = matched[i].track;
     hostRows[i] = matched[i].row;
-    if (i == 0U || matched[i].track != matched[i - 1U].track) {
-      hostFirsts.push_back(i);
-    }
   }
-  const auto nTracks = static_cast<Index>(hostFirsts.size());
-  hostFirsts.push_back(count);
+  trackBegins(matched, hostFirsts);
+  const auto nTracks = static_cast<Index>(hostFirsts.size() - 1U);
   auto scratch = arena.scope(ArenaEnd::kScratch);
   DeviceSpan<Index> listed;
   DeviceSpan<Index> rows;

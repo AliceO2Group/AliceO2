@@ -233,7 +233,8 @@ struct HeavySpectrum {
 /// The energy fraction an electron keeps after \a x2X0 radiation lengths,
 /// drawn from Bethe and Heitler's model: -ln z Gamma-distributed with shape
 /// x2X0 / ln 2.
-[[nodiscard]] inline double drawRadiationFraction(double x2X0, boost::random::mt19937_64& rng)
+template <typename Engine>
+[[nodiscard]] double drawRadiationFraction(double x2X0, Engine& rng)
 {
   if (!(x2X0 > 0.)) {
     return 1.;

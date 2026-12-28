@@ -650,6 +650,13 @@ inline constexpr Scalar kVertexWeightScale = 4294967296.F;
   return static_cast<std::uint64_t>(weight);
 }
 
+/// The variance [um^2] of a \a weight (`candidateWeight`), of a weight of 0
+/// that of 1.
+[[nodiscard]] GPUhdi() GPUAlwaysInline() Scalar weightVariance(std::uint64_t weight)
+{
+  return kVertexWeightScale / static_cast<Scalar>(weight > 0U ? weight : 1U);
+}
+
 /// A candidate's count in the peak test in units of 1 / kCountUnit: one, or
 /// with \a weightNSigma the share of its z0 error interval (from its
 /// \a weight, `candidateWeight`), that many sigma either side, a \a window
@@ -660,7 +667,7 @@ inline constexpr Scalar kVertexWeightScale = 4294967296.F;
   if (!(weightNSigma > 0.F)) {
     return kCountUnit;
   }
-  const Scalar sigma = sqrtOf(kVertexWeightScale / static_cast<Scalar>(weight > 0U ? weight : 1U));
+  const Scalar sigma = sqrtOf(weightVariance(weight));
   const Scalar share = static_cast<Scalar>(window) / (2.F * weightNSigma * sigma);
   return share >= 1.F ? kCountUnit : static_cast<std::int64_t>(share * static_cast<Scalar>(kCountUnit));
 }
@@ -691,7 +698,7 @@ inline constexpr Scalar kVertexWeightScale = 4294967296.F;
 /// their scattering; these still go to their collision's vertex.
 [[nodiscard]] GPUhdi() GPUAlwaysInline() Scalar claimReach(std::uint64_t weight, Scalar claim, Scalar nSigma)
 {
-  const Scalar own = nSigma * sqrtOf(kVertexWeightScale / static_cast<Scalar>(weight > 0U ? weight : 1U));
+  const Scalar own = nSigma * sqrtOf(weightVariance(weight));
   return own > claim ? own : claim;
 }
 
@@ -719,7 +726,7 @@ struct ZMoments {
 {
   const auto zf = static_cast<Scalar>(z);
   const Scalar distance = zf > moments.mean ? zf - moments.mean : moments.mean - zf;
-  const Scalar var = (kVertexWeightScale / static_cast<Scalar>(weight > 0U ? weight : 1U)) + moments.varMean;
+  const Scalar var = weightVariance(weight) + moments.varMean;
   return distance <= nSigma * sqrtOf(var);
 }
 

@@ -172,7 +172,7 @@ GPUdi() BeamLineCarry carryToBeamLine(const Propagator& prop, const LinkMaterial
   // primaries (LooperTag.h); the refit fits the rows again without it. d0
   // and z0 land to microns over the tracker's lengths.
   const auto status = jacobianAnalytic<Scalar, Scalar>(prop, state, surface, plane, PropagationDirection::kBackward, carry.jacobian, &carry.predicted);
-  if (status != PropagationStatus::kOk && status != PropagationStatus::kOutOfBounds) {
+  if (status != PropagationStatus::kOk) {
     return carry;
   }
   carry.ok = true;

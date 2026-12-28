@@ -383,7 +383,7 @@ struct Find {
           continue;
         }
         const RowChain<Det> chain{.frame = &frame, .rows = rows.index};
-        const TimeEstPS box{.start = tracks.timePS[track], .width = tracks.widthPS[track]};
+        const auto box = timeBoxAt(tracks, track);
         // The candidates: free rows passing the gate from either side.
         std::uint32_t found[2 * kMaxClusters];
         std::uint32_t nFound = 0U;
@@ -460,7 +460,7 @@ struct Find {
             continue;
           }
           const BoundTrackState& state = tracks.outwardState[track];
-          const TimeEstPS box{.start = tracks.timePS[track], .width = tracks.widthPS[track]};
+          const auto box = timeBoxAt(tracks, track);
           const auto factors = factorCovariance(state.cov);
           CandidateWindow window;
           detail::StepMaterial traversed;

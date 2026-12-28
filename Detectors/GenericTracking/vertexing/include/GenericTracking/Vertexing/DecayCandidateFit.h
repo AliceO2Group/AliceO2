@@ -301,16 +301,7 @@ void fitDecayCandidate(const DecayCandidate& candidate, std::span<const DecayHyp
   if (out.fit.status != VertexFitStatus::kOk) {
     return;
   }
-  std::array<double, decay_fit_detail::kMaxConstrainedDaughters> masses{};
-  for (std::uint32_t i = 0; i < daughters.size(); ++i) {
-    masses[i] = daughters[i].mass;
-  }
-  const std::span<const double> massSpan{masses.data(), daughters.size()};
-  const std::span<const Vec3D> momenta{out.fit.momenta.data(), out.fit.momenta.size()};
-  const std::span<const double> charges{out.fit.charges.data(), out.fit.charges.size()};
-  const auto vertices = out.fit.vertices.size();
-  const auto at = [&](std::uint32_t a, std::uint32_t b) { return out.fit.covarianceAt(a, b); };
-  out.kinematics = fitKinematics(out.fit, massSpan);
+  candidateObservables(span, tree, out);
   if (candidate.point >= 0) {
     const auto& point = points[static_cast<std::uint32_t>(candidate.point)];
     const auto root = rootState<kLargestDecayShape>(out.fit);
@@ -326,12 +317,6 @@ void fitDecayCandidate(const DecayCandidate& candidate, std::span<const DecayHyp
         out.hasPoint = true;
       }
     }
-  }
-  const std::span<const Vec3D> fitted{out.fit.vertices.data(), out.fit.vertices.size()};
-  for (std::uint32_t k = 0; k < tree.compositeMasses.size(); ++k) {
-    const std::span<const std::int32_t> leaves{tree.compositeLeaves[k].data(), tree.compositeLeaves[k].size()};
-    out.composites.push_back(subsetKinematics(momenta, massSpan, charges, leaves, vertices, at));
-    out.compositeFlights.push_back(compositeFlight(fitted, k + 1, static_cast<std::uint32_t>(tree.topology.parent[k + 1]), momenta, charges, leaves, tree.compositeMasses[k], at));
   }
 }
 

@@ -16,11 +16,10 @@
 ///
 /// `configure` uploads the run's material; `setTimeframe` a timeframe's
 /// channels, daughter-table entries, species, mixtures, groups' points and
-/// points, kept until the next; `fit` uploads a batch of candidates, has
-/// every candidate's workspace size computed on the device and fits them in
-/// launches of as many as the arena's free memory holds, the outputs copied
-/// back after each. A candidate whose workspace alone exceeds the free memory
-/// is not fitted: its fit says `kTooLarge`.
+/// points, kept until the next; `fit` uploads a batch of candidates and fits
+/// them, each in a workspace of the size the caller gives, in launches of as
+/// many as the arena's free memory holds, the outputs copied back after each.
+/// It fails if one candidate alone exceeds the free memory.
 
 #ifndef GTRK_VERTEXING_GPU_DEVICESECONDARYVERTEXFITTER_H_
 #define GTRK_VERTEXING_GPU_DEVICESECONDARYVERTEXFITTER_H_
@@ -37,6 +36,12 @@ namespace o2::gtrk
 
 /// The alignment of a candidate's workspace in a launch.
 inline constexpr std::size_t kSecondaryFitSliceAlignment = 256U;
+
+/// The bytes a workspace of \a workspace bytes takes in a launch, aligned.
+[[nodiscard]] constexpr std::size_t secondaryFitSlice(std::size_t workspace)
+{
+  return ((workspace + kSecondaryFitSliceAlignment - 1U) / kSecondaryFitSliceAlignment) * kSecondaryFitSliceAlignment;
+}
 
 template <DetectorLayout Det, typename Material>
 class DeviceSecondaryVertexFitter
@@ -74,8 +79,7 @@ class DeviceSecondaryVertexFitter
   /// output.
   [[nodiscard]] static constexpr std::size_t launchBytes(std::size_t workspace)
   {
-    const std::size_t slice = ((workspace + kSecondaryFitSliceAlignment - 1U) / kSecondaryFitSliceAlignment) * kSecondaryFitSliceAlignment;
-    return sizeof(SecondaryFitInput) + sizeof(std::uint64_t) + slice + sizeof(SecondaryFitOutput);
+    return sizeof(SecondaryFitInput) + sizeof(std::uint64_t) + secondaryFitSlice(workspace) + sizeof(SecondaryFitOutput);
   }
   /// The arena's bytes a launch may take, after the timeframe's arrays: the
   /// candidates' `launchBytes` one launch holds.

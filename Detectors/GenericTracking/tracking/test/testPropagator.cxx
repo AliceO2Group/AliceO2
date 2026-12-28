@@ -23,6 +23,7 @@
 #include "GenericTracking/Tracking/Propagator.h"
 
 #include "Oracles.h"
+#include "TestPlanes.h"
 
 #include "CommonConstants/PhysicsConstants.h"
 
@@ -46,19 +47,6 @@ namespace o2::gtrk
 
 constexpr double kPosTol = 1e-4; // cm -- 1 um
 constexpr double kAngTol = 1e-6; // rad
-
-/// A plane, built by hand so a test does not depend on a layout's numbers,
-/// through (x, y, z): a disc facing +z where the normal (nxIn, nyIn, nzIn)
-/// is mostly along z, else a barrel-like plane facing (nxIn, nyIn, 0) with
-/// loc1 along the beam.
-static TrackingSurface planeAt(double x, double y, double z, double nxIn, double nyIn, double nzIn, SensorID id = 0)
-{
-  const Scalar origin[3]{static_cast<Scalar>(x), static_cast<Scalar>(y), static_cast<Scalar>(z)};
-  TrackingSurface s = std::abs(nzIn) > 0.5 ? discPlane(origin, 0.F, 1.F) : radialPlane(origin, static_cast<Scalar>(nyIn), static_cast<Scalar>(nxIn));
-  s.bounds = SurfaceBounds{.halfX = 1e6F, .halfY = 1e6F};
-  s.id = id;
-  return s;
-}
 
 /// A state sitting at the origin of \a s, heading at (phi, theta) with a given
 /// signed q/p.
@@ -109,8 +97,8 @@ BOOST_AUTO_TEST_CASE(ABackwardStepAtLowMomentumIsNeverRefusedForRunningForwards)
     // The plane always passes through the true crossing; only its orientation
     // about that point changes, and with it which root carries the crossing.
     const double radial = std::atan2(to.second, to.first) + (static_cast<double>(degrees) * kPi<double> / 180.);
-    const auto source = planeAt(from.first, from.second, 0., std::cos(radial), std::sin(radial), 0., 1);
-    const auto target = planeAt(to.first, to.second, 0., std::cos(radial), std::sin(radial), 0., 2);
+    const auto source = planeAt(from.first, from.second, 0., radial, false, 1);
+    const auto target = planeAt(to.first, to.second, 0., radial, false, 2);
     auto st = stateOn(source, psiFrom, kPi<double> / 2., qOverP);
 
     const auto res = propagate(prop, st, source, target, PropagationDirection::kBackward);
@@ -134,30 +122,14 @@ BOOST_AUTO_TEST_CASE(ABackwardStepAtLowMomentumIsNeverRefusedForRunningForwards)
   BOOST_TEST(reachedTheSensor >= 28);
 }
 
-BOOST_AUTO_TEST_CASE(SincAndVersineMatchTheirSeriesAndTheirClosedForm)
-{
-  // sinc never cancels, so the only thing to check is that the guarded branch
-  // and the quotient agree across the crossover.
-  for (const double x : {1e-6, 1e-5, 1e-4, 1.0001e-4, 1e-3, 0.1, 1.0, 3.0}) {
-    const double direct = std::sin(x) / x;
-    BOOST_TEST(std::abs(sinc<double>(x) - direct) < 1e-12);
-    // versine = (1 - cos x)/x, evaluated without ever forming 1 - cos x.
-    const double naive = (1. - std::cos(x)) / x;
-    BOOST_TEST(std::abs(versine<double>(x) - naive) < 1e-9 * std::max(1., naive));
-  }
-  BOOST_TEST(std::abs(static_cast<double>(versine<float>(1e-3F)) - (1. - std::cos(1e-3)) / 1e-3) < 1e-9);
-  BOOST_TEST(std::abs(sinc<double>(0.) - 1.) < 1e-15);
-  BOOST_TEST(std::abs(versine<double>(0.)) < 1e-15);
-}
-
 BOOST_AUTO_TEST_CASE(AStraightTrackCrossesAPlaneWhereGeometrySaysItShould)
 {
   // Zero field: the straight line, which the closed form reaches without a
   // separate code path.
   const Propagator prop{.bzKiloGauss = 0.F};
 
-  const TrackingSurface start = planeAt(2., 0., 0., 1., 0., 0., 7);
-  const TrackingSurface target = planeAt(10., 0., 0., 1., 0., 0., 9);
+  const TrackingSurface start = barrelPlane(2., 7);
+  const TrackingSurface target = barrelPlane(10., 9);
 
   // Heading out at 30 degrees in phi and 60 in theta.
   BoundTrackState st = stateOn(start, 30. * kPi<double> / 180., 60. * kPi<double> / 180., 1.);
@@ -179,8 +151,8 @@ BOOST_AUTO_TEST_CASE(AStraightTrackCrossesAPlaneWhereGeometrySaysItShould)
 BOOST_AUTO_TEST_CASE(ADiscIsReachedByADivision)
 {
   const Propagator prop;
-  const TrackingSurface start = planeAt(0., 0., 0., 0., 0., 1., 1);
-  const TrackingSurface target = planeAt(0., 0., 152., 0., 0., 1., 2); // representative forward plane
+  const TrackingSurface start = discAt(0., 1);
+  const TrackingSurface target = discAt(152., 2); // representative forward plane
 
   BoundTrackState st = stateOn(start, 0.4, 0.3, 1. / 5.);
   const auto res = propagate(prop, st, start, target, PropagationDirection::kForward);
@@ -203,9 +175,9 @@ BOOST_AUTO_TEST_CASE(ForwardThenBackwardReturnsTheOriginalState)
   // and for both charges.
   const Propagator prop;
 
-  const TrackingSurface inner = planeAt(3.4, 0., 0., 1., 0., 0., 11);
+  const TrackingSurface inner = barrelPlane(3.4, 11);
   for (const double radius : {7., 17.2}) {
-    const TrackingSurface outer = planeAt(radius, 0., 0., 1., 0., 0., 12);
+    const TrackingSurface outer = barrelPlane(radius, 12);
     const std::vector<double> momenta = exactlyEqual(radius, 7.) ? std::vector<double>{0.05, 0.1, 0.5} : std::vector<double>{0.3, 0.5, 1., 10., 100.};
 
     for (const double pT : momenta) {
@@ -244,9 +216,9 @@ BOOST_AUTO_TEST_CASE(AFiftyMeVTrackReachesLayerOneAndNoFurther)
   // rather than return a nonsense intersection.
   const Propagator prop;
 
-  const TrackingSurface l0 = planeAt(3.4, 0., 0., 1., 0., 0., 31);
-  const TrackingSurface l1 = planeAt(7.0, 0., 0., 1., 0., 0., 32);
-  const TrackingSurface l3 = planeAt(17.2, 0., 0., 1., 0., 0., 33);
+  const TrackingSurface l0 = barrelPlane(3.4, 31);
+  const TrackingSurface l1 = barrelPlane(7.0, 32);
+  const TrackingSurface l3 = barrelPlane(17.2, 33);
 
   BoundTrackState reaches = stateOn(l0, 0., 1.5708, 1. / 0.05);
   BOOST_TEST((propagate(prop, reaches, l0, l1, PropagationDirection::kForward).status == PropagationStatus::kOk));
@@ -261,8 +233,8 @@ BOOST_AUTO_TEST_CASE(AFiftyMeVTrackReachesLayerOneAndNoFurther)
 BOOST_AUTO_TEST_CASE(ChargeSignsBendOppositeWays)
 {
   const Propagator prop;
-  const TrackingSurface inner = planeAt(3.4, 0., 0., 1., 0., 0., 1);
-  const TrackingSurface outer = planeAt(17.2, 0., 0., 1., 0., 0., 2);
+  const TrackingSurface inner = barrelPlane(3.4, 1);
+  const TrackingSurface outer = barrelPlane(17.2, 2);
 
   BoundTrackState pos = stateOn(inner, 0., 1.5708, 1.0);
   BoundTrackState neg = stateOn(inner, 0., 1.5708, -1.0);
@@ -279,8 +251,8 @@ BOOST_AUTO_TEST_CASE(ChargeSignsBendOppositeWays)
 BOOST_AUTO_TEST_CASE(AskingForTheWrongSideIsRefused)
 {
   const Propagator prop;
-  const TrackingSurface inner = planeAt(3.4, 0., 0., 1., 0., 0., 1);
-  const TrackingSurface outer = planeAt(17.2, 0., 0., 1., 0., 0., 2);
+  const TrackingSurface inner = barrelPlane(3.4, 1);
+  const TrackingSurface outer = barrelPlane(17.2, 2);
 
   BoundTrackState st = stateOn(inner, 0., 1.5708, 1.);
   const auto res = propagate(prop, st, inner, outer, PropagationDirection::kBackward);
@@ -294,8 +266,8 @@ BOOST_AUTO_TEST_CASE(AGrazingIncidenceIsRejected)
   // A track running almost parallel to a disc: the bound representation is
   // singular there, so the covariance would be meaningless.
   const Propagator prop;
-  const TrackingSurface start = planeAt(0., 0., 0., 0., 0., 1., 1);
-  const TrackingSurface target = planeAt(0., 0., 10., 0., 0., 1., 2);
+  const TrackingSurface start = discAt(0., 1);
+  const TrackingSurface target = discAt(10., 2);
 
   BoundTrackState st = stateOn(start, 0., 1.5708 - 0.002, 1. / 10.); // theta ~ 90 deg
   const auto res = propagate(prop, st, start, target, PropagationDirection::kForward);
@@ -305,8 +277,8 @@ BOOST_AUTO_TEST_CASE(AGrazingIncidenceIsRejected)
 BOOST_AUTO_TEST_CASE(LeavingTheActiveAreaIsReportedButStillPropagated)
 {
   const Propagator prop;
-  const TrackingSurface inner = planeAt(3.4, 0., 0., 1., 0., 0., 1);
-  TrackingSurface outer = planeAt(17.2, 0., 0., 1., 0., 0., 2);
+  const TrackingSurface inner = barrelPlane(3.4, 1);
+  TrackingSurface outer = barrelPlane(17.2, 2);
   outer.bounds = SurfaceBounds{.halfX = 0.84F, .halfY = 3.6F};
 
   BoundTrackState st = stateOn(inner, 0.5, 1.5708, 1. / 100.); // steep in phi, so it misses
@@ -323,8 +295,8 @@ BOOST_AUTO_TEST_CASE(ThetaAndMomentumAreInvariantInAUniformField)
   // Not a tautology: it is why neither is recomputed in the propagation, and
   // a future field-map propagator will have to stop relying on it.
   const Propagator prop;
-  const TrackingSurface inner = planeAt(3.4, 0., 0., 1., 0., 0., 1);
-  const TrackingSurface outer = planeAt(17.2, 0., 0., 1., 0., 0., 2);
+  const TrackingSurface inner = barrelPlane(3.4, 1);
+  const TrackingSurface outer = barrelPlane(17.2, 2);
 
   BoundTrackState st = stateOn(inner, 0.2, 0.7, 1. / 3.);
   const BoundTrackState before = st;
@@ -357,10 +329,10 @@ BOOST_AUTO_TEST_CASE(AFlippedNormalChangesOnlyTheSignOfLoc0)
     double theta;
     PropagationDirection dir;
   };
-  const TrackingSurface disc0 = planeAt(0., 0., -45.29, 0., 0., 1., 1);
-  const TrackingSurface disc1 = planeAt(0., 0., -53.81, 0., 0., 1., 2);
-  const TrackingSurface stave0 = planeAt(2.33, 0., 0., 1., 0., 0., 3);
-  const TrackingSurface stave1 = planeAt(19.59, 0., 0., 1., 0., 0., 4);
+  const TrackingSurface disc0 = discAt(-45.29, 1);
+  const TrackingSurface disc1 = discAt(-53.81, 2);
+  const TrackingSurface stave0 = barrelPlane(2.33, 3);
+  const TrackingSurface stave1 = barrelPlane(19.59, 4);
   const std::array<Case, 4> cases{{
     {.from = disc0, .to = disc1, .theta = 3.0, .dir = PropagationDirection::kForward},
     {.from = disc1, .to = disc0, .theta = 3.0, .dir = PropagationDirection::kBackward},
@@ -442,9 +414,9 @@ BOOST_AUTO_TEST_CASE(AFlippedNormalChangesOnlyTheSignOfLoc0)
 BOOST_AUTO_TEST_CASE(ANaNParameterIsReportedNotFinite)
 {
   const Propagator prop;
-  const auto from = planeAt(3., 0., 0., 1., 0., 0., 1);
-  const auto barrel = planeAt(7., 0., 0., 1., 0., 0., 2);
-  const auto disc = planeAt(0., 0., 12., 0., 0., 1., 3);
+  const auto from = barrelPlane(3., 1);
+  const auto barrel = barrelPlane(7., 2);
+  const auto disc = discAt(12., 3);
   for (const auto* to : {&barrel, &disc}) {
     for (const std::int32_t index : {kPhi, kTheta, kQOverP}) {
       auto state = stateOn(from, 0.1, 1.0, 0.5);

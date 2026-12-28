@@ -42,25 +42,6 @@
 namespace o2::gtrk
 {
 
-namespace decay_fit_detail
-{
-
-/// u^T C v over \a n entries of u and v, C's entry (a, b) \a at(a, b): a
-/// projection's variance, or two projections' covariance.
-template <typename U, typename V, typename At>
-[[nodiscard]] GPUhdi() double quadraticForm(const U& u, const V& v, std::uint32_t n, const At& at)
-{
-  double sum = 0.;
-  for (std::uint32_t a = 0; a < n; ++a) {
-    for (std::uint32_t b = 0; b < n; ++b) {
-      sum += static_cast<double>(u[a]) * at(a, b) * static_cast<double>(v[b]);
-    }
-  }
-  return sum;
-}
-
-} // namespace decay_fit_detail
-
 /// The invariant mass of a set of daughters and its sigma, and their summed
 /// |p| and its sigma.
 struct DecayKinematics {

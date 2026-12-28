@@ -131,7 +131,6 @@ gtrk_add_kernel(@LAYOUT@_ListedStarts "forEach" BODY "glue::continuation_detail:
 gtrk_add_kernel(CountSelected_OnPath "forEach" BODY "algorithms::CountSelected<glue::path_detail::OnPath>" HEADERS PathBodies.cuh ElementBodies.cuh TEST)
 gtrk_add_kernel(InitializePrefix "forEach" BODY "glue::path_detail::InitializePrefix" HEADERS PathBodies.cuh TEST)
 gtrk_add_kernel(@LAYOUT@_InitializeTriplets "forEach" BODY "glue::path_detail::InitializeTriplets<detectors::@LAYOUT@>" HEADERS PathBodies.cuh LAYOUTS ${GTRK_DEVICE_TRACKER_LAYOUTS} TEST)
-gtrk_add_kernel(LayerTriplets "forEach" BODY "glue::path_detail::LayerTriplets" HEADERS PathBodies.cuh TEST)
 gtrk_add_kernel(@LAYOUT@_MeasurementPaths "forEach" BODY "glue::path_detail::MeasurementPaths<detectors::@LAYOUT@>" HEADERS PathBodies.cuh LAYOUTS ${GTRK_DEVICE_TRACKER_LAYOUTS} TEST)
 gtrk_add_kernel(PackPrefix "forEach" BODY "glue::path_detail::PackPrefix" HEADERS PathBodies.cuh TEST)
 gtrk_add_kernel(TripletPaths "launchGrid" BODY "glue::path_detail::TripletPaths" HEADERS PathBodies.cuh TEST)

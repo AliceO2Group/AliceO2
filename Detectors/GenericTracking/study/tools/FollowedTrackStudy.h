@@ -20,11 +20,7 @@
 ///        version the follow's trim could leave of each track
 ///        (`follow::TrimVersion`): the inputs into <prefix>-versions.f32, the
 ///        rest as `VersionRecord`s into <prefix>-versions.bin, `track` the
-///        track's line in <prefix>-tracks.csv; and for each track that is not
-///        good before the trim the truth's repair: its rows of its majority
-///        particle alone, and with that particle's free rows in place of the
-///        others, each fitted (`RepairRecord`, <prefix>-repairs.bin, the
-///        inputs of both into <prefix>-repairs.f32); and for every version its
+///        track's line in <prefix>-tracks.csv; and for every version its
 ///        majority particle (<prefix>-versions.i64) and each of its clusters'
 ///        evidence, one after the other (`RecordedCluster`,
 ///        <prefix>-clusters.bin). With `judges` (--judge-models), for each of
@@ -42,6 +38,7 @@
 #include "GenericTracking/Tracking/KFTrackFitter.h"
 #include "GenericTracking/Tracking/Parallel.h"
 #include "GenericTracking/Tracking/RoadFit.h"
+#include "GenericTracking/Study/StudyHelpers.h"
 
 #include "ClusterJudgeStudy.h"
 #include "TrackSelectionStudy.h"
@@ -54,7 +51,6 @@
 #include <memory>
 #include <span>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -73,27 +69,8 @@ struct VersionRecord {
   std::uint32_t passes = 0U;
   std::uint32_t limits = 0U; ///< whether the iteration's length and pT floor keep it
   float pt = 0.F;
-  follow::TrimEvidence beyondOuter{};
-  follow::TrimEvidence beyondInner{};
 };
-static_assert(sizeof(VersionRecord) == 120U);
-
-/// One track's repair by the truth as it is written: the rows of its majority
-/// particle alone, and with a free row of that particle in place of each other
-/// one where its layer has one (the nearest).
-struct RepairRecord {
-  std::int64_t particle = -1; ///< the majority's; -1 for noise only
-  std::uint64_t layers = 0U;  ///< the whole track's
-  std::uint64_t wrongLayers = 0U;
-  std::uint64_t swapLayers = 0U; ///< the layers with a row put in
-  std::uint32_t track = 0U;
-  std::uint32_t wrongRoad = 0U; ///< the wrong rows in the road
-  std::uint32_t count = 0U;     ///< the particle's rows on the track
-  std::uint32_t passes = 0U;    ///< the road's chi2 cut, without and with the rows put in
-  std::uint32_t swapPasses = 0U;
-  std::uint32_t reserved = 0U;
-};
-static_assert(sizeof(RepairRecord) == 56U);
+static_assert(sizeof(VersionRecord) == 48U);
 
 /// One step of a judged track as it is written.
 struct StepRecord {
@@ -125,9 +102,6 @@ class FollowedTrackStudy
  public:
   FollowedTrackStudy(std::string prefix, const TrackingTruth& truth, ComparisonSettings settings, bool versions, std::vector<Judge> judges) : mPrefix(std::move(prefix)), mTruth(&truth), mSettings(std::move(settings)), mVersions(versions), mJudges(std::move(judges)), mSteps(mJudges.size())
   {
-    if (versions) {
-      mRowsOf = rowsOfParticles(truth.rows);
-    }
   }
 
   template <typename Observation>
@@ -149,16 +123,12 @@ class FollowedTrackStudy
         mVersionRecords.open(mPrefix + "-versions.bin", std::ios::binary);
         mVersionInputs.close();
         mVersionInputs.open(mPrefix + "-versions.f32", std::ios::binary);
-        mRepairRecords.close();
-        mRepairRecords.open(mPrefix + "-repairs.bin", std::ios::binary);
-        mRepairInputs.close();
-        mRepairInputs.open(mPrefix + "-repairs.f32", std::ios::binary);
         mMajorities.close();
         mMajorities.open(mPrefix + "-versions.i64", std::ios::binary);
         mClusters.close();
         mClusters.open(mPrefix + "-clusters.bin", std::ios::binary);
-        if (!mVersionRecords || !mVersionInputs || !mRepairRecords || !mRepairInputs || !mMajorities || !mClusters) {
-          throw std::runtime_error("cannot write " + mPrefix + "-versions, -repairs and -clusters");
+        if (!mVersionRecords || !mVersionInputs || !mMajorities || !mClusters) {
+          throw std::runtime_error("cannot write " + mPrefix + "-versions and -clusters");
         }
       }
       for (std::size_t judge = 0; judge < mJudges.size(); ++judge) {
@@ -175,28 +145,22 @@ class FollowedTrackStudy
     }
     mNext = iteration.iteration + 1U;
     writeRaw(mInputs, iteration.followedInputs.data(), iteration.followedInputs.size());
-    const auto& measurements = frame.measurements();
     std::string text;
     for (std::size_t at = 0; at < iteration.followEndCount.size(); ++at) {
       const std::uint32_t count = iteration.followEndCount[at];
       const std::span<const std::uint32_t> rows{iteration.followEndClusters[at].index, count};
       const auto& state = iteration.followEndState[at];
       const bool ok = iteration.followEndStatus[at] == PropagationStatus::kOk;
-      std::uint64_t layers = 0U;
-      for (const auto row : rows) {
-        layers |= std::uint64_t{1} << static_cast<std::uint32_t>(geometry.surface(measurements.surface[row]).layer);
-      }
       const auto good = goodParticle(mTruth->rows, rows);
       const auto majority = majorityParticle(mTruth->rows, rows);
       text += std::format("{},{:d},{},{},{:d},{:.5f},{:.6g},{},{},{},{}\n", iteration.iteration, ok, count, static_cast<std::int32_t>(count) - static_cast<std::int32_t>(iteration.followStartCount[at]), ok && keptAfterFollow(parameters, count, state),
-                          iteration.followedScores.empty() ? -1.F : iteration.followedScores[at], std::abs(std::sin(state.theta()) / state.qOverP()), layers,
+                          iteration.followedScores.empty() ? -1.F : iteration.followedScores[at], std::abs(std::sin(state.theta()) / state.qOverP()), layerMaskOf(mTruth->rows, rows),
                           good == kNoTrackParticle ? std::string{"-1"} : std::to_string(good), majority.particle == kNoTrackParticle ? std::string{"-1"} : std::to_string(majority.particle), majority.carried);
     }
     mTracks << text << std::flush;
     mInputs << std::flush;
     if (mVersions) {
-      writeVersions(iteration, parameters, frame, geometry);
-      writeRepairs(iteration, parameters, frame, geometry, propagator, arena);
+      writeVersions(iteration, parameters);
       writeClusters(iteration, parameters, frame, geometry, propagator, arena);
     }
     for (std::size_t judge = 0; judge < mJudges.size(); ++judge) {
@@ -207,16 +171,16 @@ class FollowedTrackStudy
 
  private:
   template <typename Observation>
-  void writeVersions(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry)
+  void writeVersions(const Observation& iteration, const IterationParameters<Det>& parameters)
   {
-    const auto& measurements = frame.measurements();
     for (std::size_t at = 0; at < iteration.trimVersions.size(); ++at) {
       for (const auto& version : iteration.trimVersions[at]) {
         const std::span<const std::uint32_t> rows{version.rows.index, version.count};
         const auto good = goodParticle(mTruth->rows, rows);
         const Scalar floor = parameters.minPtByClusters[version.count];
-        VersionRecord record{
+        const VersionRecord record{
           .good = good == kNoTrackParticle ? std::int64_t{-1} : static_cast<std::int64_t>(good),
+          .layers = layerMaskOf(mTruth->rows, rows),
           .track = mTrack + static_cast<std::uint32_t>(at),
           .iteration = iteration.iteration,
           .outward = version.outward,
@@ -225,45 +189,13 @@ class FollowedTrackStudy
           .passes = version.passes,
           .limits = version.count >= parameters.minClustersAfterFollow && (!(floor > 0.F) || version.pt >= floor) ? 1U : 0U,
           .pt = version.pt,
-          .beyondOuter = version.beyondOuter,
-          .beyondInner = version.beyondInner,
         };
-        for (const auto row : rows) {
-          record.layers |= std::uint64_t{1} << static_cast<std::uint32_t>(geometry.surface(measurements.surface[row]).layer);
-        }
         writeRaw(mVersionRecords, &record, 1U);
         writeRaw(mVersionInputs, version.inputs.data(), version.inputs.size());
       }
     }
     mVersionRecords << std::flush;
     mVersionInputs << std::flush;
-  }
-
-  using Rows = ClusterList<maxChainLayers<Det>>;
-  using Inputs = std::array<float, kNFollowedTrackInputs<Det>>;
-
-  template <typename Observation>
-  void writeRepairs(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, o2::gtrk::detail::TaskArena& arena)
-  {
-    std::vector<std::uint32_t> wrong;
-    for (std::uint32_t at = 0; at < iteration.trimVersions.size(); ++at) {
-      const auto& versions = iteration.trimVersions[at];
-      if (!versions.empty() && goodParticle(mTruth->rows, std::span<const std::uint32_t>{versions.front().rows.index, versions.front().count}) == kNoTrackParticle) {
-        wrong.push_back(at);
-      }
-    }
-    std::vector<RepairRecord> records(wrong.size());
-    std::vector<std::array<Inputs, 2>> inputs(wrong.size());
-    o2::gtrk::detail::parallelFor(arena, 0U, static_cast<std::uint32_t>(wrong.size()), 64U, [&](std::uint32_t begin, std::uint32_t end) {
-      for (std::uint32_t i = begin; i < end; ++i) {
-        records[i].track = mTrack + wrong[i];
-        repair(iteration.trimVersions[wrong[i]].front(), iteration.followUsed, parameters, frame, geometry, propagator, records[i], inputs[i]);
-      }
-    });
-    writeRaw(mRepairRecords, records.data(), records.size());
-    writeRaw(mRepairInputs, inputs.data(), inputs.size());
-    mRepairRecords << std::flush;
-    mRepairInputs << std::flush;
   }
 
   [[nodiscard]] const JudgingInputs<Det>& judgingInputs(const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
@@ -324,6 +256,7 @@ class FollowedTrackStudy
         StepRecord record{
           .good = good == kNoTrackParticle ? std::int64_t{-1} : static_cast<std::int64_t>(good),
           .majority = hasParticle ? static_cast<std::int64_t>(majority.particle) : std::int64_t{-1},
+          .layers = layerMaskOf(mTruth->rows, rows),
           .track = mTrack + at,
           .step = k,
           .outward = track.outward,
@@ -335,7 +268,6 @@ class FollowedTrackStudy
           .pt = o2::gpu::CAMath::Abs(sinOf(fit.state.theta()) / fit.state.qOverP()),
         };
         for (std::uint32_t i = 0; i < track.count; ++i) {
-          record.layers |= std::uint64_t{1} << static_cast<std::uint32_t>(geometry.surface(measurements.surface[rows[i]]).layer);
           record.logChances += std::log(std::max(step.chance[i], std::numeric_limits<float>::min()));
           const auto cluster = recorded(evidence[i], hasParticle && mTruth->rows[rows[i]].carries(majority.particle));
           writeRaw(clusters, &cluster, 1U);
@@ -386,92 +318,6 @@ class FollowedTrackStudy
     mClusters << std::flush;
   }
 
-  /// The repair of \a whole, a track before the trim, into \a record and the
-  /// inputs of its two forms; \a used the mask the follow read.
-  void repair(const follow::TrimVersion<Det>& whole, std::span<const std::uint8_t> used, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, RepairRecord& record, std::array<Inputs, 2>& inputs) const
-  {
-    const auto& measurements = frame.measurements();
-    const auto layerOf = [&](std::uint32_t row) { return static_cast<std::uint32_t>(geometry.surface(measurements.surface[row]).layer); };
-    const std::span<const std::uint32_t> all{whole.rows.index, whole.count};
-    const auto majority = majorityParticle(mTruth->rows, all);
-    const bool hasParticle = majority.particle != kNoTrackParticle;
-    record.particle = hasParticle ? static_cast<std::int64_t>(majority.particle) : std::int64_t{-1};
-    record.count = majority.carried;
-    // The rows of each form with how many of them are the follow's at either end.
-    std::array<Rows, 2> rows{};
-    std::array<std::uint32_t, 2> count{};
-    std::array<std::uint32_t, 2> inward{};
-    std::array<std::uint32_t, 2> outward{};
-    const auto keep = [&](std::uint32_t form, std::uint32_t row, std::uint32_t place) {
-      rows[form].index[count[form]++] = row;
-      inward[form] += place < whole.inward ? 1U : 0U;
-      outward[form] += place >= whole.count - whole.outward ? 1U : 0U;
-    };
-    for (std::uint32_t i = 0; i < whole.count; ++i) {
-      const std::uint32_t row = all[i];
-      const std::uint64_t layer = std::uint64_t{1} << layerOf(row);
-      record.layers |= layer;
-      if (hasParticle && mTruth->rows[row].carries(majority.particle)) {
-        keep(0U, row, i);
-        keep(1U, row, i);
-        continue;
-      }
-      record.wrongLayers |= layer;
-      record.wrongRoad += i >= whole.inward && i < whole.count - whole.outward ? 1U : 0U;
-      if (const auto own = freeRowNear(majority.particle, row, layerOf(row), used, frame, layerOf); own != kNoRow) {
-        record.swapLayers |= layer;
-        keep(1U, own, i);
-      }
-    }
-    const auto fitForm = [&](std::uint32_t form) {
-      for (std::uint32_t i = count[form]; i < maxChainLayers<Det>; ++i) {
-        rows[form].index[i] = Rows::kNoCluster;
-      }
-      const auto fit = fitMeasurements(propagator, geometry, o2::gtrk::detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = rows[form].index}, static_cast<std::int32_t>(count[form]), kinkBudget(parameters));
-      if (fit.status != PropagationStatus::kOk) {
-        return 0U;
-      }
-      followed_track::versionInputs<Det>(fit, rows[form], count[form], outward[form], inward[form], trackTimeBox(measurements, rows[form].index, count[form]), frame, geometry, propagator, inputs[form].data());
-      return passesRoadChi2(parameters, fit) ? 1U : 0U;
-    };
-    const auto least = static_cast<std::uint32_t>(mSettings.minLayers);
-    if (count[0] >= least) {
-      record.passes = fitForm(0U);
-    }
-    if (record.swapLayers != 0U && count[1] >= least) {
-      record.swapPasses = fitForm(1U);
-    }
-  }
-
-  static constexpr std::uint32_t kNoRow = std::numeric_limits<std::uint32_t>::max();
-
-  /// The row of \a particle on \a layer that no track holds in \a used, the
-  /// nearest to \a row; kNoRow without one.
-  template <typename LayerOf>
-  [[nodiscard]] std::uint32_t freeRowNear(std::uint64_t particle, std::uint32_t row, std::uint32_t layer, std::span<const std::uint8_t> used, const TimeFrame<Det>& frame, const LayerOf& layerOf) const
-  {
-    const auto& measurements = frame.measurements();
-    const auto own = mRowsOf.find(particle);
-    std::uint32_t nearest = kNoRow;
-    float least = std::numeric_limits<float>::max();
-    if (own == mRowsOf.end()) {
-      return nearest;
-    }
-    for (const auto other : own->second) {
-      if (used[other] != kFree || layerOf(other) != layer) {
-        continue;
-      }
-      const float dx = measurements.x[other] - measurements.x[row];
-      const float dy = measurements.y[other] - measurements.y[row];
-      const float dz = measurements.z[other] - measurements.z[row];
-      if (const float distance = (dx * dx) + (dy * dy) + (dz * dz); distance < least) {
-        least = distance;
-        nearest = other;
-      }
-    }
-    return nearest;
-  }
-
   std::string mPrefix;
   const TrackingTruth* mTruth = nullptr;
   ComparisonSettings mSettings;
@@ -482,9 +328,6 @@ class FollowedTrackStudy
   std::uint32_t mTrack = 0U; ///< the tracks written before this iteration's
   std::ofstream mVersionRecords;
   std::ofstream mVersionInputs;
-  std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> mRowsOf; ///< each particle's rows, for the repairs
-  std::ofstream mRepairRecords;
-  std::ofstream mRepairInputs;
   std::unique_ptr<JudgingInputs<Det>> mJudgingInputs;
   std::ofstream mMajorities;
   std::ofstream mClusters;

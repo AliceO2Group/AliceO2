@@ -92,6 +92,44 @@ template <DecayShape Shape = kLargestDecayShape>
   return decayFlight<Shape>(fit.vertex, std::span<const Vec3D>{fit.momenta.data(), fit.momenta.size()}, std::span<const double>{fit.charges.data(), fit.charges.size()}, point.position, point.covariance, mass, fit.vertices.size(), [&](std::uint32_t a, std::uint32_t b) { return fit.covarianceAt(a, b); });
 }
 
+/// \a result's (converged) kinematics, its composites' and their flights,
+/// from its fit of \a daughters under \a tree; a fit of \a Shape at most.
+template <DecayShape Shape = kLargestDecayShape>
+GPUhdi() void candidateObservables(std::span<const DecayDaughter> daughters, const ExpandedHypothesis& tree, DecayCandidateResult& result)
+{
+  const auto& fit = result.fit;
+  std::array<double, Shape.daughters> masses{};
+  for (std::uint32_t i = 0; i < daughters.size(); ++i) {
+    masses[i] = daughters[i].mass;
+  }
+  const std::span<const double> massSpan{masses.data(), daughters.size()};
+  const std::span<const Vec3D> vertices{fit.vertices.data(), fit.vertices.size()};
+  const std::span<const Vec3D> momenta{fit.momenta.data(), fit.momenta.size()};
+  const std::span<const double> charges{fit.charges.data(), fit.charges.size()};
+  const auto at = [&](std::uint32_t a, std::uint32_t b) { return fit.covarianceAt(a, b); };
+  result.kinematics = fitKinematics<Shape>(fit, massSpan);
+  for (std::uint32_t k = 0; k < tree.compositeMasses.size(); ++k) {
+    const std::span<const std::int32_t> leaves{tree.compositeLeaves[k].data(), tree.compositeLeaves[k].size()};
+    result.composites.push_back(subsetKinematics<Shape>(momenta, massSpan, charges, leaves, fit.vertices.size(), at));
+    result.compositeFlights.push_back(compositeFlight<Shape>(vertices, k + 1, static_cast<std::uint32_t>(tree.topology.parent[k + 1]), momenta, charges, leaves, tree.compositeMasses[k], at));
+  }
+}
+
+/// How many of \a daughters, \a topology's leaves, have their first
+/// measurement behind their vertex in \a fit (`planeAhead`: the fit carried
+/// them forward to it); a decay's own lie before it.
+[[nodiscard]] GPUdi() std::int32_t leavesAhead(std::span<const DecayDaughter> daughters, const DecayTopology& topology, const DecayVertexFitResult& fit)
+{
+  std::int32_t ahead = 0;
+  for (std::uint32_t i = 0; i < daughters.size(); ++i) {
+    const auto& vertex = fit.vertices[static_cast<std::uint32_t>(topology.vertexOfDaughter(i))];
+    const auto& daughter = daughters[i];
+    const auto plane = perigeePlaneOf(daughter.propagator, daughter.innermost, daughter.surface, static_cast<Scalar>(vertex[0]), static_cast<Scalar>(vertex[1]));
+    ahead += detail::hypothesis::planeAhead(daughter.innermost, daughter.surface, plane) ? 1 : 0;
+  }
+  return ahead;
+}
+
 /// A channel as its fits take it (see the file's comment).
 struct SecondaryFitChannel {
   ExpandedHypothesis tree;
@@ -267,13 +305,7 @@ template <DecayShape Shape>
   for (std::uint32_t a = 0; a < 6; ++a) {
     out.state[a] = s[a].v;
     for (std::uint32_t b = 0; b <= a; ++b) {
-      double value = 0.;
-      for (std::uint32_t u = 0; u < core; ++u) {
-        for (std::uint32_t v = 0; v < core; ++v) {
-          value += s[a].d[u] * fit.covarianceAt(u, v) * s[b].d[v];
-        }
-      }
-      out.covariance[covIndex(a, b)] = value;
+      out.covariance[covIndex(a, b)] = decay_fit_detail::quadraticForm(s[a].d, s[b].d, core, [&](std::uint32_t u, std::uint32_t v) { return fit.covarianceAt(u, v); });
     }
   }
   return out;
@@ -352,22 +384,8 @@ GPUd() void fitSecondary(const SecondaryFitView& view, const SecondaryFitInput& 
   }
   const bool converged = result.fit.status == VertexFitStatus::kOk;
   if (converged) {
-    std::array<double, Shape.daughters> masses{};
-    for (std::uint32_t i = 0; i < n; ++i) {
-      masses[i] = daughters[i].mass;
-    }
-    const std::span<const double> massSpan{masses.data(), n};
-    const std::span<const Vec3D> momenta{result.fit.momenta.data(), result.fit.momenta.size()};
-    const std::span<const double> charges{result.fit.charges.data(), result.fit.charges.size()};
-    const auto vertices = result.fit.vertices.size();
-    const auto at = [&](std::uint32_t a, std::uint32_t b) { return result.fit.covarianceAt(a, b); };
-    result.kinematics = fitKinematics<Shape>(result.fit, massSpan);
-    const std::span<const Vec3D> fitted{result.fit.vertices.data(), result.fit.vertices.size()};
-    for (std::uint32_t k = 0; k < tree.compositeMasses.size(); ++k) {
-      const std::span<const std::int32_t> leaves{tree.compositeLeaves[k].data(), tree.compositeLeaves[k].size()};
-      result.composites.push_back(subsetKinematics<Shape>(momenta, massSpan, charges, leaves, vertices, at));
-      result.compositeFlights.push_back(compositeFlight<Shape>(fitted, k + 1, static_cast<std::uint32_t>(tree.topology.parent[k + 1]), momenta, charges, leaves, tree.compositeMasses[k], at));
-    }
+    candidateObservables<Shape>({daughters.data(), n}, tree, result);
+    out.ahead = leavesAhead({daughters.data(), n}, tree.topology, result.fit);
   }
   // A charged mother (its leaves' charges summed) is pointed along its
   // helix.
@@ -411,16 +429,6 @@ GPUd() void fitSecondary(const SecondaryFitView& view, const SecondaryFitInput& 
     }
     result.flight = flight;
     result.hasPoint = true;
-  }
-  // The leaves whose first measurement lies behind their vertex in the fit
-  // (`planeAhead`: the fit carried them forward to it).
-  if (converged) {
-    for (std::uint32_t i = 0; i < n; ++i) {
-      const auto& vertex = result.fit.vertices[static_cast<std::uint32_t>(tree.topology.vertexOfDaughter(i))];
-      const auto& daughter = daughters[i];
-      const auto plane = perigeePlaneOf(daughter.propagator, daughter.innermost, daughter.surface, static_cast<Scalar>(vertex[0]), static_cast<Scalar>(vertex[1]));
-      out.ahead += detail::hypothesis::planeAhead(daughter.innermost, daughter.surface, plane) ? 1 : 0;
-    }
   }
 }
 

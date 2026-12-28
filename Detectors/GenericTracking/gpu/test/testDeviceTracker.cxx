@@ -67,13 +67,11 @@ namespace
 using namespace device_test;
 
 using namespace toybarrel8;
+using iterated::iterations;
+using iterated::kDurationNS;
+using iterated::kTracks;
+using iterated::trackVertices;
 using Host = Tracker<Det>;
-
-/// Twelve tracks on the sensors over 1.1 us, the even ones stiff (2 to 3
-/// GeV), the odd ones soft (0.4 to 0.7 GeV): the first iteration takes the
-/// stiff ones, and the second, down to 0.3 GeV, works around their rows.
-constexpr std::uint32_t kTracks = 12U;
-constexpr double kDurationNS = 1100.;
 
 /// The layers from which the soft tracks get twins (`hits`).
 constexpr LayerID kFirstTwinLayer = 5;
@@ -84,29 +82,26 @@ constexpr LayerID kFirstOuterLayer = 2;
 /// Far above every track's pT: an iteration down to it finds none.
 constexpr double kNoTrackPtGeV = 100.;
 
-/// With \a twins, so many more hits beside each soft track's on the layers
-/// from `kFirstTwinLayer` out but the outermost, the first 5 um away and each
-/// 1 um further, on the same sensor and at the same time: rows for the follow
-/// to choose between (its lookahead), where an iteration whose links stop below
-/// those layers leaves them to it. The outermost row stays single: the follow's
-/// trim drops an ambiguous last row
-/// (`follow::TrimAmbiguous`), then the next one inward while that is ambiguous
-/// too, so twins out to the last layer would leave no row added.
-/// With \a pieces, for every track another one half way to the next in phi,
-/// at its time, with hits on three layers in a row alone, from every layer in
-/// turn: tracklets on no path of more clusters, inward, outward or both.
+/// The iterations' event (`iterated`). With \a twins, so many more hits beside
+/// each soft track's on the layers from `kFirstTwinLayer` out but the
+/// outermost, the first 5 um away and each 1 um further, on the same sensor
+/// and at the same time: rows for the follow to choose between (its
+/// lookahead), where an iteration whose links stop below those layers leaves
+/// them to it. The outermost row stays single: the follow's trim drops an
+/// ambiguous last row (`follow::TrimAmbiguous`), then the next one inward while
+/// that is ambiguous too, so twins out to the last layer would leave no row
+/// added. With \a pieces, for every track another one half way to the next in
+/// phi, at its time, with hits on three layers in a row alone, from every layer
+/// in turn: tracklets on no path of more clusters, inward, outward or both.
 std::vector<Hit> hits(std::uint32_t twins = 0U, bool pieces = false)
 {
   std::vector<Hit> result;
   for (std::uint32_t track = 0; track < kTracks; ++track) {
-    const auto k = static_cast<double>(track);
-    const bool stiff = track % 2U == 0U;
-    const double pt = stiff ? 2. + (0.2 * static_cast<double>(track % 5U)) : 0.4 + (0.06 * static_cast<double>(track % 5U));
-    const auto one = sensorHelixHits(std::fmod(0.3 + (0.9 * k), kTwoPi<double>), 0.03 * std::cos(1.3 * k), pt, 37. + (83. * k));
+    const auto one = iterated::trackHits(track, iterated::startNSOf(track));
     // The twins first: a search's lanes take its rows in turn, and the track's
     // own is then not the first lane's.
     for (const auto& hit : one) {
-      if (stiff || hit.point.layer < kFirstTwinLayer || hit.point.layer + 1 == Detector<Det>::nLayers) {
+      if (iterated::stiff(track) || hit.point.layer < kFirstTwinLayer || hit.point.layer + 1 == Detector<Det>::nLayers) {
         continue;
       }
       for (std::uint32_t i = 0; i < twins; ++i) {
@@ -124,7 +119,7 @@ std::vector<Hit> hits(std::uint32_t twins = 0U, bool pieces = false)
     result.insert(result.end(), one.begin(), one.end());
     if (pieces) {
       const auto first = static_cast<LayerID>(track % (Detector<Det>::nLayers - 2U));
-      for (const auto& hit : sensorHelixHits(std::fmod(0.75 + (0.9 * k), kTwoPi<double>), 0.03 * std::cos(1.3 * k), pt, 37. + (83. * k))) {
+      for (const auto& hit : iterated::trackHits(track, iterated::startNSOf(track), 0.75)) {
         if (hit.point.layer >= first && hit.point.layer < first + 3) {
           result.push_back(hit);
         }
@@ -132,28 +127,6 @@ std::vector<Hit> hits(std::uint32_t twins = 0U, bool pieces = false)
     }
   }
   return result;
-}
-
-std::vector<IterationSettings> iterations(VertexSource source)
-{
-  auto first = iterationSettings();
-  auto second = iterationSettings();
-  second.windows.minPtGeV = 0.3;
-  first.vertexSource = source;
-  second.vertexSource = source;
-  return {first, second};
-}
-
-/// One vertex per track, at its start time on the beam axis: a point box.
-std::vector<SeedingVertex> trackVertices()
-{
-  std::vector<SeedingVertex> vertices;
-  vertices.reserve(kTracks);
-  for (std::uint32_t track = 0; track < kTracks; ++track) {
-    const std::uint32_t timePS = 37'000U + (83'000U * track);
-    vertices.push_back({.timePS = timePS, .widthPS = 0U, .z = 0.F, .varZ = 4.e-4F, .varTransverse = 1.e-6F});
-  }
-  return vertices;
 }
 
 /// The device's output is the host's whatever its schedule, in the
@@ -910,49 +883,6 @@ std::vector<Hit> hitsWithLonelyRows()
 
 } // namespace
 
-/// An iteration whose end the arena refuses -- in the gather, the
-/// selection, the refit's storage, the track chunk -- fails and leaves the
-/// used mask and the tracks as they were: nothing kept, and the next
-/// iteration runs on a free mask, as a host run of that iteration alone
-/// does. Without the follow: a run that follows sorts the layers'
-/// occupancy when the timeframe begins, in more scratch than an end takes,
-/// so no arena would begin the timeframe and then refuse an end.
-namespace
-{
-
-/// Two collisions of eight tracks each, 500 ns apart: one vertex each for
-/// the seeding-vertex pass.
-constexpr std::uint32_t kTracksPerCollision = 8U;
-constexpr Vec2D kCollisionsNS{37., 537.};
-constexpr double kCollisionDurationNS = 600.;
-
-std::vector<Hit> collisionHits()
-{
-  std::vector<Hit> result;
-  for (std::uint32_t track = 0; track < kTracksPerCollision * kCollisionsNS.size(); ++track) {
-    const auto k = static_cast<double>(track);
-    const double pt = 0.5 + (0.3 * static_cast<double>(track % kTracksPerCollision));
-    const auto one = sensorHelixHits(std::fmod(0.3 + (2.1 * k), kTwoPi<double>), 0.03 * std::cos(1.3 * k), pt, kCollisionsNS[track / kTracksPerCollision]);
-    result.insert(result.end(), one.begin(), one.end());
-  }
-  return result;
-}
-
-/// The pass: the beam line, the three innermost layers, no holes, 0.3 GeV.
-IterationSettings passSettings()
-{
-  auto settings = iterationSettings();
-  settings.windows.minPtGeV = 0.3;
-  settings.minClusters = 3;
-  settings.maxKinks = 0;
-  settings.skipLinks = false;
-  settings.layerMask = 0b111U;
-  settings.follow = false;
-  return settings;
-}
-
-} // namespace
-
 /// The seeding-vertex pass on the device, configured after the tracking's
 /// iterations, on the two collisions and, in a frame of its own, two tracks
 /// whose vertex only the rerun at the lower floor finds: the host's vertex
@@ -962,26 +892,26 @@ BOOST_AUTO_TEST_CASE(TheSeedingVertexPassGivesTheHostsListAndTracks)
 {
   auto* device = runtime();
   const auto tracker = kernels().makeToyBarrel8Tracker(*device, block(kArenaBytes));
-  auto hits = collisionHits();
+  auto hits = collisions::hits();
   for (const double pt : {0.8, 1.1}) {
     const auto one = sensorHelixHits(pt, 0.02 * pt, pt, 287.);
     hits.insert(hits.end(), one.begin(), one.end());
   }
-  const Fixture fixture{hits, kCollisionDurationNS};
+  const Fixture fixture{hits, collisions::kDurationNS};
   const auto& scattering = trackingGeometry().material();
   const auto pool = std::make_shared<BoundedMemoryResource>();
   const SeedingVertexerSettings settings{.minContributors = 2U};
 
   // The host: the pass's list, and the tracking from it.
-  SeedingVertexPass<Det> pass{passSettings(), settings, Fixture::kBeamConstraint, scattering, pool, 2U, 2};
+  SeedingVertexPass<Det> pass{collisions::passSettings(), settings, Fixture::kBeamConstraint, scattering, pool, 2U, 2};
   const auto expected = pass.find(*fixture.frame, frameBounds(*fixture.frame), 13);
   BOOST_REQUIRE(expected.status == StageStatus::kComplete);
-  BOOST_REQUIRE(expected.found.vertices.size() == kCollisionsNS.size() + 1U);
+  BOOST_REQUIRE(expected.found.vertices.size() == collisions::kCollisions + 1U);
   const auto host = makeHost({.source = VertexSource::kSeedingVertices});
   const auto hostPlan = host->planTimeframe(*fixture.frame, frameBounds(*fixture.frame), expected.found.vertices, 13);
   const auto hostRun = host->run(*fixture.frame, hostPlan);
   BOOST_REQUIRE(hostRun.status == StageStatus::kComplete);
-  BOOST_REQUIRE(hostRun.store->size() >= kTracksPerCollision * kCollisionsNS.size());
+  BOOST_REQUIRE(hostRun.store->size() >= collisions::kTracks);
 
   // The device: the tracking's iterations, then the pass.
   auto parameters = parametersOf(*host);
@@ -991,7 +921,7 @@ BOOST_AUTO_TEST_CASE(TheSeedingVertexPassGivesTheHostsListAndTracks)
   for (std::uint32_t iteration = 0; iteration < host->iterationCount(); ++iteration) {
     windows.push_back(iterations(VertexSource::kSeedingVertices)[iteration].windows);
   }
-  windows.push_back(passSettings().windows);
+  windows.push_back(collisions::passSettings().windows);
   BOOST_REQUIRE((tracker->configureRun(parameters, trackingGeometry(), Propagator{}) == StageStatus::kComplete));
   const auto empty = planTimeframe<Det>(*fixture.frame, frameBounds(*fixture.frame), parameters, windows, host->beamLine(), {}, 13);
   BOOST_REQUIRE((tracker->beginTimeframe(*fixture.frame, empty) == StageStatus::kComplete));
@@ -1035,6 +965,13 @@ BOOST_AUTO_TEST_CASE(TheSeedingVertexPassGivesTheHostsListAndTracks)
   BOOST_CHECK_THROW(static_cast<void>(tracker->findVertices(host->iterationCount() + 1U, settings, Fixture::kBeamConstraint, found)), std::invalid_argument);
 }
 
+/// An iteration whose end the arena refuses -- in the gather, the
+/// selection, the refit's storage, the track chunk -- fails and leaves the
+/// used mask and the tracks as they were: nothing kept, and the next
+/// iteration runs on a free mask, as a host run of that iteration alone
+/// does. Without the follow: a run that follows sorts the layers'
+/// occupancy when the timeframe begins, in more scratch than an end takes,
+/// so no arena would begin the timeframe and then refuse an end.
 BOOST_AUTO_TEST_CASE(AFailedEndLeavesTheMaskAndTheTracks)
 {
   auto* device = runtime();

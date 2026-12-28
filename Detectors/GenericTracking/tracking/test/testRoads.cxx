@@ -243,7 +243,7 @@ BOOST_AUTO_TEST_CASE(RoadsOnTheDeepBarrelMatchTheirHandCount)
   using namespace toybarrel8::levels;
   const Fixture fixture{levelHits()};
   const auto& scattering = noMaterial<Det>();
-  const auto parameters = iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, scattering);
+  const auto parameters = defaultParameters();
   Controller tracker{iterationSettings(), Fixture::kBeamConstraint, scattering, std::make_shared<BoundedMemoryResource>(), 2U, 2};
   const Frame::TimeSlice slice{*fixture.frame, fixture.geometry.allBlocks(), 0};
   BOOST_REQUIRE(tracker.beginTimeframe(*fixture.frame) == StageStatus::kComplete);
@@ -355,7 +355,7 @@ BOOST_AUTO_TEST_CASE(RoadsMatchABruteForceWalkAndOnlyTheCoresAreCounted)
 {
   const Fixture fixture{sliceHits(), kSliceDurationNS};
   const auto& scattering = noMaterial<Det>();
-  const auto parameters = iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, scattering);
+  const auto parameters = defaultParameters();
   Controller tracker{iterationSettings(), Fixture::kBeamConstraint, scattering, std::make_shared<BoundedMemoryResource>(), 2U, 2};
   const std::int64_t haloPS = seedingReach(frameBounds(*fixture.frame), fixture.geometry, std::span<const IterationParameters<Det>>{&parameters, 1}).haloPS;
   const auto blockCount = fixture.geometry.blockCount();
@@ -423,7 +423,7 @@ BOOST_AUTO_TEST_CASE(AStartLayerMaskKeepsExactlyTheRoadsStartingOnIt)
 {
   const Fixture fixture{staggeredHits(), kSliceDurationNS};
   const auto& scattering = noMaterial<Det>();
-  const auto parameters = iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, scattering);
+  const auto parameters = defaultParameters();
   Controller tracker{iterationSettings(), Fixture::kBeamConstraint, scattering, std::make_shared<BoundedMemoryResource>(), 2U, 2};
   const std::int64_t haloPS = seedingReach(frameBounds(*fixture.frame), fixture.geometry, std::span<const IterationParameters<Det>>{&parameters, 1}).haloPS;
   const Frame::TimeSlice slice{*fixture.frame, {.begin = 0, .end = fixture.geometry.blockCount()}, haloPS};
@@ -464,7 +464,7 @@ using RoadClusters = std::vector<std::uint32_t>;
 std::vector<RoadClusters> roadsOfSlicing(const Fixture& fixture, std::int32_t widthBlocks, std::int32_t firstWidth)
 {
   const auto& scattering = noMaterial<Det>();
-  const auto parameters = iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, scattering);
+  const auto parameters = defaultParameters();
   Controller tracker{iterationSettings(), Fixture::kBeamConstraint, scattering, std::make_shared<BoundedMemoryResource>(), 2U, 2};
   const std::int64_t haloPS = seedingReach(frameBounds(*fixture.frame), fixture.geometry, std::span<const IterationParameters<Det>>{&parameters, 1}).haloPS;
   const auto blockCount = fixture.geometry.blockCount();
@@ -536,7 +536,7 @@ BOOST_AUTO_TEST_CASE(OrderedCountsSaturateAndKeepOverflowAcrossReplay)
 
 BOOST_AUTO_TEST_CASE(OrderedNumberingChecksEmptyIndividualAndTotalOverflow)
 {
-  const auto parameters = iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, noMaterial<Det>());
+  const auto parameters = defaultParameters();
   const auto serial = [](std::uint32_t elements, const auto& body) {
     for (std::uint32_t element = 0U; element < elements; ++element) {
       body(element);

@@ -43,6 +43,8 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace o2::gtrk
@@ -61,6 +63,57 @@ void collectPulls(std::int32_t trial, const BoundTrackState& state, const BoundT
     const auto variance = static_cast<double>(state.variance(i));
     BOOST_TEST_CONTEXT("trial " << trial << " parameter " << i << " variance " << variance) { BOOST_REQUIRE(variance > 0.); }
     pull[i].push_back(pullOf(state, i, static_cast<double>(truth.par[i])));
+  }
+}
+
+/// Fits \a trials smeared copies of \a chain, each trial's made by
+/// \a make(rng), true once it made one, and hands them to
+/// \a collect(trial, fit). The two passes' mean chi2 per degree of freedom,
+/// inward first.
+template <typename Chain, typename Make, typename Collect>
+std::pair<double, double> fitSmeared(const Chain& chain, std::int32_t trials, std::uint32_t seed, const Make& make, const Collect& collect)
+{
+  const Scalar sigmaLoc = 1.5811388e-3F; // sqrt(2.5e-6) cm
+  boost::random::mt19937 rng(seed);
+  boost::random::normal_distribution<double> gauss(0., 1.);
+  double inwardChi2PerDof = 0.;
+  double outwardChi2PerDof = 0.;
+  for (std::int32_t trial = 0; trial < trials; ++trial) {
+    // A kink can send the track through the 0.5 mm gap between two modules;
+    // draw again rather than fit a chain with a missing layer.
+    bool made = false;
+    for (std::int32_t attempt = 0; attempt < 10 && !made; ++attempt) {
+      made = make(rng);
+    }
+    BOOST_REQUIRE(made);
+    auto smeared = chain.measurements;
+    for (auto& m : smeared) {
+      m.loc0 += static_cast<Scalar>(gauss(rng) * static_cast<double>(sigmaLoc));
+      m.loc1 += static_cast<Scalar>(gauss(rng) * static_cast<double>(sigmaLoc));
+    }
+    const auto fit = fitMeasurements(chain.propagator, *chain.tracking, detail::LinkSteps{}, smeared.data(), static_cast<std::int32_t>(smeared.size()));
+    BOOST_TEST_CONTEXT("trial " << trial << ", propagation status " << static_cast<std::int32_t>(fit.status)) { BOOST_REQUIRE(fit.status == PropagationStatus::kOk); }
+    collect(trial, fit);
+    inwardChi2PerDof += static_cast<double>(fit.chi2) / fit.ndf / trials;
+    outwardChi2PerDof += static_cast<double>(fit.outwardChi2) / fit.ndf / trials;
+  }
+  return {inwardChi2PerDof, outwardChi2PerDof};
+}
+
+/// Unit pulls of the leading parameters, \a pull theirs. The mean of n
+/// unit-width pulls has standard error 1 / sqrt(n), 0.018 to 0.032 here; four
+/// of those is a comfortable band that still catches any real bias. The
+/// width itself is known to 1 / sqrt(2 n), 1.3 to 2.2 %, so 10 % is generous.
+void checkPulls(const char* pass, std::span<const std::vector<double>> pull)
+{
+  for (std::size_t i = 0; i < pull.size(); ++i) {
+    const auto n = static_cast<double>(pull[i].size());
+    const auto [mean, width] = momentsOf(pull[i]);
+    BOOST_TEST_CONTEXT(pass << " parameter " << test::pulls::kNames[i] << " pull mean " << mean << " width " << width)
+    {
+      BOOST_TEST(std::abs(mean) < 4. / std::sqrt(n));
+      BOOST_TEST(std::abs(width - 1.) < 0.10);
+    }
   }
 }
 
@@ -263,15 +316,8 @@ BOOST_AUTO_TEST_CASE(LayerZeroAtShallowIncidenceFitsBothWays)
 
   constexpr std::array<LayerID, 4> kDiscs{8, 9, 10, 11};
   for (std::uint32_t i = 0; i < kDiscs.size(); ++i) {
-    const auto& from = tracking.surface(truth[i].surface);
-    for (SensorID sensor = firstSensorOfLayer<Mixed>(kDiscs[i]); sensor < firstSensorOfLayer<Mixed>(static_cast<LayerID>(kDiscs[i] + 1U)); ++sensor) {
-      BoundTrackState probe = truth[i];
-      if (propagate(propagator, probe, from, tracking.surface(sensor), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-        truth[i + 1U] = probe;
-        break;
-      }
-    }
-    BOOST_TEST_REQUIRE(truth[i + 1U].surface != truth[i].surface);
+    truth[i + 1U] = truth[i];
+    BOOST_TEST_REQUIRE(test::crossLayer(propagator, tracking, tracking.surface(truth[i].surface), truth[i + 1U], kDiscs[i]));
   }
   std::array<Measurement, 5> measurements;
   for (std::uint32_t i = 0; i < measurements.size(); ++i) {
@@ -297,49 +343,12 @@ BOOST_AUTO_TEST_CASE(SmearedChainsGiveUnbiasedParametersAndUnitPulls)
   // outward pass's covariance it would consume every measurement twice, the
   // estimate would be too confident by root two, and the pull widths would
   // come out near 0.707 while every other test in this file still passed.
-  // That number is asserted against explicitly.
+  // That is 29 % low, far outside the band.
   const SyntheticChain chain;
-  const detail::LinkSteps material;
-
-  constexpr std::int32_t kTrials = 3000;
-  const Scalar sigmaLoc = 1.5811388e-3F; // sqrt(2.5e-6) cm
-
-  boost::random::mt19937 rng(20260919);
-  boost::random::normal_distribution<double> gauss(0., 1.);
-
   std::array<std::vector<double>, kNBoundParams> pull;
-
-  for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-    auto smeared = chain.measurements;
-    for (auto& m : smeared) {
-      m.loc0 += static_cast<Scalar>(gauss(rng) * static_cast<double>(sigmaLoc));
-      m.loc1 += static_cast<Scalar>(gauss(rng) * static_cast<double>(sigmaLoc));
-    }
-
-    const auto fit = fitMeasurements(chain.propagator, *chain.tracking, material, smeared.data(), static_cast<std::int32_t>(smeared.size()));
-    BOOST_REQUIRE(fit.status == PropagationStatus::kOk);
-
-    collectPulls(trial, fit.state, chain.truth[0], pull);
-  }
-
-  const char* names[kNBoundParams] = {"loc0", "loc1", "phi", "theta", "qOverP"};
-  for (std::int32_t i = 0; i < kNBoundParams; ++i) {
-    const auto& p = pull[static_cast<std::uint32_t>(i)];
-    const auto n = static_cast<double>(p.size());
-
-    const auto [meanPull, width] = momentsOf(p);
-
-    BOOST_TEST_CONTEXT("parameter " << names[i] << " pull mean " << meanPull << " width " << width)
-    {
-      // The mean of kTrials unit-width pulls has standard error 1/sqrt(N),
-      // which is 0.018 here; four of those is a comfortable band that still
-      // catches any real bias.
-      BOOST_TEST(std::abs(meanPull) < 4. / std::sqrt(n));
-      // The width itself is known to 1/sqrt(2N) = 1.3 %, so 10 % is generous
-      // -- and 0.707 is 29 % low, far outside it.
-      BOOST_TEST(std::abs(width - 1.) < 0.10);
-    }
-  }
+  fitSmeared(
+    chain, 3000, 20260919U, [](boost::random::mt19937& /*rng*/) { return true; }, [&](std::int32_t trial, const auto& fit) { collectPulls(trial, fit.state, chain.truth[0], pull); });
+  checkPulls("inward", pull);
 }
 
 /// A chain over the first \a N barrel layers of ToyBarrel4Disc8: tilted,
@@ -365,24 +374,6 @@ struct BarrelChain {
   Scalar mBandX2X0 = 0.F; ///< the link material's (`generate`)
   Scalar mBandXRho = 0.F;
 
-  /// The sensor of \a layer that this track actually crosses. A barrel layer
-  /// overlaps in azimuth by about a fifth, so "the sensor at this phi" is not
-  /// a well-defined question -- the first one whose bounds contain the
-  /// intersection will do.
-  [[nodiscard]] SensorID crossedSensor(const BoundTrackState& state, const TrackingSurface& from, LayerID layer) const
-  {
-    const SensorID begin = firstSensorOfLayer<Mixed>(layer);
-    const SensorID end = firstSensorOfLayer<Mixed>(static_cast<LayerID>(layer + 1));
-    for (SensorID id = begin; id < end; ++id) {
-      BoundTrackState probe = state;
-      const auto result = propagate(propagator, probe, from, tracking->surface(id), PropagationDirection::kForward);
-      if (result.status == PropagationStatus::kOk) {
-        return id;
-      }
-    }
-    return kInvalidSensorID;
-  }
-
   explicit BarrelChain(Scalar qOverP = 0.5F) { generate(qOverP); }
 
   /// (Re)build the chain. With \a bandX2X0 each layer's band holds that x/X0
@@ -400,12 +391,7 @@ struct BarrelChain {
   void generate(Scalar qOverP, Scalar bandX2X0 = 0.F, boost::random::mt19937* rng = nullptr, Scalar bandXRho = 0.F)
   {
     if (!exactlyEqual(bandX2X0, mBandX2X0) || !exactlyEqual(bandXRho, mBandXRho)) {
-      constexpr auto kAll = static_cast<std::size_t>(Detector<Mixed>::nLayers);
-      std::array<double, kAll> x{};
-      std::array<double, kAll> rho{};
-      x.fill(bandX2X0);
-      rho.fill(bandXRho);
-      tracking->material() = *bandMaterial<Mixed>(x, {}, {.low = -20., .high = 20.}, rho);
+      tracking->material() = *bandMaterial<Mixed>(bandX2X0, {}, {.low = -20., .high = 20.}, bandXRho);
       mBandX2X0 = bandX2X0;
       mBandXRho = bandXRho;
     }
@@ -438,16 +424,14 @@ struct BarrelChain {
       Scalar lossLeaving = 0.F;
       Scalar lossReaching = 0.F;
       if (bandX2X0 > 0.F) {
-        const auto unkicked = crossedSensor(outgoing, from, static_cast<LayerID>(layer));
-        if (unkicked == kInvalidSensorID) {
+        BoundTrackState unkicked = outgoing;
+        if (!test::crossLayer(propagator, *tracking, from, unkicked, static_cast<LayerID>(layer))) {
           return;
         }
-        BoundTrackState probe = outgoing;
-        (void)propagate(propagator, probe, from, tracking->surface(unkicked), PropagationDirection::kForward);
         Scalar a[3]{};
         Scalar b[3]{};
         surfaceToGlobal(from, outgoing.loc0(), outgoing.loc1(), a);
-        surfaceToGlobal(tracking->surface(unkicked), probe.loc0(), probe.loc1(), b);
+        surfaceToGlobal(tracking->surface(unkicked.surface), unkicked.loc0(), unkicked.loc1(), b);
         const Scalar d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
         const auto [frontA, pathA] = bandShare<Mixed>(static_cast<LayerID>(layer - 1), a, d);
         const auto [frontB, pathB] = bandShare<Mixed>(static_cast<LayerID>(layer), b, d);
@@ -473,13 +457,8 @@ struct BarrelChain {
       if (!lose(outgoing, lossLeaving)) {
         return;
       }
-      const auto id = crossedSensor(outgoing, from, static_cast<LayerID>(layer));
-      if (id == kInvalidSensorID) {
-        return;
-      }
       truth[layer] = outgoing;
-      const auto result = propagate(propagator, truth[layer], from, tracking->surface(id), PropagationDirection::kForward);
-      if (result.status != PropagationStatus::kOk) {
+      if (!test::crossLayer(propagator, *tracking, from, truth[layer], static_cast<LayerID>(layer))) {
         return;
       }
       if (!lose(truth[layer], lossReaching)) {
@@ -622,54 +601,20 @@ BOOST_AUTO_TEST_CASE(LowMomentumChainsFitWithUnitPulls)
   constexpr std::size_t kLayers = 4;
   BarrelChain<kLayers> chain(kQOverP);
   BOOST_REQUIRE(chain.built);
-  const detail::LinkSteps material;
-
-  constexpr std::int32_t kTrials = 1000;
-  const Scalar sigmaLoc = 1.5811388e-3F; // sqrt(2.5e-6) cm
-
-  boost::random::mt19937 rng(20260923);
-  boost::random::normal_distribution<double> gauss(0., 1.);
   std::array<std::vector<double>, kNBoundParams> inwardPull;
   std::array<std::vector<double>, kNBoundParams> outwardPull;
-  double inwardChi2PerDof = 0.;
-  double outwardChi2PerDof = 0.;
-
-  for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-    // A kink can send the track through the 0.5 mm gap between two modules;
-    // draw again rather than fit a chain with a missing layer.
-    for (std::int32_t attempt = 0; attempt < 10; ++attempt) {
+  const auto [inwardChi2PerDof, outwardChi2PerDof] = fitSmeared(
+    chain, 1000, 20260923U,
+    [&](boost::random::mt19937& rng) {
       chain.generate(kQOverP, kBandX2X0, &rng);
-      if (chain.built) {
-        break;
-      }
-    }
-    BOOST_REQUIRE(chain.built);
-    auto smeared = chain.measurements;
-    for (auto& m : smeared) {
-      m.loc0 += static_cast<Scalar>(gauss(rng) * static_cast<double>(sigmaLoc));
-      m.loc1 += static_cast<Scalar>(gauss(rng) * static_cast<double>(sigmaLoc));
-    }
-    const auto fit = fitMeasurements(chain.propagator, *chain.tracking, material, smeared.data(), static_cast<std::int32_t>(smeared.size()));
-    BOOST_TEST_CONTEXT("trial " << trial << ", propagation status " << static_cast<std::int32_t>(fit.status)) { BOOST_REQUIRE(fit.status == PropagationStatus::kOk); }
-    collectPulls(trial, fit.state, chain.truth[0], inwardPull);
-    collectPulls(trial, fit.outwardState, chain.truth[kLayers - 1], outwardPull);
-    inwardChi2PerDof += static_cast<double>(fit.chi2) / fit.ndf / kTrials;
-    outwardChi2PerDof += static_cast<double>(fit.outwardChi2) / fit.ndf / kTrials;
-  }
-
-  const char* names[kNBoundParams] = {"loc0", "loc1", "phi", "theta", "qOverP"};
-  for (const auto* pass : {&inwardPull, &outwardPull}) {
-    for (std::int32_t i = 0; i < kNBoundParams; ++i) {
-      const auto& p = (*pass)[static_cast<std::uint32_t>(i)];
-      const auto n = static_cast<double>(p.size());
-      const auto [mean, width] = momentsOf(p);
-      BOOST_TEST_CONTEXT((pass == &inwardPull ? "inward" : "outward") << " parameter " << names[i] << " pull mean " << mean << " width " << width)
-      {
-        BOOST_TEST(std::abs(mean) < 4. / std::sqrt(n));
-        BOOST_TEST(std::abs(width - 1.) < 0.10);
-      }
-    }
-  }
+      return chain.built;
+    },
+    [&](std::int32_t trial, const auto& fit) {
+      collectPulls(trial, fit.state, chain.truth[0], inwardPull);
+      collectPulls(trial, fit.outwardState, chain.truth[kLayers - 1], outwardPull);
+    });
+  checkPulls("inward", inwardPull);
+  checkPulls("outward", outwardPull);
   BOOST_TEST_CONTEXT("inward chi2 per spatial dof " << inwardChi2PerDof << ", outward " << outwardChi2PerDof)
   {
     BOOST_TEST(std::abs(inwardChi2PerDof - 1.) < 0.15);
@@ -693,50 +638,24 @@ BOOST_AUTO_TEST_CASE(LowMomentumChainsLosingEnergyFitWithUnitPulls)
   constexpr std::size_t kLayers = 4;
   BarrelChain<kLayers> chain(kQOverP);
   BOOST_REQUIRE(chain.built);
-  const detail::LinkSteps material;
-
   constexpr std::int32_t kTrials = 1000;
-  const Scalar sigmaLoc = 1.5811388e-3F;
-  boost::random::mt19937 rng(20261021);
-  boost::random::normal_distribution<double> gauss(0., 1.);
   std::array<std::vector<double>, kNBoundParams> inwardPull;
-  double inwardChi2PerDof = 0.;
-  double outwardChi2PerDof = 0.;
   double lostShare = 0.;
-  for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-    for (std::int32_t attempt = 0; attempt < 10; ++attempt) {
+  const auto [inwardChi2PerDof, outwardChi2PerDof] = fitSmeared(
+    chain, kTrials, 20261021U,
+    [&](boost::random::mt19937& rng) {
       chain.generate(kQOverP, kBandX2X0, &rng, kBandXRho);
-      if (chain.built) {
-        break;
-      }
-    }
-    BOOST_REQUIRE(chain.built);
-    lostShare += (1. - static_cast<double>(kQOverP / chain.truth[kLayers - 1].qOverP())) / kTrials;
-    auto smeared = chain.measurements;
-    for (auto& m : smeared) {
-      m.loc0 += static_cast<Scalar>(gauss(rng) * static_cast<double>(sigmaLoc));
-      m.loc1 += static_cast<Scalar>(gauss(rng) * static_cast<double>(sigmaLoc));
-    }
-    const auto fit = fitMeasurements(chain.propagator, *chain.tracking, material, smeared.data(), static_cast<std::int32_t>(smeared.size()));
-    BOOST_TEST_CONTEXT("trial " << trial << ", propagation status " << static_cast<std::int32_t>(fit.status)) { BOOST_REQUIRE(fit.status == PropagationStatus::kOk); }
-    collectPulls(trial, fit.state, chain.truth[0], inwardPull);
-    inwardChi2PerDof += static_cast<double>(fit.chi2) / fit.ndf / kTrials;
-    outwardChi2PerDof += static_cast<double>(fit.outwardChi2) / fit.ndf / kTrials;
-  }
+      return chain.built;
+    },
+    [&](std::int32_t trial, const auto& fit) {
+      lostShare += (1. - static_cast<double>(kQOverP / chain.truth[kLayers - 1].qOverP())) / kTrials;
+      collectPulls(trial, fit.state, chain.truth[0], inwardPull);
+    });
   BOOST_TEST_MESSAGE("momentum lost over the chain " << lostShare << ", chi2 per dof inward " << inwardChi2PerDof << " outward " << outwardChi2PerDof);
   BOOST_TEST(lostShare > 0.01);
-  for (std::int32_t i = 0; i < kNBoundParams; ++i) {
-    const auto& p = inwardPull[static_cast<std::uint32_t>(i)];
-    const bool held = i != o2::gtrk::kQOverP;
-    const auto n = static_cast<double>(p.size());
-    const auto [mean, width] = momentsOf(p);
-    BOOST_TEST_MESSAGE("inward parameter " << i << " pull mean " << mean << " width " << width);
-    BOOST_TEST_CONTEXT("inward parameter " << i << " pull mean " << mean << " width " << width)
-    {
-      BOOST_TEST((!held || std::abs(mean) < 4. / std::sqrt(n)));
-      BOOST_TEST((!held || std::abs(width - 1.) < 0.10));
-    }
-  }
+  const auto qOverPPull = momentsOf(inwardPull[o2::gtrk::kQOverP]);
+  BOOST_TEST_MESSAGE("inward q/p pull mean " << qOverPPull.mean << " width " << qOverPPull.width);
+  checkPulls("inward", std::span{inwardPull}.first(o2::gtrk::kQOverP));
   BOOST_TEST_CONTEXT("inward chi2 per spatial dof " << inwardChi2PerDof << ", outward " << outwardChi2PerDof)
   {
     BOOST_TEST(std::abs(inwardChi2PerDof - 1.) < 0.15);
@@ -861,11 +780,7 @@ BOOST_AUTO_TEST_CASE(ThePredictionMovesWithItsColumn)
   using Barrel = detectors::ToyBarrel8;
   const Geometry<Barrel> geometry = toyGeometry<Barrel>();
   const auto tracking = std::make_unique<TrackingGeometry<Barrel>>(geometry);
-  std::array<double, Barrel::barrelSpecs.size()> x2X0{};
-  std::array<double, Barrel::barrelSpecs.size()> xRho{};
-  x2X0.fill(1e-2);
-  xRho.fill(0.88);
-  tracking->material() = *bandMaterial<Barrel>(x2X0, {}, {.low = -20., .high = 20.}, xRho);
+  tracking->material() = *bandMaterial<Barrel>(1e-2, {}, {.low = -20., .high = 20.}, 0.88);
   Propagator prop;
   BoundTrackState start{};
   start.surface = firstSensorOfLayer<Barrel>(2);
@@ -874,15 +789,9 @@ BOOST_AUTO_TEST_CASE(ThePredictionMovesWithItsColumn)
   constexpr Scalar kReference = 1.F / 0.15F;
   start.par[kQOverP] = kReference;
   // The layer-3 sensor the reference reaches.
-  Measurement measurement{};
-  for (SensorID id = firstSensorOfLayer<Barrel>(3); id < firstSensorOfLayer<Barrel>(4); ++id) {
-    BoundTrackState probe = start;
-    if (propagate(prop, probe, tracking->surface(start.surface), tracking->surface(id), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-      measurement.surface = id;
-      break;
-    }
-  }
-  BOOST_REQUIRE(measurement.surface != kInvalidSensorID);
+  BoundTrackState reached = start;
+  BOOST_REQUIRE(test::crossLayer(prop, *tracking, tracking->surface(start.surface), reached, 3));
+  const Measurement measurement{.surface = reached.surface};
   const auto predict = [&](Scalar qOverP, SolenoidJacobian& jacobian) {
     BoundTrackState state = start;
     state.par[kQOverP] = qOverP;

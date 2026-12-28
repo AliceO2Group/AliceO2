@@ -130,8 +130,7 @@ struct SelectByMask {
 /// One pass of the chain: value i rises to value i-1 plus one.
 struct ChainStep {
   std::uint32_t* values = nullptr;
-  std::uint32_t threshold = 0U;
-  std::uint32_t* flags = nullptr;
+  std::uint32_t* changed = nullptr;
   GPUdi() void operator()(std::uint32_t element) const
   {
     const std::uint32_t index = element + 1U;
@@ -142,10 +141,7 @@ struct ChainStep {
     const std::uint32_t raised = previous + 1U;
     if (*static_cast<const volatile std::uint32_t*>(values + index) < raised) {
       o2::gpu::CAMath::AtomicMax(values + index, raised);
-      o2::gpu::CAMath::AtomicMax(flags, 1U);
-    }
-    if (raised > threshold) {
-      o2::gpu::CAMath::AtomicMax(flags + 1, 1U);
+      o2::gpu::CAMath::AtomicMax(changed, 1U);
     }
   }
 };

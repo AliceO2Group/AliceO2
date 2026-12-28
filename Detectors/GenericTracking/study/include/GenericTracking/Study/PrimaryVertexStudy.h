@@ -259,7 +259,7 @@ template <DetectorLayout Det>
       out.start = {beam.x, beam.y, weightedZ / weightSum};
       const auto started = std::chrono::steady_clock::now();
       std::vector<double> trackChi2(tracks.size());
-      out.fit = fitPrimaryVertex(std::span<const VertexTrack>{tracks}, geometry.material(), prior, out.start, {}, std::span<double>{trackChi2});
+      out.fit = fitPrimaryVertex(std::span<const VertexTrack>{tracks}, geometry.material(), prior, out.start, std::span<double>{trackChi2});
       out.microseconds = static_cast<float>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count());
       if (out.fit.status != VertexFitStatus::kOk) {
         double best = std::numeric_limits<double>::infinity();

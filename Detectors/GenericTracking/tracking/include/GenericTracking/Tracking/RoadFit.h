@@ -57,6 +57,8 @@ struct ClusterList {
 /// road order -- a function of the set, the link table being acyclic -- and
 /// its chi2; and the outward pass's end state, which the refit of a selected
 /// road takes instead of running that pass again, and runs only the inward one.
+/// An element's proxy holds references, as a measurement's (Measurement.h).
+// NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members)
 template <std::size_t K>
 struct TrackSelectionRecordOf {
   template <template <class> class C>
@@ -76,6 +78,7 @@ struct TrackSelectionRecordOf {
     C<BoundTrackState> outwardState; ///< the outward pass's, on the outermost surface
   };
 };
+// NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
 
 /// A road's measurements by their rows in the frame's columns: the fit reads
 /// one when it needs it instead of copying the road's worth into the element.

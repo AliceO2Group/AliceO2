@@ -43,7 +43,6 @@ namespace o2::gtrk
 /// Every count, in report order.
 enum class WorkCounter : std::uint8_t {
   kTripletFirsts,         ///< first tracklets visited
-  kTripletNoMiddle,       ///< of them, whose middle is not a source of the slice
   kTripletWindow,         ///< second tracklets inside the dip-angle window
   kTripletTime,           ///< of them, rejected by the time cut
   kTripletCurvature,      ///< rejected by the curvature cut

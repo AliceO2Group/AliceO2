@@ -102,7 +102,7 @@ template <DetectorLayout Det>
   for (std::uint32_t layer = 0; layer < HaloBounds<Det>::kLayerCount; ++layer) {
     const auto& frames = geometry.frames(static_cast<LayerID>(layer));
     for (auto row = rows[layer].begin; row < rows[layer].end; ++row) {
-      result.add(layer, frames, {.start = columns.timePS[row], .width = columns.widthPS[row]}, columns.varZ[row], columns.varR[row], columns.varRPhi[row], columns.varLoc0[row], columns.varLoc1[row]);
+      result.add(layer, frames, timeBoxAt(columns, row), columns.varZ[row], columns.varR[row], columns.varRPhi[row], columns.varLoc0[row], columns.varLoc1[row]);
     }
   }
   return result;
@@ -299,7 +299,6 @@ struct SlicePlan {
       .targetBlocks = slice.haloBlocks,
       .maxCandidateWidthPS = maxCandidateWidthPS,
       .gate = {.core = slice.core.data(), .earliestPS = gateEarliestPS, .latestPS = gateLatestPS},
-      .halo = slice.halo,
     };
   }
 };

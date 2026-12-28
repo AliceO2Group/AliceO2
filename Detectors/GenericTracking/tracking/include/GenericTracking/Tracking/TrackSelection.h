@@ -420,8 +420,8 @@ class GlobalTrackSelection
       zone.reset();
       zone.emplace(Phase::kTrackSelectionSlots);
       // Kept from call to call and zeroed in parallel, not reallocated.
-      mSlotAll.resize(mask.size());
-      mSlotExclusive.resize(mask.size());
+      resizeBoundedVector(mSlotAll, mask.size(), mMemoryPool.get());
+      resizeBoundedVector(mSlotExclusive, mask.size(), mMemoryPool.get());
       forEach(static_cast<Index>(mask.size()), [&](Index row) {
         mSlotAll[row] = 0U;
         mSlotExclusive[row] = 0U;

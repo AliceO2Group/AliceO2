@@ -418,6 +418,13 @@ void fit(std::span<const PrimaryVertexTrack> tracks, std::span<const std::uint32
   }
 }
 
+/// The track's Tukey weight at the candidate's fitted point: 0 beyond the
+/// cutoff.
+Scalar spatialWeight(const PrimaryVertexTrack& track, const Candidate& candidate, Scalar tukeyChi2)
+{
+  return tukeyWeight(Residual{track, candidate.seed.z}.chi2(candidate.point), tukeyChi2);
+}
+
 /// Whether the candidate's fit accepts the track in space. The two-component
 /// chi2 is at least the longitudinal one alone, which rejects most tracks of
 /// a window without the full residual.
@@ -425,7 +432,7 @@ bool acceptsInSpace(const PrimaryVertexTrack& track, const Candidate& candidate,
 {
   const auto& point = candidate.point;
   const auto dz = track.z - candidate.seed.z - (point[2] - track.cotTheta * (track.cosPhi * point[0] + track.sinPhi * point[1]));
-  return dz * dz < tukeyChi2 * track.varianceZ && tukeyWeight(Residual{track, candidate.seed.z}.chi2(point), tukeyChi2) > 0.F;
+  return dz * dz < tukeyChi2 * track.varianceZ && spatialWeight(track, candidate, tukeyChi2) > 0.F;
 }
 
 /// How far in z a vertex can be from a track whose chi2 to it is below the
@@ -458,7 +465,7 @@ std::uint32_t bestSupportedBC(std::span<const PrimaryVertexTrack> tracks, std::s
   auto allowedEnd = seedBC + 1U;
   for (const auto index : indices) {
     const auto& track = tracks[index];
-    if (track.time.contains(candidate.seed.time) && tukeyWeight(Residual{track, candidate.seed.z}.chi2(candidate.point), cuts.tukeyChi2) > 0.F) {
+    if (track.time.contains(candidate.seed.time) && spatialWeight(track, candidate, cuts.tukeyChi2) > 0.F) {
       allowedFirst = std::min(allowedFirst, static_cast<std::uint32_t>(bcOfPS(track.time.lower())));
       allowedEnd = std::max(allowedEnd, static_cast<std::uint32_t>(bcOfPS(track.time.upper())));
     }
@@ -468,7 +475,7 @@ std::uint32_t bestSupportedBC(std::span<const PrimaryVertexTrack> tracks, std::s
     if (track.varianceZ > cuts.seedBinCM * cuts.seedBinCM || !acceptsInSpace(track, candidate, cuts.tukeyChi2)) {
       continue;
     }
-    const auto weight = tukeyWeight(Residual{track, candidate.seed.z}.chi2(candidate.point), cuts.tukeyChi2);
+    const auto weight = spatialWeight(track, candidate, cuts.tukeyChi2);
     const auto firstBC = static_cast<std::uint32_t>(bcOfPS(track.time.lower()));
     const auto endBC = static_cast<std::uint32_t>(bcOfPS(track.time.upper()));
     if (weight > 0.F && firstBC < endBC) {
@@ -777,7 +784,7 @@ std::uint32_t refineTimeSeeds(std::span<const PrimaryVertexTrack> tracks, const 
 {
   const auto spatiallyAccepted = [&](auto i, auto id) {
     const auto& candidate = candidates[id];
-    return tukeyWeight(Residual{tracks[i], candidate.seed.z}.chi2(candidate.point), cuts.tukeyChi2) > 0.F;
+    return spatialWeight(tracks[i], candidate, cuts.tukeyChi2) > 0.F;
   };
   const auto vertexZ = [&](auto id) { return candidates[id].vertex.position[2]; };
   const auto trackOrder = [&](auto a, auto b) { return std::tie(tracks[a].z, a) < std::tie(tracks[b].z, b); };
@@ -938,7 +945,7 @@ std::uint32_t refineTimeSeeds(std::span<const PrimaryVertexTrack> tracks, const 
         fit(tracks, assigned[side], beam, cuts, candidate, FitStart::Assigned);
         const auto kept = std::ranges::count_if(assigned[side], [&](auto i) {
           return std::ranges::binary_search(cores[side], i, trackOrder) &&
-                 tukeyWeight(Residual{tracks[i], candidate.seed.z}.chi2(candidate.point), cuts.tukeyChi2) > 0.F;
+                 spatialWeight(tracks[i], candidate, cuts.tukeyChi2) > 0.F;
         });
         valid &= candidate.vertex.contributors >= cuts.minTimeAnchors && std::cmp_greater_equal(kept, cuts.minTimeAnchors);
       }
@@ -1029,7 +1036,7 @@ VertexTime fitVertexTime(std::span<const PrimaryVertexTrack> tracks, std::span<c
   auto& timed = scratch.timed;
   timed.clear();
   for (const auto i : members) {
-    if (hypothesisWeight(times[i]) > 0. && tukeyWeight(Residual{tracks[i], vertex.seed.z}.chi2(vertex.point), cuts.tukeyChi2) > 0.F) {
+    if (hypothesisWeight(times[i]) > 0. && spatialWeight(tracks[i], vertex, cuts.tukeyChi2) > 0.F) {
       timed.push_back(i);
     }
   }
@@ -1414,7 +1421,7 @@ void findPrimaryVertices(std::span<const PrimaryVertexTrack> input, const BeamLi
         for (auto f = begin; f < end; ++f) {
           const auto& candidate = candidates[fresh[f]];
           for (const auto index : zRange(remaining, candidate.seed.z, cuts.fitWindowCM, trackZ)) {
-            if (tracks[index].time.contains(candidate.seed.time) && tukeyWeight(Residual{tracks[index], candidate.seed.z}.chi2(candidate.point), cuts.tukeyChi2) > 0.F) {
+            if (tracks[index].time.contains(candidate.seed.time) && spatialWeight(tracks[index], candidate, cuts.tukeyChi2) > 0.F) {
               anatomy->formation[fresh[f]].push_back(index);
             }
           }
@@ -1741,8 +1748,7 @@ void findPrimaryVertices(std::span<const PrimaryVertexTrack> input, const BeamLi
     auto& owner = trackToVertex[index];
     if (owner != kNone) {
       const auto& candidate = candidates[owner];
-      const auto chi2 = Residual{tracks[index], candidate.seed.z}.chi2(candidate.point);
-      owner = tracks[index].time.contains(candidate.seed.time) && tukeyWeight(chi2, cuts.tukeyChi2) > 0.F ? outputIndex[owner] : kNone;
+      owner = tracks[index].time.contains(candidate.seed.time) && spatialWeight(tracks[index], candidate, cuts.tukeyChi2) > 0.F ? outputIndex[owner] : kNone;
       if (owner != kNone) {
         ++vertices[owner].contributors;
       }

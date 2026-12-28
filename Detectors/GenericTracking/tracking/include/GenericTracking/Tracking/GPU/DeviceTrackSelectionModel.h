@@ -59,18 +59,8 @@ class DeviceTrackSelectionModel
 /// for a device without room for it.
 [[nodiscard]] std::unique_ptr<DeviceTrackSelectionModel> loadDeviceTrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs, std::string_view backend, std::int32_t device);
 
-/// `CutModel` on a device.
-struct DeviceCutModel {
-  std::shared_ptr<DeviceTrackSelectionModel> model;
-  float cut = 0.F;
-};
-
 /// `ClusterJudgeModels` on a device.
-struct DeviceClusterJudgeModels {
-  DeviceCutModel clusters;
-  DeviceCutModel tracks;
-  DeviceCutModel inactiveRows;
-};
+using DeviceClusterJudgeModels = ClusterJudgeModelsOf<DeviceTrackSelectionModel>;
 
 /// `loadClusterJudgeModels` for device \a device of the GPU backend \a backend,
 /// each model as `loadDeviceTrackSelectionModel`'s, which says where that throws.

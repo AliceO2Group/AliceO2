@@ -12,7 +12,8 @@
 /// \file FollowRecord.h
 /// \brief The follow stage replayed by the bench's studies: the stage as an
 ///        iteration ran it, its walks recorded step by step through its
-///        observer, and one step of it to a plane with its window's material.
+///        observer, the track it proposes, one step of it to a plane with
+///        its window's material, and the layers' rows its rate reads.
 
 #ifndef GTRK_STUDY_FOLLOWRECORD_H_
 #define GTRK_STUDY_FOLLOWRECORD_H_
@@ -27,9 +28,12 @@
 #include "GenericTracking/Tracking/MeasurementUpdate.h"
 #include "GenericTracking/Tracking/SensorCells.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -39,6 +43,31 @@ namespace o2::gtrk::study
 
 /// No row, a road's `ClusterList::kNoCluster`.
 inline constexpr std::uint32_t kNoFollowRow = std::numeric_limits<std::uint32_t>::max();
+
+/// A timeframe's rows by layer, as the follow's rate reads them
+/// (`follow::LayerOccupancy`).
+template <DetectorLayout Det>
+class LayerRows
+{
+ public:
+  LayerRows(const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry) : mOffsets(kLayers + 1U), mLower(frame.size()), mUpper(frame.size()), mAreas(follow::layerAreas(geometry))
+  {
+    follow::fillLayerOccupancy(frame, geometry, std::span{mOffsets}, std::span{mLower}, std::span{mUpper}, [](std::uint32_t count, const auto& body) {
+      for (std::uint32_t layer = 0; layer < count; ++layer) {
+        body(layer);
+      }
+    });
+  }
+
+  [[nodiscard]] follow::LayerOccupancy view() const { return {.offsets = mOffsets.data(), .lower = mLower.data(), .upper = mUpper.data(), .area = mAreas.data()}; }
+
+ private:
+  static constexpr auto kLayers = static_cast<std::uint32_t>(Detector<Det>::nLayers);
+  std::vector<std::uint32_t> mOffsets;
+  std::vector<std::uint32_t> mLower;
+  std::vector<std::uint32_t> mUpper;
+  std::array<Scalar, kLayers> mAreas;
+};
 
 /// A row a step of the follow visited: what became of it and its update's
 /// chi2.
@@ -139,42 +168,61 @@ struct FollowRecorder : follow::NoObserver {
   void end(FollowEnd why) const { walk->end = why; }
 };
 
-/// \a body(stage), the follow stage of \a iteration (an iteration's
+/// \a rows as a track's row list, no row past them.
+template <std::size_t K>
+[[nodiscard]] ClusterList<K> paddedRoad(std::span<const std::uint32_t> rows)
+{
+  ClusterList<K> road;
+  std::ranges::fill(road.index, ClusterList<K>::kNoCluster);
+  std::ranges::copy(rows, road.index);
+  return road;
+}
+
+/// The rows of \a road with those a follow added, innermost first: \a inward
+/// and \a outward in the order the walks took them.
+[[nodiscard]] inline std::vector<std::uint32_t> followedChain(std::span<const std::uint32_t> inward, std::span<const std::uint32_t> road, std::span<const std::uint32_t> outward)
+{
+  std::vector<std::uint32_t> chain(inward.rbegin(), inward.rend());
+  chain.insert(chain.end(), road.begin(), road.end());
+  chain.insert(chain.end(), outward.begin(), outward.end());
+  return chain;
+}
+
+/// \a body(refollow) with the follow of \a iteration (an iteration's
 /// observation) as it ran: with the shape test or without,
 /// reading the used mask \a used, the frames' widths \a widthPS and the
-/// sensor cells \a cells, its tracks from \a first.
+/// sensor cells \a cells, its tracks from \a first. refollow(inner, outer,
+/// road, count, observe) follows the first count rows of road outward from
+/// the state outer, inward from inner, updated with the beam line where the
+/// iteration has the constraint, observe seeing every decision; it returns
+/// the proposal.
 template <DetectorLayout Det, typename Observation, typename Prop, typename Body>
-void withFollowStage(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Prop& propagator, const std::uint8_t* used, const std::uint32_t* widthPS, const SensorCellsView& cells, std::uint32_t first, const Body& body)
+void withFollow(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Prop& propagator, const std::uint8_t* used, const std::uint32_t* widthPS, const SensorCellsView& cells, std::uint32_t first, const Body& body)
 {
   withBools(
     [&]<bool Shape>(std::bool_constant<Shape>) {
       const FollowStage<Det, Shape> stage{&parameters, &frame, &geometry, propagator, iteration.tracks->view(), used, widthPS, cells, nullptr, parameters.sharedInnermost == 0U, nullptr, first};
-      body(stage);
+      body([&](const BoundTrackState& inner, const BoundTrackState& outer, const ClusterList<maxChainLayers<Det>>& road, std::uint32_t count, const auto& observe) {
+        FollowProposal<maxChainLayers<Det>> proposal{};
+        const auto inwardStart = parameters.beamConstraint ? follow::beamLineStart(propagator, parameters, geometry, frame, inner, road.index[0]) : inner;
+        stage.follow(inner, outer, inwardStart, road, count, proposal, observe);
+        return proposal;
+      });
     },
     parameters.shapeTest);
 }
 
-/// Where the follow of an iteration with \a parameters starts inward for a
-/// track with the inner state \a inner and the innermost row \a innermost.
-template <DetectorLayout Det, typename Prop>
-[[nodiscard]] BoundTrackState inwardStartOf(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const TimeFrame<Det>& frame, const BoundTrackState& inner, std::uint32_t innermost)
+/// Both walks of \a refollow (`withFollow`) from \a inner and \a outer on the
+/// first \a count rows of \a road, recorded into \a inward and \a outward
+/// through the stage's own sequencing (outward first, its narrowed time box
+/// and walked count carried into the inward walk), with the rows each
+/// proposes; the proposal.
+template <typename Refollow, std::size_t K>
+FollowProposal<K> recordFollow(const Refollow& refollow, const BoundTrackState& inner, const BoundTrackState& outer, const ClusterList<K>& road, std::uint32_t count, FollowWalk& inward, FollowWalk& outward)
 {
-  return parameters.beamConstraint ? follow::beamLineStart(propagator, parameters, geometry, frame, inner, innermost) : inner;
-}
-
-/// Both walks of \a stage's follow from \a inner and \a outer, inward from
-/// \a inwardStart (`inwardStartOf`), on the first
-/// \a count rows of \a road, recorded into \a inward and \a outward through
-/// the stage's own sequencing (outward first, its narrowed time box and
-/// walked count carried into the inward walk), with the rows each proposes;
-/// the proposal.
-template <typename Stage, std::size_t K>
-FollowProposal<K> recordFollow(const Stage& stage, const BoundTrackState& inner, const BoundTrackState& outer, const BoundTrackState& inwardStart, const ClusterList<K>& road, std::uint32_t count, FollowWalk& inward, FollowWalk& outward)
-{
-  FollowProposal<K> proposal{};
   std::uint32_t from = road.index[0];
   const FollowRecorder recorder{{}, &inward, &from, &outward, &inward, road.index[count - 1U], road.index[0]};
-  stage.follow(inner, outer, inwardStart, road, count, proposal, recorder);
+  const auto proposal = refollow(inner, outer, road, count, recorder);
   outward.raw.assign(proposal.outward, proposal.outward + proposal.outwardCount);
   inward.raw.assign(proposal.inward, proposal.inward + proposal.inwardCount);
   return proposal;
@@ -184,21 +232,21 @@ FollowProposal<K> recordFollow(const Stage& stage, const BoundTrackState& inner,
 /// with its window's material on the plane's layer (`follow::windowMaterial`),
 /// as the window's candidates take it: the state there and its factors;
 /// false where either fails.
-template <DetectorLayout Det, typename Prop, typename Material>
-[[nodiscard]] bool followStepTo(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const Material& material, const BoundParameters& state, const CovarianceFactors& factors, const TrackingSurface& plane, PropagationDirection direction, BoundParameters& predicted, CovarianceFactors& predictedFactors)
+template <DetectorLayout Det, typename Prop>
+[[nodiscard]] bool followStepTo(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const BoundParameters& state, const CovarianceFactors& factors, const TrackingSurface& plane, PropagationDirection direction, BoundParameters& predicted, CovarianceFactors& predictedFactors)
 {
   detail::StepMaterial traversed;
-  return follow::windowMaterial(propagator, parameters, geometry, material, state, factors, plane.layer, direction, traversed) &&
+  return follow::windowMaterial(propagator, parameters, geometry, detail::LinkSteps{}, state, factors, plane.layer, direction, traversed) &&
          follow::transportCandidate(propagator, geometry, detail::GivenMaterial{traversed}, plane, direction, state, factors, predicted, predictedFactors);
 }
 
 /// That step to \a measurement's plane, updated with it: the state, its
 /// factors and the update's chi2; false where any part fails.
-template <DetectorLayout Det, typename Prop, typename Material>
-[[nodiscard]] bool followUpdateAt(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const Material& material, const BoundParameters& state, const CovarianceFactors& factors, const Measurement& measurement, PropagationDirection direction, BoundParameters& updated, CovarianceFactors& updatedFactors, Scalar& chi2)
+template <DetectorLayout Det, typename Prop>
+[[nodiscard]] bool followUpdateAt(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const BoundParameters& state, const CovarianceFactors& factors, const Measurement& measurement, PropagationDirection direction, BoundParameters& updated, CovarianceFactors& updatedFactors, Scalar& chi2)
 {
   detail::StepMaterial traversed;
-  return follow::windowMaterial(propagator, parameters, geometry, material, state, factors, geometry.planeOf(measurement).layer, direction, traversed) &&
+  return follow::windowMaterial(propagator, parameters, geometry, detail::LinkSteps{}, state, factors, geometry.planeOf(measurement).layer, direction, traversed) &&
          follow::updateCandidate(propagator, geometry, detail::GivenMaterial{traversed}, measurement, direction, state, factors, updated, updatedFactors, chi2);
 }
 

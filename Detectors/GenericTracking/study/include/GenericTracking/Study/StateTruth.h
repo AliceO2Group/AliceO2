@@ -11,7 +11,8 @@
 
 /// \file StateTruth.h
 /// \brief A fitted state against its particle's MC crossing of the state's
-///        sensor, and a particle's charge from its PDG code.
+///        sensor and its production point, with the records' columns of
+///        both, and a particle's charge from its PDG code.
 
 #ifndef GTRK_STUDY_STATETRUTH_H_
 #define GTRK_STUDY_STATETRUTH_H_
@@ -28,6 +29,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 namespace o2::gtrk::study
@@ -114,25 +116,77 @@ template <DetectorLayout Det>
   return truth;
 }
 
-/// A state on the perigee plane about a particle's MC production point
-/// against its MC kinematics there.
-struct PerigeeTruth {
-  std::array<double, 5> residual{}; ///< fitted less true: d0, z, phi, theta, q/p
-  std::array<double, 5> sigma{};    ///< the fit's
+/// A record's columns of a fitted state against its MC crossing
+/// (`stateColumns`); 0 without one.
+struct StateColumns {
+  std::array<float, 5> residual{}; ///< fitted less true: loc0, loc1, phi, theta, q/p
+  std::array<float, 5> sigma{};    ///< the fit's
+  float ptRel = 0.F;               ///< fitted pT over the crossing's, less 1
+
+  template <typename Visit>
+  void columns(const Visit& visit) const
+  {
+    visit("dLoc0", residual[0]);
+    visit("dLoc1", residual[1]);
+    visit("dPhi", residual[2]);
+    visit("dTheta", residual[3]);
+    visit("dQOverP", residual[4]);
+    visit("sLoc0", sigma[0]);
+    visit("sLoc1", sigma[1]);
+    visit("sPhi", sigma[2]);
+    visit("sTheta", sigma[3]);
+    visit("sQOverP", sigma[4]);
+    visit("dPtRel", ptRel);
+  }
+};
+
+[[nodiscard]] inline StateColumns stateColumns(const StateTruth& truth)
+{
+  StateColumns result{.ptRel = static_cast<float>((truth.fittedPt / truth.pt) - 1.)};
+  for (std::uint32_t i = 0; i < 5; ++i) {
+    result.residual[i] = static_cast<float>(truth.residual[i]);
+    result.sigma[i] = static_cast<float>(truth.sigma[i]);
+  }
+  return result;
+}
+
+/// A record's columns of a state on the perigee plane about its particle's
+/// MC production point against the MC kinematics there (`perigeeTruth`);
+/// NaN without one.
+struct PerigeeColumns {
+  static constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+  std::array<float, 5> residual{kNaN, kNaN, kNaN, kNaN, kNaN}; ///< fitted less true: d0, z, phi, theta, q/p
+  std::array<float, 5> sigma{kNaN, kNaN, kNaN, kNaN, kNaN};    ///< the fit's
+
+  template <typename Visit>
+  void columns(const Visit& visit) const
+  {
+    visit("perigeeD0", residual[0]);
+    visit("perigeeZ", residual[1]);
+    visit("perigeePhi", residual[2]);
+    visit("perigeeTheta", residual[3]);
+    visit("perigeeQOverP", residual[4]);
+    visit("perigeeSD0", sigma[0]);
+    visit("perigeeSZ", sigma[1]);
+    visit("perigeeSPhi", sigma[2]);
+    visit("perigeeSTheta", sigma[3]);
+    visit("perigeeSQOverP", sigma[4]);
+  }
 };
 
 /// \a state on the perigee plane about the production point of the particle
 /// of \a truth and \a charge (`perigeePlaneOf`, BeamConstraint.h: loc0 the
 /// signed transverse distance, the d0, loc1 the z) against its production
 /// point and momentum.
-[[nodiscard]] inline PerigeeTruth perigeeTruth(const BoundTrackState& state, const ParticleTruth& truth, double charge)
+[[nodiscard]] inline PerigeeColumns perigeeTruth(const BoundTrackState& state, const ParticleTruth& truth, double charge)
 {
   const auto eta = static_cast<double>(truth.eta);
   const double momentum = static_cast<double>(truth.pt) * std::cosh(eta);
-  PerigeeTruth result;
-  result.residual = {static_cast<double>(state.par[kLoc0]), static_cast<double>(state.par[kLoc1]) - static_cast<double>(truth.vz), toPMPiOf(static_cast<double>(state.par[kPhi]) - static_cast<double>(truth.phi)), static_cast<double>(state.par[kTheta]) - thetaOfEta(eta), static_cast<double>(state.par[kQOverP]) - (charge / momentum)};
+  const std::array<double, 5> residual{static_cast<double>(state.par[kLoc0]), static_cast<double>(state.par[kLoc1]) - static_cast<double>(truth.vz), toPMPiOf(static_cast<double>(state.par[kPhi]) - static_cast<double>(truth.phi)), static_cast<double>(state.par[kTheta]) - thetaOfEta(eta), static_cast<double>(state.par[kQOverP]) - (charge / momentum)};
+  PerigeeColumns result;
   for (std::uint32_t i = 0; i < 5; ++i) {
-    result.sigma[i] = sqrtClampedOf(static_cast<double>(state.covAt(i, i)));
+    result.residual[i] = static_cast<float>(residual[i]);
+    result.sigma[i] = static_cast<float>(sqrtClampedOf(static_cast<double>(state.covAt(i, i))));
   }
   return result;
 }

@@ -25,6 +25,7 @@
 
 #include "SimulationDataFormat/DigitizationContext.h"
 #include "SimulationDataFormat/MCCompLabel.h"
+#include "SimulationDataFormat/MCEventLabel.h"
 #include "SimulationDataFormat/MCTrack.h"
 #include "SimulationDataFormat/MCUtils.h"
 
@@ -97,6 +98,11 @@ template <DetectorLayout Det>
 /// The collision of a packed particle identity (`study::TruthRow`'s
 /// particles): its source and event, the bits above the track's.
 [[nodiscard]] inline std::uint64_t collisionOf(std::uint64_t particle) { return particle >> o2::MCCompLabel::nbitsTrackID; }
+/// The collision a vertex's set \a label names, in the same form.
+[[nodiscard]] inline std::uint64_t collisionOf(const o2::MCEventLabel& label)
+{
+  return (static_cast<std::uint64_t>(label.getSourceID()) << o2::MCCompLabel::nbitsEvID) | static_cast<std::uint64_t>(label.getEventID());
+}
 
 /// The distance [cm] of \a vertex from the vertex of the collision
 /// \a particle was made in; none without that collision.

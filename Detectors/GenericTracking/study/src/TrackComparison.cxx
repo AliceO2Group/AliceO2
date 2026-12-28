@@ -204,19 +204,7 @@ std::string describePatterns(const std::string& name, const Tally& tally)
   return line;
 }
 
-std::size_t ptBin(float pt)
-{
-  const std::size_t bin = binIndex(kScorePtEdges, static_cast<double>(pt));
-  return bin == 0U ? 0U : std::min(bin - 1U, kScorePtBins - 1U);
-}
-
 using EtaEdges = std::array<double, kScoreEtaBins + 1U>;
-
-std::size_t etaBin(float eta, const EtaEdges& edges)
-{
-  const std::size_t bin = binIndex(edges, static_cast<double>(eta));
-  return std::clamp<std::size_t>(bin, 1U, kScoreEtaBins) - 1U;
-}
 
 std::size_t phiBin(float phi)
 {
@@ -232,8 +220,8 @@ FindableScore rates(const std::unordered_map<std::uint64_t, Particle>& particles
     if (!findable(particle)) {
       continue;
     }
-    const auto bin = ptBin(particle.pt);
-    const auto eta = etaBin(particle.eta, etaEdges);
+    const auto bin = clampedBin(kScorePtEdges, static_cast<double>(particle.pt), kScorePtBins);
+    const auto eta = clampedBin(etaEdges, static_cast<double>(particle.eta), kScoreEtaBins);
     const auto phi = phiBin(particle.phi);
     ++result.findable;
     ++result.findableByPt[bin];
@@ -582,6 +570,17 @@ std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> rowsOfParticles(st
     }
   }
   return rowsOf;
+}
+
+void fillRowsOf(std::span<const TruthRow> rows, std::unordered_map<std::uint64_t, std::vector<std::uint32_t>>& rowsOf)
+{
+  for (std::uint32_t row = 0; row < rows.size(); ++row) {
+    for (std::uint8_t i = 0; i < rows[row].count; ++i) {
+      if (const auto found = rowsOf.find(rows[row].particles[i]); found != rowsOf.end()) {
+        found->second.push_back(row);
+      }
+    }
+  }
 }
 
 ParticleLayers chainLayers(std::span<const TruthRow> rows, std::span<const std::uint32_t> own, const ComparisonSettings& settings)

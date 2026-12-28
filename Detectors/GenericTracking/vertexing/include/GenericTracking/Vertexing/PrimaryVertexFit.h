@@ -170,42 +170,45 @@ class PrimaryVertexFitter
     mFitted = true;
   }
 
-  /// After `fit`: track \a i's phi, theta, q/p at the vertex.
-  [[nodiscard]] GPUd() Vec3D momentum(std::uint32_t i) const { return {mSpace.parameters[3 + (3 * i)], mSpace.parameters[4 + (3 * i)], mSpace.parameters[5 + (3 * i)]}; }
-
   /// After `fit`: track \a i's chi2 at the solution.
   [[nodiscard]] GPUd() double trackChi2(std::uint32_t i) const { return mSpace.trackChi2[i]; }
-
-  /// After a fit that reached its covariance: the vertex without track \a i
-  /// and its covariance (packed), at the solution's linearisation; false
-  /// if that leaves no positive-definite S (never with the prior).
-  [[nodiscard]] GPUd() bool withoutTrack(std::uint32_t i, Vec3D& vertex, std::array<double, 6>& covariance) const
-  {
-    using namespace decay_fit_detail;
-    Without without;
-    if (!stepWithout(i, without)) {
-      return false;
-    }
-    for (std::uint32_t k = 0; k < 3; ++k) {
-      vertex[k] = mSpace.parameters[k] + without.step[k];
-    }
-    const Cholesky llt{.n = 3, .l = without.factor.data()};
-    llt.inverse(covariance.data());
-    return true;
-  }
 
   /// After a fit that reached its covariance: what track \a i adds to the
   /// chi2 against the vertex of the others, its 2-degree-of-freedom test --
   /// its own chi2 at the vertex plus the vertex's move without it in the
   /// others' weight, (V - V_i)^T (S - S_i) (V - V_i), at the solution's
-  /// linearisation; false as `withoutTrack`.
+  /// linearisation; false if that leaves no positive-definite S (never with
+  /// the prior).
   [[nodiscard]] GPUd() bool chi2Increment(std::uint32_t i, double& increment) const
   {
-    Without without;
-    if (!stepWithout(i, without)) {
+    using namespace decay_fit_detail;
+    if (!mFitted) {
       return false;
     }
-    increment = mSpace.trackChi2[i] + without.move;
+    std::array<double, 6> reduced = mReduced;
+    std::array<double, 3> rhs = mRhs;
+    std::array<double, 6> own{};
+    std::array<double, 3> ownRhs{};
+    trackShare(i, own, ownRhs);
+    for (std::uint32_t k = 0; k < 6; ++k) {
+      reduced[k] -= own[k];
+    }
+    for (std::uint32_t k = 0; k < 3; ++k) {
+      rhs[k] -= ownRhs[k];
+    }
+    std::array<double, 6> factor{};
+    Cholesky llt{.l = factor.data()};
+    if (!llt.factor(reduced.data(), 3)) {
+      return false;
+    }
+    // The vertex's move without the track, (S - S_i)^-1 (h - h_i).
+    std::array<double, 3> step = rhs;
+    llt.solve(step.data());
+    double move = 0.;
+    for (std::uint32_t k = 0; k < 3; ++k) {
+      move += step[k] * rhs[k];
+    }
+    increment = mSpace.trackChi2[i] + move;
     return true;
   }
 
@@ -252,47 +255,6 @@ class PrimaryVertexFitter
   }
 
   [[nodiscard]] GPUd() std::span<double> parameters() const { return {mSpace.parameters, mParameterCount}; }
-
-  /// The vertex without a track (`stepWithout`): the step to it, the factor
-  /// of S - S_i, and the step's length in it, step^T (S - S_i) step.
-  struct Without {
-    std::array<double, 3> step{};
-    std::array<double, 6> factor{};
-    double move = 0.;
-  };
-
-  // The step (S - S_i)^-1 (h - h_i) from the vertex to the vertex without
-  // track \a i into \a without; false before a fit reached its covariance
-  // or if S - S_i is not positive definite.
-  [[nodiscard]] GPUd() bool stepWithout(std::uint32_t i, Without& without) const
-  {
-    using namespace decay_fit_detail;
-    if (!mFitted) {
-      return false;
-    }
-    std::array<double, 6> reduced = mReduced;
-    std::array<double, 3> rhs = mRhs;
-    std::array<double, 6> own{};
-    std::array<double, 3> ownRhs{};
-    trackShare(i, own, ownRhs);
-    for (std::uint32_t k = 0; k < 6; ++k) {
-      reduced[k] -= own[k];
-    }
-    for (std::uint32_t k = 0; k < 3; ++k) {
-      rhs[k] -= ownRhs[k];
-    }
-    Cholesky llt{.l = without.factor.data()};
-    if (!llt.factor(reduced.data(), 3)) {
-      return false;
-    }
-    without.step = rhs;
-    llt.solve(without.step.data());
-    without.move = 0.;
-    for (std::uint32_t k = 0; k < 3; ++k) {
-      without.move += without.step[k] * rhs[k];
-    }
-    return true;
-  }
 
   // The prior's weight B^-1 into mPriorWeight; false if B is not positive
   // definite.
@@ -353,15 +315,11 @@ class PrimaryVertexFitter
     for (std::uint32_t k = 0; k < 3; ++k) {
       r[k] = mPrior.position[k] - p[k];
     }
-    double prior = 0.;
     for (std::uint32_t k = 0; k < 3; ++k) {
       rounding += vertex_fit_detail::roundingOf(mPrior.position[k]) * mPriorWeight[covIndex(k, k)];
-      for (std::uint32_t l = 0; l < 3; ++l) {
-        prior += r[k] * mPriorWeight[covIndex(k, l)] * r[l];
-      }
     }
-    mPriorChi2 = prior;
-    chi2 += prior;
+    mPriorChi2 = quadraticForm(r, r, 3, [this](std::uint32_t k, std::uint32_t l) { return mPriorWeight[covIndex(k, l)]; });
+    chi2 += mPriorChi2;
     if (!normal) {
       return true;
     }
@@ -559,19 +517,16 @@ class PrimaryVertexFitter
 };
 
 /// A `PrimaryVertexFitter`'s fit of one vertex from \a start, in a workspace
-/// of its own; \a momenta and \a trackChi2, if not empty (one per track),
-/// get each track's momentum at the vertex and its chi2.
+/// of its own; \a trackChi2, if not empty (one per track), gets each track's
+/// chi2.
 template <typename Material>
-[[nodiscard]] PrimaryVertexFitResult fitPrimaryVertex(std::span<const VertexTrack> tracks, const Material& material, const MeasuredPoint& prior, const Vec3D& start, std::span<Vec3D> momenta = {}, std::span<double> trackChi2 = {})
+[[nodiscard]] PrimaryVertexFitResult fitPrimaryVertex(std::span<const VertexTrack> tracks, const Material& material, const MeasuredPoint& prior, const Vec3D& start, std::span<double> trackChi2 = {})
 {
   PrimaryVertexFitter<Material> fitter(tracks, material, prior);
   WorkspaceBuffer storage;
   PrimaryVertexFitResult result;
   fitter.fit(start, storage.take(fitter.workspace()), result);
   if (result.status == VertexFitStatus::kOk) {
-    for (std::uint32_t i = 0; i < momenta.size(); ++i) {
-      momenta[i] = fitter.momentum(i);
-    }
     for (std::uint32_t i = 0; i < trackChi2.size(); ++i) {
       trackChi2[i] = fitter.trackChi2(i);
     }

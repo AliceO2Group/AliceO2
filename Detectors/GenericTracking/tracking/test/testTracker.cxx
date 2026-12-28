@@ -58,40 +58,30 @@ struct InputPoint {
 
 SearchWindowParams windowParameters() { return test::toyWindows(); }
 
-class Fixture
-{
- public:
+struct Fixture : test::FrameFixture<Det> {
   static constexpr VertexConstraint kBeamConstraint{.z = 0., .sigmaZ = 0.5, .sigmaTransverse = 0.001};
 
-  Fixture()
-    : geometry(test::cappedGrid<Det>(60., test::toyGridParameters(), windowParameters(), kBeamConstraint, 1, 1)),
-      offsets(static_cast<std::size_t>(geometry.bucketCount()) + 1U)
-  {
-    // Rows 0 and 1 form a valid halo-only pair before the core and so inside
-    // the slice gate. Row 2 is the only core source; its box ends where row 1's
-    // ends, so they do not pair. Row 3 is a halo target whose wide box reaches
-    // back into row 2's. Rows 4 and 5 continue the two pairs on the last layer:
-    // a pair alone is on no path of 3 clusters, and the tracker drops it.
-    constexpr std::array<InputPoint, kMeasurements> input{{
-      {.layer = 0, .timePS = 0U, .widthPS = 20'000U, .r = 2.F},
-      {.layer = 1, .timePS = 5'000U, .widthPS = 15'000U, .r = 4.F},
-      {.layer = 0, .timePS = 20'100U, .widthPS = 24'900U, .r = 2.F},
-      {.layer = 1, .timePS = 41'000U, .widthPS = 29'000U, .r = 4.F},
-      {.layer = 2, .timePS = 5'000U, .widthPS = 15'000U, .r = 6.F},
-      {.layer = 2, .timePS = 41'000U, .widthPS = 29'000U, .r = 6.F},
-    }};
+  // Rows 0 and 1 form a valid halo-only pair before the core and so inside
+  // the slice gate. Row 2 is the only core source; its box ends where row 1's
+  // ends, so they do not pair. Row 3 is a halo target whose wide box reaches
+  // back into row 2's. Rows 4 and 5 continue the two pairs on the last layer:
+  // a pair alone is on no path of 3 clusters, and the tracker drops it.
+  static constexpr std::array<InputPoint, kMeasurements> kInput{{
+    {.layer = 0, .timePS = 0U, .widthPS = 20'000U, .r = 2.F},
+    {.layer = 1, .timePS = 5'000U, .widthPS = 15'000U, .r = 4.F},
+    {.layer = 0, .timePS = 20'100U, .widthPS = 24'900U, .r = 2.F},
+    {.layer = 1, .timePS = 41'000U, .widthPS = 29'000U, .r = 4.F},
+    {.layer = 2, .timePS = 5'000U, .widthPS = 15'000U, .r = 6.F},
+    {.layer = 2, .timePS = 41'000U, .widthPS = 29'000U, .r = 6.F},
+  }};
 
-    frame = test::frameOf(geometry, kMeasurements, [&](std::uint32_t i) { return test::FramePoint{.layer = input[i].layer, .x = input[i].r, .r = input[i].r}; }, [&](std::uint32_t i) { return TimeEstPS{.start = input[i].timePS, .width = input[i].widthPS}; }, [&](std::uint32_t /*i*/) { return test::PointVariances{.z = 1e-4F, .r = 1e-4F, .rPhi = 1e-4F}; }, columns, offsets);
-    used.assign(frame->size(), kFree);
+  Fixture()
+    : FrameFixture(
+        test::cappedGrid<Det>(60., test::toyGridParameters(), windowParameters(), kBeamConstraint, 1, 1), kMeasurements, [](std::uint32_t i) { return test::FramePoint{.layer = kInput[i].layer, .x = kInput[i].r, .r = kInput[i].r}; }, [](std::uint32_t i) { return TimeEstPS{.start = kInput[i].timePS, .width = kInput[i].widthPS}; }, [](std::uint32_t /*i*/) { return test::PointVariances{.z = 1e-4F, .r = 1e-4F, .rPhi = 1e-4F}; })
+  {
   }
 
-  [[nodiscard]] std::uint32_t row(std::uint32_t cluster) const { return static_cast<std::uint32_t>(std::ranges::find(columns.clusterIndex, cluster) - columns.clusterIndex.begin()); }
-
-  GridGeometry<Det> geometry;
-  std::vector<std::uint32_t> offsets;
-  MeasurementStore columns;
-  std::unique_ptr<Frame> frame;
-  std::vector<std::uint8_t> used; ///< the used mask: every row free
+  std::vector<std::uint8_t> used = std::vector<std::uint8_t>(kMeasurements, kFree); ///< the used mask: every row free
   SeedingVertex beamLine = seedingVertex(kBeamConstraint);
 };
 

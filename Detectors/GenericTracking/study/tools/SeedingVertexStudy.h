@@ -45,8 +45,11 @@
 #include "GenericTracking/Tracking/Measurement.h"
 #include "GenericTracking/Tracking/SeedingVertexStage.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
+#include "GenericTracking/Workflow/GridConfig.h"
+#include "GenericTracking/Workflow/RecoParam.h"
 #include "GenericTracking/Study/MCTruth.h"
 #include "GenericTracking/Study/SeedingVertexQA.h"
+#include "GenericTracking/Study/StudyHelpers.h"
 #include "GenericTracking/Study/TrackComparison.h"
 #include "GenericTracking/Study/Validation.h"
 
@@ -186,32 +189,18 @@ template <DetectorLayout Det, typename Controller>
 class SeedingVertexStudy
 {
  public:
-  /// The seeding vertexer's settings as the study's tables print them, from the
-  /// configuration, in double and integer micrometres; the seeding vertexer's
-  /// (`SeedingVertexerSettings`) narrow them to `Scalar` and `int32_t`.
-  struct Settings {
-    std::int64_t windowUM = 1000; ///< w: the window a peak is counted in
-    std::int64_t claimUM = 1000;  ///< the half-width around the peak's centre whose free candidates the vertex takes
-    std::uint32_t minContributors = 3U;
-    double significance = 0.; ///< k: the peak must exceed the sidebands' mean b by k sqrt(b)
-    double maxChi2RZ = 0.;    ///< candidates above it do not count; 0 for no cut
-    double dcaNSigma = 0.;    ///< candidates whose transverse distance to the axis exceeds this many of its own error do not count; 0 for no cut
-  };
-
-  /// The study of \a iteration's triplets, its pass's pT floor \a
-  /// passMinPtGeV, against \a rows and \a particles, the collisions' findable
-  /// primaries by the tracking QA's \a comparison; the seeding vertexer run on them
-  /// with \a stage on \a threads, the tables at \a table (the same settings
-  /// from the configuration).
-  SeedingVertexStudy(const TimeFrame<Det>& frame, std::span<const study::TruthRow> rows, const study::ParticleTable& particles, std::uint32_t iteration, double passMinPtGeV, study::ComparisonSettings comparison, const SeedingVertexerSettings& stage, const Settings& table, std::int32_t threads)
+  /// The study of \a iteration's triplets against \a rows and \a particles,
+  /// the collisions' findable primaries by the tracking QA's \a comparison;
+  /// the seeding vertexer run on them on \a threads with the settings of
+  /// \a param, which outlives the study.
+  SeedingVertexStudy(const TimeFrame<Det>& frame, std::span<const study::TruthRow> rows, const study::ParticleTable& particles, std::uint32_t iteration, study::ComparisonSettings comparison, const RecoSettings& param, std::int32_t threads)
     : mFrame(&frame),
       mRows(rows),
       mParticles(&particles),
       mIteration(iteration),
-      mPassMinPtGeV(passMinPtGeV),
       mComparison(std::move(comparison)),
-      mStage(stage, VertexConstraint{}),
-      mTable(table),
+      mParam(&param),
+      mStage(workflow::seedingVertexerSettings(param), VertexConstraint{}),
       mStagePool(std::make_unique<BoundedMemoryResource>()),
       mArena(std::make_unique<o2::gtrk::detail::TaskArena>(threads))
   {
@@ -375,7 +364,7 @@ class SeedingVertexStudy
     describePulls(lines);
     const auto stage = stageScore();
     lines.emplace_back("the seeding vertexer (SeedingVertexStage.h) at the table's settings:");
-    lines.push_back(describe(stage, mTable) + std::format(" | rounds {}", mStageRounds));
+    lines.push_back(describe(stage) + std::format(" | rounds {}", mStageRounds));
     lines.push_back(std::format("the seeding vertexer took {:.4f} s for {} candidates, {} threads; its work arrays' peak {:.1f} MB", mStageSeconds, mStageCandidates, mArena->maxConcurrency(), static_cast<double>(mStagePoolPeak) * 1.e-6));
     const auto& beam = mStageBeam;
     lines.push_back(beam.valid ? std::format("the beam point from the triplets' circles: ({:+.1f}, {:+.1f}) um off the rows' beam line, +- ({:.1f}, "
@@ -385,7 +374,7 @@ class SeedingVertexStudy
                                : std::format("the beam point from the triplets' circles: no estimate ({} of {} terms usable)", beam.used, beam.terms));
     // The seeding vertexer's list (its debris rule included) by multiplicity; its
     // diagnostics after the replay.
-    const auto efficiency = efficiencyByMultiplicity(mTable, stage, "the seeding vertexer's ");
+    const auto efficiency = efficiencyByMultiplicity(stage, "the seeding vertexer's ");
     lines.push_back(efficiency.table);
     replayAll(lines);
     lines.emplace_back("the seeding vertexer's fakes and missed collisions:");
@@ -423,7 +412,6 @@ class SeedingVertexStudy
       owned << columns.clusterIndex[row] << '\n';
     }
     drops << "variant,collision,findable,zUM,owner,ownerCollision,ownerZUM,source,sourceCollision,sourceState,sourceZUM,row,rowCollision\n";
-    constexpr std::array<std::string_view, kReplayStates> kStateNames{"chi2", "dca", "degenerate", "deduplicated", "kept", "own", "other", "fake", "dropped"};
     for (const auto& run : mReplays) {
       for (std::size_t v = 0; v < run.vertices.size(); ++v) {
         const auto& r = run.vertices[v];
@@ -521,7 +509,6 @@ class SeedingVertexStudy
     if (!out) {
       throw std::runtime_error(std::format("cannot write the candidates {}", path));
     }
-    constexpr std::array<std::string_view, kReplayStates> kStateNames{"chi2", "dca", "degenerate", "deduplicated", "kept", "own", "other", "fake", "dropped"};
     out << "collision,pdg,origin,ptTrue,eta,prodR,prodDzUM,ptFit,state,chi2RZ,dcaUM,dzUM,sigmaUM,sigmaReachUM,sigmaOwnUM,sigmaL1OwnUM,sigmaTruePtUM,sigmaL1TruePtUM\n";
     const auto errors = scatteringErrors();
     const auto curvature = static_cast<double>(mPass->pairCut.momentumCurvature);
@@ -717,7 +704,7 @@ class SeedingVertexStudy
       ++collision.primaries;
       productionZ[at->second].push_back(static_cast<double>(info.vz));
       const auto mask = found->second;
-      if (static_cast<double>(info.pt) >= mPassMinPtGeV && (mask & 7U) == 7U) {
+      if (static_cast<double>(info.pt) >= mParam->seedingVertexerMinPtGeV && (mask & 7U) == 7U) {
         ++collision.inner;
       }
       if (const auto f = frames.find(particle); f != frames.end()) {
@@ -947,7 +934,7 @@ class SeedingVertexStudy
     lines.push_back(
       std::format("frames with candidates {}, the busiest {} candidates; collisions {} ({} with an inner primary above {:.2f} GeV), "
                   "findable primaries {} ({} in collisions without one); frames by collisions 1/2/3/4+: {} {} {} {}",
-                  frames, busiest, mCollisions.size(), withInner, mPassMinPtGeV, findable, findableWithoutInner, sharing[1], sharing[2], sharing[3], sharing[4]));
+                  frames, busiest, mCollisions.size(), withInner, mParam->seedingVertexerMinPtGeV, findable, findableWithoutInner, sharing[1], sharing[2], sharing[3], sharing[4]));
   }
 
   /// Each triplet's two tests in units of its own error, at
@@ -1122,11 +1109,7 @@ class SeedingVertexStudy
       if (c.trueTriplet && c.collision >= 0) {
         const auto& info = mParticles->at(c.particle);
         ptTrue = static_cast<double>(info.pt);
-        std::size_t bin = 0;
-        while (bin + 2U < kPtEdges.size() && ptTrue >= kPtEdges[bin + 1U]) {
-          ++bin;
-        }
-        into = {bin, std::abs(info.eta) < 1.F ? kPtEdges.size() - 1U : kPtEdges.size(), kPtEdges.size() + 1U};
+        into = {binIndex(kPtEdges, ptTrue) - 1U, std::abs(info.eta) < 1.F ? kPtEdges.size() - 1U : kPtEdges.size(), kPtEdges.size() + 1U};
       } else {
         into = {c.trueTriplet ? kPtEdges.size() + 2U : kPtEdges.size() + 3U};
       }
@@ -1264,13 +1247,13 @@ class SeedingVertexStudy
     return result;
   }
 
-  /// \a result as one row at \a settings: the settings; the vertices, the
+  /// \a result as one row: the settings of the configuration; the vertices, the
   /// collisions found, the efficiency for those with an inner primary, the
   /// findable primaries covered; fakes, splits, merged; the most vertices in
   /// one frame, in three consecutive frames with candidates, frames over 8;
   /// the found vertices' |dz| 68/95/99 % and largest [um]; the median
   /// contributors.
-  [[nodiscard]] std::string describe(const Score& result, const Settings& settings) const
+  [[nodiscard]] std::string describe(const Score& result) const
   {
     std::uint32_t found = 0U;
     std::uint32_t withInner = 0U;
@@ -1315,7 +1298,7 @@ class SeedingVertexStudy
       over += counts[f] > 8U ? 1U : 0U;
       mostThree = std::max(mostThree, counts[f] + (f > 0U ? counts[f - 1U] : 0U) + (f + 1U < counts.size() ? counts[f + 1U] : 0U));
     }
-    return std::format("{:4.0f} {:4.0f} {:5d} {:5d} {:4d} {:2.0f} | {:8d} {:6d}/{:<5d} {:6.1f} % {:8d}/{:<8d} | {:5d} {:6d} {:6d} | {:4d} {:4d} {:4d} | {:>24} | {:.0f}", settings.maxChi2RZ, settings.dcaNSigma, settings.windowUM, settings.claimUM, settings.minContributors, settings.significance, result.vertices.size(), found, mCollisions.size(), percent(foundWithInner, withInner), covered, findable, result.fakes, result.splits, result.merged, most, mostThree, over, quantiles(residuals, 1.), median(contributors));
+    return std::format("{:4.0f} {:4.0f} {:5d} {:5d} {:4d} {:2.0f} | {:8d} {:6d}/{:<5d} {:6.1f} % {:8d}/{:<8d} | {:5d} {:6d} {:6d} | {:4d} {:4d} {:4d} | {:>24} | {:.0f}", mParam->seedingVertexerMaxChi2RZ, mParam->windowNSigma, mParam->seedingVertexerWindowUM, mParam->seedingVertexerClaimUM, mParam->seedingVertexerMinContributors, mParam->seedingVertexerSignificance, result.vertices.size(), found, mCollisions.size(), percent(foundWithInner, withInner), covered, findable, result.fakes, result.splits, result.merged, most, mostThree, over, quantiles(residuals, 1.), median(contributors));
   }
 
   /// The efficiency table, its lines, and the diagnostics of the fakes and
@@ -1340,9 +1323,9 @@ class SeedingVertexStudy
   }
 
   /// \a result's efficiency by the collisions' inner primaries and by their
-  /// findable ones at \a settings, \a who naming whose list it is, and the
+  /// findable ones, \a who naming whose list it is, and the
   /// diagnostics of its fakes and missed collisions.
-  [[nodiscard]] Efficiency efficiencyByMultiplicity(const Settings& settings, const Score& result, std::string_view who) const
+  [[nodiscard]] Efficiency efficiencyByMultiplicity(const Score& result, std::string_view who) const
   {
     Efficiency out;
     constexpr std::array<std::uint32_t, 8> kEdges{0U, 1U, 3U, 5U, 10U, 20U, 50U, 100U};
@@ -1352,10 +1335,7 @@ class SeedingVertexStudy
     std::array<std::uint64_t, kEdges.size()> covered{};
     for (std::size_t c = 0; c < mCollisions.size(); ++c) {
       const auto& collision = mCollisions[c];
-      std::size_t bin = 0;
-      while (bin + 1U < kEdges.size() && collision.inner >= kEdges[bin + 1U]) {
-        ++bin;
-      }
+      const auto bin = binIndex(kEdges, collision.inner) - 1U;
       ++all[bin];
       findable[bin] += collision.findable;
       if (result.best[c] >= 0) {
@@ -1463,7 +1443,7 @@ class SeedingVertexStudy
       out.diagnostics.push_back(std::format("  missed collision {}: z {:.4f} cm, inner {}, findable {}, candidates {};{}", c, collision.z, collision.inner, collision.findable, own, where));
     }
     std::string& line = out.table;
-    line = std::format("{}efficiency by inner primaries (chi2 {}, dca {} sigma, w {} um, claim {} um, minC {}, k {}): bin found/all (findable primaries covered/all):", who, settings.maxChi2RZ, settings.dcaNSigma, settings.windowUM, settings.claimUM, settings.minContributors, settings.significance);
+    line = std::format("{}efficiency by inner primaries (chi2 {}, dca {} sigma, w {} um, claim {} um, minC {}, k {}): bin found/all (findable primaries covered/all):", who, mParam->seedingVertexerMaxChi2RZ, mParam->windowNSigma, mParam->seedingVertexerWindowUM, mParam->seedingVertexerClaimUM, mParam->seedingVertexerMinContributors, mParam->seedingVertexerSignificance);
     for (std::size_t bin = 0; bin < kEdges.size(); ++bin) {
       line += std::format(" [{}{}] {}/{} ({}/{})", kEdges[bin], bin + 1U < kEdges.size() ? std::format("-{}", kEdges[bin + 1U] - 1U) : std::string{"+"}, found[bin], all[bin], covered[bin], findable[bin]);
     }
@@ -1473,10 +1453,7 @@ class SeedingVertexStudy
     std::array<std::uint32_t, kFindableEdges.size()> allByFindable{};
     std::array<std::uint32_t, kFindableEdges.size()> foundByFindable{};
     for (std::size_t c = 0; c < mCollisions.size(); ++c) {
-      std::size_t bin = 0;
-      while (bin + 1U < kFindableEdges.size() && mCollisions[c].findable >= kFindableEdges[bin + 1U]) {
-        ++bin;
-      }
+      const auto bin = binIndex(kFindableEdges, mCollisions[c].findable) - 1U;
       ++allByFindable[bin];
       foundByFindable[bin] += result.best[c] >= 0 ? 1U : 0U;
     }
@@ -1631,6 +1608,7 @@ class SeedingVertexStudy
                                           kDropped,
                                           kCount };
   static constexpr auto kReplayStates = static_cast<std::uint32_t>(ReplayState::kCount);
+  static constexpr std::array<std::string_view, kReplayStates> kStateNames{"chi2", "dca", "degenerate", "deduplicated", "kept", "own", "other", "fake", "dropped"};
 
   /// The candidates' cuts: the seeding vertexer's (`cutsChi2RZ`, `cutsDca`), the
   /// study's r-z pull in place of the chi2 (the seeding vertexer's dca cut), both of
@@ -2223,22 +2201,15 @@ class SeedingVertexStudy
       run.vertices[order[l]].listed = static_cast<std::int64_t>(l);
     }
     std::vector<Vertex> vertices;
-    std::map<std::int64_t, std::int64_t> strongest; // per frame, its first listed vertex of the most contributors
     for (const auto v : order) {
       const auto& vertex = run.vertices[v];
-      if (vertex.listed < 0) {
-        continue;
-      }
       run.listedToId.push_back(static_cast<std::int64_t>(v));
       vertices.push_back({.frame = vertex.frame, .zUM = vertex.zUM, .contributors = vertex.contributors, .collision = vertex.collision});
-      const auto [top, inserted] = strongest.try_emplace(vertex.frame, vertex.listed);
-      if (!inserted && vertices[static_cast<std::uint32_t>(top->second)].contributors < vertex.contributors) {
-        top->second = vertex.listed;
-      }
     }
+    const auto strongest = strongestByFrame(vertices);
     for (auto& vertex : run.vertices) {
       const auto top = strongest.find(vertex.frame);
-      vertex.reference = top == strongest.end() ? -1 : top->second;
+      vertex.reference = top == strongest.end() ? -1 : static_cast<std::int64_t>(top->second);
     }
     for (std::size_t i = 0; i < n; ++i) {
       if (claimedBy[i] < 0) {
@@ -2256,7 +2227,7 @@ class SeedingVertexStudy
         const auto at = mCollisionIndex.find(collisionOf(particle));
         vertex.denseShare += at != mCollisionIndex.end() && static_cast<std::int64_t>(at->second) == dense ? 1. : 0.;
         const auto info = mParticles->find(particle);
-        vertex.softShare += info != mParticles->end() && static_cast<double>(info->second.pt) < mPassMinPtGeV ? 1. : 0.;
+        vertex.softShare += info != mParticles->end() && static_cast<double>(info->second.pt) < mParam->seedingVertexerMinPtGeV ? 1. : 0.;
       }
     }
     for (auto& vertex : run.vertices) {
@@ -2300,7 +2271,7 @@ class SeedingVertexStudy
     for (std::size_t c = 0; c < mCollisions.size(); ++c) {
       const auto top = strongest.find(mCollisions[c].frame);
       if (top != strongest.end()) {
-        const auto& vertex = run.vertices[static_cast<std::uint32_t>(run.listedToId[static_cast<std::uint32_t>(top->second)])];
+        const auto& vertex = run.vertices[static_cast<std::uint32_t>(run.listedToId[top->second])];
         run.collisions[c].dense = vertex.collision;
         run.collisions[c].denseContributors = vertex.contributors;
       }
@@ -2388,10 +2359,7 @@ class SeedingVertexStudy
       std::array<std::uint32_t, kEdges.size()> all{};
       std::array<std::uint32_t, kEdges.size()> foundIn{};
       for (std::size_t c = 0; c < mCollisions.size(); ++c) {
-        std::size_t bin = 0;
-        while (bin + 1U < kEdges.size() && mCollisions[c].findable >= kEdges[bin + 1U]) {
-          ++bin;
-        }
+        const auto bin = binIndex(kEdges, mCollisions[c].findable) - 1U;
         ++all[bin];
         const bool hit = run.score.best[c] >= 0;
         found += hit ? 1U : 0U;
@@ -2426,10 +2394,9 @@ class SeedingVertexStudy
   std::span<const study::TruthRow> mRows;
   const study::ParticleTable* mParticles;
   std::uint32_t mIteration;
-  double mPassMinPtGeV;
   study::ComparisonSettings mComparison; ///< the tracking QA's findability, the collisions' findable primaries (`isFindable`)
+  const RecoSettings* mParam;            ///< the configuration; the tables print its numbers, which `SeedingVertexerSettings` narrows to `Scalar`
   SeedingVertexer mStage;
-  Settings mTable; ///< the seeding vertexer's settings from the configuration, for the tables and the makeup
   std::unique_ptr<BoundedMemoryResource> mStagePool;
   std::unique_ptr<o2::gtrk::detail::TaskArena> mArena;
   std::uint32_t mSlices = 0;

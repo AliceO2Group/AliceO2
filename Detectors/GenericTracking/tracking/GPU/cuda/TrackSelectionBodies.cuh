@@ -116,21 +116,20 @@ struct QualityKeys {
   }
 };
 
-/// counts[rank] = the clusters of the record ranked there.
-struct RankCounts {
-  const std::uint8_t* count = nullptr; ///< by record
-  const Index* ranked = nullptr;
-  Index* counts = nullptr;
-
-  GPUdi() void operator()(Index rank) const { counts[rank] = count[ranked[rank]]; }
-};
-
 /// The clusters of a rank's record.
 struct ClustersOfRank {
   const std::uint8_t* count = nullptr; ///< by record
   const Index* ranked = nullptr;
 
   GPUdi() Index operator()(Index rank) const { return count[ranked[rank]]; }
+};
+
+/// counts[rank] = the clusters of the record ranked there.
+struct RankCounts {
+  ClustersOfRank clusters;
+  Index* counts = nullptr;
+
+  GPUdi() void operator()(Index rank) const { counts[rank] = clusters(rank); }
 };
 
 /// One element per rank: its record's rows as holders (`track_selection::holderKey`)

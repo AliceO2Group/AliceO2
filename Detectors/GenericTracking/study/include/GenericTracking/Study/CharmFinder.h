@@ -45,8 +45,8 @@
 namespace o2::gtrk::study
 {
 
-/// The charm hypotheses, in this order after the finder's others
-/// (`charmIndex`): D0 -> K- pi+ and D0bar -> K+ pi- (slots pi+ K-, K+ pi-);
+/// The charm hypotheses, in this order after the finder's others: D0 -> K- pi+
+/// and D0bar -> K+ pi- (slots pi+ K-, K+ pi-);
 /// D+ -> pi+ pi+ K-, Ds+ -> K+ pi+ K-, Lambda_c+ -> p pi+ K-, each then its
 /// conjugate: two slots of the first charge, then one of the other.
 inline constexpr std::array<std::int32_t, 8> kCharmMothers{421, -421, 411, -411, 431, -431, 4122, -4122};
@@ -170,10 +170,10 @@ struct CharmFinderDecayRecord {
   FitColumns fit{};            ///< its own candidate's
   float pointChi2 = kNaN;
   ResidualColumns residuals{};
-  float productionOffset = 0.F; ///< its production point's distance from its collision's vertex [cm] (a non-prompt D)
-  float mcPointChi2 = kNaN;     ///< its own candidate's production chi2 at the MC collision vertex (exact)
-  float qOverPPullMax = kNaN;   ///< its own tracks' refits at their first rows against the MC: the largest |q/p pull|
-  float anglePullMax = kNaN;    ///< and the largest |phi| or |theta pull|
+  float productionOffset = kNaN; ///< its production point's distance from its collision's vertex [cm] (a non-prompt D), NaN without that collision
+  float mcPointChi2 = kNaN;      ///< its own candidate's production chi2 at the MC collision vertex (exact)
+  float qOverPPullMax = kNaN;    ///< its own tracks' refits at their first rows against the MC: the largest |q/p pull|
+  float anglePullMax = kNaN;     ///< and the largest |phi| or |theta pull|
 
   template <typename Visit>
   void columns(const Visit& visit) const
