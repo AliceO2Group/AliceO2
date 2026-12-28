@@ -2765,6 +2765,8 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
       auto& timesliceIndex = ref.get<TimesliceIndex>();
       forwardInputs(ref, action.slot, currentSetOfInputs, timesliceIndex.getOldestPossibleOutput(), false, action.op == CompletionPolicy::CompletionOp::Consume);
     }
+    // The outputs are queued: release the timeslice before the callback which announces the oldest possible output.
+    ref.get<TimesliceIndex>().markAsDispatching({TimesliceId::INVALID}, std::exchange(dispatching, {TimesliceId::INVALID}));
     context.postForwardingCallbacks(processContext);
     if (action.op == CompletionPolicy::CompletionOp::Process) {
       cleanTimers(action.slot, record);

@@ -501,6 +501,18 @@ set_tests_properties(test_Framework_test_TimerWithDataLoad_pool PROPERTIES LABEL
 
 endif()
 
+# A source limited to one or two timeframes in flight must not wait for a timeframe it did not announce as done.
+foreach(limit 1 2)
+  o2_add_test(TimeframesRateLimit${limit} NAME test_Framework_test_TimeframesRateLimit${limit}
+              SOURCES test/test_TimeframesRateLimit.cxx
+              COMPONENT_NAME Framework
+              LABELS framework workflow
+              PUBLIC_LINK_LIBRARIES O2::Framework
+              TIMEOUT 30
+              NO_BOOST_TEST
+              COMMAND_LINE_ARGS ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --timeframes-rate-limit ${limit} --timeframes-rate-limit-ipcid 7310${limit})
+endforeach()
+
 # specific tests which needs command line options
 o2_add_test(
   ProcessorOptions NAME test_Framework_test_ProcessorOptions
