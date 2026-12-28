@@ -152,15 +152,17 @@ class AdaptorTask : public o2::framework::Task
     pc.inputs().get<o2::itsmft::TopologyDictionary*>("dictionary");
     adaptor::publishConfiguration<Det>(pc, mConfigurationPublished);
     if (!mGeometry) {
+      // The run's geometry, as the tracker's (TrackingInterface::configure);
+      // it places the layers, which `lutBand` looks up in the LUT.
+      auto geometry = std::make_unique<const TrackingGeometry<Det>>(*makeGeometry<Det>(mConditions->measurementDepthsCM()));
       if constexpr (kITS) {
         mInnerMaterial.lut = takeMaterialLut<Det>(pc);
         for (std::uint32_t layer = 0; layer < kInnermostLayers; ++layer) {
           mInnerMaterial.bands[layer] = o2::gtrk::detail::lutBand<Det>(*mInnerMaterial.lut, static_cast<LayerID>(layer));
         }
       }
-      // The run's geometry, as the tracker's (TrackingInterface::configure);
-      // last: what throws above is tried again with the next timeframe.
-      mGeometry = std::make_unique<TrackingGeometry<Det>>(*makeGeometry<Det>(mConditions->measurementDepthsCM()));
+      // Last: what throws above is tried again with the next timeframe.
+      mGeometry = std::move(geometry);
     }
     const auto orbit = pc.services().get<o2::framework::TimingInfo>().firstTForbit;
     const auto records = pc.inputs().get<gsl::span<Record>>("tracks");

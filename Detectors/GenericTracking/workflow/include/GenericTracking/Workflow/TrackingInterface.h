@@ -423,8 +423,7 @@ class TrackingInterface
 
   /// The end of the timeframe: what began, the seeding vertexer's (on the host
   /// `vertices` has released it, unless the vertexer threw) and the tracker's
-  /// storage, back to the pool, the staging learnt. Its results are invalid
-  /// after.
+  /// storage, back to the pool. Its results are invalid after.
   void endTimeframe() noexcept
   {
     mLastArenaPeak = 0U;

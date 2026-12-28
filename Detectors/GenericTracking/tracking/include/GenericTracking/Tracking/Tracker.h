@@ -17,7 +17,6 @@
 #define GTRK_TRACKING_TRACKER_H_
 
 #include "GenericTracking/Base/BoundedAllocator.h"
-#include "GenericTracking/Base/CapacityEstimator.h"
 #include "GenericTracking/Base/HostAlgorithms.h"
 #include "GenericTracking/Base/LayerSpec.h"
 #include "GenericTracking/Tracking/ClusterJudge.h"
@@ -76,16 +75,6 @@
 
 namespace o2::gtrk
 {
-
-/// The stages whose per-thread staging the `CapacityEstimator` predicts, its
-/// site indices.
-enum class StagingSite : std::uint8_t {
-  kTracklets = 0,
-  kTriplets,
-  kNeighbours,
-  kRecords,
-};
-static_assert(static_cast<std::size_t>(StagingSite::kRecords) + 1U == CapacityEstimator::kSites);
 
 /// The tracking of a timeframe:
 /// every iteration, one after another, over every slice, the global
@@ -289,13 +278,11 @@ class Tracker
   [[nodiscard]] std::uint32_t iterationCount() const { return static_cast<std::uint32_t>(mIterations.size()); }
   [[nodiscard]] const IterationParameters<Det>& iteration(std::uint32_t index) const { return mIterations[index]; }
 
-  /// Start a timeframe: every row free, and each stage's staging at what the
-  /// estimator learned (`stageStaging`).
+  /// Start a timeframe: every row free.
   [[nodiscard]] StageStatus beginTimeframe(const Frame& frame)
   {
     return guardOutOfMemory([&] {
       clearResizeBoundedVector(mUsed, frame.size(), mMemoryPool.get(), std::uint8_t{kFree});
-      mRows = frame.size();
       // The layers' rows in time for the follow's last-row trim; none for a
       // tracker that does not follow (the seeding-vertex pass's) or has no track
       // model (a run of the slice stages alone, `runSlice`).
@@ -305,26 +292,17 @@ class Tracker
       if (mClusterJudgeModels || mIterationObserver) {
         clearResizeBoundedVector(mFollowUsed, frame.size(), mMemoryPool.get(), std::uint8_t{kFree});
       }
-      stageStaging(StagingSite::kTracklets, mTrackletStage);
-      stageStaging(StagingSite::kTriplets, mTripletStage);
-      stageStaging(StagingSite::kNeighbours, mNeighbourStage);
-      stageStaging(StagingSite::kRecords, mRecordStage);
       return StageStatus::kComplete;
     });
   }
 
   /// The end of a timeframe, after its caller has read `run`'s result:
-  /// the estimator learns each
-  /// stage's largest staging use, and everything that grew with the timeframe
-  /// goes back to the pool -- what each iteration releases
-  /// (`releaseIterationStorage`), the shared records, the tracks and the used
-  /// masks. The result, its tracks included, is invalid after.
+  /// everything that grew with the timeframe goes back to the pool -- what
+  /// each iteration releases (`releaseIterationStorage`), the shared records,
+  /// the tracks and the used masks. The result, its tracks included, is invalid
+  /// after.
   void endTimeframe() noexcept
   {
-    learnStaging(StagingSite::kTracklets, mTrackletStage);
-    learnStaging(StagingSite::kTriplets, mTripletStage);
-    learnStaging(StagingSite::kNeighbours, mNeighbourStage);
-    learnStaging(StagingSite::kRecords, mRecordStage);
     releaseIterationStorage();
     mLooperTag.clear();
     mTrackSelection.clearStorage();
@@ -626,30 +604,10 @@ class Tracker
   [[nodiscard]] std::uint32_t tripletHighWater() const { return mTripletHighWater; }
   [[nodiscard]] std::uint32_t neighbourHighWater() const { return mNeighbourHighWater; }
   [[nodiscard]] std::uint32_t stagingHighWater() const { return mStagingHighWater; }
-  [[nodiscard]] std::uint32_t stagingPredictionMisses() const { return mStagingPredictionMisses; }
   [[nodiscard]] std::size_t memoryHighWater() const { return mMemoryPool->getPeakMemory(); }
 
  private:
   [[nodiscard]] const IterationParameters<Det>& parameters() const { return mIterations[mIteration]; }
-
-  /// \a site's staging for the timeframe, in \a backend: what the estimator
-  /// learned from the timeframes before.
-  template <typename StageBackend>
-  void stageStaging(StagingSite site, StageBackend& backend)
-  {
-    auto& granted = mGranted[static_cast<std::uint32_t>(site)];
-    granted = mEstimator.perThread(static_cast<std::uint32_t>(site), mRows);
-    backend.prepareStagingPerThread(granted);
-    backend.resetLargestUse();
-  }
-
-  /// Teach the estimator what \a backend's buffers held over the timeframe.
-  template <typename StageBackend>
-  void learnStaging(StagingSite site, const StageBackend& backend)
-  {
-    mEstimator.learn(static_cast<std::uint32_t>(site), backend.largestUse(), mGranted[static_cast<std::uint32_t>(site)], mRows, backend.grewSinceReset());
-    mStagingPredictionMisses += backend.grewSinceReset() ? 1U : 0U;
-  }
 
   /// `run` from \a from (none: the start) to iteration \a last.
   [[nodiscard]] TimeframeResult runIterations(const Frame& frame, const TimeframePlan<Det>& plan, const Checkpoint* from, std::uint32_t last);
@@ -778,15 +736,10 @@ class Tracker
     return status;
   }
 
-  /// What one iteration grew, back to the pool at its end, after its
-  /// observers: the slices' storage -- the
+  /// What the slices made on the way to their records, back to the pool: the
   /// scratch, the staging and chunk lists a failed slice left
-  /// (`releasePlacedStaging`), the road counts, the
-  /// records -- and the selection's records' and the follows'. Kept from one iteration
-  /// to the next, each buffer would hold the largest size any iteration gave
-  /// it, whichever shape the next one has. The staging sizes the estimator
-  /// granted stay; the next iteration allocates its own.
-  void releaseIterationStorage() noexcept
+  /// (`releasePlacedStaging`) and the road counts.
+  void releaseSliceStorage() noexcept
   {
     mScratch.clearStorage();
     mTrackletStage.releaseStorage();
@@ -794,6 +747,16 @@ class Tracker
     mNeighbourStage.releaseStorage();
     mRecordStage.releaseStorage();
     mRoads.clearStorage();
+  }
+
+  /// What one iteration grew, back to the pool at its end, after its
+  /// observers: what its slices still hold (`releaseSliceStorage`, the
+  /// records), the selection's records' and the follows'. Kept from one iteration
+  /// to the next, each buffer would hold the largest size any iteration gave
+  /// it, whichever shape the next one has.
+  void releaseIterationStorage() noexcept
+  {
+    releaseSliceStorage();
     mRecords.clearStorage();
     mTrackSelection.clearRecordStorage();
     mFollow.clearStorage();
@@ -860,6 +823,17 @@ class Tracker
                                   .roads = &mRoads,
                                   .records = &mRecords,
                                 });
+        }
+        if (summary.status == StageStatus::kComplete) {
+          // Past the slice's observer only its records are read, and past the
+          // last slice's append only the selection's copy of them.
+          if (mLastSlice) {
+            releaseSliceStorage();
+          }
+          summary.status = appendRecords();
+          if (mLastSlice) {
+            mRecords.clearStorage();
+          }
         }
       }
       ++summary.slices;
@@ -1497,7 +1471,7 @@ class Tracker
   /// host alone makes it.
   [[nodiscard]] StageStatus fitRoads(const Frame& frame, std::uint32_t owner, Records& records);
 
-  /// The slice's roads, fitted, into the selection.
+  /// The slice's roads, counted and fitted into its records.
   [[nodiscard]] StageStatus runRoads(const Frame& frame, IterationSummary& summary, std::uint32_t iteration)
   {
     const auto counted = countRoads();
@@ -1505,10 +1479,13 @@ class Tracker
       return counted;
     }
     summary.roads += mRoads.roadCount();
-    const auto fitted = fitRoads(frame, iteration, mRecords);
-    if (fitted != StageStatus::kComplete) {
-      return fitted;
-    }
+    return fitRoads(frame, iteration, mRecords);
+  }
+
+  /// The slice's records into the selection.
+  [[nodiscard]] StageStatus appendRecords()
+  {
+    const profile::Zone roads{Phase::kRoads};
     const profile::Zone zone{Phase::kTrackSelectionAppend};
     return mTrackSelection.append(mRecords, spreadForEach());
   }
@@ -1684,7 +1661,7 @@ class Tracker
   std::vector<SearchWindowParams> mWindowSettings;
   std::vector<IterationParameters<Det>> mIterations;
   std::uint32_t mIteration = 0U;
-  bool mLastSlice = false; ///< the running slice is the timeframe's last (`releasePlacedStaging`)
+  bool mLastSlice = false; ///< the running slice is the timeframe's last (`releasePlacedStaging`, `releaseSliceStorage`)
   SeedingVertex mBeamLine;
   TrackletInputs<Det> mTrackletInputs;
   SliceObserver mSliceObserver;
@@ -1752,14 +1729,10 @@ class Tracker
   Propagator mPropagator;
   profile::Trace* mTrace = nullptr;
   bool mProfiling = false;
-  CapacityEstimator mEstimator;
-  std::uint32_t mRows = 0U;                                        ///< the timeframe's measurement rows
-  std::array<std::uint32_t, CapacityEstimator::kSites> mGranted{}; ///< per stage, the staging granted per thread
   Index mChunkSize = 1U;
   static constexpr Index kFitChunksPerThread = 8U; ///< `fitChunk`
   std::uint32_t mTrackletHighWater = 0U;
   std::uint32_t mStagingHighWater = 0U;
-  std::uint32_t mStagingPredictionMisses = 0U;
   std::uint32_t mTripletHighWater = 0U;
   std::uint32_t mNeighbourHighWater = 0U;
 };

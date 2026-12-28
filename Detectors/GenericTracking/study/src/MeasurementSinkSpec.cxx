@@ -169,7 +169,6 @@ struct TrackletRunSummary {
   std::uint32_t maxPerSource = 0U;
   std::uint32_t trackletHighWater = 0U;
   std::uint32_t stagingHighWater = 0U;
-  std::uint32_t stagingPredictionMisses = 0U;
   std::size_t poolHighWater = 0U;
   std::array<std::uint64_t, nLinks<Det>> truePairs{};
   std::array<std::uint64_t, nLinks<Det>> truePairsKept{};
@@ -892,8 +891,7 @@ class StageTruth
       mScattering{&scattering},
       mMaterial{material},
       mCrossings{&crossings},
-      mUsed(tracker.used().begin(), tracker.used().end()),
-      mInitialPredictionMisses{tracker.stagingPredictionMisses()}
+      mUsed(tracker.used().begin(), tracker.used().end())
   {
     auto& summary = mSummary;
     for (const auto& pair : allPairs) {
@@ -1099,7 +1097,6 @@ class StageTruth
     const auto& scattering = *mScattering;
     const auto* material = mMaterial;
     const auto vertexSource = parameters.vertexSource;
-    const auto initialPredictionMisses = mInitialPredictionMisses;
     auto& summary = mSummary;
     if (vertexSource == VertexSource::kBeamLine) {
       reportLostPairs(frame, parameters, beamLine, truePairs, pairKept, rows, crossings, &scattering, mBzKiloGauss, settings.windows.minPtGeV, material);
@@ -1175,7 +1172,6 @@ class StageTruth
     summary.neighbourHighWater = tracker.neighbourHighWater();
     summary.trackletHighWater = tracker.trackletHighWater();
     summary.stagingHighWater = tracker.stagingHighWater();
-    summary.stagingPredictionMisses = tracker.stagingPredictionMisses() - initialPredictionMisses;
     summary.poolHighWater = tracker.memoryHighWater();
 
     const auto label = fmt::format("iteration {}, {}", mIteration, vertexSource == VertexSource::kBeamLine ? "beam line" : (vertexSource == VertexSource::kNone ? "no origin" : "seeding-vertex list"));
@@ -1188,8 +1184,8 @@ class StageTruth
     LOGP(info, "  halo {} ps", observed.summary->haloPS);
     LOGP(info,
          "  arena/staging high-water {} / {} records ({:.1f} / {:.1f} MB), "
-         "pool {:.1f} MB, {} staging prediction misses",
-         summary.trackletHighWater, summary.stagingHighWater, static_cast<double>(std::size_t{summary.trackletHighWater} * kTrackletBytes) / 1.e6, static_cast<double>(std::size_t{summary.stagingHighWater} * kTrackletBytes) / 1.e6, static_cast<double>(summary.poolHighWater) / 1.e6, summary.stagingPredictionMisses);
+         "pool {:.1f} MB",
+         summary.trackletHighWater, summary.stagingHighWater, static_cast<double>(std::size_t{summary.trackletHighWater} * kTrackletBytes) / 1.e6, static_cast<double>(std::size_t{summary.stagingHighWater} * kTrackletBytes) / 1.e6, static_cast<double>(summary.poolHighWater) / 1.e6);
     LOGP(info, "  accepted per source, max {}: {}", summary.maxPerSource, histogramText(summary.countHistogram));
     std::uint64_t trueTotal = 0U;
     std::uint64_t trueKept = 0U;
@@ -1295,8 +1291,7 @@ class StageTruth
   const LinkMaterial<Det>* mScattering;
   const o2::base::MatLayerCylSet* mMaterial;
   const TrueCrossings* mCrossings;
-  std::vector<std::uint8_t> mUsed; ///< the mask the iteration read
-  std::uint32_t mInitialPredictionMisses;
+  std::vector<std::uint8_t> mUsed;  ///< the mask the iteration read
   std::vector<TruePair> mTruePairs; ///< above pT_min, on free clusters
   std::vector<std::pair<std::size_t, std::size_t>> mTrueTriplets;
   std::vector<std::pair<std::size_t, std::size_t>> mTrueChains;

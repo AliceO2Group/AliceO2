@@ -37,6 +37,15 @@ o2_add_library(GTrkTracking
                TARGETVARNAME targetName)
 set_source_files_properties(${trackerUnits} PROPERTIES COMPILE_OPTIONS "${GTRK_TRACKER_OPTIONS}")
 
+# The library calls its own functions, not the first copy of theirs in the
+# process: a program that includes the headers holds copies of the inline
+# functions and the templates, compiled with its own options, and would lend
+# them to the tracker. Functions only: the data of the headers (the placed
+# layers) stays one per process.
+if(NOT APPLE)
+  target_link_options(${targetName} PRIVATE "LINKER:-Bsymbolic-functions")
+endif()
+
 # The work counters (Tracking/WorkCounters.h) count only where this is on: a
 # tree of its own for the studies, since a count touches the hot loops. Public,
 # so that every unit that instantiates the tracking counts alike.

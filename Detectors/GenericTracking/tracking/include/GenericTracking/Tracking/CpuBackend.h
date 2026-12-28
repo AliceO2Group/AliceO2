@@ -20,10 +20,10 @@
 /// contiguous copy to `offset[first element]`. The output is the serial
 /// reference's, whatever the thread count, chunk size or scheduling.
 ///
-/// The tracker gives every slot's buffer the staging per thread
-/// CapacityEstimator predicts; a miss grows that buffer for the run and tells
-/// the estimator. The one hard limit is the bounded pool: kOutOfMemory, which
-/// ends the run.
+/// A slot's buffer is a list of blocks, filled one after another: a full block
+/// stays where it is, so staging more records neither copies the ones before
+/// nor holds them twice. The one hard limit is the bounded pool: kOutOfMemory,
+/// which ends the run.
 
 #ifndef GTRK_TRACKING_CPUBACKEND_H_
 #define GTRK_TRACKING_CPUBACKEND_H_
@@ -43,8 +43,10 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <memory>
+#include <memory_resource>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -62,20 +64,99 @@ class CpuStage
   using Record = Output::Record;
   using Columns = BoundedColumns<S>;
 
-  /// One task-arena slot's staging: its columns and rows in use.
-  struct ThreadBuffer {
-    Columns columns;
-    std::uint32_t used = 0;
-    bool grew = false;
+  /// One task-arena slot's staging: blocks of columns, filled one after
+  /// another and kept from run to run. A chunk's records are contiguous in one
+  /// block: where the block it began in is full, those it has so far move to
+  /// the next one.
+  class ThreadBuffer
+  {
+   public:
+    /// Every block back to its pool, the next ones from \a resource.
+    void release(std::pmr::memory_resource* resource) noexcept
+    {
+      mBlocks.clear();
+      mResource = resource;
+      restart();
+    }
+
+    /// No records, the blocks kept: a run fills them again from the first.
+    void restart() noexcept
+    {
+      mBlock = nullptr;
+      mNext = 0U;
+      mUsed = 0U;
+      mChunkBegin = 0U;
+    }
+
+    /// The records appended from here on are one chunk's.
+    void beginChunk()
+    {
+      if (mBlock == nullptr) {
+        nextBlock();
+      }
+      mChunkBegin = mUsed;
+    }
 
     void append(const Record& record)
     {
-      if (used == columns.size()) {
-        grew = true;
-        columns.resize(std::max(kInitialRows, 2U * columns.size()));
+      if (mUsed == mBlock->size()) {
+        nextBlock();
       }
-      columns.write(used++, record);
+      mBlock->write(mUsed++, record);
     }
+
+    /// The running chunk's records: rows [chunkBegin, chunkBegin + chunkSize) of `block`.
+    [[nodiscard]] Columns& block() const { return *mBlock; }
+    [[nodiscard]] std::uint32_t chunkBegin() const { return mChunkBegin; }
+    [[nodiscard]] std::uint32_t chunkSize() const { return mUsed - mChunkBegin; }
+
+    /// Rows allocated, over the blocks.
+    [[nodiscard]] std::uint32_t capacity() const
+    {
+      std::uint32_t rows = 0U;
+      for (const auto& block : mBlocks) {
+        rows += block.size();
+      }
+      return rows;
+    }
+
+   private:
+    /// The first block's rows: a slot that stages little holds little.
+    static constexpr std::uint32_t kFirstBlockRows = 1024U;
+    /// The blocks double up to this size: what a slot allocates and leaves
+    /// empty is at most about one block, and allocating one costs little next
+    /// to filling it.
+    static constexpr std::size_t kLargestBlockBytes = std::size_t{2} * 1024U * 1024U;
+    static constexpr auto kLargestBlockRows = std::max(kFirstBlockRows, static_cast<std::uint32_t>(kLargestBlockBytes / sizeof(Record)));
+
+    /// Go on in the next block, the running chunk's records moved to its
+    /// start. It has room for as many again, whatever a chunk's size.
+    void nextBlock()
+    {
+      const std::uint32_t held = mUsed - mChunkBegin;
+      if (mNext == mBlocks.size()) {
+        mBlocks.emplace_back().setMemoryResource(mResource);
+      }
+      Columns& next = mBlocks[mNext];
+      if (next.size() <= held) {
+        const std::uint32_t doubled = mBlock == nullptr ? kFirstBlockRows : std::min(2U * mBlock->size(), kLargestBlockRows);
+        next.resizeRewritten(std::max(doubled, 2U * held));
+      }
+      if (held != 0U) {
+        mBlock->copyTo(mChunkBegin, next, 0U, held);
+      }
+      ++mNext;
+      mBlock = &next;
+      mChunkBegin = 0U;
+      mUsed = held;
+    }
+
+    std::pmr::memory_resource* mResource = nullptr;
+    std::deque<Columns> mBlocks; ///< a block keeps its address as more are added
+    Columns* mBlock = nullptr;   ///< the one being filled; none before a run's first chunk
+    std::uint32_t mNext = 0U;    ///< the block after it
+    std::uint32_t mUsed = 0U;    ///< its rows in use
+    std::uint32_t mChunkBegin = 0U;
   };
 
   /// What an element's generator emits into: the running arena slot's buffer.
@@ -119,32 +200,11 @@ class CpuStage
     releaseStorage();
   }
 
-  /// Each thread's buffer at \a perThread records from its next run on, kept
-  /// where it is larger: the timeframe's staging.
-  /// The run allocates it,
-  /// inside the stage's guard, so a pool too small is the stage's status.
-  void prepareStagingPerThread(std::uint32_t perThread) { mPreparedRows = perThread; }
-
-  /// The most records one buffer held at the end of a run since
-  /// `resetLargestUse`, and whether a buffer grew in a run since.
-  [[nodiscard]] std::uint32_t largestUse() const noexcept { return mLargestUse; }
-  [[nodiscard]] bool grewSinceReset() const noexcept { return mGrew; }
-  void resetLargestUse() noexcept
-  {
-    mLargestUse = 0U;
-    mGrew = false;
-  }
-
-  /// The staging and the chunk lists back to the pool;
-  /// the buffer objects stay,
-  /// and the prepared size, which the next run allocates again
-  /// (the tracker releases every iteration).
+  /// The staging and the chunk lists back to the pool; the buffer objects stay.
   void releaseStorage() noexcept
   {
     for (const auto& value : mBuffers) {
-      value->columns.setMemoryResource(mMemoryPool.get());
-      value->used = 0U;
-      value->grew = false;
+      value->release(mMemoryPool.get());
     }
     deepVectorClear(mMemoryPool.get(), mChunks, mLayerChunks, mGroupChunks);
   }
@@ -160,7 +220,7 @@ class CpuStage
   {
     std::uint32_t result = 0U;
     for (const auto& buffer : mBuffers) {
-      result += buffer->columns.size();
+      result += buffer->capacity();
     }
     return result;
   }
@@ -173,8 +233,7 @@ class CpuStage
   /// generator with `filterStaged(staged)` sees every record staged before
   /// the place and drops some (`Staged`):
   /// the output holds the kept ones in canonical order, each element's count
-  /// the kept count; the overflow checks and the staging's use are the
-  /// generator's raw records'.
+  /// the kept count; the overflow checks are on the generator's raw records.
   template <typename Generate>
   StageStatus run(Output& output, Index elementsPerChunk, Generate generate)
   {
@@ -211,14 +270,6 @@ class CpuStage
       // generate
       {
         const profile::Zone zone{mPhases.generate};
-        // Each slot's staging in its own task: a buffer the iteration's
-        // release emptied is allocated and filled here.
-        detail::parallelFor(mArena, 0, mBuffers.size(), 1, [&](std::size_t first, std::size_t last) {
-          for (std::size_t at = first; at < last; ++at) {
-            auto& columns = mBuffers[at]->columns;
-            columns.resizeRewritten(std::max(columns.size(), mPreparedRows));
-          }
-        });
         mChunks.resize(chunkCount);
         if constexpr (layered) {
           for (std::uint32_t layer = 0U; layer < generate.layerGroups.order.size(); ++layer) {
@@ -230,9 +281,7 @@ class CpuStage
           }
         }
         for (const auto& buffer : mBuffers) {
-          auto& local = *buffer;
-          local.used = 0;
-          local.grew = false;
+          buffer->restart();
         }
         const auto generateChunk = [&](Index chunk, const profile::Region& region) {
           const auto chunkBegin = region.begin();
@@ -244,13 +293,13 @@ class CpuStage
             record.firstElement = chunking.begin(chunk);
             record.endElement = chunking.end(chunk);
           }
-          record = {.firstElement = record.firstElement, .endElement = record.endElement, .buffer = &buffer, .begin = buffer.used};
+          buffer.beginChunk();
           for (Index element = record.firstElement; element < record.endElement; ++element) {
             Emitter emitter{buffer};
             generate(element, emitter);
             counts[element] = emitter.count();
           }
-          record.count = buffer.used - record.begin;
+          record = {.firstElement = record.firstElement, .endElement = record.endElement, .columns = &buffer.block(), .begin = buffer.chunkBegin(), .count = buffer.chunkSize()};
           region.end(slot, chunkBegin);
         };
         if constexpr (layered) {
@@ -297,13 +346,6 @@ class CpuStage
             }
           });
         }
-      }
-
-      // What the buffers held, for the staging the next timeframe is given
-      // (`largestUse`).
-      for (const auto& buffer : mBuffers) {
-        mLargestUse = std::max(mLargestUse, buffer->used);
-        mGrew = mGrew || buffer->grew;
       }
 
       // scan: chunk totals serially, then the elements inside each chunk, the
@@ -363,7 +405,7 @@ class CpuStage
           for (Index chunk = first; chunk < last; ++chunk) {
             const auto chunkBegin = region.begin();
             const auto& record = mChunks[chunk];
-            record.buffer->columns.copyTo(record.begin, output.output(), static_cast<Index>(record.offset), record.count);
+            record.columns->copyTo(record.begin, output.output(), static_cast<Index>(record.offset), record.count);
             region.end(detail::currentArenaThreadIndex(), chunkBegin);
           }
         });
@@ -422,7 +464,7 @@ class CpuStage
         for (Index at = from; at < to; ++at) {
           const auto chunkBegin = region.begin();
           const auto& chunk = stage.mChunks[mChunks[at]];
-          const auto columns = std::as_const(chunk.buffer->columns).view();
+          const auto columns = std::as_const(*chunk.columns).view();
           Index record = chunk.begin;
           for (Index element = chunk.firstElement; element < chunk.endElement; ++element) {
             for (const Index next = record + mCounts[element]; record < next; ++record) {
@@ -470,7 +512,7 @@ class CpuStage
         for (Index at = from; at < to; ++at) {
           const auto chunkBegin = region.begin();
           const auto& chunk = chunks[at];
-          const auto columns = std::as_const(chunk.buffer->columns).view();
+          const auto columns = std::as_const(*chunk.columns).view();
           Index record = chunk.begin;
           for (Index element = chunk.firstElement; element < chunk.endElement; ++element) {
             const Index next = record + mCounts[element];
@@ -504,7 +546,7 @@ class CpuStage
     [[nodiscard]] auto segment(Index element) const
     {
       const auto& chunk = chunkOf(element);
-      const auto columns = std::as_const(chunk.buffer->columns).view();
+      const auto columns = std::as_const(*chunk.columns).view();
       return Segment<std::remove_cvref_t<decltype(columns)>>{.columns = columns, .first = static_cast<Index>(chunk.begin + (mOffsets[element] - chunk.offset)), .count = mCounts[element], .raw = mOffsets[element]};
     }
 
@@ -526,7 +568,7 @@ class CpuStage
         for (Index at = from; at < to; ++at) {
           const auto chunkBegin = region.begin();
           const auto& chunk = chunks[at];
-          const auto columns = chunk.buffer->columns.view();
+          const auto columns = chunk.columns->view();
           for (Index element = std::max(chunk.firstElement, begin); element < std::min(chunk.endElement, end); ++element) {
             body(element, Segment<std::remove_cvref_t<decltype(columns)>>{.columns = columns, .first = static_cast<Index>(chunk.begin + (mOffsets[element] - chunk.offset)), .count = mCounts[element], .raw = mOffsets[element]});
           }
@@ -548,7 +590,7 @@ class CpuStage
         for (Index at = first; at < last; ++at) {
           const auto chunkBegin = region.begin();
           auto& chunk = stage.mChunks[at];
-          auto& columns = chunk.buffer->columns;
+          auto& columns = *chunk.columns;
           const auto view = std::as_const(columns).view();
           Index read = chunk.begin;
           Index write = chunk.begin;
@@ -588,13 +630,11 @@ class CpuStage
   };
 
  private:
-  static constexpr std::uint32_t kInitialRows = 1024;
-
   /// Where one chunk's records sit before placement.
   struct Chunk {
     Index firstElement = 0;
     Index endElement = 0;
-    ThreadBuffer* buffer = nullptr;
+    Columns* columns = nullptr; ///< the staging block that holds them, from row `begin`
     Index begin = 0;
     Index count = 0;
     std::uint64_t offset = 0;
@@ -610,9 +650,6 @@ class CpuStage
   BoundedVector<Chunk> mChunks;
   BoundedVector<Index> mLayerChunks;
   BoundedVector<Index> mGroupChunks; ///< the layered generation's chunks, depth by depth
-  std::uint32_t mPreparedRows = kInitialRows;
-  std::uint32_t mLargestUse = 0U; ///< `largestUse`
-  bool mGrew = false;             ///< `grewSinceReset`
 };
 
 } // namespace o2::gtrk

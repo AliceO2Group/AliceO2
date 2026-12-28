@@ -688,7 +688,7 @@ constexpr std::int32_t kAdjacentKinks = 4;
 /// and `b c d`. \a covarianceSecondThird is the space-angle covariance of
 /// the kinks at `b` and `c` that one scattering between them gives both
 /// (`adjacentScattering`).
-[[nodiscard]] GPUhdi() bool fitAdjacentTriplets(const KinkTerms& first, const KinkTerms& second, const PairPoint& a, const PairPoint& b, const PairPoint& c, const PairPoint& d, Scalar varianceSecond, Scalar varianceThird, TripletFitResult& result, Scalar covarianceSecondThird = 0.F)
+[[nodiscard]] GPUhdi() GPUAlwaysInline() bool fitAdjacentTriplets(const KinkTerms& first, const KinkTerms& second, const PairPoint& a, const PairPoint& b, const PairPoint& c, const PairPoint& d, Scalar varianceSecond, Scalar varianceThird, TripletFitResult& result, Scalar covarianceSecondThird = 0.F)
 {
   const Scalar sineFirst = first.sineTheta;
   const Scalar sineSecond = second.sineTheta;

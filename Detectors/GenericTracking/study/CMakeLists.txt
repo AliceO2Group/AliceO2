@@ -14,9 +14,9 @@
 # reader, the checks of the material LUT, the clusters and the hits. Built
 # with the upgrades (the bench, the hits and the replay format name the TRK).
 # The library, the sink and the benches compile the tracking's stages and fits
-# for their studies (GTRK_TRACKER_OPTIONS).
+# for their studies (GTRK_STUDY_OPTIONS).
 function(gtrk_study_options target)
-  target_compile_options(${target} PRIVATE ${GTRK_TRACKER_OPTIONS})
+  target_compile_options(${target} PRIVATE ${GTRK_STUDY_OPTIONS})
 endfunction()
 
 # The layouts the study is built for: the truth studies, the sink and the bench

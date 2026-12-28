@@ -8,12 +8,29 @@
 # In applying this license CERN does not waive the privileges and immunities
 # granted to it by virtue of its status as an Intergovernmental Organization
 # or submit itself to any jurisdiction.
-# The units with the host's tracking code -- the trackers' instantiations, the
-# tracking devices', the study library's, the sink's and the benches' --
-# compile at -O3 in RelWithDebInfo, where the tracker runs faster than at O2's
-# -O2, and without debug information, which costs them compile time.
-set(GTRK_TRACKER_OPTIONS "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-O3>"
-                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-g0>")
+# The units with the host's tracking code -- the trackers' instantiations and
+# the tracking devices' (GTRK_TRACKER_OPTIONS), the study library's, the sink's
+# and the benches' (GTRK_STUDY_OPTIONS) -- compile at -O3 in RelWithDebInfo,
+# where the tracker runs faster than at O2's -O2, and without debug
+# information, which costs them compile time. Nothing here reads the math
+# functions' errno or traps floating-point exceptions: without the two a
+# square root is one instruction, and a comparison may be computed ahead of
+# its branch or in place of it. Neither changes a result.
+set(GTRK_STUDY_OPTIONS "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-O3>"
+                       "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-g0>"
+                       "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-fno-math-errno>"
+                       "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-fno-trapping-math>")
+# GCC stops inlining once a unit has grown by a share of its own size, 40 %
+# by default: the trackers' units reach it, hot functions stay calls, and which
+# ones changes with any edit that changes a unit's size. The share here is
+# above all they grow by, so that only GCC's limits per function decide.
+# -ftracer copies the short stretches of code where a hot function's branches
+# meet, so that what follows is compiled for the way it was reached; together
+# with unrolled loops it makes the trackers faster and their code larger.
+set(GTRK_TRACKER_OPTIONS ${GTRK_STUDY_OPTIONS}
+                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANG_AND_ID:CXX,GNU>>:--param=inline-unit-growth=10000>"
+                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANG_AND_ID:CXX,GNU>>:-ftracer>"
+                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANG_AND_ID:CXX,GNU>>:-funroll-loops>")
 
 # The targets created in `dir` and its subdirectories.
 function(gtrk_targets dir out)

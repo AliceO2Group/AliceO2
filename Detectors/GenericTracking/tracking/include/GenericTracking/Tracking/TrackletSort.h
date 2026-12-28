@@ -106,7 +106,7 @@ GPUhdi() GPUAlwaysInline() void countSortSegment(std::uint32_t length)
 /// The key is unique within a source, so this is the order of
 /// `trackletBefore`, for any length and any ties, in O(n log n); the library
 /// picks its own way for short ranges and long ones.
-inline void sortTrackletSegmentOnHost(const TrackletView& tracklets, std::uint32_t begin, std::uint32_t end)
+inline GPUAlwaysInline() void sortTrackletSegmentOnHost(const TrackletView& tracklets, std::uint32_t begin, std::uint32_t end)
 {
   if constexpr (kWorkCounters) {
     countSortSegment(end - begin);
