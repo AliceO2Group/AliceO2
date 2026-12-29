@@ -450,14 +450,19 @@ class InputRecord
           LOGP(debug, "Returning cached entry {} for {} ({})", id.value, path, (void*)result.get());
           return result;
         }
+        // An older timeslice, which still has the previous one.
+        if (auto* old = cache.reuse(id)) {
+          return std::unique_ptr<ValueT const, Deleter<ValueT const>>((ValueT const*)old, false);
+        }
         // The id in the cache is different. Deserialise and run the callbacks first, so that if
-        // either throws the entry still holds the previous object, then destroy it and replace it.
+        // either throws the entry still holds the previous object. Then replace it, and destroy
+        // it once no dispatch can still be using it.
         std::unique_ptr<ValueT const, Deleter<ValueT const>> owned(DataRefUtils::as<CCDBSerialized<ValueT>>(ref).release(), isOwned);
         void* obj = (void*)owned.get();
         callbacks.call<CallbackService::Id::CCDBDeserialised>((ConcreteDataMatcher&)matcher, (void*)obj);
         LOGP(info, "Replacing cached entry {} with {} for {} ({})", entry.id.value, id.value, path, obj);
         if constexpr (isOwned) {
-          delete reinterpret_cast<ValueT*>(entry.obj);
+          cache.retire(entry.id, entry.obj, [](void* obj) { delete reinterpret_cast<ValueT*>(obj); });
         }
         entry.id = id;
         entry.obj = obj;
@@ -519,21 +524,22 @@ class InputRecord
     auto cacheEntry = cache.matcherToMetadata.find(path);
     if (cacheEntry == cache.matcherToMetadata.end()) {
       auto [it, inserted] = cache.matcherToMetadata.emplace(
-        path, ObjectCache::MetadataEntry{id, DataRefUtils::extractCCDBHeaders(ref)});
+        path, ObjectCache::MetadataEntry{id, std::make_unique<std::map<std::string, std::string>>(DataRefUtils::extractCCDBHeaders(ref))});
       LOGP(info, "Caching CCDB metadata {}: {}", id.value, path);
-      return it->second.metadata;
+      return *it->second.metadata;
     }
     auto& entry = cacheEntry->second;
     // The id in the cache is the same, let's simply return it.
     if (entry.id.value == id.value) {
       LOGP(debug, "Returning cached CCDB metatada {}: {}", id.value, path);
-      return entry.metadata;
+      return *entry.metadata;
     }
     // The id in the cache is different. Replace this path's metadata.
     LOGP(info, "Replacing cached entry {} with {} for {}", entry.id.value, id.value, path);
+    cache.retire({0}, entry.metadata.release(), [](void* metadata) { delete static_cast<std::map<std::string, std::string>*>(metadata); });
     entry.id = id;
-    entry.metadata = DataRefUtils::extractCCDBHeaders(ref);
-    return entry.metadata;
+    entry.metadata = std::make_unique<std::map<std::string, std::string>>(DataRefUtils::extractCCDBHeaders(ref));
+    return *entry.metadata;
   }
 
   template <typename T = DataRef, typename R>

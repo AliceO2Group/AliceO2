@@ -14,8 +14,11 @@
 #include "Framework/DataRef.h"
 #include <unordered_map>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace o2::framework
 {
@@ -52,7 +55,7 @@ struct ObjectCache {
   /// Per-path cache entry for the CCDB metadata map.
   struct MetadataEntry {
     Id id{0};
-    std::map<std::string, std::string> metadata;
+    std::unique_ptr<std::map<std::string, std::string>> metadata;
   };
 
   /// Taken by InputRecord around a lookup, which several streams of a processor
@@ -68,6 +71,69 @@ struct ObjectCache {
   /// We keep it separate because we want to avoid that looking up
   /// the metadata also pollutes the object cache.
   std::unordered_map<std::string, MetadataEntry> matcherToMetadata;
+
+  /// What was replaced in the cache, until no dispatch which may have got it
+  /// before is running any more: with a processor labelled reentrant, other
+  /// streams may still be using it.
+  struct Retired {
+    Id id;
+    void* obj;
+    void (*destroy)(void*);
+    /// The latest epoch in which a dispatch can have got it.
+    uint64_t epoch;
+  };
+  std::vector<Retired> retired;
+  /// The epochs in which the dispatches still running started.
+  std::multiset<uint64_t> inUse;
+  uint64_t epoch = 0;
+
+  /// Held by a dispatch from start to end: what it got from the cache is kept
+  /// until then.
+  [[nodiscard]] auto use()
+  {
+    std::scoped_lock lock(mutex);
+    inUse.insert(epoch);
+    auto done = [started = epoch](ObjectCache* cache) {
+      std::scoped_lock lock(cache->mutex);
+      cache->inUse.erase(cache->inUse.find(started));
+      cache->collect();
+    };
+    return std::unique_ptr<ObjectCache, decltype(done)>(this, done);
+  }
+
+  /// Destroy @a obj, which was cached as @a id, once no dispatch can use it.
+  void retire(Id id, void* obj, void (*destroy)(void*))
+  {
+    std::scoped_lock lock(mutex);
+    retired.push_back({id, obj, destroy, epoch++});
+    collect();
+  }
+
+  /// The object cached as @a id before being replaced, still kept for a
+  /// dispatch of an older timeslice, and now for this one as well; or null.
+  void* reuse(Id id)
+  {
+    std::scoped_lock lock(mutex);
+    for (auto& r : retired) {
+      if (r.id == id) {
+        r.epoch = epoch++;
+        return r.obj;
+      }
+    }
+    return nullptr;
+  }
+
+  void collect()
+  {
+    auto oldest = inUse.empty() ? epoch : *inUse.begin();
+    std::erase_if(retired, [oldest](Retired& r) {
+      if (r.epoch >= oldest) {
+        return false;
+      }
+      r.destroy(r.obj);
+      return true;
+    });
+  }
 };
 
 } // namespace o2::framework
