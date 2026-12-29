@@ -2252,6 +2252,7 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
     if (info.channelType == ChannelAccountingType::DPL && info.state == InputChannelState::Completed && parts.Size() == 0) {
       auto& context = ref.get<DataProcessorContext>();
       context.domainInfoUpdatedCallback(ref, info.oldestForChannel.value, info.id);
+      ref.get<CallbackService>().call<CallbackService::Id::DomainInfoUpdated>((ServiceRegistryRef)*context.registry, (size_t)info.oldestForChannel.value, (ChannelIndex)info.id);
     }
     if (parts.fParts.size()) {
       LOG(debug) << parts.fParts.size() << " messages backpressured";

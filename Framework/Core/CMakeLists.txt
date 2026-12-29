@@ -516,6 +516,12 @@ foreach(limit 1 2)
     add_test(NAME test_Framework_test_TimeframesRateLimit${limit}_pool
              COMMAND O2test-framework-TimeframesRateLimit${limit} ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --timeframes-rate-limit ${limit} --timeframes-rate-limit-ipcid 7311${limit})
     set_tests_properties(test_Framework_test_TimeframesRateLimit${limit}_pool PROPERTIES LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT DPL_THREADPOOL_SIZE=2)
+    # Nor may it miss what it consumed when another of its inputs ends.
+    foreach(threads 0 2)
+      add_test(NAME test_Framework_test_TimeframesRateLimit${limit}_second_source_pool${threads}
+               COMMAND O2test-framework-TimeframesRateLimit${limit} ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --second-source --timeframes-rate-limit ${limit} --timeframes-rate-limit-ipcid 732${threads}${limit})
+      set_tests_properties(test_Framework_test_TimeframesRateLimit${limit}_second_source_pool${threads} PROPERTIES LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT DPL_THREADPOOL_SIZE=${threads})
+    endforeach()
   endif()
 endforeach()
 
