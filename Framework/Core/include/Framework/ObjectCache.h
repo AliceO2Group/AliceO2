@@ -14,6 +14,7 @@
 #include "Framework/DataRef.h"
 #include <unordered_map>
 #include <map>
+#include <mutex>
 #include <string>
 
 namespace o2::framework
@@ -53,6 +54,10 @@ struct ObjectCache {
     Id id{0};
     std::map<std::string, std::string> metadata;
   };
+
+  /// Taken by InputRecord around a lookup, which several streams of a processor
+  /// labelled reentrant can make at once.
+  std::recursive_mutex mutex;
 
   /// A per-path cache for deserialised objects.
   /// This keeps a mapping so that we can tell if a given

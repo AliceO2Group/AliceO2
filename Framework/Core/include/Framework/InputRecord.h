@@ -431,6 +431,7 @@ class InputRecord
         auto path = fmt::format("{}", DataSpecUtils::describe(matcher));
         LOGP(debug, "{}", path);
         auto& cache = mRegistry.get<ObjectCache>();
+        std::scoped_lock lock(cache.mutex);
         auto& callbacks = mRegistry.get<CallbackService>();
         auto cacheEntry = cache.matcherToEntry.find(path);
         if (cacheEntry == cache.matcherToEntry.end()) {
@@ -514,6 +515,7 @@ class InputRecord
     auto path = fmt::format("{}", DataSpecUtils::describe(matcher));
     LOGP(debug, "{}", path);
     auto& cache = mRegistry.get<ObjectCache>();
+    std::scoped_lock lock(cache.mutex);
     auto cacheEntry = cache.matcherToMetadata.find(path);
     if (cacheEntry == cache.matcherToMetadata.end()) {
       auto [it, inserted] = cache.matcherToMetadata.emplace(
