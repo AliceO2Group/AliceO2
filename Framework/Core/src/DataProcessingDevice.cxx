@@ -2513,6 +2513,8 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
     LOGP(debug, "No computations available for dispatching.");
     return false;
   }
+  // What it gets from the object cache is kept until it is done.
+  auto cacheInUse = ref.get<ObjectCache>().use();
 
   int pipelineLength = DefaultsHelpers::pipelineLength(*ref.get<RawDeviceService>().device()->fConfig);
 
