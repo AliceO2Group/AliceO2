@@ -9,8 +9,15 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
+#include "../src/DPLWebSocket.h"
+#include "../src/DriverClientContext.h"
 #include "../src/HTTPParser.h"
+#include "Framework/DeviceState.h"
+#include "Framework/ServiceRegistryHelpers.h"
 #include <catch_amalgamated.hpp>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <uv.h>
 
 using namespace o2::framework;
 
@@ -359,4 +366,49 @@ TEST_CASE("URLParser")
     REQUIRE(ip == "0.0.0.0");
     REQUIRE(port == 8081);
   }
+}
+
+TEST_CASE("HTTPParserTruncated")
+{
+  const std::string reply =
+    "HTTP/1.1 101 Switching Protocols\r\n"
+    "Upgrade: websocket\r\n\r\n";
+  // What follows the data in the buffer must not be parsed.
+  for (size_t size = 1; size < reply.size(); ++size) {
+    std::string buffer = reply;
+    DPLClientParser parser;
+    parse_http_request(buffer.data(), size, &parser);
+    INFO("First " << size << " bytes");
+    REQUIRE(parser.error == "Truncated HTTP message");
+    REQUIRE(parser.mBody.empty());
+  }
+}
+
+TEST_CASE("WSDPLClientWrongReply")
+{
+  int fds[2];
+  REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+  uv_loop_t loop;
+  uv_loop_init(&loop);
+  uv_pipe_t stream;
+  uv_pipe_init(&loop, &stream, 0);
+  uv_pipe_open(&stream, fds[0]);
+
+  DeviceState state;
+  ServiceRegistry registry;
+  ServiceRegistryRef ref{registry};
+  ref.registerService(ServiceRegistryHelpers::handleForService<DeviceState>(&state));
+  WSDPLClient client;
+  client.connect(ref, (uv_stream_t*)&stream, []() {}, std::make_unique<WebSocketHandler>());
+
+  // Not the driver. The body would come later: the client must not wait for it.
+  const std::string reply = GENERATE("HTTP/1.0 404 File not found\r\nServer: other\r\n\r\n", "HTTP/1.0 404 Fi");
+  REQUIRE(write(fds[1], reply.data(), reply.size()) == (ssize_t)reply.size());
+  uv_run(&loop, UV_RUN_ONCE);
+  REQUIRE(client.isHandshaken() == false);
+  REQUIRE(uv_is_closing((uv_handle_t*)&stream));
+
+  uv_run(&loop, UV_RUN_DEFAULT);
+  REQUIRE(uv_loop_close(&loop) == 0);
+  close(fds[1]);
 }

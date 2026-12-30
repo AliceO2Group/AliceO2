@@ -420,13 +420,20 @@ void websocket_client_callback(uv_stream_t* stream, ssize_t nread, const uv_buf_
     uv_close((uv_handle_t*)stream, close_client_websocket);
     return;
   }
+  std::string error;
   try {
     LOG(debug) << "Data received from server";
     parse_http_request(buf->base, nread, context->client);
-    free(buf->base);
+    error = context->client->error;
   } catch (RuntimeErrorRef& ref) {
-    auto& err = o2::framework::error_from_ref(ref);
-    LOG(error) << "Error while parsing request: " << err.what;
+    error = o2::framework::error_from_ref(ref).what;
+  }
+  free(buf->base);
+  if (!error.empty()) {
+    // Not a driver: what else it sends makes no sense either.
+    LOG(error) << "Error while parsing request: " << error << ". Closing the connection to the driver.";
+    uv_read_stop(stream);
+    uv_close((uv_handle_t*)stream, close_client_websocket);
   }
 }
 
