@@ -11,6 +11,7 @@
 #include "Framework/AsyncQueue.h"
 #include "Framework/DataProcessingDevice.h"
 #include <atomic>
+#include <csignal>
 #include "Framework/ControlService.h"
 #include "Framework/ComputingQuotaEvaluator.h"
 #include "Framework/DataProcessingHeader.h"
@@ -413,6 +414,12 @@ void on_out_of_band_polled(uv_poll_t* poller, int status, int events)
 /// * Invoke the actual init callback, which returns the processing callback.
 void DataProcessingDevice::Init()
 {
+  // FairMQ handles SIGTERM by now: get the one blocked by spawnDevice, if any.
+  sigset_t sigterm;
+  sigemptyset(&sigterm);
+  sigaddset(&sigterm, SIGTERM);
+  pthread_sigmask(SIG_UNBLOCK, &sigterm, nullptr);
+
   auto ref = ServiceRegistryRef{mServiceRegistry};
   auto& context = ref.get<DataProcessorContext>();
   auto& spec = getRunningDevice(mRunningDevice, ref);

@@ -704,6 +704,13 @@ void spawnDevice(uv_loop_t* loop,
   // and that we are in a child. If not, we need to fork and re-exec, adding
   // the framework-id as one of the options.
   pid_t id = 0;
+  // A SIGTERM which arrives before the device can handle it must not kill it,
+  // nor get lost: keep it pending, also across the exec, until
+  // DataProcessingDevice::Init() unblocks it.
+  sigset_t sigterm, previousMask;
+  sigemptyset(&sigterm);
+  sigaddset(&sigterm, SIGTERM);
+  pthread_sigmask(SIG_BLOCK, &sigterm, &previousMask);
   id = fork();
   // We are the child: prepare options and reexec.
   if (id == 0) {
@@ -757,6 +764,7 @@ void spawnDevice(uv_loop_t* loop,
       exit(1);
     }
   } else {
+    pthread_sigmask(SIG_SETMASK, &previousMask, nullptr);
     O2_SIGNPOST_ID_GENERATE(sid, driver);
     O2_SIGNPOST_EVENT_EMIT(driver, sid, "spawnDevice", "New child at %{pid}d", id);
   }
