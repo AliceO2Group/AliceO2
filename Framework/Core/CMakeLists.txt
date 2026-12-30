@@ -445,6 +445,7 @@ foreach(w
         ParallelPipeline
         ParallelProducer
         PipelinedSourceEndOfStream
+        QuitWhileStarting
         SlowConsumer
         SlowProducerWithWildCard
         SimpleDataProcessingDevice01
