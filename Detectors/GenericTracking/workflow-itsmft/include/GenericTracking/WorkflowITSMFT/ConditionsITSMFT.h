@@ -104,7 +104,7 @@ class Conditions<Det, Holder>
     }
   }
 
-  void checkUpdates(o2::framework::ProcessingContext& pc) const
+  static void checkUpdates(o2::framework::ProcessingContext& pc)
   {
     if constexpr (kOwnDevice) {
       o2::base::GRPGeomHelper::instance().checkUpdates(pc);

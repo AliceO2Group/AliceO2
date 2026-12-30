@@ -124,7 +124,7 @@ class MeasurementProducerTask : public o2::framework::Task
   {
     // The run's conditions: the geometry a placed layout is placed from, and
     // the field the grid's cells come from through the windows.
-    mConditions->checkUpdates(pc);
+    Conditions<Det>::checkUpdates(pc);
     if (mTestsShapes) {
       pc.inputs().get<ClusterShapeBand*>("shapeBand"); // delivers a new one through finaliseCCDB
     }

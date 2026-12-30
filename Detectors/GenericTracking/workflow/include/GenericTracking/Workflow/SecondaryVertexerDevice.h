@@ -102,7 +102,7 @@ class SecondaryVertexerTask : public o2::framework::Task
     static_assert(o2::framework::is_messageable<SecondaryPairRecord>::value, "their full records go as their bytes");
     static_assert(o2::framework::is_messageable<SecondaryCascadeRecord>::value, "their full records go as their bytes");
     static_assert(o2::framework::is_messageable<SecondaryThreeBodyRecord>::value, "their full records go as their bytes");
-    mConditions->checkUpdates(pc);
+    RunConditions::checkUpdates(pc);
     const auto orbit = pc.services().get<o2::framework::TimingInfo>().firstTForbit;
     auto& pairMessage = pc.outputs().make<std::vector<SecondaryPair>>(Output{gDataOrigin, kSecondaryPairs, 0});
     auto& cascadeMessage = pc.outputs().make<std::vector<SecondaryCascade>>(Output{gDataOrigin, kSecondaryCascades, 0});

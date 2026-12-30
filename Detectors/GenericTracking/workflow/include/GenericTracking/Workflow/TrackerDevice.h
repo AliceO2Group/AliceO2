@@ -97,7 +97,7 @@ template <DetectorLayout Det>
 template <DetectorLayout Det, class RunConditions>
 void trackTimeframe(o2::framework::ProcessingContext& pc, TrackingInterface<Det>& interface, RunConditions& conditions, bool withVertices)
 {
-  conditions.checkUpdates(pc);
+  RunConditions::checkUpdates(pc);
   ModelConditions<Det>::checkUpdates(pc, interface);
   const auto orbit = pc.services().get<o2::framework::TimingInfo>().firstTForbit;
   auto [tracks, trackOffsets, trackReferences, vertices, contributors, selectedROFs] = makeTrackerProducts<Det>(pc);

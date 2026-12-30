@@ -148,7 +148,7 @@ class AdaptorTask : public o2::framework::Task
 
   void run(o2::framework::ProcessingContext& pc) final
   {
-    mConditions->checkUpdates(pc);
+    Conditions<Det>::checkUpdates(pc);
     pc.inputs().get<o2::itsmft::TopologyDictionary*>("dictionary");
     adaptor::publishConfiguration<Det>(pc, mConfigurationPublished);
     if (!mGeometry) {

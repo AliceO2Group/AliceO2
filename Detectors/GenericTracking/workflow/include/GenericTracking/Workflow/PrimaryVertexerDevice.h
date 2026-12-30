@@ -98,7 +98,7 @@ class PrimaryVertexerTask : public o2::framework::Task
     using o2::framework::Output;
     using Clock = std::chrono::steady_clock;
     static_assert(o2::framework::is_messageable<PrimaryVertex>::value, "a primary vertex goes as its bytes");
-    mConditions->checkUpdates(pc);
+    RunConditions::checkUpdates(pc);
     const auto orbit = pc.services().get<o2::framework::TimingInfo>().firstTForbit;
     auto& vertexMessage = pc.outputs().make<std::vector<PrimaryVertex>>(Output{gDataOrigin, description<Det>(kPrimaryVertices), 0});
     auto& contributorMessage = pc.outputs().make<std::vector<std::uint32_t>>(Output{gDataOrigin, description<Det>(kPrimaryVertexContributors), 0});

@@ -2960,7 +2960,7 @@ class MeasurementSinkTask : public Task
 
   void run(ProcessingContext& pc) final
   {
-    mConditions->checkUpdates(pc);
+    workflow::Conditions<Det>::checkUpdates(pc);
     workflow::ModelConditions<Det>::checkUpdates(pc, mInterface);
     LOGP(info, "{}: the timeframe at orbit {}", Det::name, pc.services().get<o2::framework::TimingInfo>().firstTForbit);
     // The trackers are built for the timeframe's beam line and grid, again when they change.
