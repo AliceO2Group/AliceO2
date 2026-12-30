@@ -455,6 +455,7 @@ foreach(w
         SimpleWildcard
         SimpleWildcard02
         SingleDataSource
+        StopAtRateLimit
         Task
         TimerForwardingEndOfStream
         TimerWithDataLoad

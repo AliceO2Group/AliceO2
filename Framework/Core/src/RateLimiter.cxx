@@ -65,7 +65,8 @@ int RateLimiter::check(ProcessingContext& ctx, int maxInFlight, size_t minSHM)
       int64_t count = 0;
       do {
         count = device->Receive(msg, "metric-feedback", 0, recvTimeout);
-        if (timeout && count <= 0 && device->NewStatePending()) {
+        // Whatever the timeout: a transition interrupts Receive, but nothing else ends the wait
+        if (count <= 0 && device->NewStatePending()) {
           return 1;
         }
       } while (count <= 0 && recvTimeout > 0 && !timeoutForMessage);
