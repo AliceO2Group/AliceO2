@@ -22,6 +22,8 @@
 // Nth message: only it ends early, those which send to it do not.
 // With --quit-at-eos each calls readyToQuit(Me) at its end of stream, and the slow
 // ones take 5 ms, so that they still have messages when the others end.
+// With --check-callbacks each must have been told of the device's state changes
+// and of its shared memory regions.
 // With --expect-options LINES each must see the values of its options which are
 // in LINES, e.g. "processor: a 1 0,consumer: b 2 1 c,"
 // With --extra-service consumer, and relay with --chain, need a service of the
@@ -74,6 +76,7 @@ void customize(std::vector<o2::framework::ConfigParamSpec>& options)
   options.push_back({"extra-service", o2::framework::VariantType::Bool, false, {"those after processor need a service of their device"}});
   options.push_back({"slicing-cache", o2::framework::VariantType::Bool, false, {"consumer has the services of an analysis task"}});
   options.push_back({"tables", o2::framework::VariantType::Bool, false, {"processor and consumer send tables"}});
+  options.push_back({"check-callbacks", o2::framework::VariantType::Bool, false, {"each must get the callbacks about the device"}});
 }
 
 #include "Framework/runDataProcessing.h"
@@ -91,6 +94,7 @@ std::string slow;
 std::string stopping;
 int stopAfter = 0;
 bool quitAtEos = false;
+bool checkCallbacks = false;
 bool extraService = false;
 bool slicingCache = false;
 bool tables = false;
@@ -126,6 +130,8 @@ struct Tally {
   int previous = -1;
   bool ordered = true;
   int expected = nMessages;
+  int stateChanges = 0;
+  int regions = 0;
   std::vector<std::tuple<int64_t, int64_t, int>> ran;
 
   void add(int value)
@@ -152,6 +158,9 @@ struct Tally {
     if (count != expected || !ordered) {
       LOGP(error, "MUXTEST {} expected {} ordered messages", who, expected);
       control.readyToQuit(QuitRequest::All);
+    }
+    if (checkCallbacks && (stateChanges == 0 || regions == 0)) {
+      LOGP(error, "MUXTEST {} expected the device's callbacks, got {} state changes and {} regions", who, stateChanges, regions);
     }
     if (tables && std::string_view{who} == "consumer" && getenv("DPL_MUX_PROCESSORS")) {
       // The totals are the device's: what both of them sent, and what consumer got.
@@ -183,6 +192,8 @@ AlgorithmSpec tallying(char const* who, o2::header::DataDescription forward = {}
     if (stopAfter > 0 && (stopping == "processor" || std::string_view{who} != "processor")) {
       tally->expected = stopAfter;
     }
+    ic.services().get<CallbackService>().set<CallbackService::Id::DeviceStateChanged>([tally](ServiceRegistryRef, int) { tally->stateChanges++; });
+    ic.services().get<CallbackService>().set<CallbackService::Id::RegionInfoCallback>([tally](fair::mq::RegionInfo const&) { tally->regions++; });
     ic.services().get<CallbackService>().set<CallbackService::Id::EndOfStream>([who, tally](EndOfStreamContext& ec) {
       tally->report(who, ec.services().get<ControlService>(), ec.services().get<DataProcessingStats>());
     });
@@ -244,6 +255,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& config)
     stopping = chain ? "relay" : "processor";
   }
   quitAtEos = config.options().get<bool>("quit-at-eos");
+  checkCallbacks = config.options().get<bool>("check-callbacks");
   extraService = config.options().get<bool>("extra-service");
   slicingCache = config.options().get<bool>("slicing-cache");
   tables = config.options().get<bool>("tables");

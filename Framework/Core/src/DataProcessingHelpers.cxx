@@ -487,7 +487,10 @@ TransitionHandlingState DataProcessingHelpers::updateStateTransition(ServiceRegi
     uv_timer_start(deviceContext.dataProcessingGracePeriodTimer, on_data_processing_expired, deviceContext.dataProcessingTimeout * 1000, 0);
   }
   if (deviceContext.exitTransitionTimeout != 0 && state.streaming != StreamingState::Idle) {
-    ref.get<CallbackService>().call<CallbackService::Id::ExitRequested>(ServiceRegistryRef{ref});
+    for (size_t dp = 0; dp <= ref.forDataProcessor(0).get<DeviceSpec const>().processors.size(); ++dp) {
+      auto dpRef = ref.forDataProcessor(dp);
+      dpRef.get<CallbackService>().call<CallbackService::Id::ExitRequested>(ServiceRegistryRef{dpRef});
+    }
     uv_update_time(state.loop);
     O2_SIGNPOST_EVENT_EMIT(calibration, cid, "timer_setup", "Starting %d s timer for exitTransitionTimeout.",
                            deviceContext.exitTransitionTimeout);

@@ -187,9 +187,11 @@ DataProcessingDevice::DataProcessingDevice(RunningDeviceRef running, ServiceRegi
     auto ref = ServiceRegistryRef{registry, ServiceRegistry::globalDeviceSalt()};
     auto& deviceState = ref.get<DeviceState>();
     auto& control = ref.get<ControlService>();
-    auto& callbacks = ref.get<CallbackService>();
     control.notifyDeviceState(fair::mq::GetStateName(state));
-    callbacks.call<CallbackService::Id::DeviceStateChanged>(ServiceRegistryRef{ref}, (int)state);
+    for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+      auto dpRef = ref.forDataProcessor(dp);
+      dpRef.get<CallbackService>().call<CallbackService::Id::DeviceStateChanged>(ServiceRegistryRef{dpRef}, (int)state);
+    }
 
     if (deviceState.nextFairMQState.empty() == false) {
       auto state = deviceState.nextFairMQState.back();
@@ -763,7 +765,9 @@ void handleRegionCallbacks(ServiceRegistryRef registry, std::vector<fair::mq::Re
           region_read_global_dummy_variable = ((int*)info.ptr)[i];
         }
       }
-      registry.get<CallbackService>().call<CallbackService::Id::RegionInfoCallback>(info);
+      for (short dp = 0; dp < DataProcessingDevice::dataProcessorCount(registry); ++dp) {
+        registry.forDataProcessor(dp).get<CallbackService>().call<CallbackService::Id::RegionInfoCallback>(info);
+      }
     }
   }
 }
