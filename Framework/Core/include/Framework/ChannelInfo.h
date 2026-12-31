@@ -64,6 +64,8 @@ struct InputChannelInfo {
   /// Oldest possible timeslice for the given channel
   TimesliceId oldestForChannel;
   int pollerIndex = -1;
+  /// The data processor of the device which receives on this channel.
+  short dataProcessorId = 0;
 };
 
 struct SendingPolicy;

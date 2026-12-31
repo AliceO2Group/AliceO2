@@ -83,7 +83,9 @@ class TimesliceIndex
     TimesliceSlot slot = {(size_t)-1};
   };
 
-  TimesliceIndex(size_t maxLanes, std::vector<InputChannelInfo>& channels);
+  /// Only the channels of @a dataProcessorId are taken into account, when the
+  /// device runs more than one data processor.
+  TimesliceIndex(size_t maxLanes, std::vector<InputChannelInfo>& channels, short dataProcessorId = 0);
   void resize(size_t s);
   [[nodiscard]] inline size_t size() const;
   [[nodiscard]] inline bool isValid(TimesliceSlot const& slot) const;
@@ -169,6 +171,7 @@ class TimesliceIndex
   /// This is the oldest possible timeslice for any given channel
   /// The cardinality of this vector is the number of input channels
   std::vector<InputChannelInfo>& mChannels;
+  short mDataProcessorId = 0;
   /// This is the oldest possible timeslice for this index.
   /// By default we use -1, which means that we don't have any.
   OldestInputInfo mOldestPossibleInput = {};

@@ -416,7 +416,7 @@ o2::framework::ServiceSpec CommonServices::timesliceIndex()
     .init = [](ServiceRegistryRef services, DeviceState& state, fair::mq::ProgOptions& options) -> ServiceHandle {
       auto& spec = services.get<DeviceSpec const>();
       return ServiceHandle{TypeIdHelpers::uniqueId<TimesliceIndex>(),
-                           new TimesliceIndex(InputRouteHelpers::maxLanes(spec.inputs), state.inputChannelInfos)};
+                           new TimesliceIndex(InputRouteHelpers::maxLanes(spec.inputs), state.inputChannelInfos, services.salt().dataProcessorId)};
     },
     .configure = noConfiguration(),
     .kind = ServiceKind::Serial};
