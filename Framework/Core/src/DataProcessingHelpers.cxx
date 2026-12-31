@@ -104,6 +104,7 @@ std::recursive_mutex outboundMutex;
 void DataProcessingHelpers::queueOutbound(ServiceRegistryRef ref, fair::mq::Parts& parts, OutboundItem what)
 {
   auto& outbound = outboundFor(ref);
+  what.dataProcessorId = ref.salt().dataProcessorId;
   std::scoped_lock lock(outboundMutex);
   if (!outbound.push(parts, what)) {
     // Draining is what makes room, and we are the thread which drains, so there
@@ -117,14 +118,16 @@ void DataProcessingHelpers::queueOutbound(ServiceRegistryRef ref, fair::mq::Part
 // Hand whatever is queued to the channels, in the order it was queued. Sends
 // block only once FairMQ's own outgoing buffer is full, which is genuine
 // backpressure and is what happens today with the sends written inline.
-void DataProcessingHelpers::drainOutbound(ServiceRegistryRef ref)
+void DataProcessingHelpers::drainOutbound(ServiceRegistryRef drainer)
 {
   std::scoped_lock lock(outboundMutex);
-  auto& proxy = ref.get<FairMQDeviceProxy>();
-  auto& outbound = outboundFor(ref);
+  auto& outbound = outboundFor(drainer);
   O2_SIGNPOST_ID_GENERATE(sid, forwarding);
   OutboundItem item{};
   while (outbound.pop(item)) {
+    // Channel indices are those of the data processor which queued the item.
+    auto ref = drainer.forDataProcessor(item.dataProcessorId);
+    auto& proxy = ref.get<FairMQDeviceProxy>();
     switch (item.kind) {
       case OutboundItem::Kind::Forward: {
         ForwardChannelInfo info = proxy.getForwardChannelInfo(item.channel);

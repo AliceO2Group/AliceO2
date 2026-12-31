@@ -53,6 +53,8 @@ struct OutboundItem {
   TimesliceSlot slot = {TimesliceSlot::INVALID};
   uint64_t oldestPossibleTimeslice = -1;
   uint32_t parts = 0;
+  /// The data processor which queued it: `channel` is an index of its proxy.
+  short dataProcessorId = 0;
 };
 
 /// How much outbound work may be waiting before a push starts refusing. FairMQ
