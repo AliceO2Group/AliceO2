@@ -397,6 +397,7 @@ add_test(NAME framework:infologger COMMAND o2-test-framework-infologger)
 o2_add_executable(dpl-null-sink
                   SOURCES src/o2NullSink.cxx
                   PUBLIC_LINK_LIBRARIES O2::Framework
+                  TARGETVARNAME nullSink
                  )
 
 o2_add_executable(dpl-run
@@ -472,6 +473,16 @@ foreach(w
               COMMAND_LINE_ARGS ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000)
 endforeach()
 
+o2_add_test(MuxedProcessors NAME test_Framework_test_MuxedProcessors
+            SOURCES test/test_MuxedProcessors.cxx
+            COMPONENT_NAME Framework
+            LABELS framework workflow
+            PUBLIC_LINK_LIBRARIES O2::Framework
+            TIMEOUT 30
+            NO_BOOST_TEST
+            TARGETVARNAME muxedProcessors
+            COMMAND_LINE_ARGS ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000)
+
 o2_add_test(DataAllocator NAME test_Framework_test_DataAllocator
             SOURCES test/test_DataAllocator.cxx
             COMPONENT_NAME Framework
@@ -501,6 +512,97 @@ add_test(NAME test_Framework_test_TimerWithDataLoad_pool
          COMMAND O2test-framework-TimerWithDataLoad ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000)
 set_tests_properties(test_Framework_test_TimerWithDataLoad_pool PROPERTIES LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT DPL_THREADPOOL_SIZE=4)
 
+# The same workflow, with two of its data processors sharing a device.
+add_test(NAME test_Framework_test_MuxedProcessorsShared
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsShared PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer")
+# Three of them, with an edge in and an edge out.
+add_test(NAME test_Framework_test_MuxedProcessorsChain
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --chain --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsChain PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,relay,consumer")
+# A member which does not keep up, so that what is sent to it within the
+# device piles up beyond what the edge holds.
+add_test(NAME test_Framework_test_MuxedProcessorsBackpressure
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --chain --slow relay --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsBackpressure PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,relay,consumer")
+# One callback sends more to another member than the edge holds.
+add_test(NAME test_Framework_test_MuxedProcessorsBurst
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --chain --burst 20 --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsBurst PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,relay,consumer")
+# Only data processors labelled shareable can share a device.
+add_test(NAME test_Framework_test_MuxedProcessorsNotShareable
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --not-shareable --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsNotShareable PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer"
+                     PASS_REGULAR_EXPRESSION "Cannot run consumer in a shared device: it is not labelled shareable")
+# Each sees the options it would see in a device of its own: that is the first of each pair.
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/muxed-options.json [[{"processor": {"shared": "p", "number": "3"}, "consumer": {"shared": "c", "number": "4", "extra": "e"}}]])
+foreach(group "" "processor,consumer")
+  string(REPLACE "processor,consumer" "Shared" suffix "${group}")
+  add_test(NAME test_Framework_test_MuxedProcessorsOptionsDefault${suffix}
+           COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000
+                   --expect-options "processor: one 1 false,consumer: two 2 false none,")
+  add_test(NAME test_Framework_test_MuxedProcessorsOptionsGlobal${suffix}
+           COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000
+                   --number 5 --extra "a b" --expect-options "processor: one 5 false,consumer: two 5 false a b,")
+  add_test(NAME test_Framework_test_MuxedProcessorsOptionsGroup${suffix}
+           COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000
+                   --processor "--shared x" --consumer "--shared 'y z' --number 7 --flag" --expect-options "processor: x 1 false,consumer: y z 7 true none,")
+  add_test(NAME test_Framework_test_MuxedProcessorsOptionsBackend${suffix}
+           COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000
+                   --configuration json://${CMAKE_CURRENT_BINARY_DIR}/muxed-options.json --expect-options "processor: p 3 false,consumer: c 4 false e,")
+  foreach(options Default Global Group Backend)
+    set_tests_properties(test_Framework_test_MuxedProcessorsOptions${options}${suffix} PROPERTIES
+                         LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=${group}"
+                         PASS_REGULAR_EXPRESSION "MUXTEST consumer count=200 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
+  endforeach()
+endforeach()
+# A device runs one executable, so it cannot have data processors of two.
+add_test(NAME test_Framework_test_MuxedProcessorsPiped
+         COMMAND sh -c "$<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} | $<TARGET_FILE:${nullSink}> --name null --dataspec x:TST/OUT/0 --labels null:shareable ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000")
+set_tests_properties(test_Framework_test_MuxedProcessorsPiped PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,null"
+                     PASS_REGULAR_EXPRESSION "Cannot run null in the same device as processor: .*null-sink instead of .*MuxedProcessors")
+# Two of the same one can share, whichever comes last in the pipe.
+add_test(NAME test_Framework_test_MuxedProcessorsPipedShared
+         COMMAND sh -c "$<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} | $<TARGET_FILE:${nullSink}> --name null --dataspec x:TST/OUT/0 ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000")
+set_tests_properties(test_Framework_test_MuxedProcessorsPipedShared PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer"
+                     PASS_REGULAR_EXPRESSION "MUXTEST consumer count=200 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
+# Four of them, each with as many streams as the pool has threads.
+add_test(NAME test_Framework_test_MuxedProcessorsFourPool
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --chain --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsFourPool PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,relay,consumer,sink;DPL_THREADPOOL_SIZE=4"
+                     PASS_REGULAR_EXPRESSION "MUXTEST sink count=200 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
+# A service of the device which only those after the first need.
+add_test(NAME test_Framework_test_MuxedProcessorsExtraService
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --chain --extra-service --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsExtraService PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,relay,consumer"
+                     PASS_REGULAR_EXPRESSION "MUXTEST consumer count=200 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
+# Only one has the services of an analysis task, be it the first or not; and both send tables.
+foreach(group "processor,consumer" "consumer,processor")
+  string(REPLACE "," "" suffix "${group}")
+  foreach(option slicing-cache tables)
+    add_test(NAME test_Framework_test_MuxedProcessors_${option}_${suffix}
+             COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --${option} --run --shm-segment-size 20000000)
+    set_tests_properties(test_Framework_test_MuxedProcessors_${option}_${suffix} PROPERTIES
+                         LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=${group}"
+                         PASS_REGULAR_EXPRESSION "MUXTEST consumer count=200 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
+  endforeach()
+endforeach()
+# What goes between two of them has no place in the ECS templates.
+add_test(NAME test_Framework_test_MuxedProcessorsO2Control
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --o2-control muxed)
+set_tests_properties(test_Framework_test_MuxedProcessorsO2Control PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer"
+                     PASS_REGULAR_EXPRESSION "Cannot run consumer in a shared device with --o2-control: .*from_processor_to_consumer")
+
 endif()
 
 # A source limited to one or two timeframes in flight must not wait for a timeframe it did not announce as done.
@@ -523,7 +625,24 @@ foreach(limit 1 2)
       add_test(NAME test_Framework_test_TimeframesRateLimit${limit}_second_source_pool${threads}
                COMMAND O2test-framework-TimeframesRateLimit${limit} ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --second-source --timeframes-rate-limit ${limit} --timeframes-rate-limit-ipcid 732${threads}${limit})
       set_tests_properties(test_Framework_test_TimeframesRateLimit${limit}_second_source_pool${threads} PROPERTIES LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT DPL_THREADPOOL_SIZE=${threads})
+      # The same when the sink shares its device, and is not the first there.
+      add_test(NAME test_Framework_test_TimeframesRateLimit${limit}_shared_pool${threads}
+               COMMAND O2test-framework-TimeframesRateLimit${limit} ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --timeframes-rate-limit ${limit} --sink-ipcid 733${threads}${limit})
+      set_tests_properties(test_Framework_test_TimeframesRateLimit${limit}_shared_pool${threads} PROPERTIES LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_THREADPOOL_SIZE=${threads};DPL_MUX_PROCESSORS=consumer,sink")
+      add_test(NAME test_Framework_test_TimeframesRateLimit${limit}_shared_second_source_pool${threads}
+               COMMAND O2test-framework-TimeframesRateLimit${limit} ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --second-source --timeframes-rate-limit ${limit} --sink-ipcid 734${threads}${limit})
+      set_tests_properties(test_Framework_test_TimeframesRateLimit${limit}_shared_second_source_pool${threads} PROPERTIES LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_THREADPOOL_SIZE=${threads};DPL_MUX_PROCESSORS=relay,sink")
     endforeach()
+    # What a member could not look at before the oldest possible timeslice arrived must be dropped as well.
+    foreach(threads 0 2)
+      add_test(NAME test_Framework_test_TimeframesRateLimit${limit}_shared_incomplete_pool${threads}
+               COMMAND O2test-framework-TimeframesRateLimit${limit} ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --incomplete --timeframes-rate-limit ${limit} --sink-ipcid 736${threads}${limit})
+      set_tests_properties(test_Framework_test_TimeframesRateLimit${limit}_shared_incomplete_pool${threads} PROPERTIES LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_THREADPOOL_SIZE=${threads};DPL_MUX_PROCESSORS=busy-relay,consumer" PASS_REGULAR_EXPRESSION "Sent all 10 timeframes")
+    endforeach()
+    # Here the consumer comes second: its DomainInfoUpdated callback must get its own services.
+    add_test(NAME test_Framework_test_TimeframesRateLimit${limit}_shared_sink_first
+             COMMAND O2test-framework-TimeframesRateLimit${limit} ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --run --shm-segment-size 20000000 --timeframes-rate-limit ${limit} --sink-ipcid 7350${limit})
+    set_tests_properties(test_Framework_test_TimeframesRateLimit${limit}_shared_sink_first PROPERTIES LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=sink,consumer")
   endif()
 endforeach()
 

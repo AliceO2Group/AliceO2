@@ -154,6 +154,15 @@ void ConfigParamsHelper::addOptionIfMissing(std::vector<ConfigParamSpec>& specs,
   }
 }
 
+std::vector<ConfigParamSpec> ConfigParamsHelper::memberOptions(std::string const& name, std::vector<ConfigParamSpec> options)
+{
+  for (auto& option : options) {
+    // Without the short name, which could be the one of another data processor.
+    option.name = name + "." + option.name.substr(0, option.name.find(','));
+  }
+  return options;
+}
+
 /// populate boost program options making all options of type string
 /// this is used for filtering the command line argument
 bool ConfigParamsHelper::dpl2BoostOptions(const std::vector<ConfigParamSpec>& spec,

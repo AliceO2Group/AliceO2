@@ -83,6 +83,11 @@ struct DeviceSpec {
   unsigned short resourceMonitoringInterval;
   std::vector<DataProcessorLabel> labels;
   std::vector<DataProcessorMetadata> metadata;
+  /// The other data processors this device runs, when it runs more than one:
+  /// data processor k > 0 is processors[k - 1], this spec is data processor 0.
+  /// Their channels are the device's, so that a ChannelIndex means the same to
+  /// all of them.
+  std::vector<DeviceSpec> processors;
 };
 
 } // namespace o2::framework

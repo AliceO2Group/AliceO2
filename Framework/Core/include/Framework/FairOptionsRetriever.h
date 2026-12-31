@@ -17,6 +17,8 @@
 #include <boost/property_tree/ptree_fwd.hpp>
 #include <fairmq/ProgOptionsFwd.h>
 
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace o2::framework
@@ -25,7 +27,8 @@ namespace o2::framework
 class FairOptionsRetriever : public ParamRetriever
 {
  public:
-  FairOptionsRetriever(const fair::mq::ProgOptions* opts) : mOpts{opts} {}
+  /// @a prefix: what comes before the name of each option in @a opts
+  FairOptionsRetriever(const fair::mq::ProgOptions* opts, std::string prefix = "") : mOpts{opts}, mPrefix{std::move(prefix)} {}
 
   void update(std::vector<ConfigParamSpec> const& schema,
               boost::property_tree::ptree& store,
@@ -33,6 +36,7 @@ class FairOptionsRetriever : public ParamRetriever
 
  private:
   const fair::mq::ProgOptions* mOpts;
+  std::string mPrefix;
 };
 
 } // namespace o2::framework

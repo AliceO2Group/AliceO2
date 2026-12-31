@@ -52,6 +52,9 @@ struct ConfigParamsHelper {
   /// the same name already.
   static void addOptionIfMissing(std::vector<ConfigParamSpec>& specs, const ConfigParamSpec& spec);
 
+  /// The @a options of a data processor called @a name, as the device it shares gets them: <name>.<option>
+  static std::vector<ConfigParamSpec> memberOptions(std::string const& name, std::vector<ConfigParamSpec> options);
+
   /// populate boost program options for a complete workflow
   template <typename ContainerType>
   static boost::program_options::options_description

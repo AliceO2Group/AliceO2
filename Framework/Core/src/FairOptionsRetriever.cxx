@@ -29,7 +29,13 @@ void FairOptionsRetriever::update(std::vector<ConfigParamSpec> const& schema,
                                   boost::property_tree::ptree& store,
                                   boost::property_tree::ptree& provenance)
 {
-  PropertyTreeHelpers::populate(schema, store, mOpts->GetVarMap(), provenance);
+  bpo::variables_map options;
+  for (auto& [key, value] : mOpts->GetVarMap()) {
+    if (key.starts_with(mPrefix)) {
+      options.emplace(key.substr(mPrefix.size()), value);
+    }
+  }
+  PropertyTreeHelpers::populate(schema, store, options, provenance);
 }
 
 } // namespace o2::framework

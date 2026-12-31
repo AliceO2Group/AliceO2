@@ -37,12 +37,16 @@
 #include "Framework/DeviceStateEnums.h"
 #include "Headers/DataHeader.h"
 #include "Framework/DataProcessingHeader.h"
+#include "Framework/DataProcessingStats.h"
 #include "DecongestionService.h"
+#include "x9.h"
 
 #include <fairmq/Device.h>
 #include <fairmq/Channel.h>
 
 #include <uv.h>
+#include <algorithm>
+#include <bit>
 
 // A log to use for general device logging
 O2_DECLARE_DYNAMIC_LOG(device);
@@ -149,12 +153,158 @@ void DataProcessingHelpers::drainOutbound(ServiceRegistryRef drainer)
         auto& info = proxy.getForwardChannelInfo(item.channel);
         info.policy->forward(outbound.parts(item.parts), item.channel, ref);
       } break;
-      case OutboundItem::Kind::EndOfStream:
-        ref.get<RawDeviceService>().device()->Send(outbound.parts(item.parts), ref.get<DeviceSpec const>().outputChannels[item.channel.value].name, 0);
-        break;
+      case OutboundItem::Kind::EndOfStream: {
+        // Not through a policy, so it needs to be told about in-process edges itself.
+        auto& name = ref.get<DeviceSpec const>().outputChannels[item.channel.value].name;
+        if (!sendInProcess(ref, name, outbound.parts(item.parts))) {
+          ref.get<RawDeviceService>().device()->Send(outbound.parts(item.parts), name, 0);
+        }
+      } break;
     }
     outbound.release(item.parts);
   }
+}
+
+namespace
+{
+/// The device's own services, whichever data processor or stream the caller is.
+ServiceRegistryRef deviceOf(ServiceRegistryRef ref)
+{
+  auto* deviceRef = ServiceRegistryRef::globalDeviceRef();
+  return deviceRef != nullptr ? *deviceRef : ref;
+}
+} // namespace
+
+InProcessEdge::~InProcessEdge()
+{
+  for (auto* parts : parked) {
+    delete parts;
+  }
+  fair::mq::Parts* handed = nullptr;
+  while (inbox != nullptr && x9_read_from_inbox(inbox, sizeof(handed), &handed)) {
+    delete handed;
+  }
+  if (inbox != nullptr) {
+    x9_free_inbox(inbox);
+  }
+}
+
+void DataProcessingHelpers::initInProcessEdges(ServiceRegistryRef ref)
+{
+  auto& edges = ref.get<DeviceContext>().inProcessEdges;
+  auto& state = ref.get<DeviceState>();
+  auto& spec = ref.get<DeviceSpec const>();
+  edges.clear();
+  // DeviceSpecHelpers::muxDevices renames the receiving end of such an edge.
+  for (auto& output : spec.outputChannels) {
+    auto input = std::ranges::find_if(spec.inputChannels, [name = output.name + "_in"](InputChannelSpec const& c) { return c.name == name; });
+    if (input == spec.inputChannels.end()) {
+      continue;
+    }
+    auto edge = std::make_unique<InProcessEdge>();
+    edge->channel = output.name;
+    edge->input = input - spec.inputChannels.begin();
+    for (short dp = 0; dp <= (short)spec.processors.size(); ++dp) {
+      auto& sender = ref.forDataProcessor(dp).get<DeviceSpec const>();
+      bool sends = std::ranges::any_of(sender.outputs, [&output](OutputRoute const& r) { return r.channel == output.name; }) ||
+                   std::ranges::any_of(sender.forwards, [&output](ForwardRoute const& r) { return r.channel == output.name; });
+      edge->senders |= (uint64_t)sends << dp;
+    }
+    // As much as the two ends of the channel would buffer, rounded up to the
+    // power of two x9 wants. Beyond that the sender parks and stops being run.
+    auto size = std::bit_ceil(std::max<size_t>(output.sendBufferSize + input->recvBufferSize, 2));
+    edge->inbox = x9_create_inbox(size, output.name.c_str(), sizeof(fair::mq::Parts*));
+    if (edge->inbox == nullptr || !x9_inbox_is_valid(edge->inbox)) {
+      throw runtime_error_f("Cannot create an inbox of %zu for %s.", size, output.name.c_str());
+    }
+    state.inputChannelInfos[edge->input].inProcessEdge = edges.size();
+    edges.push_back(std::move(edge));
+  }
+}
+
+void DataProcessingHelpers::clearInProcessEdges(ServiceRegistryRef ref)
+{
+  for (auto& edge : ref.get<DeviceContext>().inProcessEdges) {
+    std::scoped_lock lock(edge->mutex);
+    for (auto* parts : edge->parked) {
+      delete parts;
+    }
+    edge->parked.clear();
+    fair::mq::Parts* handed = nullptr;
+    while (x9_read_from_inbox(edge->inbox, sizeof(handed), &handed)) {
+      delete handed;
+    }
+  }
+}
+
+bool DataProcessingHelpers::sendInProcess(ServiceRegistryRef ref, std::string_view channel, fair::mq::Parts& parts)
+{
+  auto device = deviceOf(ref);
+  auto& edges = device.get<DeviceContext>().inProcessEdges;
+  auto it = std::ranges::find_if(edges, [channel](auto const& edge) { return edge->channel == channel; });
+  if (it == edges.end()) {
+    return false;
+  }
+  auto& edge = **it;
+  // The messages stay where they are, only who owns them changes.
+  auto* handed = new fair::mq::Parts(std::move(parts));
+  {
+    std::scoped_lock lock(edge.mutex);
+    // Never past what is parked, which would overtake it.
+    if (!edge.parked.empty() || !x9_write_to_inbox(edge.inbox, sizeof(handed), &handed)) {
+      if (edge.parked.empty()) {
+        O2_SIGNPOST_ID_FROM_POINTER(eid, forwarding, &edge);
+        O2_SIGNPOST_EVENT_EMIT(forwarding, eid, "sendInProcess", "Inbox of %{public}s full: parking.", edge.channel.c_str());
+      }
+      edge.parked.push_back(handed);
+      return true;
+    }
+  }
+  if (auto* awake = device.get<DeviceState>().awakeMainThread) {
+    uv_async_send(awake);
+  }
+  return true;
+}
+
+bool DataProcessingHelpers::receiveInProcess(ServiceRegistryRef ref, InputChannelInfo& info)
+{
+  auto& edge = *ref.get<DeviceContext>().inProcessEdges[info.inProcessEdge];
+  // One message per pass and capped, like a receive from a channel, so that a
+  // receiver which does not keep up leaves the rest in the inbox and its
+  // senders park, and that its relayer gets timeslices one at a time as it
+  // would from a socket.
+  if (info.parts.Size() >= 64) {
+    return false;
+  }
+  {
+    std::scoped_lock lock(edge.mutex);
+    while (!edge.parked.empty() && x9_write_to_inbox(edge.inbox, sizeof(fair::mq::Parts*), &edge.parked.front())) {
+      edge.parked.pop_front();
+    }
+  }
+  fair::mq::Parts* handed = nullptr;
+  if (!x9_read_from_inbox(edge.inbox, sizeof(handed), &handed)) {
+    return false;
+  }
+  for (auto& part : *handed) {
+    info.parts.fParts.emplace_back(std::move(part));
+  }
+  delete handed;
+  ref.get<DataProcessingStats>().updateStats({static_cast<short>(ProcessingStatsId::INPROCESS_MESSAGES), DataProcessingStats::Op::Add, 1});
+  return true;
+}
+
+bool DataProcessingHelpers::inProcessBlocked(ServiceRegistryRef ref, short dataProcessorId)
+{
+  for (auto& edge : ref.get<DeviceContext>().inProcessEdges) {
+    if ((edge->senders >> dataProcessorId) & 1) {
+      std::scoped_lock lock(edge->mutex);
+      if (!edge->parked.empty()) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 void doSendOldestPossibleTimeframe(ServiceRegistryRef ref, fair::mq::TransportFactory* transport, ChannelIndex index, OutboundItem::Kind kind, size_t timeslice)

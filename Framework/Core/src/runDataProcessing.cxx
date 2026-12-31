@@ -673,6 +673,20 @@ void handle_crash(int sig)
   _exit(1);
 }
 
+/// The services of all the data processors of a device, each of them once.
+ServiceSpecs servicesOf(DeviceSpec const& spec)
+{
+  auto services = spec.services;
+  for (auto& member : spec.processors) {
+    for (auto& service : member.services) {
+      if (std::ranges::find(services, service.name, &ServiceSpec::name) == services.end()) {
+        services.push_back(service);
+      }
+    }
+  }
+  return services;
+}
+
 /// This will start a new device by forking and executing a
 /// new child
 void spawnDevice(uv_loop_t* loop,
@@ -694,8 +708,9 @@ void spawnDevice(uv_loop_t* loop,
   // Not how the first port is actually used to broadcast clients.
   auto& spec = specs[ref.index];
   auto& execution = executions[ref.index];
+  auto const services = servicesOf(spec);
 
-  for (auto& service : spec.services) {
+  for (auto& service : services) {
     if (service.preFork != nullptr) {
       service.preFork(serviceRegistry, DeviceConfig{varmap});
     }
@@ -750,7 +765,7 @@ void spawnDevice(uv_loop_t* loop,
     dup2(childFds[ref.index].childstdout[1], STDOUT_FILENO);
     dup2(childFds[ref.index].childstdout[1], STDERR_FILENO);
 
-    for (auto& service : spec.services) {
+    for (auto& service : services) {
       if (service.postForkChild != nullptr) {
         service.postForkChild(serviceRegistry);
       }
@@ -791,7 +806,7 @@ void spawnDevice(uv_loop_t* loop,
   // This is the parent. We close the write end of
   // the child pipe and and keep track of the fd so
   // that we can later select on it.
-  for (auto& service : spec.services) {
+  for (auto& service : services) {
     if (service.postForkParent != nullptr) {
       service.postForkParent(serviceRegistry);
     }
@@ -1061,6 +1076,9 @@ int doChild(int argc, char** argv, ServiceRegistry& serviceRegistry,
     }
     boost::program_options::options_description optsDesc;
     ConfigParamsHelper::populateBoostProgramOptions(optsDesc, spec.options, gHiddenDeviceOptions);
+    for (auto& member : spec.processors) {
+      ConfigParamsHelper::populateBoostProgramOptions(optsDesc, ConfigParamsHelper::memberOptions(member.name, member.options));
+    }
     char const* defaultSignposts = getenv("DPL_SIGNPOSTS");
     optsDesc.add_options()("monitoring-backend", bpo::value<std::string>()->default_value("default"), "monitoring backend info")                                                                   //
       ("dpl-stats-min-online-publishing-interval", bpo::value<std::string>()->default_value("0"), "minimum flushing interval for online metrics (in s)")                                           //
@@ -1084,6 +1102,7 @@ int doChild(int argc, char** argv, ServiceRegistry& serviceRegistry,
   std::unique_ptr<SimpleRawDeviceService> simpleRawDeviceService;
   std::unique_ptr<DeviceState> deviceState;
   std::unique_ptr<ComputingQuotaEvaluator> quotaEvaluator;
+  std::vector<std::unique_ptr<ComputingQuotaEvaluator>> otherQuotaEvaluators;
   std::unique_ptr<FairMQDeviceProxy> deviceProxy;
   std::unique_ptr<DeviceContext> deviceContext;
 
@@ -1092,6 +1111,7 @@ int doChild(int argc, char** argv, ServiceRegistry& serviceRegistry,
                                      ref,
                                      &spec,
                                      &quotaEvaluator,
+                                     &otherQuotaEvaluators,
                                      &serviceRegistry,
                                      &danglingEdgesContext,
                                      &deviceState,
@@ -1137,6 +1157,38 @@ int doChild(int argc, char** argv, ServiceRegistry& serviceRegistry,
       LOG(debug) << "Declaring service " << service.name;
       serviceRegistry.declareService(service, *deviceState.get(), r.fConfig);
     }
+    // The services of the device which the first data processor does not require,
+    // before those of the others, which may need them. Their callbacks are for the
+    // first one which requires them, so they are bound once it has its context.
+    std::vector<std::function<void()>> bindLater;
+    for (size_t pi = 0; pi < spec.processors.size(); ++pi) {
+      for (auto& service : spec.processors[pi].services) {
+        if (!DataProcessingDevice::isDataProcessorService(service) && std::ranges::find(serviceRegistry.mSpecs, service.name, &ServiceSpec::name) == serviceRegistry.mSpecs.end()) {
+          serviceRegistry.mSpecs.push_back(service);
+          auto handle = service.init(serviceRef, *deviceState, r.fConfig);
+          serviceRef.registerService(handle);
+          bindLater.emplace_back([&serviceRegistry, &service, pi, instance = handle.instance]() { serviceRegistry.bindService(ServiceRegistry::dataProcessorSalt(pi + 1), service, instance); });
+        }
+      }
+    }
+    // Every other data processor of the device gets its own spec and its own
+    // instance of the services which are about a data processor. The others
+    // are the device's, which it finds through the registry.
+    for (size_t pi = 0; pi < spec.processors.size(); ++pi) {
+      auto salt = ServiceRegistry::dataProcessorSalt(pi + 1);
+      ServiceRegistryRef{serviceRegistry, salt}.registerService(ServiceRegistryHelpers::handleForService<DeviceSpec const>(&spec.processors[pi]));
+      // Its own offers, so that it is not held back while another one runs.
+      otherQuotaEvaluators.push_back(std::make_unique<ComputingQuotaEvaluator>(ServiceRegistryRef{serviceRegistry, salt}));
+      ServiceRegistryRef{serviceRegistry, salt}.registerService(ServiceRegistryHelpers::handleForService<ComputingQuotaEvaluator>(otherQuotaEvaluators.back().get()));
+      for (auto& service : spec.processors[pi].services) {
+        if (DataProcessingDevice::isDataProcessorService(service)) {
+          serviceRegistry.declareService(service, *deviceState.get(), r.fConfig, salt);
+        }
+      }
+    }
+    for (auto& bind : bindLater) {
+      bind();
+    }
     if (ResourcesMonitoringHelper::isResourcesMonitoringEnabled(spec.resourceMonitoringInterval)) {
       serviceRef.get<Monitoring>().enableProcessMonitoring(spec.resourceMonitoringInterval, {PmMeasurement::Cpu, PmMeasurement::Mem, PmMeasurement::Smaps});
     }
@@ -1146,8 +1198,10 @@ int doChild(int argc, char** argv, ServiceRegistry& serviceRegistry,
 
   auto result = runner.Run();
   ServiceRegistryRef serviceRef{serviceRegistry};
-  auto& context = serviceRef.get<DataProcessorContext>();
-  DataProcessorContext::preExitCallbacks(context.preExitHandles, serviceRef);
+  for (size_t pi = 0; pi <= spec.processors.size(); ++pi) {
+    auto processorRef = serviceRef.forDataProcessor(pi);
+    DataProcessorContext::preExitCallbacks(processorRef.get<DataProcessorContext>().preExitHandles, processorRef);
+  }
   return result;
 }
 
@@ -1677,6 +1731,14 @@ int runStateMachine(DataProcessorSpecs const& workflow,
               workflowInfo.args,
               workflowInfo.options,
               channels});
+        }
+        // Opt-in, so that both the driver and the devices see it. After the options and
+        // the metadata above, which are those of each data processor.
+        try {
+          DeviceSpecHelpers::muxDevices(runningWorkflow.devices, getenv("DPL_MUX_PROCESSORS") ? getenv("DPL_MUX_PROCESSORS") : "", dataProcessorInfos, !varmap["o2-control"].as<std::string>().empty());
+        } catch (o2::framework::RuntimeErrorRef ref) {
+          LOGP(error, "invalid workflow in {}: {}", driverInfo.argv[0], o2::framework::error_from_ref(ref).what);
+          return 1;
         }
         break;
       case DriverState::MATERIALISE_WORKFLOW:
@@ -2369,6 +2431,12 @@ int runStateMachine(DataProcessorSpecs const& workflow,
           auto& info = infos[di];
           auto& spec = runningWorkflow.devices[di];
           finalConfig.put_child(spec.name, info.currentConfig);
+          // The other data processors of the device, as if each had its own.
+          for (auto& member : spec.processors) {
+            boost::property_tree::ptree const none;
+            finalConfig.put_child(member.name, info.currentConfig.get_child(member.name, none));
+            finalConfig.get_child(spec.name).erase(member.name);
+          }
         }
         LOG(info) << "Dumping used configuration in dpl-config.json";
 
@@ -2732,6 +2800,8 @@ void initialiseDriverControl(bpo::variables_map const& varmap,
       DriverState::MATERIALISE_WORKFLOW     //
     };
   } else if ((varmap["dump-workflow"].as<bool>() == true) || (varmap["run"].as<bool>() == false && varmap.count("id") == 0 && isOutputToPipe())) {
+    // Only who gets the whole workflow knows all the data processors which should share a device.
+    unsetenv("DPL_MUX_PROCESSORS");
     control.callbacks = {[filename = varmap["dump-workflow-file"].as<std::string>()](WorkflowSpec const& workflow,
                                                                                      DeviceSpecs const&,
                                                                                      DeviceExecutions const&,
@@ -3168,6 +3238,12 @@ int doMain(int argc, char** argv, o2::framework::WorkflowSpec const& workflow,
   bpo::options_description od;
   od.add(visibleOptions);
   od.add(gHiddenDeviceOptions);
+  // What the driver passes to a device for the data processors which share it.
+  if (getenv("DPL_MUX_PROCESSORS") && getIdString(argc, argv)) {
+    for (auto& processor : physicalWorkflow) {
+      ConfigParamsHelper::dpl2BoostOptions(ConfigParamsHelper::memberOptions(processor.name, processor.options), od);
+    }
+  }
 
   // FIXME: decide about the policy for handling unrecognized arguments
   // command_line_parser with option allow_unregistered() can be used

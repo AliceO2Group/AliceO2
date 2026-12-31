@@ -143,9 +143,22 @@ struct locked_execution {
   ~locked_execution() { ref.unlock(); }
 };
 
+bool DataProcessingDevice::isDataProcessorService(ServiceSpec const& service)
+{
+  // FIXME: this belongs in the kind of the service, once the services which
+  // are about the device are marked as such.
+  static const std::vector<std::string_view> perProcessor{"data-processing-context", "timesliceindex", "parallel", "callbacks", "datarelayer",
+                                                          "fairmq-device-proxy", "datasender", "ccdb-support", "decongestion", "arrow-slicing-cache-def", "arrow-backend"};
+  return service.kind == ServiceKind::Stream || std::ranges::find(perProcessor, service.name) != perProcessor.end();
+}
+
+short DataProcessingDevice::dataProcessorCount(ServiceRegistryRef ref)
+{
+  return 1 + ref.forDataProcessor(0).get<DeviceSpec const>().processors.size();
+}
+
 DataProcessingDevice::DataProcessingDevice(RunningDeviceRef running, ServiceRegistry& registry)
   : mRunningDevice{running},
-    mConfigRegistry{nullptr},
     mServiceRegistry{registry}
 {
   GetConfig()->Subscribe<std::string>("dpl", [&registry = mServiceRegistry](const std::string& key, std::string value) {
@@ -193,10 +206,15 @@ DataProcessingDevice::DataProcessingDevice(RunningDeviceRef running, ServiceRegi
   // N > 0: N concurrent async streams; I/O runs on the main thread while
   //        computation runs on N pool threads.
   size_t numStreams = poolSizeEnv ? std::max(0, std::atoi(poolSizeEnv)) : 0;
-  mStreams.resize(std::max(numStreams, 1UL));
-  mHandles.resize(std::max(numStreams, 1UL));
-
   ServiceRegistryRef ref{mServiceRegistry};
+  // Each data processor of the device has streams of its own.
+  size_t numProcessors = dataProcessorCount(ref);
+  mStreams.resize(std::max(numStreams, 1UL) * numProcessors);
+  mHandles.resize(mStreams.size());
+  for (size_t si = 0; si < mStreams.size(); ++si) {
+    mStreams[si].id.index = si;
+    mStreams[si].dataProcessorId = si / std::max(numStreams, 1UL);
+  }
 
   mAwakeHandle = (uv_async_t*)malloc(sizeof(uv_async_t));
   auto& state = ref.get<DeviceState>();
@@ -222,7 +240,7 @@ DataProcessingDevice::DataProcessingDevice(RunningDeviceRef running, ServiceRegi
 void run_callback(uv_work_t* handle)
 {
   auto* task = (TaskStreamInfo*)handle->data;
-  auto ref = ServiceRegistryRef{*task->registry, ServiceRegistry::globalStreamSalt(task->id.index + 1)};
+  auto ref = ServiceRegistryRef{*task->registry, ServiceRegistry::streamSalt(task->id.index + 1, task->dataProcessorId)};
   // We create a new signpost interval for this specific data processor. Same id, same data processor.
   auto& dataProcessorContext = ref.get<DataProcessorContext>();
   O2_SIGNPOST_ID_FROM_POINTER(sid, device, &dataProcessorContext);
@@ -236,12 +254,15 @@ void run_callback(uv_work_t* handle)
 // output: it then drops nothing and announces nothing, and may be the last word.
 // So drop again what it makes old, once looked at, and announce the output once
 // it moves, before the end of stream as well, which would otherwise come first.
+// The same in a device which several data processors share, with or without a
+// pool: what one of them queues waits for the slowest, which may be the one
+// waiting for that announcement.
 static bool pool = getenv("DPL_THREADPOOL_SIZE") && std::atoi(getenv("DPL_THREADPOOL_SIZE")) > 0;
 
 static void dropWhatTheOldestPossibleInputMadeOld(ServiceRegistryRef ref)
 {
   auto oldestInput = ref.get<TimesliceIndex>().getOldestPossibleInput();
-  if (pool && oldestInput.channel.value != ChannelIndex::INVALID && oldestInput.timeslice.value > ref.get<TimesliceIndex>().getOldestPossibleOutput().timeslice.value) {
+  if ((pool || DataProcessingDevice::dataProcessorCount(ref) > 1) && oldestInput.channel.value != ChannelIndex::INVALID && oldestInput.timeslice.value > ref.get<TimesliceIndex>().getOldestPossibleOutput().timeslice.value) {
     ref.get<DataRelayer>().setOldestPossibleInput(oldestInput.timeslice, oldestInput.channel);
   }
 }
@@ -249,7 +270,7 @@ static void dropWhatTheOldestPossibleInputMadeOld(ServiceRegistryRef ref)
 static bool announceOldestPossibleOutput(ServiceRegistryRef ref)
 {
   auto& decongestion = ref.get<DecongestionService>();
-  if (!pool || decongestion.isFirstInTopology) {
+  if ((!pool && DataProcessingDevice::dataProcessorCount(ref) == 1) || decongestion.isFirstInTopology) {
     return false;
   }
   auto oldest = ref.get<TimesliceIndex>().updateOldestPossibleOutput(decongestion.nextEnumerationTimesliceRewinded).timeslice.value;
@@ -274,7 +295,7 @@ void run_completion(uv_work_t* handle, int status)
   auto* task = (TaskStreamInfo*)handle->data;
   // Notice that the completion, while running on the main thread, still
   // has a salt which is associated to the actual stream which was doing the computation
-  auto ref = ServiceRegistryRef{*task->registry, ServiceRegistry::globalStreamSalt(task->id.index + 1)};
+  auto ref = ServiceRegistryRef{*task->registry, ServiceRegistry::streamSalt(task->id.index + 1, task->dataProcessorId)};
   auto& state = ref.get<DeviceState>();
   auto& quotaEvaluator = ref.get<ComputingQuotaEvaluator>();
 
@@ -305,10 +326,14 @@ void run_completion(uv_work_t* handle, int status)
     dpStats.processCommandQueue();
   };
 
-  for (auto& consumer : state.offerConsumers) {
+  std::vector<ComputingQuotaConsumer> consumers;
+  {
+    std::scoped_lock lock(state.offerConsumersMutex);
+    consumers.swap(state.offerConsumers);
+  }
+  for (auto& consumer : consumers) {
     quotaEvaluator.consume(task->id.index, consumer, reportConsumedOffer);
   }
-  state.offerConsumers.clear();
   quotaEvaluator.handleExpired(reportExpiredOffer);
   quotaEvaluator.dispose(task->id.index);
   DataProcessingDevice::doHousekeeping(ref);
@@ -426,96 +451,114 @@ void DataProcessingDevice::Init()
 
   O2_SIGNPOST_ID_FROM_POINTER(cid, device, &context);
   O2_SIGNPOST_START(device, cid, "Init", "Entering Init callback.");
-  context.statelessProcess = spec.algorithm.onProcess;
-  context.statefulProcess = nullptr;
-  context.error = spec.algorithm.onError;
-  context.initError = spec.algorithm.onInitError;
 
-  auto configStore = DeviceConfigurationHelpers::getConfiguration(ServiceRegistryRef{mServiceRegistry}, spec.name.c_str(), spec.options);
-  if (configStore == nullptr) {
-    std::vector<std::unique_ptr<ParamRetriever>> retrievers;
-    retrievers.emplace_back(std::make_unique<FairOptionsRetriever>(GetConfig()));
-    configStore = std::make_unique<ConfigParamStore>(spec.options, std::move(retrievers));
-    configStore->preload();
-    configStore->activate();
-  }
-
-  using boost::property_tree::ptree;
-
-  /// Dump the configuration so that we can get it from the driver.
-  for (auto& entry : configStore->store()) {
-    std::stringstream ss;
-    std::string str;
-    if (entry.second.empty() == false) {
-      boost::property_tree::json_parser::write_json(ss, entry.second, false);
-      str = ss.str();
-    } else {
-      str = entry.second.get_value<std::string>();
+  mConfigRegistries.clear();
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    auto& spec = ref.forDataProcessor(dp).get<DeviceSpec const>();
+    // See DeviceSpecHelpers::prepareArguments.
+    auto prefix = dp == 0 ? "" : spec.name + ".";
+    auto configStore = DeviceConfigurationHelpers::getConfiguration(ServiceRegistryRef{mServiceRegistry}, spec.name.c_str(), spec.options);
+    if (configStore == nullptr) {
+      std::vector<std::unique_ptr<ParamRetriever>> retrievers;
+      retrievers.emplace_back(std::make_unique<FairOptionsRetriever>(GetConfig(), prefix));
+      configStore = std::make_unique<ConfigParamStore>(spec.options, std::move(retrievers));
+      configStore->preload();
+      configStore->activate();
     }
-    std::string configString = fmt::format("[CONFIG] {}={} 1 {}", entry.first, str, configStore->provenance(entry.first.c_str())).c_str();
-    mServiceRegistry.get<DriverClient>(ServiceRegistry::globalDeviceSalt()).tell(configString.c_str());
+
+    /// Dump the configuration so that we can get it from the driver.
+    for (auto& entry : configStore->store()) {
+      std::stringstream ss;
+      std::string str;
+      if (entry.second.empty() == false) {
+        boost::property_tree::json_parser::write_json(ss, entry.second, false);
+        str = ss.str();
+      } else {
+        str = entry.second.get_value<std::string>();
+      }
+      std::string configString = fmt::format("[CONFIG] {}{}={} 1 {}", prefix, entry.first, str, configStore->provenance(entry.first.c_str())).c_str();
+      mServiceRegistry.get<DriverClient>(ServiceRegistry::globalDeviceSalt()).tell(configString.c_str());
+    }
+
+    mConfigRegistries.push_back(std::make_unique<ConfigParamRegistry>(std::move(configStore)));
   }
 
-  mConfigRegistry = std::make_unique<ConfigParamRegistry>(std::move(configStore));
-
-  // Setup the error handlers for init
-  if (context.initError) {
-    context.initErrorHandling = [&errorCallback = context.initError,
-                                 &serviceRegistry = mServiceRegistry](RuntimeErrorRef e) {
-      /// FIXME: we should pass the salt in, so that the message
-      ///        can access information which were stored in the stream.
-      ServiceRegistryRef ref{serviceRegistry, ServiceRegistry::globalDeviceSalt()};
-      auto& context = ref.get<DataProcessorContext>();
-      auto& err = error_from_ref(e);
-      O2_SIGNPOST_ID_FROM_POINTER(cid, device, &context);
-      O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "Init", "Exception caught while in Init: %{public}s. Invoking errorCallback.", err.what);
-      BacktraceHelpers::demangled_backtrace_symbols(err.backtrace, err.maxBacktrace, STDERR_FILENO);
-      auto& stats = ref.get<DataProcessingStats>();
-      stats.updateStats({(int)ProcessingStatsId::EXCEPTION_COUNT, DataProcessingStats::Op::Add, 1});
-      InitErrorContext errorContext{ref, e};
-      errorCallback(errorContext);
-    };
-  } else {
-    context.initErrorHandling = [&serviceRegistry = mServiceRegistry](RuntimeErrorRef e) {
-      auto& err = error_from_ref(e);
-      /// FIXME: we should pass the salt in, so that the message
-      ///        can access information which were stored in the stream.
-      ServiceRegistryRef ref{serviceRegistry, ServiceRegistry::globalDeviceSalt()};
-      auto& context = ref.get<DataProcessorContext>();
-      O2_SIGNPOST_ID_FROM_POINTER(cid, device, &context);
-      O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "Init", "Exception caught while in Init: %{public}s. Exiting with 1.", err.what);
-      BacktraceHelpers::demangled_backtrace_symbols(err.backtrace, err.maxBacktrace, STDERR_FILENO);
-      auto& stats = ref.get<DataProcessingStats>();
-      stats.updateStats({(int)ProcessingStatsId::EXCEPTION_COUNT, DataProcessingStats::Op::Add, 1});
-      exit(1);
-    };
+  // Data processors sharing a device run concurrently only if all of them say they can.
+  bool serial = false;
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    auto& labels = ref.forDataProcessor(dp).get<DeviceSpec const>().labels;
+    serial |= dataProcessorCount(ref) > 1 && std::ranges::find(labels, DataProcessorLabel{"thread-safe"}) == labels.end();
   }
+  // Each data processor of the device, the first one being the device itself.
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    auto dpRef = ref.forDataProcessor(dp);
+    auto& context = dpRef.get<DataProcessorContext>();
+    auto& spec = dpRef.get<DeviceSpec const>();
+    context.sharedDispatchMutex = serial ? &mSharedDispatchMutex : nullptr;
+    context.statelessProcess = spec.algorithm.onProcess;
+    context.statefulProcess = nullptr;
+    context.error = spec.algorithm.onError;
+    context.initError = spec.algorithm.onInitError;
 
-  context.expirationHandlers.clear();
-  context.init = spec.algorithm.onInit;
-  if (context.init) {
-    static bool noCatch = getenv("O2_NO_CATCHALL_EXCEPTIONS") && strcmp(getenv("O2_NO_CATCHALL_EXCEPTIONS"), "0");
-    InitContext initContext{*mConfigRegistry, ServiceRegistryRef{mServiceRegistry}};
+    // Setup the error handlers for init
+    if (context.initError) {
+      context.initErrorHandling = [&errorCallback = context.initError,
+                                   &serviceRegistry = mServiceRegistry, salt = dpRef.salt()](RuntimeErrorRef e) {
+        /// FIXME: we should pass the salt in, so that the message
+        ///        can access information which were stored in the stream.
+        ServiceRegistryRef ref{serviceRegistry, salt};
+        auto& context = ref.get<DataProcessorContext>();
+        auto& err = error_from_ref(e);
+        O2_SIGNPOST_ID_FROM_POINTER(cid, device, &context);
+        O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "Init", "Exception caught while in Init: %{public}s. Invoking errorCallback.", err.what);
+        BacktraceHelpers::demangled_backtrace_symbols(err.backtrace, err.maxBacktrace, STDERR_FILENO);
+        auto& stats = ref.get<DataProcessingStats>();
+        stats.updateStats({(int)ProcessingStatsId::EXCEPTION_COUNT, DataProcessingStats::Op::Add, 1});
+        InitErrorContext errorContext{ref, e};
+        errorCallback(errorContext);
+      };
+    } else {
+      context.initErrorHandling = [&serviceRegistry = mServiceRegistry, salt = dpRef.salt()](RuntimeErrorRef e) {
+        auto& err = error_from_ref(e);
+        /// FIXME: we should pass the salt in, so that the message
+        ///        can access information which were stored in the stream.
+        ServiceRegistryRef ref{serviceRegistry, salt};
+        auto& context = ref.get<DataProcessorContext>();
+        O2_SIGNPOST_ID_FROM_POINTER(cid, device, &context);
+        O2_SIGNPOST_EVENT_EMIT_ERROR(device, cid, "Init", "Exception caught while in Init: %{public}s. Exiting with 1.", err.what);
+        BacktraceHelpers::demangled_backtrace_symbols(err.backtrace, err.maxBacktrace, STDERR_FILENO);
+        auto& stats = ref.get<DataProcessingStats>();
+        stats.updateStats({(int)ProcessingStatsId::EXCEPTION_COUNT, DataProcessingStats::Op::Add, 1});
+        exit(1);
+      };
+    }
 
-    if (noCatch) {
-      try {
-        context.statefulProcess = context.init(initContext);
-      } catch (o2::framework::RuntimeErrorRef e) {
-        if (context.initErrorHandling) {
+    context.expirationHandlers.clear();
+    context.init = spec.algorithm.onInit;
+    if (context.init) {
+      static bool noCatch = getenv("O2_NO_CATCHALL_EXCEPTIONS") && strcmp(getenv("O2_NO_CATCHALL_EXCEPTIONS"), "0");
+      InitContext initContext{*mConfigRegistries[dp], dpRef};
+
+      if (noCatch) {
+        try {
+          context.statefulProcess = context.init(initContext);
+        } catch (o2::framework::RuntimeErrorRef e) {
+          if (context.initErrorHandling) {
+            (context.initErrorHandling)(e);
+          }
+        }
+      } else {
+        try {
+          context.statefulProcess = context.init(initContext);
+        } catch (std::exception& ex) {
+          /// Convert a standard exception to a RuntimeErrorRef
+          /// Notice how this will lose the backtrace information
+          /// and report the exception coming from here.
+          auto e = runtime_error(ex.what());
+          (context.initErrorHandling)(e);
+        } catch (o2::framework::RuntimeErrorRef e) {
           (context.initErrorHandling)(e);
         }
-      }
-    } else {
-      try {
-        context.statefulProcess = context.init(initContext);
-      } catch (std::exception& ex) {
-        /// Convert a standard exception to a RuntimeErrorRef
-        /// Notice how this will lose the backtrace information
-        /// and report the exception coming from here.
-        auto e = runtime_error(ex.what());
-        (context.initErrorHandling)(e);
-      } catch (o2::framework::RuntimeErrorRef e) {
-        (context.initErrorHandling)(e);
       }
     }
   }
@@ -536,16 +579,32 @@ void DataProcessingDevice::Init()
     }
   }
 
-  // Invoke the callback policy for this device.
-  if (spec.callbacksPolicy.policy != nullptr) {
-    InitContext initContext{*mConfigRegistry, ServiceRegistryRef{mServiceRegistry}};
-    spec.callbacksPolicy.policy(mServiceRegistry.get<CallbackService>(ServiceRegistry::globalDeviceSalt()), initContext);
+  // Each channel is received by the data processor whose inputs come from it.
+  for (short dp = 1; dp < dataProcessorCount(ref); ++dp) {
+    for (auto& route : ref.forDataProcessor(dp).get<DeviceSpec const>().inputs) {
+      for (size_t ci = 0; ci < spec.inputChannels.size(); ++ci) {
+        if (spec.inputChannels[ci].name == route.sourceChannel) {
+          state.inputChannelInfos[ci].dataProcessorId = dp;
+        }
+      }
+    }
+  }
+  DataProcessingHelpers::initInProcessEdges(ref);
+
+  // Invoke the callback policy for each data processor.
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    auto dpRef = ref.forDataProcessor(dp);
+    auto& dpSpec = dpRef.get<DeviceSpec const>();
+    if (dpSpec.callbacksPolicy.policy != nullptr) {
+      InitContext initContext{*mConfigRegistries[dp], dpRef};
+      dpSpec.callbacksPolicy.policy(dpRef.get<CallbackService>(), initContext);
+    }
   }
 
   // Services which are stream should be initialised now
   auto* options = GetConfig();
-  for (size_t si = 0; si < mStreams.size(); ++si) {
-    ServiceRegistry::Salt streamSalt = ServiceRegistry::streamSalt(si + 1, ServiceRegistry::globalDeviceSalt().dataProcessorId);
+  for (auto& stream : mStreams) {
+    ServiceRegistry::Salt streamSalt = ServiceRegistry::streamSalt(stream.id.index + 1, stream.dataProcessorId);
     mServiceRegistry.lateBindStreamServices(state, *options, streamSalt);
   }
   O2_SIGNPOST_END(device, cid, "Init", "Exiting Init callback.");
@@ -728,13 +787,13 @@ void DataProcessingDevice::initPollers()
   // We add a timer only in case a channel poller is not there.
   if ((context.statefulProcess != nullptr) || (context.statelessProcess != nullptr)) {
     for (auto& [channelName, channel] : GetChannels()) {
-      InputChannelInfo* channelInfo;
+      InputChannelInfo* channelInfo = nullptr;
       for (size_t ci = 0; ci < spec.inputChannels.size(); ++ci) {
         auto& channelSpec = spec.inputChannels[ci];
-        channelInfo = &state.inputChannelInfos[ci];
         if (channelSpec.name != channelName) {
           continue;
         }
+        channelInfo = &state.inputChannelInfos[ci];
         channelInfo->channel = &this->GetChannel(channelName, 0);
         break;
       }
@@ -745,8 +804,10 @@ void DataProcessingDevice::initPollers()
         LOGP(detail, "{} is an internal channel. Skipping as no input will come from there.", channelName);
         continue;
       }
-      // We only watch receiving sockets.
-      if (channelName.rfind("from_" + spec.name + "_", 0) == 0) {
+      // We only watch receiving sockets. Told by the channel rather than by its
+      // name: a device running several data processors also receives on channels
+      // named after itself, and sends on channels named after its other members.
+      if (channelInfo == nullptr) {
         LOGP(detail, "{} is to send data. Not polling.", channelName);
         continue;
       }
@@ -926,24 +987,27 @@ void DataProcessingDevice::InitTask()
 
   O2_SIGNPOST_ID_FROM_POINTER(cid, device, &context);
   O2_SIGNPOST_START(device, cid, "InitTask", "Entering InitTask callback.");
-  auto& spec = getRunningDevice(mRunningDevice, ServiceRegistryRef{mServiceRegistry});
-  auto distinct = DataRelayerHelpers::createDistinctRouteIndex(spec.inputs);
   auto& state = ref.get<DeviceState>();
-  int i = 0;
-  for (auto& di : distinct) {
-    auto& route = spec.inputs[di];
-    if (route.configurator.has_value() == false) {
-      i++;
-      continue;
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    auto dpRef = ref.forDataProcessor(dp);
+    auto& spec = dpRef.get<DeviceSpec const>();
+    auto distinct = DataRelayerHelpers::createDistinctRouteIndex(spec.inputs);
+    int i = 0;
+    for (auto& di : distinct) {
+      auto& route = spec.inputs[di];
+      if (route.configurator.has_value() == false) {
+        i++;
+        continue;
+      }
+      ExpirationHandler handler{
+        .name = route.configurator->name,
+        .routeIndex = RouteIndex{i++},
+        .lifetime = route.matcher.lifetime,
+        .creator = route.configurator->creatorConfigurator(state, dpRef, *mConfigRegistries[dp]),
+        .checker = route.configurator->danglingConfigurator(state, *mConfigRegistries[dp]),
+        .handler = route.configurator->expirationConfigurator(state, *mConfigRegistries[dp])};
+      dpRef.get<DataProcessorContext>().expirationHandlers.emplace_back(std::move(handler));
     }
-    ExpirationHandler handler{
-      .name = route.configurator->name,
-      .routeIndex = RouteIndex{i++},
-      .lifetime = route.matcher.lifetime,
-      .creator = route.configurator->creatorConfigurator(state, ServiceRegistryRef{mServiceRegistry}, *mConfigRegistry),
-      .checker = route.configurator->danglingConfigurator(state, *mConfigRegistry),
-      .handler = route.configurator->expirationConfigurator(state, *mConfigRegistry)};
-    context.expirationHandlers.emplace_back(std::move(handler));
   }
 
   if (state.awakeMainThread == nullptr) {
@@ -1014,7 +1078,9 @@ void DataProcessingDevice::InitTask()
   // more a ServiceRegistry::globalDataProcessorSalt(N) where
   // N is the number of the multiplexed data processor.
   // We will get there.
-  this->fillContext(mServiceRegistry.get<DataProcessorContext>(ServiceRegistry::globalDeviceSalt()), deviceContext);
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    this->fillContext(ref.forDataProcessor(dp), deviceContext);
+  }
 
   O2_SIGNPOST_END(device, cid, "InitTask", "Exiting InitTask callback waiting for the remaining region callbacks.");
 
@@ -1040,13 +1106,13 @@ void DataProcessingDevice::InitTask()
   O2_SIGNPOST_END(device, cid, "InitTask", "Done waiting for registration events.");
 }
 
-void DataProcessingDevice::fillContext(DataProcessorContext& context, DeviceContext& deviceContext)
+void DataProcessingDevice::fillContext(ServiceRegistryRef ref, DeviceContext& deviceContext)
 {
+  auto& context = ref.get<DataProcessorContext>();
   context.isSink = false;
   // If nothing is a sink, the rate limiting simply does not trigger.
   bool enableRateLimiting = std::stoi(fConfig->GetValue<std::string>("timeframes-rate-limit"));
 
-  auto ref = ServiceRegistryRef{mServiceRegistry};
   auto& spec = ref.get<DeviceSpec const>();
 
   // The policy is now allowed to state the default.
@@ -1070,10 +1136,10 @@ void DataProcessingDevice::fillContext(DataProcessorContext& context, DeviceCont
   /// FIXME: move erro handling to a service?
   if (context.error != nullptr) {
     context.errorHandling = [&errorCallback = context.error,
-                             &serviceRegistry = mServiceRegistry](RuntimeErrorRef e, InputRecord& record) {
+                             &serviceRegistry = mServiceRegistry, salt = ref.salt()](RuntimeErrorRef e, InputRecord& record) {
       /// FIXME: we should pass the salt in, so that the message
       ///        can access information which were stored in the stream.
-      ServiceRegistryRef ref{serviceRegistry, ServiceRegistry::globalDeviceSalt()};
+      ServiceRegistryRef ref{serviceRegistry, salt};
       auto& err = error_from_ref(e);
       auto& context = ref.get<DataProcessorContext>();
       O2_SIGNPOST_ID_FROM_POINTER(cid, device, &context);
@@ -1085,11 +1151,11 @@ void DataProcessingDevice::fillContext(DataProcessorContext& context, DeviceCont
       errorCallback(errorContext);
     };
   } else {
-    context.errorHandling = [&serviceRegistry = mServiceRegistry](RuntimeErrorRef e, InputRecord& record) {
+    context.errorHandling = [&serviceRegistry = mServiceRegistry, salt = ref.salt()](RuntimeErrorRef e, InputRecord& record) {
       auto& err = error_from_ref(e);
       /// FIXME: we should pass the salt in, so that the message
       ///        can access information which were stored in the stream.
-      ServiceRegistryRef ref{serviceRegistry, ServiceRegistry::globalDeviceSalt()};
+      ServiceRegistryRef ref{serviceRegistry, salt};
       auto& context = ref.get<DataProcessorContext>();
       auto& deviceContext = ref.get<DeviceContext>();
       O2_SIGNPOST_ID_FROM_POINTER(cid, device, &context);
@@ -1198,10 +1264,13 @@ void DataProcessingDevice::PreRun()
   // Notice that when running multiple dataprocessors
   // we should probably allow expendable ones to fail.
   try {
-    auto& dpContext = ref.get<DataProcessorContext>();
-    dpContext.preStartCallbacks(ref);
-    for (size_t i = 0; i < mStreams.size(); ++i) {
-      auto streamRef = ServiceRegistryRef{mServiceRegistry, ServiceRegistry::globalStreamSalt(i + 1)};
+    for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+      auto& dpContext = ref.forDataProcessor(dp).get<DataProcessorContext>();
+      dpContext.endOfStreamDone = false;
+      dpContext.preStartCallbacks(ref.forDataProcessor(dp));
+    }
+    for (auto& stream : mStreams) {
+      auto streamRef = ServiceRegistryRef{mServiceRegistry, ServiceRegistry::streamSalt(stream.id.index + 1, stream.dataProcessorId)};
       auto& context = streamRef.get<StreamContext>();
       context.preStartStreamCallbacks(streamRef);
     }
@@ -1219,7 +1288,9 @@ void DataProcessingDevice::PreRun()
     throw;
   }
 
-  ref.get<CallbackService>().call<CallbackService::Id::Start>();
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    ref.forDataProcessor(dp).get<CallbackService>().call<CallbackService::Id::Start>();
+  }
   startPollers();
 
   // Raise to 1 when we are ready to start processing
@@ -1246,15 +1317,19 @@ void DataProcessingDevice::PostRun()
   monitoring.send(Metric{(uint64_t)0, "device_state"}.addTag(Key::Subsystem, Value::DPL));
 
   stopPollers();
-  ref.get<CallbackService>().call<CallbackService::Id::Stop>();
-  auto& dpContext = ref.get<DataProcessorContext>();
-  dpContext.postStopCallbacks(ref);
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    auto dpRef = ref.forDataProcessor(dp);
+    dpRef.get<CallbackService>().call<CallbackService::Id::Stop>();
+    dpRef.get<DataProcessorContext>().postStopCallbacks(dpRef);
+  }
 }
 
 void DataProcessingDevice::Reset()
 {
   ServiceRegistryRef ref{mServiceRegistry};
-  ref.get<CallbackService>().call<CallbackService::Id::Reset>();
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    ref.forDataProcessor(dp).get<CallbackService>().call<CallbackService::Id::Reset>();
+  }
 }
 
 void DataProcessingDevice::Run()
@@ -1354,21 +1429,38 @@ void DataProcessingDevice::Run()
         forwardInputs(ref, slot, dropped, oldestOutputInfo, false, true);
       };
       auto& relayer = ref.get<DataRelayer>();
-      dropWhatTheOldestPossibleInputMadeOld(ref);
+      for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+        dropWhatTheOldestPossibleInputMadeOld(ref.forDataProcessor(dp));
+      }
+      for (short dp = 1; dp < dataProcessorCount(ref); ++dp) {
+        ref.forDataProcessor(dp).get<DataRelayer>().prunePending([dpRef = ref.forDataProcessor(dp)](TimesliceSlot slot, SlotArena& dropped, TimesliceIndex::OldestOutputInfo oldestOutputInfo) {
+          forwardInputs(dpRef, slot, dropped, oldestOutputInfo, false, true);
+        });
+      }
       relayer.prunePending(onDrop);
       // What was dispatched when the oldest possible timeslice arrived held it back in the callback as well, and
       // the dummy sink reports the consumed timeframes only from there: a source at its limit would wait forever.
-      if (announceOldestPossibleOutput(ref)) {
-        ref.get<CallbackService>().call<CallbackService::Id::DomainInfoUpdated>(ServiceRegistryRef{ref}, (size_t)relayer.getOldestPossibleOutput().timeslice.value, ChannelIndex{ChannelIndex::INVALID});
+      for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+        auto dpRef = ref.forDataProcessor(dp);
+        if (announceOldestPossibleOutput(dpRef)) {
+          dpRef.get<CallbackService>().call<CallbackService::Id::DomainInfoUpdated>(ServiceRegistryRef{dpRef}, (size_t)dpRef.get<DataRelayer>().getOldestPossibleOutput().timeslice.value, ChannelIndex{ChannelIndex::INVALID});
+        }
       }
       auto& queue = ref.get<AsyncQueue>();
       auto oldestPossibleTimeslice = relayer.getOldestPossibleOutput();
+      for (short dp = 1; dp < dataProcessorCount(ref); ++dp) {
+        auto other = ref.forDataProcessor(dp).get<DataRelayer>().getOldestPossibleOutput();
+        if (other.timeslice.value < oldestPossibleTimeslice.timeslice.value) {
+          oldestPossibleTimeslice = other;
+        }
+      }
       AsyncQueueHelpers::run(queue, {oldestPossibleTimeslice.timeslice.value});
       // While busy, only every 100 ms, so that the metrics are sent in batches
       if (shouldNotWait == false || uv_hrtime() - lastPreLoop > 100'000'000) {
         lastPreLoop = uv_hrtime();
-        auto& dpContext = ref.get<DataProcessorContext>();
-        dpContext.preLoopCallbacks(ref);
+        for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+          ref.forDataProcessor(dp).get<DataProcessorContext>().preLoopCallbacks(ref.forDataProcessor(dp));
+        }
       }
       // Send the metrics queued by preLoop
       ref.get<DriverClient>().flushPending(ref);
@@ -1386,11 +1478,15 @@ void DataProcessingDevice::Run()
 
       if ((state.loopReason & DeviceState::LoopReason::OOB_ACTIVITY) != 0) {
         O2_SIGNPOST_EVENT_EMIT(device, lid, "run_loop", "Out of band activity detected. Rescanning everything.");
-        relayer.rescan();
+        for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+          ref.forDataProcessor(dp).get<DataRelayer>().rescan();
+        }
       }
 
       if (!state.pendingOffers.empty()) {
         O2_SIGNPOST_EVENT_EMIT(device, lid, "run_loop", "Pending %" PRIu64 " offers. updating the ComputingQuotaEvaluator.", (uint64_t)state.pendingOffers.size());
+        // Only to the first data processor: the others of the device have
+        // just their own offer 0.
         ref.get<ComputingQuotaEvaluator>().updateOffers(state.pendingOffers, uv_now(state.loop));
       }
     }
@@ -1411,161 +1507,168 @@ void DataProcessingDevice::Run()
     DataProcessingDevice::doPrepare(ref);
 
     assert(mStreams.size() == mHandles.size());
-    /// Decide which task to use
-    TaskStreamRef streamRef{-1};
-    for (size_t ti = 0; ti < mStreams.size(); ti++) {
-      auto& taskInfo = mStreams[ti];
-      if (taskInfo.running) {
+    // Each data processor of the device is dispatched on streams of its own.
+    for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+      /// Decide which task to use
+      TaskStreamRef streamRef{-1};
+      for (size_t ti = 0; ti < mStreams.size(); ti++) {
+        auto& taskInfo = mStreams[ti];
+        if (taskInfo.running || taskInfo.dataProcessorId != dp) {
+          continue;
+        }
+        // Stream 0 is for when we run in
+        streamRef.index = ti;
+      }
+      // Not until another data processor of the device has taken what this one
+      // could not hand over to it: that is how far it may run ahead.
+      if (DataProcessingHelpers::inProcessBlocked(ref, dp)) {
         continue;
       }
-      // Stream 0 is for when we run in
-      streamRef.index = ti;
-    }
-    using o2::monitoring::Metric;
-    using o2::monitoring::Monitoring;
-    using o2::monitoring::tags::Key;
-    using o2::monitoring::tags::Value;
-    // We have an empty stream, let's check if we have enough
-    // resources for it to run something
-    if (streamRef.index != -1 && state.transitionHandling != TransitionHandlingState::Expired) {
-      // Synchronous execution of the callbacks. This will be moved in the
-      // moved in the on_socket_polled once we have threading in place.
-      uv_work_t& handle = mHandles[streamRef.index];
-      TaskStreamInfo& stream = mStreams[streamRef.index];
-      handle.data = &mStreams[streamRef.index];
+      using o2::monitoring::Metric;
+      using o2::monitoring::Monitoring;
+      using o2::monitoring::tags::Key;
+      using o2::monitoring::tags::Value;
+      // We have an empty stream, let's check if we have enough
+      // resources for it to run something
+      if (streamRef.index != -1 && state.transitionHandling != TransitionHandlingState::Expired) {
+        // Synchronous execution of the callbacks. This will be moved in the
+        // moved in the on_socket_polled once we have threading in place.
+        uv_work_t& handle = mHandles[streamRef.index];
+        TaskStreamInfo& stream = mStreams[streamRef.index];
+        handle.data = &mStreams[streamRef.index];
 
-      static std::function<void(ComputingQuotaOffer const&, ComputingQuotaStats const& stats)> reportExpiredOffer = [&registry = mServiceRegistry](ComputingQuotaOffer const& offer, ComputingQuotaStats const& stats) {
-        ServiceRegistryRef ref{registry};
-        auto& dpStats = ref.get<DataProcessingStats>();
-        dpStats.updateStats({static_cast<short>(ProcessingStatsId::RESOURCE_OFFER_EXPIRED), DataProcessingStats::Op::Set, stats.totalExpiredOffers});
-        dpStats.updateStats({static_cast<short>(ProcessingStatsId::ARROW_BYTES_EXPIRED), DataProcessingStats::Op::Set, stats.totalExpiredBytes});
-        dpStats.updateStats({static_cast<short>(ProcessingStatsId::TIMESLICE_NUMBER_EXPIRED), DataProcessingStats::Op::Set, stats.totalExpiredTimeslices});
-        dpStats.processCommandQueue();
-      };
-      auto ref = ServiceRegistryRef{mServiceRegistry};
-
-      // Deciding wether to run or not can be done by passing a request to
-      // the evaluator. In this case, the request is always satisfied and
-      // we run on whatever resource is available.
-      auto& spec = ref.get<DeviceSpec const>();
-      ComputingQuotaOffer accumulated;
-      bool enough = ref.get<ComputingQuotaEvaluator>().selectOffer(streamRef.index, spec.resourcePolicy.request, uv_now(state.loop), &accumulated);
-
-      struct SchedulingStats {
-        // minWarnDelay: stalls shorter than this are never worth warning about.
-        // healthToForget: uninterrupted health needed to halve the threshold, as a
-        // multiple of the threshold itself.
-        // minHealthToForget: no decay at all below this much health, so a storm of
-        // short hiccups separated by short recoveries never re-arms the warning.
-        enum : size_t { minWarnDelay = 50,
-                        healthToForget = 3,
-                        minHealthToForget = 60000 };
-        std::atomic<size_t> lastScheduled = 0;
-        std::atomic<size_t> numberOfUnscheduledSinceLastScheduled = 0;
-        std::atomic<size_t> numberOfUnscheduled = 0;
-        std::atomic<size_t> numberOfScheduled = 0;
-        // Longest stall already warned about, doubled, so a stall no worse than an
-        // earlier one stays silent.
-        std::atomic<size_t> warnAboveDelay = minWarnDelay;
-        // Start of the current uninterrupted healthy stretch, 0 until we first
-        // recover from a stall.
-        std::atomic<size_t> healthySince = 0;
-
-        // Halve the threshold for every healthToForget x threshold of health, down
-        // to minWarnDelay, so a later and smaller stall is reported again instead
-        // of being hidden by an older and worse one. The healthy stretch is spent
-        // in one go at the start of a stall: letting it apply again mid-stall would
-        // undo each backoff step and warn on every poll.
-        void decayWarnThreshold(size_t now)
-        {
-          size_t const since = healthySince.exchange(0);
-          if (since == 0) {
-            return;
-          }
-          size_t healthy = now - since;
-          if (healthy < minHealthToForget) {
-            return;
-          }
-          size_t threshold = warnAboveDelay;
-          while (threshold > minWarnDelay && healthy >= healthToForget * threshold) {
-            healthy -= healthToForget * threshold;
-            threshold = std::max<size_t>(threshold / 2, minWarnDelay);
-          }
-          warnAboveDelay = threshold;
-        }
-      };
-      static SchedulingStats schedulingStats;
-      O2_SIGNPOST_ID_GENERATE(sid, scheduling);
-      if (enough) {
-        stream.id = streamRef;
-        stream.running = true;
-        stream.registry = &mServiceRegistry;
-        schedulingStats.lastScheduled = uv_now(state.loop);
-        schedulingStats.numberOfScheduled++;
-        if (schedulingStats.numberOfUnscheduledSinceLastScheduled != 0) {
-          schedulingStats.healthySince = schedulingStats.lastScheduled.load();
-        }
-        schedulingStats.numberOfUnscheduledSinceLastScheduled = 0;
-        O2_SIGNPOST_EVENT_EMIT(scheduling, sid, "Run", "Enough resources to schedule computation on stream %d", streamRef.index);
-        // Only hand the dispatch to the pool when there is something to
-        // dispatch. Otherwise there is just the housekeeping, which runs here
-        // anyway, and queueing an empty dispatch would wake this loop again on
-        // completion, so that it never sleeps.
-        if (dplEnableMultithreding && ref.get<DataRelayer>().hasDirtySlots()) [[unlikely]] {
-          stream.task = &handle;
-          uv_queue_work(state.loop, stream.task, run_callback, run_completion);
-        } else {
-          run_callback(&handle);
-          run_completion(&handle, 0);
-        }
-      } else {
-        auto const lastSched = schedulingStats.lastScheduled.load();
-        auto const schedInfo = lastSched ? fmt::format(", last scheduled {} ms ago", uv_now(state.loop) - lastSched) : std::string(", never successfully scheduled");
-        auto const buildMissingInfo = [&]() {
-          auto const& required = spec.resourcePolicy.minRequired;
-          std::string missingInfo;
-          if (required.sharedMemory > 0 && accumulated.sharedMemory < required.sharedMemory) {
-            missingInfo += fmt::format(" shared memory (have {} MB, need {} MB)", accumulated.sharedMemory / 1000000, required.sharedMemory / 1000000);
-          }
-          if (required.timeslices > 0 && accumulated.timeslices < required.timeslices) {
-            missingInfo += fmt::format(" timeslices (have {}, need {})", accumulated.timeslices, required.timeslices);
-          }
-          if (required.cpu > 0 && accumulated.cpu < required.cpu) {
-            missingInfo += fmt::format(" CPU cores (have {}, need {})", accumulated.cpu, required.cpu);
-          }
-          if (required.memory > 0 && accumulated.memory < required.memory) {
-            missingInfo += fmt::format(" memory (have {} MB, need {} MB)", accumulated.memory / 1000000, required.memory / 1000000);
-          }
-          return missingInfo.empty() ? std::string(" (policy: ") + spec.resourcePolicy.name + ")" : " -" + missingInfo;
+        static std::function<void(ComputingQuotaOffer const&, ComputingQuotaStats const& stats)> reportExpiredOffer = [&registry = mServiceRegistry](ComputingQuotaOffer const& offer, ComputingQuotaStats const& stats) {
+          ServiceRegistryRef ref{registry};
+          auto& dpStats = ref.get<DataProcessingStats>();
+          dpStats.updateStats({static_cast<short>(ProcessingStatsId::RESOURCE_OFFER_EXPIRED), DataProcessingStats::Op::Set, stats.totalExpiredOffers});
+          dpStats.updateStats({static_cast<short>(ProcessingStatsId::ARROW_BYTES_EXPIRED), DataProcessingStats::Op::Set, stats.totalExpiredBytes});
+          dpStats.updateStats({static_cast<short>(ProcessingStatsId::TIMESLICE_NUMBER_EXPIRED), DataProcessingStats::Op::Set, stats.totalExpiredTimeslices});
+          dpStats.processCommandQueue();
         };
-        size_t const now = uv_now(state.loop);
-        schedulingStats.decayWarnThreshold(now);
-        size_t const timeSinceLastScheduled = lastSched ? now - lastSched : 0;
-        // A single skip is the normal cadence of a rate limited reader, so a stall
-        // has to be seen at least twice before it is worth a warning.
-        bool const warn = schedulingStats.numberOfUnscheduledSinceLastScheduled != 0 &&
-                          timeSinceLastScheduled >= schedulingStats.warnAboveDelay;
-        auto const missingStr = buildMissingInfo();
-        if (warn) {
-          schedulingStats.warnAboveDelay = timeSinceLastScheduled * 2;
-          O2_SIGNPOST_EVENT_EMIT_WARN(scheduling, sid, "Run",
-                                      "Not enough resources to schedule computation on stream %d. %zu consecutive skips%s. Missing:%s. Data is not lost and it will be scheduled again.",
-                                      streamRef.index,
-                                      schedulingStats.numberOfUnscheduledSinceLastScheduled.load(),
-                                      schedInfo.c_str(),
-                                      missingStr.c_str());
+        auto ref = ServiceRegistryRef{mServiceRegistry}.forDataProcessor(dp);
+
+        // Deciding wether to run or not can be done by passing a request to
+        // the evaluator. In this case, the request is always satisfied and
+        // we run on whatever resource is available.
+        auto& spec = ref.get<DeviceSpec const>();
+        ComputingQuotaOffer accumulated;
+        bool enough = ref.get<ComputingQuotaEvaluator>().selectOffer(streamRef.index, spec.resourcePolicy.request, uv_now(state.loop), &accumulated);
+
+        struct SchedulingStats {
+          // minWarnDelay: stalls shorter than this are never worth warning about.
+          // healthToForget: uninterrupted health needed to halve the threshold, as a
+          // multiple of the threshold itself.
+          // minHealthToForget: no decay at all below this much health, so a storm of
+          // short hiccups separated by short recoveries never re-arms the warning.
+          enum : size_t { minWarnDelay = 50,
+                          healthToForget = 3,
+                          minHealthToForget = 60000 };
+          std::atomic<size_t> lastScheduled = 0;
+          std::atomic<size_t> numberOfUnscheduledSinceLastScheduled = 0;
+          std::atomic<size_t> numberOfUnscheduled = 0;
+          std::atomic<size_t> numberOfScheduled = 0;
+          // Longest stall already warned about, doubled, so a stall no worse than an
+          // earlier one stays silent.
+          std::atomic<size_t> warnAboveDelay = minWarnDelay;
+          // Start of the current uninterrupted healthy stretch, 0 until we first
+          // recover from a stall.
+          std::atomic<size_t> healthySince = 0;
+
+          // Halve the threshold for every healthToForget x threshold of health, down
+          // to minWarnDelay, so a later and smaller stall is reported again instead
+          // of being hidden by an older and worse one. The healthy stretch is spent
+          // in one go at the start of a stall: letting it apply again mid-stall would
+          // undo each backoff step and warn on every poll.
+          void decayWarnThreshold(size_t now)
+          {
+            size_t const since = healthySince.exchange(0);
+            if (since == 0) {
+              return;
+            }
+            size_t healthy = now - since;
+            if (healthy < minHealthToForget) {
+              return;
+            }
+            size_t threshold = warnAboveDelay;
+            while (threshold > minWarnDelay && healthy >= healthToForget * threshold) {
+              healthy -= healthToForget * threshold;
+              threshold = std::max<size_t>(threshold / 2, minWarnDelay);
+            }
+            warnAboveDelay = threshold;
+          }
+        };
+        static SchedulingStats schedulingStats;
+        O2_SIGNPOST_ID_GENERATE(sid, scheduling);
+        if (enough) {
+          stream.id = streamRef;
+          stream.running = true;
+          stream.registry = &mServiceRegistry;
+          schedulingStats.lastScheduled = uv_now(state.loop);
+          schedulingStats.numberOfScheduled++;
+          if (schedulingStats.numberOfUnscheduledSinceLastScheduled != 0) {
+            schedulingStats.healthySince = schedulingStats.lastScheduled.load();
+          }
+          schedulingStats.numberOfUnscheduledSinceLastScheduled = 0;
+          O2_SIGNPOST_EVENT_EMIT(scheduling, sid, "Run", "Enough resources to schedule computation on stream %d", streamRef.index);
+          // Only hand the dispatch to the pool when there is something to
+          // dispatch. Otherwise there is just the housekeeping, which runs here
+          // anyway, and queueing an empty dispatch would wake this loop again on
+          // completion, so that it never sleeps.
+          if (dplEnableMultithreding && ref.get<DataRelayer>().hasDirtySlots()) [[unlikely]] {
+            stream.task = &handle;
+            uv_queue_work(state.loop, stream.task, run_callback, run_completion);
+          } else {
+            run_callback(&handle);
+            run_completion(&handle, 0);
+          }
         } else {
-          O2_SIGNPOST_EVENT_EMIT(scheduling, sid, "Run",
-                                 "Not enough resources to schedule computation on stream %d. %zu consecutive skips%s. Missing:%s. Data is not lost and it will be scheduled again.",
-                                 streamRef.index,
-                                 schedulingStats.numberOfUnscheduledSinceLastScheduled.load(),
-                                 schedInfo.c_str(),
-                                 missingStr.c_str());
+          auto const lastSched = schedulingStats.lastScheduled.load();
+          auto const schedInfo = lastSched ? fmt::format(", last scheduled {} ms ago", uv_now(state.loop) - lastSched) : std::string(", never successfully scheduled");
+          auto const buildMissingInfo = [&]() {
+            auto const& required = spec.resourcePolicy.minRequired;
+            std::string missingInfo;
+            if (required.sharedMemory > 0 && accumulated.sharedMemory < required.sharedMemory) {
+              missingInfo += fmt::format(" shared memory (have {} MB, need {} MB)", accumulated.sharedMemory / 1000000, required.sharedMemory / 1000000);
+            }
+            if (required.timeslices > 0 && accumulated.timeslices < required.timeslices) {
+              missingInfo += fmt::format(" timeslices (have {}, need {})", accumulated.timeslices, required.timeslices);
+            }
+            if (required.cpu > 0 && accumulated.cpu < required.cpu) {
+              missingInfo += fmt::format(" CPU cores (have {}, need {})", accumulated.cpu, required.cpu);
+            }
+            if (required.memory > 0 && accumulated.memory < required.memory) {
+              missingInfo += fmt::format(" memory (have {} MB, need {} MB)", accumulated.memory / 1000000, required.memory / 1000000);
+            }
+            return missingInfo.empty() ? std::string(" (policy: ") + spec.resourcePolicy.name + ")" : " -" + missingInfo;
+          };
+          size_t const now = uv_now(state.loop);
+          schedulingStats.decayWarnThreshold(now);
+          size_t const timeSinceLastScheduled = lastSched ? now - lastSched : 0;
+          // A single skip is the normal cadence of a rate limited reader, so a stall
+          // has to be seen at least twice before it is worth a warning.
+          bool const warn = schedulingStats.numberOfUnscheduledSinceLastScheduled != 0 &&
+                            timeSinceLastScheduled >= schedulingStats.warnAboveDelay;
+          auto const missingStr = buildMissingInfo();
+          if (warn) {
+            schedulingStats.warnAboveDelay = timeSinceLastScheduled * 2;
+            O2_SIGNPOST_EVENT_EMIT_WARN(scheduling, sid, "Run",
+                                        "Not enough resources to schedule computation on stream %d. %zu consecutive skips%s. Missing:%s. Data is not lost and it will be scheduled again.",
+                                        streamRef.index,
+                                        schedulingStats.numberOfUnscheduledSinceLastScheduled.load(),
+                                        schedInfo.c_str(),
+                                        missingStr.c_str());
+          } else {
+            O2_SIGNPOST_EVENT_EMIT(scheduling, sid, "Run",
+                                   "Not enough resources to schedule computation on stream %d. %zu consecutive skips%s. Missing:%s. Data is not lost and it will be scheduled again.",
+                                   streamRef.index,
+                                   schedulingStats.numberOfUnscheduledSinceLastScheduled.load(),
+                                   schedInfo.c_str(),
+                                   missingStr.c_str());
+          }
+          schedulingStats.numberOfUnscheduled++;
+          schedulingStats.numberOfUnscheduledSinceLastScheduled++;
+          ref.get<ComputingQuotaEvaluator>().handleExpired(reportExpiredOffer);
         }
-        schedulingStats.numberOfUnscheduled++;
-        schedulingStats.numberOfUnscheduledSinceLastScheduled++;
-        auto ref = ServiceRegistryRef{mServiceRegistry};
-        ref.get<ComputingQuotaEvaluator>().handleExpired(reportExpiredOffer);
       }
     }
   }
@@ -1577,6 +1680,7 @@ void DataProcessingDevice::Run()
     auto& info = state.inputChannelInfos[ci];
     info.parts.fParts.clear();
   }
+  DataProcessingHelpers::clearInProcessEdges(ref);
   state.transitionHandling = TransitionHandlingState::NoTransition;
 }
 
@@ -1588,8 +1692,8 @@ void DataProcessingDevice::doPrepare(ServiceRegistryRef ref)
   O2_SIGNPOST_ID_FROM_POINTER(dpid, device, &context);
   O2_SIGNPOST_START(device, dpid, "do_prepare", "Starting DataProcessorContext::doPrepare.");
 
-  {
-    ref.get<CallbackService>().call<CallbackService::Id::ClockTick>();
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    ref.forDataProcessor(dp).get<CallbackService>().call<CallbackService::Id::ClockTick>();
   }
   // Whether or not we had something to do.
 
@@ -1604,15 +1708,22 @@ void DataProcessingDevice::doPrepare(ServiceRegistryRef ref)
   auto& spec = ref.get<DeviceSpec const>();
   O2_SIGNPOST_ID_FROM_POINTER(cid, device, state.inputChannelInfos.data());
   O2_SIGNPOST_START(device, cid, "do_prepare", "Reported channel states.");
-  context.allDone = std::any_of(state.inputChannelInfos.begin(), state.inputChannelInfos.end(), [cid](const auto& info) {
-    if (info.channel) {
-      O2_SIGNPOST_EVENT_EMIT(device, cid, "do_prepare", "Input channel %{public}s%{public}s has %zu parts left and is in state %d.",
-                             info.channel->GetName().c_str(), (info.id.value == ChannelIndex::INVALID ? " (non DPL)" : ""), info.parts.fParts.size(), (int)info.state);
-    } else {
-      O2_SIGNPOST_EVENT_EMIT(device, cid, "do_prepare", "External channel %d is in state %d.", info.id.value, (int)info.state);
-    }
-    return (info.parts.fParts.empty() == true && info.state != InputChannelState::Pull);
-  });
+  // Each data processor of the device is done when its own channels are.
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    auto& context = ref.forDataProcessor(dp).get<DataProcessorContext>();
+    context.allDone = std::any_of(state.inputChannelInfos.begin(), state.inputChannelInfos.end(), [cid, dp](const auto& info) {
+      if (info.dataProcessorId != dp) {
+        return false;
+      }
+      if (info.channel) {
+        O2_SIGNPOST_EVENT_EMIT(device, cid, "do_prepare", "Input channel %{public}s%{public}s has %zu parts left and is in state %d.",
+                               info.channel->GetName().c_str(), (info.id.value == ChannelIndex::INVALID ? " (non DPL)" : ""), info.parts.fParts.size(), (int)info.state);
+      } else {
+        O2_SIGNPOST_EVENT_EMIT(device, cid, "do_prepare", "External channel %d is in state %d.", info.id.value, (int)info.state);
+      }
+      return (info.parts.fParts.empty() == true && info.state != InputChannelState::Pull);
+    });
+  }
   O2_SIGNPOST_END(device, cid, "do_prepare", "End report.");
   O2_SIGNPOST_EVENT_EMIT(device, dpid, "do_prepare", "Processing %zu input channels.", spec.inputChannels.size());
   /// Sort channels by oldest possible timeframe and
@@ -1641,8 +1752,16 @@ void DataProcessingDevice::doPrepare(ServiceRegistryRef ref)
   if (context.balancingInputs) {
     static int pipelineLength = DefaultsHelpers::pipelineLength(*ref.get<RawDeviceService>().device()->fConfig);
     static uint64_t ahead = getenv("DPL_MAX_CHANNEL_AHEAD") ? std::atoll(getenv("DPL_MAX_CHANNEL_AHEAD")) : std::max(8, std::min(pipelineLength - 48, pipelineLength / 2));
-    auto newEnd = std::remove_if(pollOrder.begin(), pollOrder.end(), [&infos, limitNew = currentOldest.value + ahead](int a) -> bool {
-      return infos[a].oldestForChannel.value > limitNew;
+    // Channels are balanced against those of the same data processor.
+    std::vector<uint64_t> oldest(dataProcessorCount(ref), currentNewest.value);
+    for (auto& info : infos) {
+      // As for currentOldest, a completed channel with nothing left to relay must not hold back the others.
+      if (info.state != InputChannelState::Completed || info.parts.Size()) {
+        oldest[info.dataProcessorId] = std::min<uint64_t>(oldest[info.dataProcessorId], info.oldestForChannel.value);
+      }
+    }
+    auto newEnd = std::remove_if(pollOrder.begin(), pollOrder.end(), [&infos, &oldest](int a) -> bool {
+      return infos[a].oldestForChannel.value > oldest[infos[a].dataProcessorId] + ahead;
     });
     for (auto it = pollOrder.begin(); it < pollOrder.end(); it++) {
       const auto& channelInfo = state.inputChannelInfos[*it];
@@ -1669,16 +1788,27 @@ void DataProcessingDevice::doPrepare(ServiceRegistryRef ref)
     O2_SIGNPOST_START(device, cid, "channels", "Processing channel %s", info.channel->GetName().c_str());
 
     if (info.state != InputChannelState::Completed && info.state != InputChannelState::Pull) {
-      context.allDone = false;
+      ref.forDataProcessor(info.dataProcessorId).get<DataProcessorContext>().allDone = false;
     }
     if (info.state != InputChannelState::Running) {
       // Remember to flush data if we are not running
       // and there is some message pending.
       if (info.parts.Size()) {
-        DataProcessingDevice::handleData(ref, info);
+        DataProcessingDevice::handleData(ref.forDataProcessor(info.dataProcessorId), info);
       }
       O2_SIGNPOST_END(device, cid, "channels", "Flushing channel %s which is in state %d and has %zu parts still pending.",
                       info.channel->GetName().c_str(), (int)info.state, info.parts.Size());
+      continue;
+    }
+    if (info.inProcessEdge != -1) {
+      // Another data processor of this device sends on it: no socket to read.
+      if (DataProcessingHelpers::receiveInProcess(ref, info)) {
+        state.lastActiveDataProcessor.store(&context);
+      }
+      if (info.parts.Size()) {
+        DataProcessingDevice::handleData(ref.forDataProcessor(info.dataProcessorId), info);
+      }
+      O2_SIGNPOST_END(device, cid, "channels", "Done processing in-process channel %{public}s (%d).", info.channel->GetName().c_str(), info.id.value);
       continue;
     }
     if (info.channel == nullptr) {
@@ -1733,7 +1863,7 @@ void DataProcessingDevice::doPrepare(ServiceRegistryRef ref)
       }
 
       if (info.parts.Size() >= 0) {
-        DataProcessingDevice::handleData(ref, info);
+        DataProcessingDevice::handleData(ref.forDataProcessor(info.dataProcessorId), info);
         // Receiving data counts as activity now, so that
         // We can make sure we process all the pending
         // messages without hanging on the uv_run.
@@ -1811,12 +1941,21 @@ void DataProcessingDevice::doHousekeeping(ServiceRegistryRef ref)
   // callback and return false. Notice that what happens next is actually
   // dependent on the callback, not something which is controlled by the
   // framework itself.
-  if (context.allDone == true && state.streaming == StreamingState::Streaming) {
+  // When the device runs several data processors, each of them ends when its
+  // own inputs do, and the device when the last of them does.
+  short processors = dataProcessorCount(ref);
+  bool endOfStream = context.allDone == true && state.streaming == StreamingState::Streaming && context.endOfStreamDone == false;
+  bool last = true;
+  for (short dp = 0; dp < processors; ++dp) {
+    auto& other = ref.forDataProcessor(dp).get<DataProcessorContext>();
+    last &= &other == &context || other.endOfStreamDone;
+  }
+  if (endOfStream && last) {
     DataProcessingHelpers::switchState(ref, StreamingState::EndOfStreaming);
     state.lastActiveDataProcessor = &context;
   }
 
-  if (state.streaming == StreamingState::EndOfStreaming) {
+  if ((state.streaming == StreamingState::EndOfStreaming || endOfStream) && context.endOfStreamDone == false) {
     O2_SIGNPOST_EVENT_EMIT(device, dpid, "state", "We are in EndOfStreaming. Flushing queues.");
     // We keep processing data until we are Idle.
     // FIXME: not sure this is the correct way to drain the queues, but
@@ -1863,19 +2002,31 @@ void DataProcessingDevice::doHousekeeping(ServiceRegistryRef ref)
 
     EndOfStreamContext eosContext{ref, ref.get<DataAllocator>()};
 
+    auto shared = context.sharedDispatchMutex ? std::unique_lock{*context.sharedDispatchMutex} : std::unique_lock<std::mutex>{};
     context.preEOSCallbacks(eosContext);
     streamContext.preEOSCallbacks(eosContext);
     ref.get<CallbackService>().call<CallbackService::Id::EndOfStream>(eosContext);
     streamContext.postEOSCallbacks(eosContext);
     context.postEOSCallbacks(eosContext);
+    shared = {};
 
     dropAndAnnounceBeforeEndOfStream(ref);
     for (auto& channel : spec.outputChannels) {
+      // The device's channels are those of all its data processors.
+      auto ours = [&channel](auto const& route) { return route.channel == channel.name; };
+      if (processors > 1 && std::ranges::none_of(spec.outputs, ours) && std::ranges::none_of(spec.forwards, ours)) {
+        continue;
+      }
       O2_SIGNPOST_EVENT_EMIT(device, dpid, "state", "Sending end of stream to %{public}s.", channel.name.c_str());
       DataProcessingHelpers::sendEndOfStream(ref, channel);
     }
     // This is needed because the transport is deleted before the device.
     relayer.clear();
+    context.endOfStreamDone = true;
+    if (state.streaming != StreamingState::EndOfStreaming) {
+      state.lastActiveDataProcessor = &context;
+      return;
+    }
     DataProcessingHelpers::switchState(ref, StreamingState::Idle);
     // In case  we should process, note the data processor responsible for it
     if (shouldProcess) {
@@ -1903,7 +2054,9 @@ void DataProcessingDevice::doHousekeeping(ServiceRegistryRef ref)
 void DataProcessingDevice::ResetTask()
 {
   ServiceRegistryRef ref{mServiceRegistry};
-  ref.get<DataRelayer>().clear();
+  for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
+    ref.forDataProcessor(dp).get<DataRelayer>().clear();
+  }
   auto& deviceContext = ref.get<DeviceContext>();
   // If the signal handler is there, we should
   // hide the registry from it, so that we do not
@@ -2250,7 +2403,7 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
       info.oldestForChannel = {oldestPossibleTimeslice};
       auto& context = ref.get<DataProcessorContext>();
       context.domainInfoUpdatedCallback(ref, oldestPossibleTimeslice, info.id);
-      ref.get<CallbackService>().call<CallbackService::Id::DomainInfoUpdated>((ServiceRegistryRef)*context.registry, (size_t)oldestPossibleTimeslice, (ChannelIndex)info.id);
+      ref.get<CallbackService>().call<CallbackService::Id::DomainInfoUpdated>(ServiceRegistryRef{ref}, (size_t)oldestPossibleTimeslice, (ChannelIndex)info.id);
       state.lastActiveDataProcessor = &context;
     }
     auto it = std::remove_if(parts.fParts.begin(), parts.fParts.end(), [](auto& msg) -> bool { return msg.get() == nullptr; });
@@ -2259,7 +2412,7 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
     if (info.channelType == ChannelAccountingType::DPL && info.state == InputChannelState::Completed && parts.Size() == 0) {
       auto& context = ref.get<DataProcessorContext>();
       context.domainInfoUpdatedCallback(ref, info.oldestForChannel.value, info.id);
-      ref.get<CallbackService>().call<CallbackService::Id::DomainInfoUpdated>((ServiceRegistryRef)*context.registry, (size_t)info.oldestForChannel.value, (ChannelIndex)info.id);
+      ref.get<CallbackService>().call<CallbackService::Id::DomainInfoUpdated>(ServiceRegistryRef{ref}, (size_t)info.oldestForChannel.value, (ChannelIndex)info.id);
     }
     if (parts.fParts.size()) {
       LOG(debug) << parts.fParts.size() << " messages backpressured";
@@ -2512,6 +2665,7 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
   // With a thread pool the loop and several pool threads can all get here for the
   // same processor, and user code expects its callbacks one at a time and in
   // order. So one dispatch at a time, from picking what is ready to the end.
+  auto shared = context.sharedDispatchMutex ? std::unique_lock{*context.sharedDispatchMutex} : std::unique_lock<std::mutex>{};
   std::scoped_lock dispatch(context.dispatchMutex);
   // Only what is ready now: the end-of-stream drain calls this in a loop with the
   // same vector, and whatever the last call dispatched has been consumed since.

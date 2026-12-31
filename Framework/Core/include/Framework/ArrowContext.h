@@ -17,6 +17,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <fairmq/FwdDecls.h>
@@ -130,6 +131,12 @@ class ArrowContext
     return mMessagesDestroyed;
   }
 
+  /// The bytes and messages sent since the last time this was called.
+  std::pair<int64_t, int64_t> newlySent()
+  {
+    return {mBytesSent - std::exchange(mBytesReported, mBytesSent), mMessagesCreated - std::exchange(mMessagesReported, mMessagesCreated)};
+  }
+
  private:
   FairMQDeviceProxy& mProxy;
   Messages mMessages;
@@ -137,6 +144,8 @@ class ArrowContext
   size_t mBytesDestroyed = 0;
   size_t mMessagesCreated = 0;
   size_t mMessagesDestroyed = 0;
+  size_t mBytesReported = 0;
+  size_t mMessagesReported = 0;
   size_t mRateLimit = 0;
 };
 

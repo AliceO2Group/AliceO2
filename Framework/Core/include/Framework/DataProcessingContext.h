@@ -37,6 +37,9 @@ struct DataProcessorContext {
   DataProcessorContext() = default;
 
   std::atomic<bool> allDone = false;
+  /// Whether its end of stream was handled, when the device runs several
+  /// data processors and they end one after the other.
+  bool endOfStreamDone = false;
   /// Latest run number we processed globally for this DataProcessor.
   int64_t lastRunNumberProcessed = -1;
 
@@ -59,6 +62,10 @@ struct DataProcessorContext {
   /// callbacks, so that a processor never runs its callbacks on two threads at
   /// once, and runs them in the order they were picked.
   std::mutex dispatchMutex;
+  /// Held as well when the device runs other data processors and they are not
+  /// all labelled thread-safe, so that only one of them runs its callbacks at a
+  /// time. Null otherwise.
+  std::mutex* sharedDispatchMutex = nullptr;
   std::vector<ExpirationHandler> expirationHandlers;
   AlgorithmSpec::InitCallback init;
   AlgorithmSpec::ProcessCallback statefulProcess;

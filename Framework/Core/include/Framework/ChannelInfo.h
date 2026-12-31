@@ -66,6 +66,9 @@ struct InputChannelInfo {
   int pollerIndex = -1;
   /// The data processor of the device which receives on this channel.
   short dataProcessorId = 0;
+  /// Index in DeviceContext::inProcessEdges when another data processor of the
+  /// device sends on it, -1 when it is received through the channel.
+  short inProcessEdge = -1;
 };
 
 struct SendingPolicy;
