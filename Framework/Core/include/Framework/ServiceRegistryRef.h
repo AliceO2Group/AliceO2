@@ -73,6 +73,17 @@ class ServiceRegistryRef
     return mSalt.streamId == ServiceRegistry::GLOBAL_CONTEXT_SALT.streamId;
   }
 
+  [[nodiscard]] ServiceRegistry::Salt salt() const
+  {
+    return mSalt;
+  }
+
+  /// The same stream, as seen by another data processor of the device.
+  [[nodiscard]] ServiceRegistryRef forDataProcessor(short dataProcessorId) const
+  {
+    return ServiceRegistryRef{mRegistry, ServiceRegistry::streamSalt(mSalt.streamId, dataProcessorId)};
+  }
+
   /// Check if service of type T is currently active.
   template <typename T>
     requires(std::is_const_v<T> == false)

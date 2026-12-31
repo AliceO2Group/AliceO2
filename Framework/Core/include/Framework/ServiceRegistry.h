@@ -130,9 +130,10 @@ struct ServiceRegistry {
   static constexpr uint64_t valueFromKey(Key key) { return ((uint64_t)key.typeHash.hash) << 32 | ((uint64_t)valueFromSalt(key.salt)); }
 
   /// The maximum distance a entry can be from the optimal slot.
-  constexpr static int32_t MAX_DISTANCE = 8;
-  /// The number of slots in the hashmap.
-  constexpr static uint32_t MAX_SERVICES = 256;
+  constexpr static int32_t MAX_DISTANCE = 16;
+  /// The number of slots in the hashmap: enough for four data processors
+  /// sharing a device, with eight streams each.
+  constexpr static uint32_t MAX_SERVICES = 4096;
   /// The mask to use to calculate the initial slot id.
   constexpr static uint32_t MAX_SERVICES_MASK = MAX_SERVICES - 1;
 
@@ -158,11 +159,12 @@ struct ServiceRegistry {
   /// not bonded to a specific stream, e.g. the
   /// name of the data processor, its inputs and outputs,
   /// it's algorithm.
-  static Salt dataProcessorSalt(short /* dataProcessorId */)
+  /// Data processor 0 is the device itself, so that a device running a single
+  /// data processor keeps everything at the global salt. Lookups for any other
+  /// data processor fall back to the device's services.
+  static Salt dataProcessorSalt(short dataProcessorId)
   {
-    // FIXME: old behaviour for now
-    // return {0, dataProcessorId};
-    return GLOBAL_CONTEXT_SALT;
+    return {0, dataProcessorId};
   }
 
   /// A salt which is specific to a given stream.
@@ -170,8 +172,6 @@ struct ServiceRegistry {
   /// itself, e.g. the currently processed time frame by a given stream.
   static Salt streamSalt(short streamId, short dataProcessorId)
   {
-    // FIXME: old behaviour for now
-    // return {streamId, dataProcessorId};
     return {streamId, dataProcessorId};
   }
 
@@ -186,8 +186,10 @@ struct ServiceRegistry {
     //
     // Widening the table does not help on its own: the mask stays below bit 16
     // until MAX_SERVICES passes 65536.
+    // The data processor is spread the same way, so that the services of data
+    // processor 1 do not all land next to those of data processor 0.
     uint32_t mixed = static_cast<uint32_t>(static_cast<uint16_t>(salt.streamId)) * 0x9E3779B9u ^
-                     static_cast<uint32_t>(static_cast<uint16_t>(salt.dataProcessorId));
+                     static_cast<uint32_t>(static_cast<uint16_t>(salt.dataProcessorId)) * 0x85EBCA6Bu;
     return InstanceId{type.hash ^ mixed};
   }
 
