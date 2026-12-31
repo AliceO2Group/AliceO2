@@ -20,6 +20,8 @@
 // as soon as each is made, so that one callback sends more than the edge holds.
 // With --stop-after N, processor (relay with --chain) calls endOfStream() at its
 // Nth message: only it ends early, those which send to it do not.
+// With --quit-at-eos each calls readyToQuit(Me) at its end of stream, and the slow
+// ones take 5 ms, so that they still have messages when the others end.
 // With --expect-options LINES each must see the values of its options which are
 // in LINES, e.g. "processor: a 1 0,consumer: b 2 1 c,"
 // With --extra-service consumer, and relay with --chain, need a service of the
@@ -67,6 +69,7 @@ void customize(std::vector<o2::framework::ConfigParamSpec>& options)
   options.push_back({"burst", o2::framework::VariantType::Int, 0, {"more messages from processor to relay for each one"}});
   options.push_back({"slow", o2::framework::VariantType::String, "", {"processors which take 1 ms per message"}});
   options.push_back({"stop-after", o2::framework::VariantType::Int, 0, {"messages after which processor, or relay, asks for its end of stream"}});
+  options.push_back({"quit-at-eos", o2::framework::VariantType::Bool, false, {"each is ready to quit at its end of stream"}});
   options.push_back({"expect-options", o2::framework::VariantType::String, "", {"the options processor and consumer must see"}});
   options.push_back({"extra-service", o2::framework::VariantType::Bool, false, {"those after processor need a service of their device"}});
   options.push_back({"slicing-cache", o2::framework::VariantType::Bool, false, {"consumer has the services of an analysis task"}});
@@ -87,6 +90,7 @@ constexpr int nMessages = 200;
 std::string slow;
 std::string stopping;
 int stopAfter = 0;
+bool quitAtEos = false;
 bool extraService = false;
 bool slicingCache = false;
 bool tables = false;
@@ -157,6 +161,9 @@ struct Tally {
         LOGP(error, "MUXTEST {} expected {} tables created and {} destroyed, got {} and {}", who, 2 * expected, expected, created, destroyed);
       }
     }
+    if (quitAtEos) {
+      control.readyToQuit(QuitRequest::Me);
+    }
   }
 };
 
@@ -187,7 +194,7 @@ AlgorithmSpec tallying(char const* who, o2::header::DataDescription forward = {}
         return;
       }
       if (slow) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(quitAtEos ? 5 : 1));
       }
       auto value = pc.inputs().get<int>("in");
       tally->ran.emplace_back(start, now(), value);
@@ -236,6 +243,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& config)
   if (stopAfter > 0) {
     stopping = chain ? "relay" : "processor";
   }
+  quitAtEos = config.options().get<bool>("quit-at-eos");
   extraService = config.options().get<bool>("extra-service");
   slicingCache = config.options().get<bool>("slicing-cache");
   tables = config.options().get<bool>("tables");

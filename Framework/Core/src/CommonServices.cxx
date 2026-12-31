@@ -465,7 +465,7 @@ o2::framework::ServiceSpec CommonServices::dataSender()
       auto& dataSender = *reinterpret_cast<DataSender*>(service);
       // If the quit was requested, the post dispatching can still happen
       // but with an empty set of data.
-      if (ctx.services().get<DeviceState>().quitRequested == false) {
+      if (ctx.services().get<DeviceState>().quitRequested == false && ctx.services().get<DataProcessorContext>().quitRequested == false) {
         dataSender.verifyMissingSporadic();
       } },
     .kind = ServiceKind::Serial};

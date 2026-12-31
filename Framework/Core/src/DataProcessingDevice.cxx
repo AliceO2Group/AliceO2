@@ -1268,6 +1268,7 @@ void DataProcessingDevice::PreRun()
       auto& dpContext = ref.forDataProcessor(dp).get<DataProcessorContext>();
       dpContext.endOfStreamDone = false;
       dpContext.endOfStreamRequested = false;
+      dpContext.quitRequested = false;
       dpContext.preStartCallbacks(ref.forDataProcessor(dp));
     }
     for (auto& stream : mStreams) {
@@ -2851,7 +2852,7 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
             return false;
         }
       };
-      if (state.quitRequested == false) {
+      if (state.quitRequested == false && context.quitRequested == false) {
         {
           // Callbacks from services
           dpContext.preProcessingCallbacks(processContext);

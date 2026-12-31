@@ -551,6 +551,13 @@ add_test(NAME test_Framework_test_MuxedProcessorsStopChain
 set_tests_properties(test_Framework_test_MuxedProcessorsStopChain PROPERTIES
                      LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,relay,consumer"
                      PASS_REGULAR_EXPRESSION "MUXTEST processor count=200 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
+# One which is ready to quit does not stop the processing of the others. With a
+# pool and a slow consumer, so that it still has messages when processor ends.
+add_test(NAME test_Framework_test_MuxedProcessorsQuit
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --quit-at-eos --slow consumer --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsQuit PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer;DPL_THREADPOOL_SIZE=4"
+                     PASS_REGULAR_EXPRESSION "MUXTEST consumer count=200 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
 # Each sees the options it would see in a device of its own: that is the first of each pair.
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/muxed-options.json [[{"processor": {"shared": "p", "number": "3"}, "consumer": {"shared": "c", "number": "4", "extra": "e"}}]])
 foreach(group "" "processor,consumer")

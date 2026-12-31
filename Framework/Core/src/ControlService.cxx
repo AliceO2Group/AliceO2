@@ -57,10 +57,22 @@ void ControlService::readyToQuit(QuitRequest what)
       mDeviceState.quitRequested = true;
       mDriverClient.tell("CONTROL_ACTION: READY_TO_QUIT_ALL");
       break;
-    case QuitRequest::Me:
-      mDeviceState.quitRequested = true;
+    case QuitRequest::Me: {
+      // A shared device is ready once all its data processors are.
+      auto others = mRegistry.forDataProcessor(0).get<DeviceSpec const>().processors.size();
+      if (others != 0) {
+        mRegistry.get<DataProcessorContext>().quitRequested = true;
+        for (size_t dp = 0; dp <= others; ++dp) {
+          if (!mRegistry.forDataProcessor(dp).get<DataProcessorContext>().quitRequested) {
+            return;
+          }
+        }
+      } else {
+        mDeviceState.quitRequested = true;
+      }
       mDriverClient.tell("CONTROL_ACTION: READY_TO_QUIT_ME");
       break;
+    }
   }
 }
 
