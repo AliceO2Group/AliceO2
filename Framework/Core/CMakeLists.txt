@@ -564,6 +564,12 @@ add_test(NAME test_Framework_test_MuxedProcessorsCallbacks
 set_tests_properties(test_Framework_test_MuxedProcessorsCallbacks PROPERTIES
                      LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer"
                      PASS_REGULAR_EXPRESSION "MUXTEST consumer count=200 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
+# What relay sends to the shared device and gets from it would block both.
+add_test(NAME test_Framework_test_MuxedProcessorsCycle
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --chain --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsCycle PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer"
+                     PASS_REGULAR_EXPRESSION "Cannot share devices: processor,consumer -> relay -> processor,consumer")
 # Each sees the options it would see in a device of its own: that is the first of each pair.
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/muxed-options.json [[{"processor": {"shared": "p", "number": "3"}, "consumer": {"shared": "c", "number": "4", "extra": "e"}}]])
 foreach(group "" "processor,consumer")

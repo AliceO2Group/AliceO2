@@ -1926,6 +1926,67 @@ std::string DeviceSpecHelpers::reworkTimeslicePlaceholder(std::string const& str
   return fmt;
 }
 
+// Data processors which share a device and get back, through another device, what
+// they send: each of the two devices would block sending to the other. Looks at
+// all of them at once, as groups which are fine alone can make a cycle together.
+static void refuseCycles(std::vector<DeviceSpec> const& devices)
+{
+  struct Edge {
+    size_t from;
+    size_t to;
+    std::string_view channel;
+  };
+  std::unordered_map<std::string_view, size_t> receivers;
+  for (size_t di = 0; di < devices.size(); ++di) {
+    for (auto& channel : devices[di].inputChannels) {
+      receivers[channel.name] = di;
+    }
+  }
+  // Not those inside a device, whose receiving end was renamed.
+  std::vector<Edge> edges;
+  for (size_t di = 0; di < devices.size(); ++di) {
+    for (auto& channel : devices[di].outputChannels) {
+      if (auto receiver = receivers.find(channel.name); receiver != receivers.end()) {
+        edges.push_back({di, receiver->second, channel.name});
+      }
+    }
+  }
+  // Remove whatever is not after a cycle.
+  for (bool removed = true; removed;) {
+    std::vector<bool> receives(devices.size());
+    for (auto& edge : edges) {
+      receives[edge.to] = true;
+    }
+    removed = std::erase_if(edges, [&receives](Edge const& edge) { return !receives[edge.from]; }) != 0;
+  }
+  if (edges.empty()) {
+    return;
+  }
+  // Going back from any of those left ends up in a cycle.
+  std::vector<Edge> cycle{edges.front()};
+  auto closing = cycle.end();
+  while ((closing = std::ranges::find(cycle, cycle.back().from, &Edge::to)) == cycle.end()) {
+    cycle.push_back(*std::ranges::find(edges, cycle.back().from, &Edge::to));
+  }
+  cycle.erase(cycle.begin(), closing);
+  std::ranges::reverse(cycle);
+  std::ranges::rotate(cycle, std::ranges::find_if(cycle, [&devices](Edge const& edge) { return !devices[edge.from].processors.empty(); }));
+  auto describe = [](DeviceSpec const& device) {
+    auto names = device.id;
+    for (auto& member : device.processors) {
+      names += "," + member.id;
+    }
+    return names;
+  };
+  auto path = describe(devices[cycle.front().from]);
+  std::string channels;
+  for (auto& edge : cycle) {
+    path += " -> " + describe(devices[edge.to]);
+    channels += fmt::format("{}{}", channels.empty() ? "" : ", ", edge.channel);
+  }
+  throw runtime_error_f("Cannot share devices: %s (%s). Add what is in between to the group or split it.", path.c_str(), channels.c_str());
+}
+
 void DeviceSpecHelpers::muxDevices(std::vector<DeviceSpec>& devices, std::string_view groups, std::vector<DataProcessorInfo> const& infos, bool o2control)
 {
   // The profiling policies measure what goes through the channels, and what
@@ -2070,6 +2131,9 @@ void DeviceSpecHelpers::muxDevices(std::vector<DeviceSpec>& devices, std::string
     for (auto position : others) {
       devices.erase(devices.begin() + position);
     }
+  }
+  if (!groups.empty()) {
+    refuseCycles(devices);
   }
 }
 

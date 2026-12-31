@@ -74,7 +74,8 @@ struct DeviceSpecHelpers {
   /// with the name of its first member, running all of them. Empty does nothing.
   /// What goes between two members of a group is handed over in process; a
   /// member which sends on such an edge with a non-default policy is refused.
-  /// So are groups whose members have different executables or arguments in @a infos,
+  /// So are groups which make a cycle between devices, forwarding included, and
+  /// those whose members have different executables or arguments in @a infos,
   /// differ in being expendable, or need resource offers without being first.
   /// With @a o2control two members cannot talk to each other.
   /// Only data processors labelled "shareable" can be grouped; they run

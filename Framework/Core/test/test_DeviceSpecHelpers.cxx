@@ -368,6 +368,39 @@ TEST_CASE("Check validity of the workflow")
   REQUIRE_THROWS(DeviceSpecHelpers::validate(workflow4));
 }
 
+TEST_CASE("Devices which share cannot be in a cycle")
+{
+  // The channels as DPL would make them, forwarding included.
+  using Channels = std::vector<std::string>;
+  auto device = [](std::string const& name, Channels const& from, Channels const& to) {
+    DeviceSpec spec{.name = name, .id = name, .maxInputTimeslices = 1, .labels = {{"shareable"}}};
+    for (auto& other : from) {
+      spec.inputChannels.push_back({.name = "from_" + other + "_to_" + name});
+    }
+    for (auto& other : to) {
+      spec.outputChannels.push_back({.name = "from_" + name + "_to_" + other});
+    }
+    return spec;
+  };
+  // P is read by all of A, B and C: each forwards it to the next one.
+  std::vector<DeviceSpec> chain{device("P", {}, {"A"}), device("A", {"P"}, {"B"}), device("B", {"A"}, {"C"}), device("C", {"B"}, {})};
+  auto adjacent = chain;
+  REQUIRE_NOTHROW(DeviceSpecHelpers::muxDevices(adjacent, "A,B"));
+  auto whole = chain;
+  REQUIRE_NOTHROW(DeviceSpecHelpers::muxDevices(whole, "A,B,C"));
+  REQUIRE(whole.size() == 2);
+  REQUIRE_THROWS_AS(DeviceSpecHelpers::muxDevices(chain, "A,C"), RuntimeErrorRef);
+
+  // A -> B and C -> D: each group is fine alone, but not both.
+  std::vector<DeviceSpec> pairs{device("P", {}, {"A", "C"}), device("A", {"P"}, {"B"}), device("B", {"A"}, {}),
+                                device("C", {"P"}, {"D"}), device("D", {"C"}, {})};
+  for (auto* alone : {"A,D", "B,C"}) {
+    auto devices = pairs;
+    REQUIRE_NOTHROW(DeviceSpecHelpers::muxDevices(devices, alone));
+  }
+  REQUIRE_THROWS_AS(DeviceSpecHelpers::muxDevices(pairs, "A,D;B,C"), RuntimeErrorRef);
+}
+
 TEST_CASE("Devices which share keep their own options")
 {
   std::vector<DeviceSpec> devices;
