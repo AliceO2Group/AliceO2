@@ -108,4 +108,24 @@ TEST_CASE("TestCCDBConfigurableParamCache")
   CHECK(TestParam::sInstanceDeleted == false);
   REQUIRE(param.iValue == 3);
   REQUIRE(cache.matcherToEntry.begin()->second.obj == &param);
+
+  // Another cache of the device, still at the previous version, puts that one in
+  // the singleton: each gets its own version back, without being told again.
+  ObjectCache otherCache{cache.shared};
+  auto other = ref.forDataProcessor(1);
+  registry.registerService(ServiceRegistryHelpers::handleForService<ObjectCache>(&otherCache), other.salt());
+  InputRecord otherRecord{schema, span, other};
+  select(1);
+  otherRecord.get<TestParam*>("p");
+  REQUIRE(param.iValue == 2);
+  REQUIRE(deserialised == 5);
+  for (int i = 0; i < 2; ++i) {
+    select(2);
+    record.get<TestParam*>("p");
+    CHECK(param.iValue == 3);
+    select(1);
+    otherRecord.get<TestParam*>("p");
+    CHECK(param.iValue == 2);
+  }
+  CHECK(deserialised == 5);
 }

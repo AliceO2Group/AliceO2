@@ -34,6 +34,7 @@
 #include <cassert>
 #include <memory>
 #include <type_traits>
+#include <utility>
 #include <concepts>
 #include <span>
 
@@ -433,9 +434,19 @@ class InputRecord
         auto& cache = mRegistry.get<ObjectCache>();
         std::scoped_lock lock(cache.mutex);
         auto& callbacks = mRegistry.get<CallbackService>();
+        auto deserialise = [&]() {
+          std::unique_ptr<ValueT const, Deleter<ValueT const>> owned(DataRefUtils::as<CCDBSerialized<ValueT>>(ref).release(), isOwned); // deleted if a callback throws
+          if constexpr (!isOwned) {
+            auto previous = std::exchange(cache.shared.params[path], id);
+            if (previous.value != 0 && previous != id && cache.shared.dispatches > 1) {
+              LOGP(warning, "{} was updated while other timeslices are being processed in this device: if they use it, they may see either version", path);
+            }
+          }
+          return owned;
+        };
         auto cacheEntry = cache.matcherToEntry.find(path);
         if (cacheEntry == cache.matcherToEntry.end()) {
-          std::unique_ptr<ValueT const, Deleter<ValueT const>> owned(DataRefUtils::as<CCDBSerialized<ValueT>>(ref).release(), isOwned); // deleted if a callback throws
+          auto owned = deserialise();
           void* obj = (void*)owned.get();
           callbacks.call<CallbackService::Id::CCDBDeserialised>((ConcreteDataMatcher&)matcher, (void*)obj);
           cache.matcherToEntry.emplace(path, ObjectCache::Entry{id, obj});
@@ -446,6 +457,10 @@ class InputRecord
         auto& entry = cacheEntry->second;
         // The id in the cache is the same, let's simply return it.
         if (entry.id.value == id.value) {
+          // Unless it is a ConfigurableParam which another cache has put a different one in since.
+          if (!isOwned && cache.shared.params[path] != id) {
+            deserialise();
+          }
           std::unique_ptr<ValueT const, Deleter<ValueT const>> result((ValueT const*)entry.obj, false);
           LOGP(debug, "Returning cached entry {} for {} ({})", id.value, path, (void*)result.get());
           return result;
@@ -457,7 +472,7 @@ class InputRecord
         // The id in the cache is different. Deserialise and run the callbacks first, so that if
         // either throws the entry still holds the previous object. Then replace it, and destroy
         // it once no dispatch can still be using it.
-        std::unique_ptr<ValueT const, Deleter<ValueT const>> owned(DataRefUtils::as<CCDBSerialized<ValueT>>(ref).release(), isOwned);
+        auto owned = deserialise();
         void* obj = (void*)owned.get();
         callbacks.call<CallbackService::Id::CCDBDeserialised>((ConcreteDataMatcher&)matcher, (void*)obj);
         LOGP(info, "Replacing cached entry {} with {} for {} ({})", entry.id.value, id.value, path, obj);
