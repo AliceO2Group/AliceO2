@@ -148,7 +148,7 @@ bool DataProcessingDevice::isDataProcessorService(ServiceSpec const& service)
   // FIXME: this belongs in the kind of the service, once the services which
   // are about the device are marked as such.
   static const std::vector<std::string_view> perProcessor{"data-processing-context", "timesliceindex", "parallel", "callbacks", "datarelayer",
-                                                          "fairmq-device-proxy", "datasender", "ccdb-support", "decongestion", "arrow-slicing-cache-def", "arrow-backend"};
+                                                          "fairmq-device-proxy", "datasender", "ccdb-support", "decongestion", "arrow-slicing-cache-def", "arrow-backend", "control"};
   return service.kind == ServiceKind::Stream || std::ranges::find(perProcessor, service.name) != perProcessor.end();
 }
 
@@ -1267,6 +1267,7 @@ void DataProcessingDevice::PreRun()
     for (short dp = 0; dp < dataProcessorCount(ref); ++dp) {
       auto& dpContext = ref.forDataProcessor(dp).get<DataProcessorContext>();
       dpContext.endOfStreamDone = false;
+      dpContext.endOfStreamRequested = false;
       dpContext.preStartCallbacks(ref.forDataProcessor(dp));
     }
     for (auto& stream : mStreams) {
@@ -1448,9 +1449,13 @@ void DataProcessingDevice::Run()
       }
       auto& queue = ref.get<AsyncQueue>();
       auto oldestPossibleTimeslice = relayer.getOldestPossibleOutput();
+      if (dataProcessorCount(ref) > 1 && ref.get<DataProcessorContext>().endOfStreamDone) {
+        oldestPossibleTimeslice.timeslice.value = TimesliceId::INVALID;
+      }
       for (short dp = 1; dp < dataProcessorCount(ref); ++dp) {
         auto other = ref.forDataProcessor(dp).get<DataRelayer>().getOldestPossibleOutput();
-        if (other.timeslice.value < oldestPossibleTimeslice.timeslice.value) {
+        // One which ended does not move anymore, and must not hold back what the others queue.
+        if (!ref.forDataProcessor(dp).get<DataProcessorContext>().endOfStreamDone && other.timeslice.value < oldestPossibleTimeslice.timeslice.value) {
           oldestPossibleTimeslice = other;
         }
       }
@@ -1942,9 +1947,9 @@ void DataProcessingDevice::doHousekeeping(ServiceRegistryRef ref)
   // dependent on the callback, not something which is controlled by the
   // framework itself.
   // When the device runs several data processors, each of them ends when its
-  // own inputs do, and the device when the last of them does.
+  // own inputs do or when it asks to, and the device when the last of them does.
   short processors = dataProcessorCount(ref);
-  bool endOfStream = context.allDone == true && state.streaming == StreamingState::Streaming && context.endOfStreamDone == false;
+  bool endOfStream = (context.allDone || context.endOfStreamRequested) && state.streaming == StreamingState::Streaming && context.endOfStreamDone == false;
   bool last = true;
   for (short dp = 0; dp < processors; ++dp) {
     auto& other = ref.forDataProcessor(dp).get<DataProcessorContext>();
@@ -1973,7 +1978,7 @@ void DataProcessingDevice::doHousekeeping(ServiceRegistryRef ref)
         relayer.processDanglingInputs(context.expirationHandlers, ref, false);
       }
       // No input can arrive anymore, so an ordered consumer must not wait for the timeslices it misses.
-      if (!shouldProcess || !decongestion.orderedCompletionPolicyActive) {
+      if (!shouldProcess || !decongestion.orderedCompletionPolicyActive || context.endOfStreamRequested) {
         break;
       }
       auto& index = ref.get<TimesliceIndex>();
@@ -2133,6 +2138,13 @@ void DataProcessingDevice::handleData(ServiceRegistryRef ref, InputChannelInfo& 
   // associated with the same interval. We will simply use "handle_data" as
   // the category.
   O2_SIGNPOST_ID_FROM_POINTER(cid, device, &info);
+
+  // It asked for its end of stream before its inputs ended: discard the rest, or
+  // whoever sends it would block, for good if in the same device.
+  if (context.endOfStreamRequested && context.endOfStreamDone) {
+    info.parts.fParts.clear();
+    return;
+  }
 
   // This is how we validate inputs. I.e. we try to enforce the O2 Data model
   // and we do a few stats. We bind parts as a lambda captured variable, rather
@@ -2667,6 +2679,10 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
   // order. So one dispatch at a time, from picking what is ready to the end.
   auto shared = context.sharedDispatchMutex ? std::unique_lock{*context.sharedDispatchMutex} : std::unique_lock<std::mutex>{};
   std::scoped_lock dispatch(context.dispatchMutex);
+  // As in a device of its own: what else is ready when it asks is not processed.
+  if (context.endOfStreamRequested) {
+    return false;
+  }
   // Only what is ready now: the end-of-stream drain calls this in a loop with the
   // same vector, and whatever the last call dispatched has been consumed since.
   completed.clear();
@@ -2859,7 +2875,11 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
           O2_SIGNPOST_EVENT_EMIT(device, pcid, "device", "Skipping processing because we are discarding.");
         } else {
           O2_SIGNPOST_EVENT_EMIT(device, pcid, "device", "No processing callback provided. Switching to %{public}s.", "Idle");
-          DataProcessingHelpers::switchState(ref, StreamingState::Idle);
+          if (dataProcessorCount(ref) > 1) {
+            context.endOfStreamRequested = true;
+          } else {
+            DataProcessingHelpers::switchState(ref, StreamingState::Idle);
+          }
         }
         if (shouldProcess(action)) {
           auto& timingInfo = ref.get<TimingInfo>();
@@ -2944,8 +2964,9 @@ bool DataProcessingDevice::tryDispatchComputation(ServiceRegistryRef ref, std::v
   ref.get<TimesliceIndex>().markAsDispatching({TimesliceId::INVALID}, dispatching);
   O2_SIGNPOST_END(device, sid, "device", "Start processing ready actions");
 
-  // We now broadcast the end of stream if it was requested
-  if (state.streaming == StreamingState::EndOfStreaming && !drainingAtEndOfStream) {
+  // We now broadcast the end of stream if it was requested. Not in a shared
+  // device, where each data processor ends on its own, in doHousekeeping.
+  if (state.streaming == StreamingState::EndOfStreaming && !drainingAtEndOfStream && dataProcessorCount(ref) == 1) {
     LOGP(detail, "Broadcasting end of stream");
     dropAndAnnounceBeforeEndOfStream(ref);
     for (auto& channel : spec.outputChannels) {

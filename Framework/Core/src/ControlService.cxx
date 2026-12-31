@@ -10,6 +10,7 @@
 // or submit itself to any jurisdiction.
 #include "Framework/ControlService.h"
 #include "Framework/DriverClient.h"
+#include "Framework/DataProcessingContext.h"
 #include "Framework/DeviceSpec.h"
 #include "Framework/DeviceState.h"
 #include "Framework/ServiceRegistry.h"
@@ -35,6 +36,11 @@ ControlService::ControlService(ServiceRegistryRef registry, DeviceState& deviceS
 void ControlService::endOfStream()
 {
   std::scoped_lock lock(mMutex);
+  // In a shared device, only that of the data processor which asks.
+  if (!mRegistry.forDataProcessor(0).get<DeviceSpec const>().processors.empty()) {
+    mRegistry.get<DataProcessorContext>().endOfStreamRequested = true;
+    return;
+  }
   mDeviceState.streaming = StreamingState::EndOfStreaming;
 }
 

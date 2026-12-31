@@ -40,6 +40,9 @@ struct DataProcessorContext {
   /// Whether its end of stream was handled, when the device runs several
   /// data processors and they end one after the other.
   bool endOfStreamDone = false;
+  /// Set by ControlService when the device runs several data processors and this
+  /// one asked for its end of stream, which is not about the others.
+  std::atomic<bool> endOfStreamRequested = false;
   /// Latest run number we processed globally for this DataProcessor.
   int64_t lastRunNumberProcessed = -1;
 

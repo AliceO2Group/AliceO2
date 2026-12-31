@@ -18,6 +18,8 @@
 // $DPL_MUX_TEST_TRACE set, each appends when it ran each message there.
 // With --chain --burst N, processor sends N more messages to relay for each one,
 // as soon as each is made, so that one callback sends more than the edge holds.
+// With --stop-after N, processor (relay with --chain) calls endOfStream() at its
+// Nth message: only it ends early, those which send to it do not.
 // With --expect-options LINES each must see the values of its options which are
 // in LINES, e.g. "processor: a 1 0,consumer: b 2 1 c,"
 // With --extra-service consumer, and relay with --chain, need a service of the
@@ -64,6 +66,7 @@ void customize(std::vector<o2::framework::ConfigParamSpec>& options)
   options.push_back({"not-thread-safe", o2::framework::VariantType::Bool, false, {"consumer is not thread-safe"}});
   options.push_back({"burst", o2::framework::VariantType::Int, 0, {"more messages from processor to relay for each one"}});
   options.push_back({"slow", o2::framework::VariantType::String, "", {"processors which take 1 ms per message"}});
+  options.push_back({"stop-after", o2::framework::VariantType::Int, 0, {"messages after which processor, or relay, asks for its end of stream"}});
   options.push_back({"expect-options", o2::framework::VariantType::String, "", {"the options processor and consumer must see"}});
   options.push_back({"extra-service", o2::framework::VariantType::Bool, false, {"those after processor need a service of their device"}});
   options.push_back({"slicing-cache", o2::framework::VariantType::Bool, false, {"consumer has the services of an analysis task"}});
@@ -82,6 +85,8 @@ namespace
 {
 constexpr int nMessages = 200;
 std::string slow;
+std::string stopping;
+int stopAfter = 0;
 bool extraService = false;
 bool slicingCache = false;
 bool tables = false;
@@ -116,6 +121,7 @@ struct Tally {
   long sum = 0;
   int previous = -1;
   bool ordered = true;
+  int expected = nMessages;
   std::vector<std::tuple<int64_t, int64_t, int>> ran;
 
   void add(int value)
@@ -139,16 +145,16 @@ struct Tally {
         trace << who << " " << start << " " << end << " " << value << "\n";
       }
     }
-    if (count != nMessages || !ordered) {
-      LOGP(error, "MUXTEST {} expected {} ordered messages", who, nMessages);
+    if (count != expected || !ordered) {
+      LOGP(error, "MUXTEST {} expected {} ordered messages", who, expected);
       control.readyToQuit(QuitRequest::All);
     }
     if (tables && std::string_view{who} == "consumer" && getenv("DPL_MUX_PROCESSORS")) {
       // The totals are the device's: what both of them sent, and what consumer got.
       auto created = stats.metrics[(short)ProcessingStatsId::ARROW_MESSAGES_CREATED];
       auto destroyed = stats.metrics[(short)ProcessingStatsId::ARROW_MESSAGES_DESTROYED];
-      if (created != 2 * nMessages || destroyed != nMessages) {
-        LOGP(error, "MUXTEST {} expected {} tables created and {} destroyed, got {} and {}", who, 2 * nMessages, nMessages, created, destroyed);
+      if (created != 2 * expected || destroyed != expected) {
+        LOGP(error, "MUXTEST {} expected {} tables created and {} destroyed, got {} and {}", who, 2 * expected, expected, created, destroyed);
       }
     }
   }
@@ -166,18 +172,29 @@ AlgorithmSpec tallying(char const* who, o2::header::DataDescription forward = {}
       }
     }
     auto tally = std::make_shared<Tally>();
+    // Those after the one which stops get as many as it does.
+    if (stopAfter > 0 && (stopping == "processor" || std::string_view{who} != "processor")) {
+      tally->expected = stopAfter;
+    }
     ic.services().get<CallbackService>().set<CallbackService::Id::EndOfStream>([who, tally](EndOfStreamContext& ec) {
       tally->report(who, ec.services().get<ControlService>(), ec.services().get<DataProcessingStats>());
     });
     return [tally, forward, who, slow = slow.find(who) != std::string::npos](ProcessingContext& pc) {
       auto now = [] { return std::chrono::steady_clock::now().time_since_epoch().count(); };
       auto start = now();
+      // What was ready together with the message it stopped at.
+      if (stopping == who && tally->count == stopAfter) {
+        return;
+      }
       if (slow) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
       auto value = pc.inputs().get<int>("in");
       tally->ran.emplace_back(start, now(), value);
       tally->add(value);
+      if (stopping == who && tally->count == stopAfter) {
+        pc.services().get<ControlService>().endOfStream();
+      }
       if (burst > 0 && std::string_view{who} == "processor") {
         // Each is sent as soon as it is made: one message each.
         for (int i = 0; i < burst; ++i) {
@@ -215,6 +232,10 @@ WorkflowSpec defineDataProcessing(ConfigContext const& config)
   bool chain = config.options().get<bool>("chain");
   slow = config.options().get<std::string>("slow");
   burst = config.options().get<int>("burst");
+  stopAfter = config.options().get<int>("stop-after");
+  if (stopAfter > 0) {
+    stopping = chain ? "relay" : "processor";
+  }
   extraService = config.options().get<bool>("extra-service");
   slicingCache = config.options().get<bool>("slicing-cache");
   tables = config.options().get<bool>("tables");

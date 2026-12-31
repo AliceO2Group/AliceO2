@@ -539,6 +539,18 @@ add_test(NAME test_Framework_test_MuxedProcessorsNotShareable
 set_tests_properties(test_Framework_test_MuxedProcessorsNotShareable PROPERTIES
                      LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer"
                      PASS_REGULAR_EXPRESSION "Cannot run consumer in a shared device: it is not labelled shareable")
+# One which asks for its end of stream ends alone: what follows it still ends as
+# usual, and so does what sends to it, whether in the same device or not.
+add_test(NAME test_Framework_test_MuxedProcessorsStop
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --stop-after 100 --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsStop PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer"
+                     PASS_REGULAR_EXPRESSION "MUXTEST consumer count=100 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
+add_test(NAME test_Framework_test_MuxedProcessorsStopChain
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --chain --stop-after 50 --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsStopChain PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,relay,consumer"
+                     PASS_REGULAR_EXPRESSION "MUXTEST processor count=200 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
 # Each sees the options it would see in a device of its own: that is the first of each pair.
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/muxed-options.json [[{"processor": {"shared": "p", "number": "3"}, "consumer": {"shared": "c", "number": "4", "extra": "e"}}]])
 foreach(group "" "processor,consumer")
