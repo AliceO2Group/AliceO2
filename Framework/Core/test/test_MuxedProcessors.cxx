@@ -22,6 +22,8 @@
 // Nth message: only it ends early, those which send to it do not.
 // With --quit-at-eos each calls readyToQuit(Me) at its end of stream, and the slow
 // ones take 5 ms, so that they still have messages when the others end.
+// With --condition both processor and consumer get a condition object, in two
+// versions, and each must be told of both.
 // With --check-callbacks each must have been told of the device's state changes
 // and of its shared memory regions.
 // With --expect-options LINES each must see the values of its options which are
@@ -40,6 +42,8 @@
 #include "Framework/ProcessingContext.h"
 #include "Framework/Logger.h"
 
+#include <TMemFile.h>
+#include <TNamed.h>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -72,6 +76,7 @@ void customize(std::vector<o2::framework::ConfigParamSpec>& options)
   options.push_back({"slow", o2::framework::VariantType::String, "", {"processors which take 1 ms per message"}});
   options.push_back({"stop-after", o2::framework::VariantType::Int, 0, {"messages after which processor, or relay, asks for its end of stream"}});
   options.push_back({"quit-at-eos", o2::framework::VariantType::Bool, false, {"each is ready to quit at its end of stream"}});
+  options.push_back({"condition", o2::framework::VariantType::Bool, false, {"processor and consumer get a condition object"}});
   options.push_back({"expect-options", o2::framework::VariantType::String, "", {"the options processor and consumer must see"}});
   options.push_back({"extra-service", o2::framework::VariantType::Bool, false, {"those after processor need a service of their device"}});
   options.push_back({"slicing-cache", o2::framework::VariantType::Bool, false, {"consumer has the services of an analysis task"}});
@@ -94,6 +99,7 @@ std::string slow;
 std::string stopping;
 int stopAfter = 0;
 bool quitAtEos = false;
+bool condition = false;
 bool checkCallbacks = false;
 bool extraService = false;
 bool slicingCache = false;
@@ -130,6 +136,7 @@ struct Tally {
   int previous = -1;
   bool ordered = true;
   int expected = nMessages;
+  int conditions = 0;
   int stateChanges = 0;
   int regions = 0;
   std::vector<std::tuple<int64_t, int64_t, int>> ran;
@@ -158,6 +165,9 @@ struct Tally {
     if (count != expected || !ordered) {
       LOGP(error, "MUXTEST {} expected {} ordered messages", who, expected);
       control.readyToQuit(QuitRequest::All);
+    }
+    if (condition && conditions != 2) {
+      LOGP(error, "MUXTEST {} expected 2 versions of the condition, was told of {}", who, conditions);
     }
     if (checkCallbacks && (stateChanges == 0 || regions == 0)) {
       LOGP(error, "MUXTEST {} expected the device's callbacks, got {} state changes and {} regions", who, stateChanges, regions);
@@ -192,6 +202,7 @@ AlgorithmSpec tallying(char const* who, o2::header::DataDescription forward = {}
     if (stopAfter > 0 && (stopping == "processor" || std::string_view{who} != "processor")) {
       tally->expected = stopAfter;
     }
+    ic.services().get<CallbackService>().set<CallbackService::Id::CCDBDeserialised>([tally](ConcreteDataMatcher&, void*) { tally->conditions++; });
     ic.services().get<CallbackService>().set<CallbackService::Id::DeviceStateChanged>([tally](ServiceRegistryRef, int) { tally->stateChanges++; });
     ic.services().get<CallbackService>().set<CallbackService::Id::RegionInfoCallback>([tally](fair::mq::RegionInfo const&) { tally->regions++; });
     ic.services().get<CallbackService>().set<CallbackService::Id::EndOfStream>([who, tally](EndOfStreamContext& ec) {
@@ -210,6 +221,9 @@ AlgorithmSpec tallying(char const* who, o2::header::DataDescription forward = {}
       auto value = pc.inputs().get<int>("in");
       tally->ran.emplace_back(start, now(), value);
       tally->add(value);
+      if (int message = std::string_view{who} == "consumer" ? value / 3 : value; condition && std::string_view{pc.inputs().get<TNamed*>("cond")->GetTitle()} != (message < nMessages / 2 ? "v1" : "v2")) {
+        LOGP(error, "MUXTEST {} expected the other version of the condition for message {}", who, message);
+      }
       if (stopping == who && tally->count == stopAfter) {
         pc.services().get<ControlService>().endOfStream();
       }
@@ -243,6 +257,25 @@ AlgorithmSpec tallying(char const* who, o2::header::DataDescription forward = {}
     };
   }};
 }
+
+// The same two payloads for all the messages, as the CCDB backend does.
+void sendCondition(ProcessingContext& pc, int message)
+{
+  static DataAllocator::CacheId cached;
+  Output output{"TST", "COND", 0};
+  if (message != 0 && message != nMessages / 2) {
+    pc.outputs().adoptFromCache(output, cached, o2::header::gSerializationMethodCCDB);
+    return;
+  }
+  TMemFile file("ccdb", "RECREATE");
+  TNamed object("condition", message == 0 ? "v1" : "v2");
+  file.WriteObjectAny(&object, TNamed::Class(), "ccdb_object");
+  file.Close();
+  auto payload = pc.outputs().makeVector<char>(output);
+  payload.resize(file.GetSize());
+  file.CopyTo(payload.data(), payload.size());
+  cached = pc.outputs().adoptContainer(output, std::move(payload), DataAllocator::CacheStrategy::Always, o2::header::gSerializationMethodCCDB);
+}
 } // namespace
 
 WorkflowSpec defineDataProcessing(ConfigContext const& config)
@@ -255,6 +288,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const& config)
     stopping = chain ? "relay" : "processor";
   }
   quitAtEos = config.options().get<bool>("quit-at-eos");
+  condition = config.options().get<bool>("condition");
   checkCallbacks = config.options().get<bool>("check-callbacks");
   extraService = config.options().get<bool>("extra-service");
   slicingCache = config.options().get<bool>("slicing-cache");
@@ -273,6 +307,9 @@ WorkflowSpec defineDataProcessing(ConfigContext const& config)
      {OutputSpec{"TST", "IN", 0}},
      AlgorithmSpec{[](ProcessingContext& pc) {
        static int sent = 0;
+       if (condition) {
+         sendCondition(pc, sent);
+       }
        pc.outputs().make<int>(Output{"TST", "IN", 0}) = sent++;
        if (sent == nMessages) {
          pc.services().get<ControlService>().endOfStream();
@@ -291,6 +328,11 @@ WorkflowSpec defineDataProcessing(ConfigContext const& config)
   // The same names with other defaults, and one which only consumer has.
   workflow[1].options = {{"shared", VariantType::String, "one", {"a string"}}, {"number", VariantType::Int, 1, {"a number"}}, {"flag", VariantType::Bool, false, {"a flag"}}};
   workflow[2].options = {{"shared", VariantType::String, "two", {"a string"}}, {"number", VariantType::Int, 2, {"a number"}}, {"flag", VariantType::Bool, false, {"a flag"}}, {"extra", VariantType::String, "none", {"only here"}}};
+  if (condition) {
+    workflow[0].outputs.push_back(OutputSpec{"TST", "COND", 0});
+    workflow[1].inputs.push_back(InputSpec{"cond", "TST", "COND", 0});
+    workflow[2].inputs.push_back(InputSpec{"cond", "TST", "COND", 0});
+  }
   if (tables) {
     workflow[1].outputs.push_back(OutputSpec{"TST", "TAB", 0});
     workflow[2].inputs.push_back(InputSpec{"table", "TST", "TAB", 0});

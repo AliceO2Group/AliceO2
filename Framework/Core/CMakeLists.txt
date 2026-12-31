@@ -633,6 +633,12 @@ add_test(NAME test_Framework_test_MuxedProcessorsO2Control
 set_tests_properties(test_Framework_test_MuxedProcessorsO2Control PROPERTIES
                      LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer"
                      PASS_REGULAR_EXPRESSION "Cannot run consumer in a shared device with --o2-control: .*from_processor_to_consumer")
+# Each has its own cache of condition objects, and is told of each new one.
+add_test(NAME test_Framework_test_MuxedProcessorsCondition
+         COMMAND $<TARGET_FILE:${muxedProcessors}> ${DPL_WORKFLOW_TESTS_EXTRA_OPTIONS} --condition --run --shm-segment-size 20000000)
+set_tests_properties(test_Framework_test_MuxedProcessorsCondition PROPERTIES
+                     LABELS "framework;workflow" TIMEOUT 30 ENVIRONMENT "DPL_MUX_PROCESSORS=processor,consumer"
+                     PASS_REGULAR_EXPRESSION "MUXTEST consumer count=200 " FAIL_REGULAR_EXPRESSION "MUXTEST [a-z]+ expected")
 
 endif()
 

@@ -148,7 +148,7 @@ bool DataProcessingDevice::isDataProcessorService(ServiceSpec const& service)
   // FIXME: this belongs in the kind of the service, once the services which
   // are about the device are marked as such.
   static const std::vector<std::string_view> perProcessor{"data-processing-context", "timesliceindex", "parallel", "callbacks", "datarelayer",
-                                                          "fairmq-device-proxy", "datasender", "ccdb-support", "decongestion", "arrow-slicing-cache-def", "arrow-backend", "control"};
+                                                          "fairmq-device-proxy", "datasender", "ccdb-support", "decongestion", "arrow-slicing-cache-def", "arrow-backend", "control", "object-cache"};
   return service.kind == ServiceKind::Stream || std::ranges::find(perProcessor, service.name) != perProcessor.end();
 }
 

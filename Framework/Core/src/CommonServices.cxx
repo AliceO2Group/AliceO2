@@ -1394,8 +1394,9 @@ o2::framework::ServiceSpec CommonServices::objectCache()
 {
   return ServiceSpec{
     .name = "object-cache",
-    .init = [](ServiceRegistryRef, DeviceState&, fair::mq::ProgOptions&) -> ServiceHandle {
-      auto* cache = new ObjectCache();
+    .init = [](ServiceRegistryRef services, DeviceState&, fair::mq::ProgOptions&) -> ServiceHandle {
+      // The device's comes first, and the others share its mutex.
+      auto* cache = services.salt().dataProcessorId == 0 ? new ObjectCache() : new ObjectCache(services.forDataProcessor(0).get<ObjectCache>().shared);
       return ServiceHandle{TypeIdHelpers::uniqueId<ObjectCache>(), cache};
     },
     .configure = noConfiguration(),

@@ -14,10 +14,14 @@
 #include "Framework/InputSpan.h"
 #include "Framework/DataProcessingHeader.h"
 #include "Framework/CallbackService.h"
+#include "Framework/CommonServices.h"
+#include "Framework/DataProcessingDevice.h"
+#include "Framework/DeviceState.h"
 #include "Framework/ObjectCache.h"
 #include "Framework/ServiceRegistryHelpers.h"
 #include "Headers/DataHeader.h"
 #include "Headers/Stack.h"
+#include <fairmq/ProgOptions.h>
 #include <TMemFile.h>
 #include <TNamed.h>
 #include <TObjectTable.h>
@@ -265,6 +269,26 @@ TEST_CASE("TestCCDBObjectCacheExceptionSafety")
   REQUIRE(std::string(record.get<TNamed*>("c")->GetTitle()) == "v3");
   REQUIRE(isAlive(v0) == false);
   REQUIRE(isAlive(cached()));
+
+  // Another data processor of the same device is told of its own object, and
+  // keeps it when the first one replaces its.
+  auto other = ref.forDataProcessor(1);
+  CallbackService otherCallbacks;
+  registry.registerService(ServiceRegistryHelpers::handleForService<CallbackService>(&otherCallbacks), other.salt());
+  auto cacheSpec = CommonServices::objectCache();
+  DeviceState state;
+  fair::mq::ProgOptions options;
+  if (DataProcessingDevice::isDataProcessorService(cacheSpec)) {
+    registry.registerService(cacheSpec.init(other, state, options), other.salt());
+  }
+  int told = 0;
+  otherCallbacks.set<CallbackService::Id::CCDBDeserialised>([&told](ConcreteDataMatcher&, void*) { ++told; });
+  InputRecord otherRecord{schema, span, other};
+  auto mine = otherRecord.get<TNamed*>("c");
+  CHECK(told == 1);
+  select(1);
+  REQUIRE(std::string(record.get<TNamed*>("c")->GetTitle()) == "v1");
+  CHECK(isAlive((void*)mine.get()));
 }
 
 // TODO:
