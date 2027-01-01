@@ -29,6 +29,7 @@ o2_add_library(
           src/TrackCuts.cxx
           src/CalibdEdxCorrection.cxx
           src/DCS.cxx
+          src/VDriftCorrFact.cxx
   PUBLIC_LINK_LIBRARIES O2::GPUCommon
                         O2::SimulationDataFormat
                         O2::ReconstructionDataFormats
@@ -92,6 +93,13 @@ o2_add_test(
 o2_add_test(
   TrackCuts
   SOURCES test/test_TrackCuts.cxx
+  COMPONENT_NAME DataFormats-TPC
+  PUBLIC_LINK_LIBRARIES O2::DataFormatsTPC
+  LABELS tpc dataformats)
+
+o2_add_test(
+  VDriftCorrFact
+  SOURCES test/testVDriftCorrFact.cxx
   COMPONENT_NAME DataFormats-TPC
   PUBLIC_LINK_LIBRARIES O2::DataFormatsTPC
   LABELS tpc dataformats)
