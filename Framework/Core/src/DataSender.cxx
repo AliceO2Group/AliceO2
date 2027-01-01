@@ -90,6 +90,7 @@ DataSender::DataSender(ServiceRegistryRef registry)
     LOGP(detail, "Disabling the Lifetime::timeframe check because the completion policy is not the default one");
     mPresentDefaults.resize(0);
   }
+  mPresent = mPresentDefaults;
 }
 
 std::unique_ptr<fair::mq::Message> DataSender::create(RouteIndex routeIndex)
