@@ -39,6 +39,11 @@ namespace o2::tpc
 {
 class LtrCalibData;
 
+/// Sources of the drift velocity and time offset, in the order of their priority:
+///  - the drift velocity and / or time offset set from the command line;
+///  - the ITS-TPC tgl object if it has nodes: interpolated to the time of the TF, without T/P scaling. Its reference is not changed,
+///    i.e. it is the same for all jobs of a run;
+///  - the laser or the ITS-TPC tgl calibration, the one with the latest creation time, scaled with T/P.
 class VDriftHelper
 {
  public:
@@ -77,7 +82,11 @@ class VDriftHelper
   bool extractTPForVDrift(VDriftCorrFact& vdrift, int64_t tsStepMS = 100 * 1000);
 
   /// Combine the previously accounted laser/ITS-TPC-Tgl inputs, applying T/P scaling if possible, into mVD.
+  /// If the ITS-TPC-Tgl object has nodes, only this one is used.
   void updateVDrift(long currentTimeMS);
+
+  /// Set mVD from the nodes of the ITS-TPC tgl object, interpolated to the given time.
+  void updateVDriftFromNodes(long currentTimeMS);
   VDriftCorrFact mVDLaser{};
   VDriftCorrFact mVDTPCITSTgl{};
   VDriftCorrFact mVD{};
