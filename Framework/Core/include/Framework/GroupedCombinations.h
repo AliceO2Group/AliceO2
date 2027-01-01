@@ -21,19 +21,6 @@
 namespace o2::framework
 {
 
-// Create an instance of a tuple interleaved from given tuples
-template <typename... T1s, typename... T2s, std::size_t... Is>
-auto interleaveTuplesImpl(std::tuple<T1s...>& t1, std::tuple<T2s...>& t2, std::index_sequence<Is...>)
-{
-  return std::tuple_cat(std::make_tuple(std::get<Is>(t1), std::get<Is>(t2))...);
-}
-
-template <typename... T1s, typename... T2s>
-auto interleaveTuples(std::tuple<T1s...>& t1, std::tuple<T2s...>& t2)
-{
-  return interleaveTuplesImpl(t1, t2, std::index_sequence_for<T1s...>());
-}
-
 template <typename T, typename G>
 using is_index_to_g_t = typename std::conditional<o2::soa::is_binding_compatible_v<G, typename T::binding_t>(), std::true_type, std::false_type>::type;
 
@@ -47,6 +34,20 @@ expressions::BindingNode getMatchingIndexNode()
   return expressions::BindingNode{index_column_t::mLabel, o2::framework::TypeIdHelpers::uniqueId<typename index_column_t::column_t>(), expressions::selectArrowType<typename index_column_t::type>()};
 }
 
+namespace detail
+{
+/// Makes a T when converted to it. An element of a tuple (or of a tuple in an
+/// optional) initialized from it is made in place by the conversion function,
+/// instead of being moved from a temporary T. This is the resolution of
+/// CWG 2327 that clang and GCC implement; with a compiler that does not, the
+/// element is moved, as it would be from a T.
+template <typename T, typename F>
+struct MakeOnConversion {
+  F make;
+  operator T() const { return make(); }
+};
+} // namespace detail
+
 template <typename T1, typename GroupingPolicy, typename BP, typename G, typename... As>
   requires(sizeof...(As) > 0)
 struct GroupedCombinationsGenerator {
@@ -55,6 +56,10 @@ struct GroupedCombinationsGenerator {
   using associated_pack_t = framework::pack<As...>;
 
   using GroupedIteratorType = pack_to_tuple_t<interleaved_pack_t<repeated_type_pack_t<typename G::iterator, sizeof...(As)>, pack<As...>>>;
+
+  /// End-of-iteration marker: the iterator itself knows when it is exhausted
+  struct GroupedSentinel {
+  };
 
   struct GroupedIterator : public GroupingPolicy {
    public:
@@ -70,17 +75,17 @@ struct GroupedCombinationsGenerator {
     template <typename... T2s>
     GroupedIterator(const GroupingPolicy& groupingPolicy, const G& grouping, const std::tuple<T2s...>& associated, SliceCache* cache_)
       : GroupingPolicy(groupingPolicy),
-        mGrouping{std::make_shared<G>(std::vector{grouping.asArrowTableRef()})},
         mAssociated{std::make_shared<std::tuple<As...>>(std::make_tuple(std::get<has_type_at<As>(pack<T2s...>{})>(associated)...))},
         mIndexColumns{getMatchingIndexNode<G, As>()...},
         cache{cache_}
     {
       if constexpr (soa::is_filtered_table<std::decay_t<G>>) {
-        mGrouping = std::make_shared<G>(std::vector{grouping.asArrowTableRef()}, grouping.getSelectedRows());
+        mGrouping = std::make_shared<G>(soa::makeTableOn<G>(grouping.asArrowTableRef(), grouping, grouping.getSelectedRows()));
       } else {
-        mGrouping = std::make_shared<G>(std::vector{grouping.asArrowTableRef()});
+        mGrouping = std::make_shared<G>(soa::makeTableOn<G>(grouping.asArrowTableRef(), grouping));
       }
       setMultipleGroupingTables<sizeof...(As)>(grouping);
+      updateSliceInfos(std::make_index_sequence<sizeof...(As)>());
       if (!this->mIsEnd) {
         setCurrentGroupedCombination();
       }
@@ -94,12 +99,13 @@ struct GroupedCombinationsGenerator {
     void setTables(const G& grouping, const std::tuple<T2s...>& associated)
     {
       if constexpr (soa::is_filtered_table<std::decay_t<G>>) {
-        mGrouping = std::make_shared<G>(std::vector{grouping.asArrowTableRef()}, grouping.getSelectedRows());
+        mGrouping = std::make_shared<G>(soa::makeTableOn<G>(grouping.asArrowTableRef(), grouping, grouping.getSelectedRows()));
       } else {
-        mGrouping = std::make_shared<G>(std::vector{grouping.asArrowTableRef()});
+        mGrouping = std::make_shared<G>(soa::makeTableOn<G>(grouping.asArrowTableRef(), grouping));
       }
       mAssociated = std::make_shared<std::tuple<As...>>(std::make_tuple(std::get<has_type_at_v<As>(pack<T2s...>{})>(associated)...));
       setMultipleGroupingTables<sizeof...(As)>(grouping);
+      updateSliceInfos(std::make_index_sequence<sizeof...(As)>());
       if (!this->mIsEnd) {
         setCurrentGroupedCombination();
       }
@@ -149,17 +155,23 @@ struct GroupedCombinationsGenerator {
     {
       return !(*this == rh);
     }
-
-   private:
-    std::tuple<As...> getAssociatedTables()
+    bool operator==(GroupedSentinel) const
     {
-      return doGetAssociatedTables(std::make_index_sequence<sizeof...(As)>());
+      return this->mIsEnd;
     }
 
+   private:
+    /// Look up the slicing cache entries of the associated tables once per
+    /// set of tables, instead of once per slice
     template <std::size_t... Is>
-    std::tuple<As...> doGetAssociatedTables(std::index_sequence<Is...>)
+    void updateSliceInfos(std::index_sequence<Is...>)
     {
-      return std::make_tuple(getAssociatedTable<Is>()...);
+      ([this]() {
+        if (std::get<Is>(*mAssociated).size() != 0) {
+          mSliceInfos[Is] = soa::getSliceInfoFor<std::decay_t<pack_element_t<Is, pack<As...>>>>(mIndexColumns[Is], *cache);
+        }
+      }(),
+       ...);
     }
 
     template <std::size_t I>
@@ -169,49 +181,67 @@ struct GroupedCombinationsGenerator {
       if (std::get<I>(*mAssociated).size() == 0) {
         return std::get<I>(*mAssociated);
       }
-      return std::get<I>(*mAssociated).sliceByCached(mIndexColumns[I], ind, *cache);
+      return soa::doSliceByCached(&std::get<I>(*mAssociated), mSliceInfos[I], ind);
     }
 
     void setCurrentGroupedCombination()
     {
       if (!this->mIsEnd) {
-        auto& currentGrouping = GroupingPolicy::mCurrent;
-        mSlices.emplace(getAssociatedTables());
-        mCurrentGrouped.emplace(interleaveTuples(currentGrouping, *mSlices));
+        emplaceCurrentGrouped(std::make_index_sequence<sizeof...(As)>());
       }
     }
 
+    /// Make the current combination: the grouping elements interleaved with the
+    /// slices of the associated tables. Each slice is made by a conversion
+    /// function when its element of the combination is initialized, so that it
+    /// is made in place rather than moved there.
+    template <std::size_t... Is>
+    void emplaceCurrentGrouped(std::index_sequence<Is...>)
+    {
+      std::apply([this](auto&&... elements) { mCurrentGrouped.emplace(std::forward<decltype(elements)>(elements)...); },
+                 std::tuple_cat(std::forward_as_tuple(std::get<Is>(GroupingPolicy::mCurrent),
+                                                      makeSliceOnConversion<Is>())...));
+    }
+
+    template <std::size_t I>
+    auto makeSliceOnConversion()
+    {
+      using slice_t = std::tuple_element_t<2 * I + 1, GroupedIteratorType>;
+      auto make = [this]() { return getAssociatedTable<I>(); };
+      return detail::MakeOnConversion<slice_t, decltype(make)>{make};
+    }
+
     std::array<expressions::BindingNode, sizeof...(As)> mIndexColumns;
+    std::array<SliceInfoPtr, sizeof...(As)> mSliceInfos;
     std::shared_ptr<G> mGrouping;
     std::shared_ptr<std::tuple<As...>> mAssociated;
-    std::optional<std::tuple<As...>> mSlices;
     std::optional<GroupedIteratorType> mCurrentGrouped;
     SliceCache* cache = nullptr;
   };
 
   using iterator = GroupedIterator;
   using const_iterator = GroupedIterator;
+  using sentinel = GroupedSentinel;
 
   inline iterator begin()
   {
     return iterator(mBegin);
   }
-  inline iterator end()
+  inline sentinel end()
   {
-    return iterator(mEnd);
+    return {};
   }
   inline const_iterator begin() const
   {
     return iterator(mBegin);
   }
-  inline const_iterator end() const
+  inline sentinel end() const
   {
-    return iterator(mEnd);
+    return {};
   }
 
   GroupedCombinationsGenerator(const BP& binningPolicy, int catNeighbours, const T1& outsider, SliceCache* cache)
-    : mBegin(GroupingPolicy(binningPolicy, catNeighbours, outsider), cache),
-      mEnd(GroupingPolicy(binningPolicy, catNeighbours, outsider), cache) {}
+    : mBegin(GroupingPolicy(binningPolicy, catNeighbours, outsider), cache) {}
   template <typename... T2s>
   GroupedCombinationsGenerator(const BP& binningPolicy, int catNeighbours, const T1& outsider, const G& grouping, const std::tuple<T2s...>& associated, SliceCache* cache)
     : GroupedCombinationsGenerator(binningPolicy, catNeighbours, outsider, cache)
@@ -226,13 +256,10 @@ struct GroupedCombinationsGenerator {
   void setTables(const G& grouping, const std::tuple<T2s...>& associated)
   {
     mBegin.setTables(grouping, associated);
-    mEnd.setTables(grouping, associated);
-    mEnd.moveToEnd();
   }
 
  private:
   iterator mBegin;
-  iterator mEnd;
 };
 
 template <typename T>
@@ -240,7 +267,8 @@ concept is_combinations_generator = requires(T t, typename T::g_t const& g, pack
   typename T::GroupedIterator;
   t.setTables(g, a);
   { t.begin() } -> std::same_as<typename T::iterator>;
-  { t.end() } -> std::same_as<typename T::iterator>;
+  { t.end() } -> std::same_as<typename T::sentinel>;
+  { t.begin() != t.end() } -> std::convertible_to<bool>;
 };
 
 // Aliases for 2-particle correlations

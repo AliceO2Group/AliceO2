@@ -160,11 +160,10 @@ struct GroupSlicer {
       return *this;
     }
 
-    auto associatedTables()
-    {
-      return std::make_tuple(prepareArgument<A>()...);
-    }
-
+    /// The associated table A1 for the current grouping element: a slice for
+    /// tables related to the grouping table, otherwise the full table. Slices are
+    /// returned as prvalues, so that the caller can bind them without a copy;
+    /// their internal indices still need to be bound to the full table.
     template <soa::is_smallgroups A1>
       requires(o2::soa::relatedByIndex<std::decay_t<G>, std::decay_t<A1>>() && soa::is_filtered_table<A1>)
     auto prepareArgument()
@@ -179,24 +178,22 @@ struct GroupSlicer {
       }
       // generic split
       auto selection = sliceInfosUnsorted[index].getSliceFor(pos);
-      // intersect selections
-      o2::soa::SelectionVector s;
-      if (selections[index]->empty()) {
-        if (!selection.empty()) {
-          std::copy(selection.begin(), selection.end(), std::back_inserter(s));
-        }
-      } else {
-        if (!selection.empty()) {
-          if constexpr (std::decay_t<A1>::applyFilters) {
+      if constexpr (std::decay_t<A1>::applyFilters) {
+        // a selection of sorted, unique rows that is as long as the full table
+        // selects every row: the intersection is then the group itself
+        if (!selections[index]->empty() && std::ssize(*selections[index]) != originalTable.tableSize()) {
+          // intersect with the filter of the full table: the result is a new selection
+          o2::soa::SelectionVector s;
+          if (!selection.empty()) {
             std::set_intersection(selection.begin(), selection.end(), selections[index]->begin(), selections[index]->end(), std::back_inserter(s));
-          } else {
-            std::copy(selection.begin(), selection.end(), std::back_inserter(s));
           }
+          auto range = soa::unsortedSliceRange(originalTable.asArrowTableRef(), s);
+          return soa::makeTableOn<std::decay_t<A1>>(std::move(range), originalTable, std::move(s));
         }
       }
-      std::decay_t<A1> typedTable{{originalTable.asArrowTableRef()}, std::move(s)};
-      typedTable.bindInternalIndicesTo(&originalTable);
-      return typedTable;
+      // no filter to apply, or one that selects every row: view the rows of the group in the slicing cache,
+      // which lives throughout the process call, instead of copying them
+      return soa::makeTableOn<std::decay_t<A1>>(soa::unsortedSliceRange(originalTable.asArrowTableRef(), selection), originalTable, selection);
     }
 
     template <soa::is_filtered_table A1>
@@ -219,6 +216,10 @@ struct GroupSlicer {
       uint64_t offset = oc.first;
       auto count = oc.second;
       auto groupedElementsTable = originalTable.asArrowTableRef().slice({offset, count});
+      if (count == 0) {
+        // an empty group selects no rows; starts[index] stays valid for the next groups
+        return soa::makeTableOn<std::decay_t<A1>>(std::move(groupedElementsTable), originalTable, soa::SelectionVector{});
+      }
 
       // for each grouping element we need to slice the selection vector
       auto start_iterator = std::lower_bound(starts[index], selections[index]->end(), offset);
@@ -230,9 +231,7 @@ struct GroupSlicer {
                        return idx - static_cast<int64_t>(offset);
                      });
 
-      std::decay_t<A1> typedTable{{groupedElementsTable}, std::move(slicedSelection)};
-      typedTable.bindInternalIndicesTo(&originalTable);
-      return typedTable;
+      return soa::makeTableOn<std::decay_t<A1>>(std::move(groupedElementsTable), originalTable, std::move(slicedSelection));
     }
 
     template <soa::is_table A1>
@@ -252,14 +251,14 @@ struct GroupSlicer {
       }
       // optimized split
       auto [offset, count] = sliceInfos[index].getSliceFor(pos);
-      auto groupedElementsTable = originalTable.rawSlice(offset, offset + count - 1);
-      groupedElementsTable.bindInternalIndicesTo(&originalTable);
-      return groupedElementsTable;
+      return soa::makeTableOn<std::decay_t<A1>>(originalTable.asArrowTableRef().slice({static_cast<uint64_t>(offset), static_cast<int64_t>(count)}), originalTable);
     }
 
+    /// Tables not related to the grouping table are the same for every grouping
+    /// element, so the full table is returned by reference instead of a copy.
     template <soa::is_table A1>
       requires(!o2::soa::relatedByIndex<std::decay_t<G>, std::decay_t<A1>>() && !soa::is_smallgroups<A1>)
-    auto prepareArgument()
+    A1& prepareArgument()
     {
       return std::get<A1>(*mAt);
     }

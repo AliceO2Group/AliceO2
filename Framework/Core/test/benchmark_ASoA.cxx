@@ -15,6 +15,7 @@
 #include <benchmark/benchmark.h>
 #include <random>
 #include <vector>
+#include <numeric>
 
 using namespace o2::framework;
 using namespace arrow;
@@ -33,6 +34,13 @@ DECLARE_SOA_DYNAMIC_COLUMN(SumFreeArgs, sumFreeArgs, [](float x, float y, float 
 } // namespace test
 
 DECLARE_SOA_TABLE(TestTable, "AOD", "TESTTBL", test::X, test::Y, test::Z, test::Sum<test::X, test::Y>);
+
+namespace test
+{
+DECLARE_SOA_COLUMN_FULL(W, w, float, "w");
+} // namespace test
+
+DECLARE_SOA_TABLE(TestTableW, "AOD", "TESTTBLW", test::W);
 } // namespace o2::aod
 
 #ifdef __APPLE__
@@ -376,5 +384,112 @@ static void BM_ASoADynamicColumnCallGetGetterByLabel(benchmark::State& state)
   state.SetBytesProcessed(state.iterations() * state.range(0) * sizeof(float) * 2);
 }
 BENCHMARK(BM_ASoADynamicColumnCallGetGetterByLabel)->Range(8, 8 << maxrange);
+
+// Copies of table iterators: a wide table, as each column of an iterator is copied and bound
+namespace
+{
+std::shared_ptr<arrow::Table> makeTracks(int64_t n)
+{
+  std::default_random_engine e1(1234567891);
+  std::uniform_real_distribution<float> uniform_dist(0, 1);
+  TableBuilder builder;
+  auto rowWriter = builder.cursor<o2::aod::StoredTracks>();
+  for (auto i = 0; i < n; ++i) {
+    rowWriter(0, i, 0, uniform_dist(e1), uniform_dist(e1), uniform_dist(e1),
+              uniform_dist(e1), uniform_dist(e1), uniform_dist(e1), uniform_dist(e1));
+  }
+  return builder.finalize();
+}
+
+SelectionVector allRows(int64_t n)
+{
+  SelectionVector rows(n);
+  std::iota(rows.begin(), rows.end(), 0);
+  return rows;
+}
+} // namespace
+
+// Copy assignment of an iterator
+static void BM_ASoAIteratorAssign(benchmark::State& state)
+{
+  o2::aod::StoredTracks tracks{makeTracks(state.range(0))};
+  auto target = tracks.begin();
+  auto source = tracks.begin();
+
+  for (auto _ : state) {
+    float sum = 0;
+    for (auto i = 0; i < state.range(0); ++i) {
+      source.setCursor(i);
+      target = source;
+      sum += target.x();
+    }
+    benchmark::DoNotOptimize(sum);
+  }
+  state.SetItemsProcessed(state.iterations() * state.range(0));
+}
+
+BENCHMARK(BM_ASoAIteratorAssign)->Arg(1 << 14);
+
+// Assignment of a filtered iterator to an unfiltered one
+static void BM_ASoAFilteredToUnfilteredAssign(benchmark::State& state)
+{
+  auto table = makeTracks(state.range(0));
+  o2::aod::StoredTracks tracks{table};
+  Filtered<o2::aod::StoredTracks> filtered{{table}, allRows(state.range(0))};
+  auto target = tracks.begin();
+
+  for (auto _ : state) {
+    float sum = 0;
+    for (auto const& row : filtered) {
+      target = row;
+      sum += target.x();
+    }
+    benchmark::DoNotOptimize(sum);
+  }
+  state.SetItemsProcessed(state.iterations() * state.range(0));
+}
+
+BENCHMARK(BM_ASoAFilteredToUnfilteredAssign)->Arg(1 << 14);
+
+// Access by row number to a filtered table, as for an index to it
+static void BM_ASoAFilteredRawIteratorAt(benchmark::State& state)
+{
+  auto table = makeTracks(state.range(0));
+  Filtered<o2::aod::StoredTracks> filtered{{table}, allRows(state.range(0))};
+
+  for (auto _ : state) {
+    float sum = 0;
+    for (auto i = 0; i < state.range(0); ++i) {
+      sum += filtered.rawIteratorAt(i).x();
+    }
+    benchmark::DoNotOptimize(sum);
+  }
+  state.SetItemsProcessed(state.iterations() * state.range(0));
+}
+
+BENCHMARK(BM_ASoAFilteredRawIteratorAt)->Arg(1 << 14);
+
+// The begin iterator of a join
+static void BM_ASoAJoinBegin(benchmark::State& state)
+{
+  auto table = makeTracks(state.range(0));
+  TableBuilder builder;
+  auto rowWriter = builder.cursor<o2::aod::TestTableW>();
+  for (auto i = 0; i < state.range(0); ++i) {
+    rowWriter(0, 1.f);
+  }
+  Join<o2::aod::StoredTracks, o2::aod::TestTableW> joined{{ArrowTableRef{table}, ArrowTableRef{builder.finalize()}}};
+
+  for (auto _ : state) {
+    float sum = 0;
+    for (auto i = 0; i < state.range(0); ++i) {
+      sum += joined.begin().x();
+    }
+    benchmark::DoNotOptimize(sum);
+  }
+  state.SetItemsProcessed(state.iterations() * state.range(0));
+}
+
+BENCHMARK(BM_ASoAJoinBegin)->Arg(1 << 14);
 
 BENCHMARK_MAIN();

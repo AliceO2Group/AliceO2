@@ -417,6 +417,7 @@ foreach(b
         ASoA
         ASoAHelpers
         EventMixing
+        SparseSlicing
         HistogramRegistry
         ExternalFairMQDeviceProxies
         )

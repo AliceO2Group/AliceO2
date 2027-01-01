@@ -123,10 +123,9 @@ TEST_CASE("GroupSlicerOneAssociated")
 
   auto count = 0;
   for (auto& slice : g) {
-    auto as = slice.associatedTables();
     auto gg = slice.groupingElement();
     REQUIRE(gg.globalIndex() == count);
-    auto trks = std::get<aod::TrksX>(as);
+    auto trks = slice.prepareArgument<aod::TrksX>();
     REQUIRE(trks.size() == 10);
     for (auto& trk : trks) {
       REQUIRE(trk.eventId() == count);
@@ -202,14 +201,13 @@ TEST_CASE("GroupSlicerSeveralAssociated")
 
   auto count = 0;
   for (auto& slice : g) {
-    auto as = slice.associatedTables();
     auto gg = slice.groupingElement();
     REQUIRE(gg.globalIndex() == count);
-    auto trksx = std::get<aod::TrksX>(as);
-    auto trksy = std::get<aod::TrksY>(as);
-    auto trksz = std::get<aod::TrksZ>(as);
+    auto trksx = slice.prepareArgument<aod::TrksX>();
+    auto trksy = slice.prepareArgument<aod::TrksY>();
+    auto trksz = slice.prepareArgument<aod::TrksZ>();
 
-    auto trksu = std::get<aod::TrksU>(as);
+    auto trksu = slice.prepareArgument<aod::TrksU>();
 
     REQUIRE(trksx.size() == 10);
     REQUIRE(trksy.size() == 20);
@@ -263,10 +261,9 @@ TEST_CASE("GroupSlicerMismatchedGroups")
   o2::framework::GroupSlicer g(e, tt, slices);
 
   for (auto& slice : g) {
-    auto as = slice.associatedTables();
     auto gg = slice.groupingElement();
     REQUIRE(gg.globalIndex() == (int64_t)slice.position);
-    auto trks = std::get<aod::TrksX>(as);
+    auto trks = slice.prepareArgument<aod::TrksX>();
     if (slice.position == 3 || slice.position == 10 || slice.position == 12 || slice.position == 16 || slice.position == 19) {
       REQUIRE(trks.size() == 0);
     } else {
@@ -321,10 +318,9 @@ TEST_CASE("GroupSlicerMismatchedUnassignedGroups")
 
   auto count = 0;
   for (auto& slice : g) {
-    auto as = slice.associatedTables();
     auto gg = slice.groupingElement();
     REQUIRE(gg.globalIndex() == count);
-    auto trks = std::get<aod::TrksX>(as);
+    auto trks = slice.prepareArgument<aod::TrksX>();
     if (count == 3 || count == 10 || count == 12 || count == 16 || count == 19) {
       REQUIRE(trks.size() == 0);
     } else {
@@ -373,10 +369,9 @@ TEST_CASE("GroupSlicerMismatchedFilteredGroups")
   auto count = 0;
 
   for (auto& slice : g) {
-    auto as = slice.associatedTables();
     auto gg = slice.groupingElement();
     REQUIRE(gg.globalIndex() == rows[count]);
-    auto trks = std::get<aod::TrksX>(as);
+    auto trks = slice.prepareArgument<aod::TrksX>();
     if (rows[count] == 3 || rows[count] == 10 || rows[count] == 12 || rows[count] == 16) {
       REQUIRE(trks.size() == 0);
     } else {
@@ -435,10 +430,9 @@ TEST_CASE("GroupSlicerMismatchedUnsortedFilteredGroups")
   unsigned int count = 0;
 
   for (auto& slice : g) {
-    auto as = slice.associatedTables();
     auto gg = slice.groupingElement();
     REQUIRE(gg.globalIndex() == rows[count]);
-    auto trks = std::get<soa::SmallGroups<aod::TrksXU>>(as);
+    auto trks = slice.prepareArgument<soa::SmallGroups<aod::TrksXU>>();
     if (rows[count] == 3 || rows[count] == 10 || rows[count] == 12 || rows[count] == 16) {
       REQUIRE(trks.size() == 0);
     } else {
@@ -457,10 +451,9 @@ TEST_CASE("GroupSlicerMismatchedUnsortedFilteredGroups")
 
   count = 0;
   for (auto& slice : ge) {
-    auto as = slice.associatedTables();
     auto gg = slice.groupingElement();
     REQUIRE(gg.globalIndex() == rows[count]);
-    auto trks = std::get<soa::SmallGroups<aod::TrksXU>>(as);
+    auto trks = slice.prepareArgument<soa::SmallGroups<aod::TrksXU>>();
     REQUIRE(trks.size() == 0);
     ++count;
   }
@@ -471,10 +464,9 @@ TEST_CASE("GroupSlicerMismatchedUnsortedFilteredGroups")
 
   count = 0;
   for (auto& slice : gu) {
-    auto as = slice.associatedTables();
     auto gg = slice.groupingElement();
     REQUIRE(gg.globalIndex() == rows[count]);
-    auto trks = std::get<soa::SmallGroupsUnfiltered<aod::TrksXU>>(as);
+    auto trks = slice.prepareArgument<soa::SmallGroupsUnfiltered<aod::TrksXU>>();
     if (rows[count] == 3 || rows[count] == 10 || rows[count] == 12 || rows[count] == 16) {
       REQUIRE(trks.size() == 0);
     } else {
@@ -563,10 +555,9 @@ TEST_CASE("GroupSlicerMismatchedUnsortedFilteredGroupsWithSelfIndex")
 
   // For a grouped case, the recursive access of a slice-self index of a filtered table should have consistent types
   for (auto& slice : g) {
-    auto as = slice.associatedTables();
     auto gg = slice.groupingElement();
-    overwriteInternalIndices(as, associatedTuple);
-    auto& ts = std::get<1>(as);
+    auto ts = slice.prepareArgument<aod::Things>();
+    ts.bindInternalIndicesTo(&std::get<aod::Things>(associatedTuple));
     ts.bindExternalIndices(&e, &std::get<0>(associatedTuple));
     for (auto& thing : ts) {
       if (thing.has_part()) {
@@ -620,9 +611,8 @@ TEST_CASE("EmptySliceables")
 
   unsigned int count = 0;
   for (auto& slice : g) {
-    auto as = slice.associatedTables();
     auto gg = slice.groupingElement();
-    auto trks = std::get<aod::TrksX>(as);
+    auto trks = slice.prepareArgument<aod::TrksX>();
     REQUIRE(gg.globalIndex() == count);
     REQUIRE(trks.size() == 0);
     ++count;
