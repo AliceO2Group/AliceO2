@@ -1407,7 +1407,7 @@ void TPCFastSpaceChargeCorrectionHelper::addCorrections(
   /// weighted add of several corrections
   SectorScales mainSectorScale;
   mainSectorScale.fill(mainScale);
-  std::vector<std::pair<const o2::gpu::TPCFastSpaceChargeCorrection*, SectorScales>> additionalSectorScales;
+  std::vector<AdditionalCorrection> additionalSectorScales;
   for (const auto& corr : additionalCorrections) {
     SectorScales sectorScale;
     sectorScale.fill(corr.second);
@@ -1417,9 +1417,26 @@ void TPCFastSpaceChargeCorrectionHelper::addCorrections(
   addCorrections(mainCorrection, mainSectorScale, additionalSectorScales);
 }
 
+std::pair<double, double> TPCFastSpaceChargeCorrectionHelper::ZScales::getScale(double z) const
+{
+  if (absZ.empty()) {
+    return {1., 0.};
+  }
+  if (absZ.size() == 1 || z < absZ.front()) {
+    return {scale.front(), 0.};
+  }
+  if (z > absZ.back()) {
+    return {scale.back(), 0.};
+  }
+  // at a node the slope towards larger |z|, at the last node the one before it: the grid of the map can end there
+  const size_t i = std::min<size_t>(std::upper_bound(absZ.begin(), absZ.end(), z) - absZ.begin(), absZ.size() - 1);
+  const double slope = (scale[i] - scale[i - 1]) / (static_cast<double>(absZ[i]) - absZ[i - 1]);
+  return {scale[i - 1] + slope * (z - absZ[i - 1]), slope};
+}
+
 void TPCFastSpaceChargeCorrectionHelper::addCorrections(
   o2::gpu::TPCFastSpaceChargeCorrection& mainCorrection, SectorScales mainScale,
-  const std::vector<std::pair<const o2::gpu::TPCFastSpaceChargeCorrection*, SectorScales>>& additionalCorrections)
+  const std::vector<AdditionalCorrection>& additionalCorrections)
 {
   /// weighted add of several corrections
 
@@ -1428,9 +1445,20 @@ void TPCFastSpaceChargeCorrectionHelper::addCorrections(
 
   const auto& geo = mainCorrection.getGeometry();
 
+  for (const auto& corr : additionalCorrections) {
+    for (const auto* zScales : {&corr.zScalesXY, &corr.zScalesZ}) {
+      for (const auto& scales : *zScales) {
+        if (scales.absZ.size() != scales.scale.size() || std::adjacent_find(scales.absZ.begin(), scales.absZ.end(), std::greater_equal<float>()) != scales.absZ.end()) {
+          LOGP(fatal, "Scaling factors of a correction: {} |z| nodes with {} values, or the nodes are not in ascending order", scales.absZ.size(), scales.scale.size());
+        }
+      }
+    }
+  }
+
   for (int sector = 0; sector < geo.getNumberOfSectors(); sector++) {
 
     float secMainScale = mainScale[sector];
+    const int side = (sector < geo.getNumberOfSectorsA()) ? 0 : 1;
 
     auto myThread = [&](int iThread) {
       for (int row = iThread; row < geo.getNumberOfRows(); row += mNthreads) {
@@ -1477,8 +1505,8 @@ void TPCFastSpaceChargeCorrectionHelper::addCorrections(
         const auto& gridV = spline.getGridX2();
 
         for (int icorr = 0; icorr < additionalCorrections.size(); ++icorr) {
-          const auto& corr = *(additionalCorrections[icorr].first);
-          double scale = additionalCorrections[icorr].second[sector];
+          const auto& corr = *(additionalCorrections[icorr].correction);
+          double scale = additionalCorrections[icorr].sectorScales[sector];
           if (scale == 0.) {
             continue;
           }
@@ -1490,6 +1518,25 @@ void TPCFastSpaceChargeCorrectionHelper::addCorrections(
           double scaleV = linfo.gridMeasured.getZscale() / rowInfo.gridMeasured.getZscale();
           double scaleRealU = linfo.gridReal.getYscale() / rowInfo.gridReal.getYscale();
           double scaleRealV = linfo.gridReal.getZscale() / rowInfo.gridReal.getZscale();
+
+          // add the knot parameters {S, dS/dv, dS/du, d2S/dudv} of the correction (nDim values each), multiplied with the factor f(|z|) of the given dimension:
+          // the product rule gives f' S for dS/dv and f' dS/du for d2S/dudv in addition. |z| increases with v on both sides
+          const auto& zScalesXY = additionalCorrections[icorr].zScalesXY[side];
+          const auto& zScalesZ = additionalCorrections[icorr].zScalesZ[side];
+          auto addKnot = [&](float* parameters, const float* P, const double* parscale, int nDim, float z, double gridScaleZ, int firstDimZ) {
+            const double absZ = (side == 0) ? z : -z;
+            const std::pair<double, double> factors[2] = {zScalesXY.getScale(absZ), zScalesZ.getScale(absZ)};
+            for (int ipar = 0, ind = 0; ipar < nKnotPar1d; ++ipar) {
+              for (int idim = 0; idim < nDim; idim++, ind++) {
+                const auto& [factor, slope] = factors[idim >= firstDimZ];
+                double value = parscale[ipar] * factor * P[ind];
+                if (ipar & 1) { // derivatives along v: f' times the value of the parameter without this derivative
+                  value += parscale[ipar - 1] * (slope / gridScaleZ) * P[ind - nDim];
+                }
+                parameters[ind] += value;
+              }
+            }
+          };
 
           for (int iu = 0; iu < gridU.getNumberOfKnots(); iu++) {
             double u = gridU.getKnot(iu).u;
@@ -1509,11 +1556,7 @@ void TPCFastSpaceChargeCorrectionHelper::addCorrections(
                 double parscale[4] = {ls, ls * scaleV, ls * scaleU, ls * scaleU * scaleV};
                 const auto& spl = corr.getSplineForRow(row);
                 spl.interpolateParametersAtU(corr.getCorrectionData(sector, row), lu, lv, P);
-                for (int ipar = 0, ind = 0; ipar < nKnotPar1d; ++ipar) {
-                  for (int idim = 0; idim < 3; idim++, ind++) {
-                    splineParameters[knotIndex * nKnotPar3d + ind] += parscale[ipar] * P[ind];
-                  }
-                }
+                addKnot(splineParameters + knotIndex * nKnotPar3d, P, parscale, 3, z, rowInfo.gridMeasured.getZscale(), 2);
               }
 
               // TODO: the inverse corrections are added like the direct ones, i.e. the inverse of the sum is approximated by the scaled sum
@@ -1534,20 +1577,12 @@ void TPCFastSpaceChargeCorrectionHelper::addCorrections(
 
               { // inverse X correction
                 corr.getSplineInvXforRow(row).interpolateParametersAtU(corr.getCorrectionDataInvX(sector, row), lu, lv, P);
-                for (int ipar = 0, ind = 0; ipar < nKnotPar1d; ++ipar) {
-                  for (int idim = 0; idim < 1; idim++, ind++) {
-                    splineParametersInvX[knotIndex * nKnotPar1d + ind] += parscale[ipar] * P[ind];
-                  }
-                }
+                addKnot(splineParametersInvX + knotIndex * nKnotPar1d, P, parscale, 1, z, rowInfo.gridReal.getZscale(), 1);
               }
 
               { // inverse YZ correction
                 corr.getSplineInvYZforRow(row).interpolateParametersAtU(corr.getCorrectionDataInvYZ(sector, row), lu, lv, P);
-                for (int ipar = 0, ind = 0; ipar < nKnotPar1d; ++ipar) {
-                  for (int idim = 0; idim < 2; idim++, ind++) {
-                    splineParametersInvYZ[knotIndex * nKnotPar2d + ind] += parscale[ipar] * P[ind];
-                  }
-                }
+                addKnot(splineParametersInvYZ + knotIndex * nKnotPar2d, P, parscale, 2, z, rowInfo.gridReal.getZscale(), 1);
               }
 
             } // iv

@@ -39,6 +39,18 @@ void CorrectionMapsHelper::setCorrMapMShape(std::unique_ptr<TPCFastTransform>&& 
   mCorrMapMShape = std::move(m);
 }
 
+float CorrectionMapsHelper::getLumiScale(float instLumi) const
+{
+  if (!canUseCorrections()) {
+    return -1.f;
+  }
+  if ((mLumiScaleMode == LumiScaleMode::DerivativeMap) || (mLumiScaleMode == LumiScaleMode::DerivativeMapMC)) {
+    return mMeanLumiRef ? (instLumi - mMeanLumi) / mMeanLumiRef : 0.f;
+  }
+  return mMeanLumi ? instLumi / mMeanLumi : 0.f;
+}
+
+//________________________________________________________
 void CorrectionMapsHelper::updateLumiScale(bool report)
 {
   if (!canUseCorrections()) {
@@ -46,13 +58,9 @@ void CorrectionMapsHelper::updateLumiScale(bool report)
       LOGP(warning, "Negative meanLumi={} detected, switching to NoCorrection mode for backward compatibility", mMeanLumi);
       mLumiScaleMode = LumiScaleMode::NoCorrection;
     }
-    mLumiScale = -1.f;
-  } else if ((mLumiScaleMode == LumiScaleMode::DerivativeMap) || (mLumiScaleMode == LumiScaleMode::DerivativeMapMC)) {
-    mLumiScale = mMeanLumiRef ? (mInstLumi - mMeanLumi) / mMeanLumiRef : 0.f;
-    LOGP(debug, "mInstLumi: {}  mMeanLumi: {} mMeanLumiRef: {}", mInstLumi, mMeanLumi, mMeanLumiRef);
-  } else {
-    mLumiScale = mMeanLumi ? mInstLumi / mMeanLumi : 0.f;
   }
+  mLumiScale = getLumiScale(mInstLumi);
+  LOGP(debug, "mInstLumi: {}  mMeanLumi: {} mMeanLumiRef: {}", mInstLumi, mMeanLumi, mMeanLumiRef);
   setUpdatedLumi();
   if (report) {
     reportScaling();

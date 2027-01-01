@@ -93,6 +93,8 @@ class CorrectionMapsHelper
   float getMeanLumiRef() const { return mMeanLumiRef; }
 
   float getLumiScale() const { return mLumiScale; }
+  /// \return scaling factor for a given instantaneous luminosity (or IDC) with the current mean luminosities and scaling mode
+  float getLumiScale(float instLumi) const;
   tpc::LumiScaleMode getLumiScaleMode() const { return mLumiScaleMode; }
 
   bool isUpdated() const { return mUpdatedFlags != 0; }

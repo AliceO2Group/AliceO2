@@ -34,11 +34,40 @@ struct TPCScalerWeights {
   bool isInRange(float deltaTime) const;
   bool isValid() const { return (mSamplingTimeMS > 0 && !mWeights.empty()); }
   float getDurationMS() const { return mSamplingTimeMS * mWeights.size(); }
-  float mSamplingTimeMS = -1;  ///< sampling of the stored weights
-  float mFirstTimeStampMS = 0; ///< first timestamp
-  std::vector<float> mWeights; ///< stored weights
 
-  ClassDefNV(TPCScalerWeights, 1);
+  /// component of the correction for which the weights at the |z| nodes are used
+  enum Component : int {
+    XY = 0, ///< corrections in x and y
+    Z = 1,  ///< correction in z
+    NComponents = 2
+  };
+
+  /// \return true if there are weights which depend on the drift length: nodes in ascending order, with weights for one side (used for both) or for two sides
+  bool hasNodes() const;
+  int getNNodes() const { return mAbsZNodes.size(); }
+
+  /// set the weights which depend on the drift length, after mWeights: they have the same time sampling
+  /// \param absZ |z| of the nodes in cm, ascending
+  /// \param weights weights in the order [side][component][node][time], for one side (used for both) or for two sides
+  /// \return false if the sizes or the order are not consistent, a value is not finite or the sum of the weights of a node is not positive; the weights are not changed then
+  bool setNodes(const std::vector<float>& absZ, const std::vector<float>& weights);
+
+  /// \return weight of a node for the time deltaTime relative to the timestamp, see getWeight(float)
+  /// \param side side of the TPC which is corrected
+  float getWeight(float deltaTime, o2::tpc::Side side, Component component, int node) const { return interpolate(getNodeWeights(side, component, node), deltaTime); }
+
+  float mSamplingTimeMS = -1;       ///< sampling of the stored weights
+  float mFirstTimeStampMS = 0;      ///< first timestamp
+  std::vector<float> mWeights;      ///< stored weights
+  std::vector<float> mAbsZNodes;    ///< |z| nodes in cm of the weights which depend on the drift length (empty: mWeights are used for all drift lengths)
+  std::vector<float> mWeightsNodes; ///< weights [side][component][node][time] at the |z| nodes, time sampling as mWeights
+
+ private:
+  static bool isConsistent(const std::vector<float>& absZ, const std::vector<float>& weights, size_t nTimes);
+  const float* getNodeWeights(o2::tpc::Side side, Component component, int node) const;
+  float interpolate(const float* weights, float deltaTime) const;
+
+  ClassDefNV(TPCScalerWeights, 2);
 };
 
 class TPCScaler
@@ -127,6 +156,12 @@ class TPCScaler
   /// \param timestamp timestamp for which the last values are used to calculate the mean
   float getMeanScaler(double timestamp, o2::tpc::Side side) const;
 
+  /// mean scaler values (average of both sides) for the last ion drift time with the weights at each |z| node, see TPCScalerWeights
+  /// \param timestamp timestamp for which the last values are used to calculate the mean
+  /// \param side side of the TPC which is corrected
+  /// \return one value per node; empty if there are no such weights or if the stored scalers do not cover the time range of the weights
+  std::vector<float> getMeanScalerNodes(double timestamp, o2::tpc::Side side, TPCScalerWeights::Component component) const;
+
   /// \return returns duration in ms for which the scalers are defined
   float getDurationMS(o2::tpc::Side side) const { return mIntegrationTimeMS * getNValues(side); }
 
@@ -157,6 +192,10 @@ class TPCScaler
   std::vector<float> mScalerC{};     ///< TPC scaler for C-side
   TPCScalerWeights mScalerWeights{}; ///< weights for the scalers for A-side
   bool mUseWeights{false};           ///< use weights when calculating the mean scaler
+
+  /// range of the scaler values for the last ion drift time
+  /// \return false if there are not enough values
+  bool getIndexRange(double timestamp, o2::tpc::Side side, int& firstIdx, int& lastIdx) const;
 
   // get index to data for given timestamp
   int getDataIdx(double timestamp) const { return (timestamp - mTimeStampMS) / mIntegrationTimeMS + 0.5; }

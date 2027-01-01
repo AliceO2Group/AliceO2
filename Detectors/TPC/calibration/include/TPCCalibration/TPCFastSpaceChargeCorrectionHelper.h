@@ -22,7 +22,10 @@
 #define ALICEO2_TPC_TPCFastSpaceChargeCorrectionHelper_H_
 
 #include "Rtypes.h"
+#include <array>
 #include <functional>
+#include <utility>
+#include <vector>
 #include "TPCFastSpaceChargeCorrectionMap.h"
 #include "TPCFastSpaceChargeCorrection.h"
 #include "TPCFastTransformGeo.h"
@@ -43,6 +46,26 @@ class TPCFastSpaceChargeCorrectionHelper
 {
  public:
   using SectorScales = std::array<double, TPCFastTransformGeo::getNumberOfSectors()>;
+
+  /// scaling factors of a correction which depend on |z|: straight lines between the nodes, the values of the first and last node outside.
+  /// Between the end of the spline grid and the readout, where the corrections go to zero, the factor stays the one at the end of the grid
+  struct ZScales {
+    std::vector<float> absZ;   ///< |z| of the nodes in cm, ascending
+    std::vector<double> scale; ///< scaling factor at the nodes
+
+    /// \return scaling factor and its derivative with respect to |z|; {1, 0} without nodes
+    std::pair<double, double> getScale(double z) const;
+  };
+
+  /// correction which is added to the main correction in addCorrections
+  struct AdditionalCorrection {
+    AdditionalCorrection(const o2::gpu::TPCFastSpaceChargeCorrection* corr, const SectorScales& scales) : correction(corr), sectorScales(scales) {}
+
+    const o2::gpu::TPCFastSpaceChargeCorrection* correction{nullptr}; ///< correction to be added
+    SectorScales sectorScales{};                                      ///< scaling factor for each sector
+    std::array<ZScales, 2> zScalesXY{};                               ///< factors for the corrections in x and y on the A and C side, on top of the scaling factor of the sector (default: 1)
+    std::array<ZScales, 2> zScalesZ{};                                ///< same for the correction in z
+  };
 
  public:
   /// _____________  Constructors / destructors __________________________
@@ -156,14 +179,14 @@ class TPCFastSpaceChargeCorrectionHelper
     o2::gpu::TPCFastSpaceChargeCorrection& mainCorrection, double scale,
     const std::vector<std::pair<const o2::gpu::TPCFastSpaceChargeCorrection*, double>>& additionalCorrections);
 
-  /// weighted add of several corrections with sector-dependent scaling factors
+  /// weighted add of several corrections with scaling factors which depend on the sector and optionally on |z|
   /// \param mainCorrection main correction
   /// \param scale scaling factor for the main correction
-  /// \param additionalCorrections vector of pairs of additional corrections and their sector-dependent scaling factors
+  /// \param additionalCorrections additional corrections and their scaling factors
   /// \return main correction merged with additional corrections
   void addCorrections(
     o2::gpu::TPCFastSpaceChargeCorrection& mainCorrection, SectorScales scale,
-    const std::vector<std::pair<const o2::gpu::TPCFastSpaceChargeCorrection*, SectorScales>>& additionalCorrections);
+    const std::vector<AdditionalCorrection>& additionalCorrections);
 
   /// merge of two corrections sector-wise
   /// \param destinationCorrection main correction to which the source correction will be added

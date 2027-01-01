@@ -19,7 +19,11 @@
 #include <TTree.h>
 #include "Framework/Logger.h"
 #include "CommonConstants/LHCConstants.h"
+#include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <functional>
+#include <numeric>
 
 using namespace o2::tpc;
 
@@ -113,20 +117,29 @@ void TPCScaler::setFromTree(TTree& tpcScalerTree)
   tpcScalerTree.SetBranchAddress("TPCScaler", nullptr);
 }
 
-float TPCScaler::getMeanScaler(double timestamp, o2::tpc::Side side) const
+bool TPCScaler::getIndexRange(double timestamp, o2::tpc::Side side, int& firstIdx, int& lastIdx) const
 {
   // index to data buffer
   const int idxData = getDataIdx(timestamp);
   const int nVals = getNValuesIonDriftTime();
   const int nValues = getNValues(side);
   if ((nVals == 0) || (nVals > nValues)) {
-    return -1;
-    LOGP(error, "Empty data provided {}", nValues);
+    return false;
   }
 
   // clamp indices to min and max
-  const int lastIdx = std::clamp(idxData, nVals, nValues);
-  const int firstIdx = (lastIdx == nValues) ? (nValues - nVals) : std::clamp(idxData - nVals, 0, nValues);
+  lastIdx = std::clamp(idxData, nVals, nValues);
+  firstIdx = (lastIdx == nValues) ? (nValues - nVals) : std::clamp(idxData - nVals, 0, nValues);
+  return true;
+}
+
+float TPCScaler::getMeanScaler(double timestamp, o2::tpc::Side side) const
+{
+  int firstIdx = 0;
+  int lastIdx = 0;
+  if (!getIndexRange(timestamp, side, firstIdx, lastIdx)) {
+    return -1;
+  }
 
   // sump up values from last ion drift time
   float sum = 0;
@@ -163,6 +176,90 @@ float TPCScaler::getMeanScaler(double timestamp, o2::tpc::Side side) const
   return 0;
 }
 
+std::vector<float> TPCScaler::getMeanScalerNodes(double timestamp, o2::tpc::Side side, TPCScalerWeights::Component component) const
+{
+  const auto& weights = getScalerWeights();
+  if (!mUseWeights || !weights.hasNodes()) {
+    return {};
+  }
+
+  std::vector<float> mean(weights.getNNodes(), 0.f);
+  for (const auto scalerSide : {o2::tpc::Side::A, o2::tpc::Side::C}) {
+    int firstIdx = 0;
+    int lastIdx = 0;
+    // last value which is used: directly before the timestamp, otherwise the range was clamped to the stored values
+    if (!getIndexRange(timestamp, scalerSide, firstIdx, lastIdx) || (lastIdx != getDataIdx(timestamp))) {
+      return {};
+    }
+    for (int node = 0; node < weights.getNNodes(); ++node) {
+      float sum = 0;
+      float sumW = 0;
+      for (int i = firstIdx; i < lastIdx; ++i) {
+        double relTSMS = mTimeStampMS + i * mIntegrationTimeMS - timestamp;
+        if (!weights.isInRange(relTSMS)) {
+          // the range is rounded to full scaler values and can start up to one value before the weights
+          if (relTSMS > weights.mFirstTimeStampMS || relTSMS < weights.mFirstTimeStampMS - mIntegrationTimeMS) {
+            return {};
+          }
+          relTSMS = weights.mFirstTimeStampMS;
+        }
+        const float weight = weights.getWeight(relTSMS, side, component, node);
+        sum += getScalers(i, scalerSide) * weight;
+        sumW += weight;
+      }
+      if (sumW == 0) {
+        return {};
+      }
+      mean[node] += (sum / sumW) / 2;
+    }
+  }
+  return mean;
+}
+
+bool TPCScalerWeights::isConsistent(const std::vector<float>& absZ, const std::vector<float>& weights, size_t nTimes)
+{
+  const size_t nWeightsPerSide = NComponents * absZ.size() * nTimes;
+  if ((nWeightsPerSide == 0) || ((weights.size() != nWeightsPerSide) && (weights.size() != 2 * nWeightsPerSide))) {
+    return false;
+  }
+  auto isFinite = [](float value) { return std::isfinite(value); };
+  if (!std::all_of(absZ.begin(), absZ.end(), isFinite) || !std::all_of(weights.begin(), weights.end(), isFinite) ||
+      std::adjacent_find(absZ.begin(), absZ.end(), std::greater_equal<float>()) != absZ.end()) {
+    return false;
+  }
+  // the weighted sum of the scaler values is divided by the sum of the weights
+  for (auto first = weights.begin(); first != weights.end(); first += nTimes) {
+    if (!(std::accumulate(first, first + nTimes, 0.) > 0.)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool TPCScalerWeights::hasNodes() const
+{
+  return isValid() && isConsistent(mAbsZNodes, mWeightsNodes, mWeights.size());
+}
+
+bool TPCScalerWeights::setNodes(const std::vector<float>& absZ, const std::vector<float>& weights)
+{
+  if (!isValid() || !isConsistent(absZ, weights, mWeights.size())) {
+    LOGP(error, "Weights for {} |z| nodes not set: {} values for {} time samples, the nodes are not in ascending order, a value is not finite or the sum of the weights of a node is not positive", absZ.size(), weights.size(), mWeights.size());
+    return false;
+  }
+  mAbsZNodes = absZ;
+  mWeightsNodes = weights;
+  return true;
+}
+
+const float* TPCScalerWeights::getNodeWeights(o2::tpc::Side side, Component component, int node) const
+{
+  const size_t nTimes = mWeights.size();
+  const size_t nWeightsPerSide = NComponents * mAbsZNodes.size() * nTimes;
+  const size_t offsetSide = (side == o2::tpc::Side::C && mWeightsNodes.size() == 2 * nWeightsPerSide) ? nWeightsPerSide : 0;
+  return mWeightsNodes.data() + offsetSide + (component * mAbsZNodes.size() + node) * nTimes;
+}
+
 bool TPCScalerWeights::isInRange(float deltaTime) const
 {
   const int idx = (deltaTime - mFirstTimeStampMS) / mSamplingTimeMS;
@@ -170,6 +267,11 @@ bool TPCScalerWeights::isInRange(float deltaTime) const
 }
 
 float TPCScalerWeights::getWeight(float deltaTime) const
+{
+  return interpolate(mWeights.data(), deltaTime);
+}
+
+float TPCScalerWeights::interpolate(const float* weights, float deltaTime) const
 {
   const float idxF = (deltaTime - mFirstTimeStampMS) / mSamplingTimeMS;
   const int idx = idxF;
@@ -180,11 +282,11 @@ float TPCScalerWeights::getWeight(float deltaTime) const
 
   if ((idxF == idx) || (idx == mWeights.size() - 1)) {
     // no interpolation required
-    return mWeights[idx];
+    return weights[idx];
   } else {
     // interpolate scaler
-    const float y0 = mWeights[idx];
-    const float y1 = mWeights[idx + 1];
+    const float y0 = weights[idx];
+    const float y1 = weights[idx + 1];
     const float x0 = idx;
     const float x1 = idx + 1;
     const float x = idxF;
