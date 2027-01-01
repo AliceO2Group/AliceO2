@@ -359,6 +359,7 @@ int main(int argc, char* argv[])
         }
 
         auto outputTree = trees[treeName];
+        const auto expectedEntries = inputTree->GetEntries() + (alreadyCopied ? 0 : outputTree->GetEntries());
         // register index and connect VLA columns
         std::vector<std::pair<int*, int>> indexList;
         std::vector<char*> vlaPointers;
@@ -457,6 +458,11 @@ int main(int argc, char* argv[])
           exitCode = 6;
         }
         if (!isTreeComplete(outputTree)) {
+          exitCode = 6;
+        }
+        if (outputTree->GetEntries() != expectedEntries) {
+          // E.g. a fast copy of a tree with other columns than the output copies nothing and only warns.
+          printf("    *** FATAL ***: Tree %s has %lld entries after adding folder %s of input file %s, expected %lld\n", treeName, outputTree->GetEntries(), dfName, line.Data(), expectedEntries);
           exitCode = 6;
         }
 

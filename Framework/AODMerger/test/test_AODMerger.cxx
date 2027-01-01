@@ -106,3 +106,27 @@ BOOST_AUTO_TEST_CASE(LostBasket)
   BOOST_CHECK_EQUAL(merge("test_AODMerger_lost.root", "test_AODMerger_lost_out.root"), 6);
   BOOST_CHECK(gSystem->AccessPathName("test_AODMerger_lost_out.root")); // true if it does not exist
 }
+
+BOOST_AUTO_TEST_CASE(MissingColumn)
+{
+  {
+    TFile file("test_AODMerger_column.root", "RECREATE");
+    for (int df = 1; df <= 2; ++df) {
+      file.mkdir(Form("DF_%d", df))->cd();
+      // Above the 10 MB needed for the fast copy, which cannot add to a tree with other columns
+      TTree tree("O2trackextra", "O2trackextra");
+      float values[64] = {0};
+      float last = 0;
+      tree.Branch("fValues", values, "fValues[64]/F");
+      if (df == 1) {
+        tree.Branch("fLast", &last, "fLast/F");
+      }
+      for (int i = 0; i < 50000; ++i) {
+        tree.Fill();
+      }
+      tree.Write();
+    }
+  }
+  BOOST_CHECK_EQUAL(merge("test_AODMerger_column.root", "test_AODMerger_column_out.root"), 6);
+  BOOST_CHECK(gSystem->AccessPathName("test_AODMerger_column_out.root"));
+}
