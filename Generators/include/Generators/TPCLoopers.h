@@ -22,9 +22,6 @@
 #include <SimulationDataFormat/DigitizationContext.h>
 #include "TParticle.h"
 
-// Static Ort::Env instance for multiple onnx model loading
-extern Ort::Env global_env;
-
 // This class is responsible for loading the scaler parameters from a JSON file
 // and applying the inverse transformation to the generated data.
 // Inferenced output is scaled (min-max normalization or robust scaling for outlier features) during training,
@@ -47,12 +44,15 @@ struct Scaler {
 class ONNXGenerator
 {
  public:
-  ONNXGenerator(Ort::Env& shared_env, const std::string& model_path);
+  explicit ONNXGenerator(const std::string& model_path);
 
   std::vector<double> generate_sample();
 
  private:
-  Ort::Env& env;
+  // A handle of the process's one environment, which ONNX Runtime ends with the last of them. Not a global: it
+  // would keep the environment to the exit of every process linked with this library, and its end then uses
+  // static objects of the CUDA provider that are gone.
+  Ort::Env env;
   Ort::Session session;
   TRandom3 rand_gen;
 };

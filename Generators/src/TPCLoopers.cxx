@@ -27,9 +27,6 @@
 #include <fstream>
 #include "TDatabasePDG.h"
 
-// Static Ort::Env instance for multiple onnx model loading
-Ort::Env global_env(ORT_LOGGING_LEVEL_WARNING, "GlobalEnv");
-
 // This class is responsible for loading the scaler parameters from a JSON file
 // and applying the inverse transformation to the generated data.
 
@@ -81,8 +78,8 @@ std::vector<double> Scaler::jsonArrayToVector(const rapidjson::Value& jsonArray)
 
 // This class loads the ONNX model and generates samples using it.
 
-ONNXGenerator::ONNXGenerator(Ort::Env& shared_env, const std::string& model_path)
-  : env(shared_env), session(nullptr)
+ONNXGenerator::ONNXGenerator(const std::string& model_path)
+  : env(ORT_LOGGING_LEVEL_WARNING, "TPCLoopers"), session(nullptr)
 {
   Ort::SessionOptions session_options;
   session_options.SetIntraOpNumThreads(1);
@@ -326,10 +323,10 @@ GenTPCLoopers::GenTPCLoopers(std::string model_pairs, std::string model_compton,
       mGaussSet = true;
     }
   }
-  mONNX_pair = std::make_unique<ONNXGenerator>(global_env, model_pairs);
+  mONNX_pair = std::make_unique<ONNXGenerator>(model_pairs);
   mScaler_pair = std::make_unique<Scaler>();
   mScaler_pair->load(scaler_pair);
-  mONNX_compton = std::make_unique<ONNXGenerator>(global_env, model_compton);
+  mONNX_compton = std::make_unique<ONNXGenerator>(model_compton);
   mScaler_compton = std::make_unique<Scaler>();
   mScaler_compton->load(scaler_compton);
 }
