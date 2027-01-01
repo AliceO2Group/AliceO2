@@ -22,6 +22,7 @@
 #include <arrow/status.h>
 #include <arrow/table.h>
 #include <arrow/util/key_value_metadata.h>
+#include <algorithm>
 
 namespace o2::framework
 {
@@ -267,14 +268,14 @@ ArrayBuilder::ArrayBuilder(std::shared_ptr<arrow::ChunkedArray> source, arrow::M
 
 void ArrayBuilder::reset(std::shared_ptr<arrow::ChunkedArray> source)
 {
+  mValues.clear();
+  mIndices.clear();
+  mListBuilder->Reset();
   static_cast<ChunkedArrayIterator*>(this)->reset(source);
   auto status = preFind();
   if (!status.ok()) {
     throw framework::runtime_error_f("Cannot pre-find in a source for array-index building: %s", status.ToString().c_str());
   }
-  mValues.clear();
-  mIndices.clear();
-  mListBuilder->Reset();
 }
 
 bool ArrayBuilder::find(int idx)
@@ -316,7 +317,7 @@ arrow::Status ArrayBuilder::preFind()
   auto options = arrow::compute::ScalarAggregateOptions::Defaults();
   ARROW_ASSIGN_OR_RAISE(max, arrow::compute::CallFunction("max", {mSource}, &options));
   auto maxValue = std::dynamic_pointer_cast<arrow::Int32Scalar>(max.scalar())->value;
-  mIndices.resize(maxValue + 1);
+  mIndices.resize(std::max(maxValue, -1) + 1); // there may be only negative keys
 
   auto row = 0;
   for (auto i = 0; i < mSource->length(); ++i) {

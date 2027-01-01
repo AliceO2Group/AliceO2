@@ -243,6 +243,128 @@ TEST_CASE("AdvancedIndexTables")
   }
 }
 
+namespace o2::aod
+{
+DECLARE_SOA_INDEX_TABLE(IDX4s, Points, "Index4", test_indices::PointId, test_indices::FlagId, test_indices::BinnedPointIdSlice, test_indices::ColoredPointIds);
+DECLARE_SOA_INDEX_TABLE(IDX5s, Points, "Index5", test_indices::DistanceId, test_indices::FlagId, test_indices::BinnedPointIdSlice, test_indices::ColoredPointIds);
+} // namespace o2::aod
+
+namespace
+{
+/// The tables of one dataframe: the number of points and the PointId column of each of the others
+struct IndexSources {
+  int points;
+  std::vector<int> distances;
+  std::vector<int> flags;
+  std::vector<int> binned;
+  std::vector<int> colored;
+};
+
+template <typename T, typename V>
+std::shared_ptr<arrow::Table> makeSource(std::vector<int> const& pointIds)
+{
+  TableBuilder builder;
+  auto writer = builder.cursor<T>();
+  for (auto id : pointIds) {
+    writer(0, id, V{});
+  }
+  return builder.finalize();
+}
+
+template <typename T>
+std::shared_ptr<arrow::Table> makeBinnedSource(std::vector<int> const& pointIds)
+{
+  TableBuilder builder;
+  auto writer = builder.cursor<T>();
+  for (auto id : pointIds) {
+    writer(0, 0, id);
+  }
+  return builder.finalize();
+}
+
+template <typename IDX>
+void checkBuilderReuse(std::vector<IndexSources> const& dataframes, bool exclusive)
+{
+  using metadata = typename o2::aod::MetadataTrait<o2::aod::Hash<IDX::ref.desc_hash>>::metadata;
+  constexpr bool fromPoints = std::same_as<IDX, IDX4s>;
+  auto map = getIndexMapping<metadata>();
+  auto schema = metadata::getSchema();
+  std::vector<IndexColumnBuilder> reused;
+
+  for (auto df = 0U; df < dataframes.size(); ++df) {
+    auto const& sources = dataframes[df];
+    TableBuilder builder;
+    auto writer = builder.cursor<Points>();
+    for (auto i = 0; i < sources.points; ++i) {
+      writer(0, 0.f, 0.f, 0.f);
+    }
+    std::vector<std::shared_ptr<arrow::Table>> tables{
+      fromPoints ? builder.finalize() : makeSource<Distances, float>(sources.distances),
+      makeSource<Flags, bool>(sources.flags),
+      makeBinnedSource<BinnedPoints>(sources.binned),
+      makeBinnedSource<ColoredPoints>(sources.colored)};
+
+    std::vector<IndexColumnBuilder> fresh;
+    auto expected = IndexBuilder::materialize(fresh, std::vector{tables}, map, schema, exclusive);
+    auto result = IndexBuilder::materialize(reused, std::vector{tables}, map, schema, exclusive);
+    INFO("dataframe " << df << ", exclusive " << exclusive << "\nexpected " << expected->ToString() << "\nresult " << result->ToString());
+    REQUIRE(result->ValidateFull().ok());
+    CHECK(result->Equals(*expected));
+
+    // the array column has all the rows of the source which hold the key, in order
+    if (exclusive) {
+      continue;
+    }
+    auto lists = std::static_pointer_cast<arrow::ListArray>(result->column(3)->chunk(0));
+    auto values = std::static_pointer_cast<arrow::Int32Array>(lists->values());
+    REQUIRE(lists->length() == (fromPoints ? sources.points : (int)sources.distances.size()));
+    for (auto row = 0; row < lists->length(); ++row) {
+      auto key = fromPoints ? row : sources.distances[row];
+      std::vector<int> found;
+      for (auto i = lists->value_offset(row); i < lists->value_offset(row + 1); ++i) {
+        found.push_back(values->Value(i));
+      }
+      std::vector<int> wanted;
+      for (auto i = 0; i < (int)sources.colored.size(); ++i) {
+        if (sources.colored[i] == key) {
+          wanted.push_back(i);
+        }
+      }
+      CHECK(found == wanted);
+    }
+  }
+}
+} // namespace
+
+TEST_CASE("IndexBuilderReusedForSeveralDataframes")
+{
+  // The builders live as long as the device, each dataframe has to give what new builders give
+  std::vector<IndexSources> dataframes{
+    {6, {0, 1, 3, 5}, {0, 2, 3, 5}, {0, 0, 1, 3, 3, 3, 5}, {5, 3, 0, 3, 1, 5, -1, 0}},
+    {6, {1, 2, 3, 4}, {1, 2, 3}, {-1, 1, 2, 2, 3}, {2, 2, 1, -1, 3, 0}},
+    {3, {0, 2}, {0, 1, 2}, {0, 2}, {2, 0}},                                      // smaller
+    {2, {0, 1}, {}, {}, {}},                                                     // nothing to match
+    {2, {0, 1}, {0, 1}, {0, 1, 1}, {1, 0, 1}},                                   // filled again
+    {2, {0, 1}, {-1, -1}, {-1, -1}, {-1, -1}},                                   // nothing assigned
+    {0, {}, {}, {}, {}},                                                         // empty dataframe
+    {8, {0, 2, 3, 6, 7}, {1, 2, 3, 6}, {0, 2, 3, 3, 6, 7}, {7, 6, 3, 3, 2, 0}}}; // larger
+
+  for (auto exclusive : {false, true}) {
+    checkBuilderReuse<IDX4s>(dataframes, exclusive);
+    checkBuilderReuse<IDX5s>(dataframes, exclusive);
+  }
+}
+
+TEST_CASE("IndexBuilderArrayWithoutValidKeys")
+{
+  std::vector<IndexSources> dataframes{
+    {2, {0, 1}, {0, 1}, {0, 1}, {-2, -3}},
+    {2, {0, 1}, {0, 1}, {0, 1}, {1, -2, 0}},
+    {2, {0, 1}, {0, 1}, {0, 1}, {-2, -3}}};
+  checkBuilderReuse<IDX4s>(dataframes, false);
+  checkBuilderReuse<IDX4s>({dataframes[1], dataframes[0]}, false);
+}
+
 TEST_CASE("IndexRecordsSerialization")
 {
   auto map = getIndexMapping<o2::aod::MetadataTrait<o2::aod::Hash<"Index1/0"_h>>::metadata>();
