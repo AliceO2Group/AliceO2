@@ -4144,7 +4144,15 @@ struct SmallGroupsBase : public Filtered<T> {
   static constexpr bool applyFilters = APPLY;
 
   SmallGroupsBase(std::vector<ArrowTableRef>&& tables, is_a_selection auto selection)
-    : Filtered<T>(std::move(tables), selection) {}
+    : Filtered<T>(std::move(tables), selection)
+  {
+    if constexpr (std::same_as<decltype(selection), gandiva::Selection>) {
+      hasFilter = selection != nullptr;
+    }
+  }
+
+  /// false if no Filter applies to the table, as opposed to a Filter which selects no rows
+  bool hasFilter = true;
 };
 
 template <typename T>

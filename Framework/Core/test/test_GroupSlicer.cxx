@@ -69,6 +69,10 @@ DECLARE_SOA_TABLE(TrksU, "AOD", "TRKSU",
 DECLARE_SOA_TABLE(TrksXU, "AOD", "TRKSXU",
                   unsorted::EventId,
                   test::X);
+DECLARE_SOA_TABLE(TrksXUI, "AOD", "TRKSXUI",
+                  o2::soa::Index<>,
+                  unsorted::EventId,
+                  test::X);
 DECLARE_SOA_TABLE(TrksYU, "AOD", "TRKSYU",
                   unsorted::EventId,
                   test::Y);
@@ -592,6 +596,76 @@ TEST_CASE("GroupSlicerMismatchedUnsortedFilteredGroupsWithSelfIndex")
       }
     }
   }
+}
+
+template <typename A, typename G>
+static void checkSmallGroups(G& groups, std::shared_ptr<arrow::Table> const& table, std::vector<int> const& eventIds, auto selection, std::vector<int64_t> const& selected)
+{
+  auto associated = std::make_tuple(A{{table}, selection});
+  std::string key = "fIndex" + o2::framework::cutString(soa::getLabelFromType<aod::Events>());
+  ArrowTableSlicingCache slices({}, {{soa::getLabelFromType<aod::TrksXUI>(), soa::getMatcherFromTypeForKey<aod::TrksXUI>(key), key}});
+  REQUIRE(slices.updateCacheEntryUnsorted(0, table).ok());
+
+  auto count = 0;
+  for (auto& slice : o2::framework::GroupSlicer(groups, associated, slices)) {
+    auto group = slice.groupingElement().globalIndex();
+    auto as = slice.associatedTables();
+    std::vector<int64_t> wanted;
+    std::ranges::copy_if(selected, std::back_inserter(wanted), [&](auto row) { return eventIds[row] == group; });
+    std::vector<int64_t> found;
+    for (auto& trk : std::get<A>(as)) {
+      found.push_back(trk.globalIndex());
+    }
+    CHECK(std::get<A>(as).size() == (int64_t)wanted.size());
+    CHECK(found == wanted);
+    ++count;
+  }
+  REQUIRE(count == groups.size());
+}
+
+TEST_CASE("GroupSlicerSmallGroupsSelections")
+{
+  TableBuilder builderE;
+  auto evtsWriter = builderE.cursor<aod::Events>();
+  for (auto i = 0; i < 6; ++i) {
+    evtsWriter(0, i, 0.5f * i, 2.f * i, 3.f * i);
+  }
+  auto evtTable = builderE.finalize();
+
+  // event 3 has no rows, two rows have no event
+  std::vector<int> eventIds{4, 0, 2, -1, 2, 5, 0, 1, 4, 2, -1, 0};
+  TableBuilder builderT;
+  auto trksWriter = builderT.cursor<aod::TrksXUI>();
+  for (auto i = 0; i < (int)eventIds.size(); ++i) {
+    trksWriter(0, eventIds[i], 1.f * i);
+  }
+  auto trkTable = builderT.finalize();
+
+  aod::Events all{evtTable};
+  soa::Filtered<aod::Events> some{{evtTable}, soa::SelectionVector{0, 2, 3, 4}};
+  soa::Filtered<aod::Events> none{{evtTable}, soa::SelectionVector{}};
+
+  std::vector<int64_t> allRows(eventIds.size());
+  std::iota(allRows.begin(), allRows.end(), 0);
+
+  auto check = [&](auto const& selection, std::vector<int64_t> const& selected) {
+    auto checkWith = [&](auto& groups) {
+      checkSmallGroups<soa::SmallGroups<aod::TrksXUI>>(groups, trkTable, eventIds, selection, selected);
+      checkSmallGroups<soa::SmallGroupsUnfiltered<aod::TrksXUI>>(groups, trkTable, eventIds, selection, allRows);
+    };
+    checkWith(all);
+    checkWith(some);
+    checkWith(none);
+  };
+
+  auto select = [&trkTable](expressions::Filter const& filter) { return expressions::createSelection(trkTable, filter); };
+
+  SECTION("filter selects some rows") { check(select(aod::test::x > 5.5f), {6, 7, 8, 9, 10, 11}); }
+  SECTION("filter selects all rows") { check(select(aod::test::x > -1.f), allRows); }
+  SECTION("filter selects no rows") { check(select(aod::test::x > 100.f), {}); }
+  SECTION("empty selection vector") { check(soa::SelectionVector{}, {}); }
+  // no Filter is declared for the table, see AnalysisDataProcessorBuilder::extractFilteredFromRecord
+  SECTION("no filter") { check(gandiva::Selection{nullptr}, allRows); }
 }
 
 TEST_CASE("EmptySliceables")

@@ -181,18 +181,10 @@ struct GroupSlicer {
       auto selection = sliceInfosUnsorted[index].getSliceFor(pos);
       // intersect selections
       o2::soa::SelectionVector s;
-      if (selections[index]->empty()) {
-        if (!selection.empty()) {
-          std::copy(selection.begin(), selection.end(), std::back_inserter(s));
-        }
+      if (std::decay_t<A1>::applyFilters && originalTable.hasFilter) {
+        std::set_intersection(selection.begin(), selection.end(), selections[index]->begin(), selections[index]->end(), std::back_inserter(s));
       } else {
-        if (!selection.empty()) {
-          if constexpr (std::decay_t<A1>::applyFilters) {
-            std::set_intersection(selection.begin(), selection.end(), selections[index]->begin(), selections[index]->end(), std::back_inserter(s));
-          } else {
-            std::copy(selection.begin(), selection.end(), std::back_inserter(s));
-          }
-        }
+        std::copy(selection.begin(), selection.end(), std::back_inserter(s));
       }
       std::decay_t<A1> typedTable{{originalTable.asArrowTableRef()}, std::move(s)};
       typedTable.bindInternalIndicesTo(&originalTable);
