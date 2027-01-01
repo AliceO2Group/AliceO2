@@ -205,7 +205,10 @@ void FT3Layer::createReferenceCircles(TGeoVolume* motherVolume, const std::strin
 
   motherVolume->AddNode(innerCircleVol, 1, new TGeoTranslation(0, 0, z_position));
   motherVolume->AddNode(outerCircleVol, 1, new TGeoTranslation(0, 0, z_position));
-  motherVolume->AddNode(outerCircleEdgeVol, 1, new TGeoTranslation(0, 0, z_position));
+  // the outer edge circle marks the OT tolerance, outside the middle-disk air volume
+  if (!mIsMiddleLayer) {
+    motherVolume->AddNode(outerCircleEdgeVol, 1, new TGeoTranslation(0, 0, z_position));
+  }
 }
 
 void FT3Layer::createLayer(TGeoVolume* motherVolume)
@@ -404,28 +407,34 @@ void FT3Layer::createLayer(TGeoVolume* motherVolume)
     TGeoMedium* medAir = getMedium(Materials::MaterialID::Air);
     TGeoVolume* layerVol = nullptr;
 
-    // set up stave config, differs between ML and OT disks
+    // set up stave config: middle layers (flat lanes), outer disks (triangular staves)
     const Constants::StaveConfig& staveConfig = Constants::getStaveConfig(mIsMiddleLayer);
 
     // need a thicker air layer to encompass the staves (4.5cm high, 1.2cm offsets)
     // stave face is at z=0 (or +-z_offset_stave), meaning that volumes are at
     // ~-+1cm < z < ~+-6cm, the +- referring forward/backward discs
-    double z_layer_thickness = // need to shift internally with this
-      o2::ft3::ModuleConstants::staveHeight +
-      o2::ft3::ModuleConstants::z_offsetStave(staveConfig.x_midpoint_spacing) +
-      o2::ft3::ModuleConstants::siliconThickness +
-      o2::ft3::ModuleConstants::copperThickness +
-      o2::ft3::ModuleConstants::kaptonThickness +
-      o2::ft3::ModuleConstants::epoxyThickness * 2 +
-      0.5; // add some extra room to ensure all volumes are encapsulated
+    // Middle layers: flat corrugated lanes, so two sensor planes corrugationDepth apart,
+    // each with its glue, FPC and carbon plate behind it, centred on the layer. The corrugated sheet
+    // lies between the two planes, so it needs no extra room; the end-of-stave cards are added through
+    // the envelope extension below.
+    const double flatLayerThickness =
+      staveConfig.corrugationDepth +
+      2 * o2::ft3::ModuleConstants::flatLaneStackBehindSilicon +
+      o2::ft3::ModuleConstants::siliconThickness + // front half of the silicon on each plane
+      0.5;                                         // add some extra room to ensure all volumes are encapsulated
+
+    double z_layer_thickness =                                                                                                                                                                                                                                                                                                                         // need to shift internally with this
+      mIsMiddleLayer ? flatLayerThickness : o2::ft3::ModuleConstants::staveHeight + o2::ft3::ModuleConstants::z_offsetStave(staveConfig.x_midpoint_spacing) + o2::ft3::ModuleConstants::siliconThickness + o2::ft3::ModuleConstants::copperThickness + o2::ft3::ModuleConstants::kaptonThickness + o2::ft3::ModuleConstants::epoxyThickness * 2 + 0.5; // add some extra room to ensure all volumes are encapsulated
 
     // shift stave volumes into layer volume, since nominal z_{stave face} = 0
-    double z_local_offset = z_layer_thickness / 2.0;
+    // (the flat middle-disk lanes are symmetric about the layer centre, so no shift there)
+    double z_local_offset = mIsMiddleLayer ? 0. : z_layer_thickness / 2.0;
     // ensure staves fully encapsulated in the layer volume,
     // but don't cross out of max nominal radii of 38.5cm & 71.5cm respectively (3.5cm tolerance)
     // Allow 3, 9cm outward, inward for OT:
+    // Middle layers: no tolerance in or out, the lanes sit inside the nominal radii for now
     double innerRadiusForAirTube = mIsMiddleLayer ? mInnerRadius : mInnerRadius - 9.0;
-    double outerRadiusForAirTube = mIsMiddleLayer ? mOuterRadius + 2.5 : mOuterRadius + 3.0;
+    double outerRadiusForAirTube = mIsMiddleLayer ? mOuterRadius : mOuterRadius + 3.0;
     // MvL: try 70.5 // 2.5 cm tolerance instead
     const double rInEnv = innerRadiusForAirTube - 0.2;
     const double rOutEnv = outerRadiusForAirTube;
