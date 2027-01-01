@@ -33,6 +33,19 @@ DECLARE_SOA_TABLE(XY, "AOD", "XY", col::X, col::Y);
 DECLARE_SOA_TABLE(ZD, "AOD", "ZD", col::Z, col::D);
 } // namespace o2::aod
 
+TEST_CASE("Tracking PID flag encoding")
+{
+  constexpr uint32_t otherFlags = 0x07ffffffu;
+  for (uint32_t pid = 0; pid < 32; ++pid) {
+    const auto flags = o2::aod::track::encodePIDForTracking(pid);
+    CHECK((flags & otherFlags) == 0u);
+    CHECK(o2::aod::track::decodePIDForTracking(flags | otherFlags) == pid);
+    if (pid < 16) {
+      CHECK(flags == (pid << 28));
+    }
+  }
+}
+
 TEST_CASE("TestJoinedTablesContains")
 {
   TableBuilder XYBuilder;
