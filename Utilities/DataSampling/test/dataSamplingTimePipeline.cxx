@@ -87,8 +87,8 @@ WorkflowSpec defineDataProcessing(ConfigContext const&)
   DataProcessorSpec simpleQcTask{
     "simpleQcTask",
     Inputs{
-      { "TPC_CLUSTERS_S",   { "DS", "simpleQcTask0" } },
-      { "TPC_CLUSTERS_P_S", { "DS", "simpleQcTask1" } }
+      { "TPC_CLUSTERS_S",   { "DS", "simpleQcTask0" }, Lifetime::Sporadic },
+      { "TPC_CLUSTERS_P_S", { "DS", "simpleQcTask1" }, Lifetime::Sporadic }
     },
     Outputs{},
     AlgorithmSpec{
@@ -101,7 +101,7 @@ WorkflowSpec defineDataProcessing(ConfigContext const&)
         const auto* header = DataRefUtils::getHeader<DataHeader*>(ref);
 
         bool dataGood = true;
-	auto payloadSize = DataRefUtils::getPayloadSize(ref);
+        auto payloadSize = DataRefUtils::getPayloadSize(ref);
         for (int j = 0; j < payloadSize / sizeof(FakeCluster); ++j) {
           float diff = std::abs(-inputDataTpc[j].x - inputDataTpcProcessed[j].x) +
                        std::abs(2 * inputDataTpc[j].y - inputDataTpcProcessed[j].y) +

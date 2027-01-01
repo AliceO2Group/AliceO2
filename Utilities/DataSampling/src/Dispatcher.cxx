@@ -19,16 +19,17 @@
 #include "DataSampling/DataSamplingHeader.h"
 #include "Framework/DataProcessingHeader.h"
 #include "Framework/DataSpecUtils.h"
-#include "Framework/Logger.h"
 #include "Framework/ConfigParamRegistry.h"
 #include "Framework/Monitoring.h"
 #include "Framework/DataRefUtils.h"
-#include "Framework/FairMQDeviceProxy.h"
 #include "Framework/DataProcessingHelpers.h"
 #include "Framework/DataRelayer.h"
 
+#include <fairmq/Message.h>
 #include <Configuration/ConfigurationInterface.h>
 #include <Configuration/ConfigurationFactory.h>
+#include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 
 using namespace o2::configuration;
@@ -76,6 +77,10 @@ void Dispatcher::init(InitContext& ctx)
 
   auto& spec = ctx.services().get<const DeviceSpec>();
   mDeviceID.runtimeInit(std::string_view{spec.id.c_str(), DataSamplingHeader::deviceIDTypeSize});
+
+  const char* shallowCopy = getenv("O2_DATASAMPLING_SHALLOW_COPY");
+  mShallowCopy = shallowCopy != nullptr && shallowCopy[0] != '\0' && strcmp(shallowCopy, "0") != 0;
+  LOG(info) << "Sampled payloads are forwarded as " << (mShallowCopy ? "shallow copies (O2_DATASAMPLING_SHALLOW_COPY is set)" : "deep copies");
 }
 
 header::Stack extractAdditionalHeaders(const char* inputHeaderStack)
@@ -137,7 +142,9 @@ void Dispatcher::run(ProcessingContext& ctx)
       if (auto route = policy->match(inputMatcher); route != nullptr && policy->decide(firstPart)) {
         auto routeAsConcreteDataType = DataSpecUtils::asConcreteDataTypeMatcher(*route);
         auto dsheader = prepareDataSamplingHeader(*policy, *firstInputHeader);
-        for (const auto& part : inputIt.parts()) {
+        auto parts = inputIt.parts();
+        for (auto partIt = parts.begin(); partIt != parts.end(); ++partIt) {
+          const DataRef& part = *partIt;
           if (part.header != nullptr) {
             // We copy every header which is not DataHeader or DataProcessingHeader,
             // so that custom data-dependent headers are passed forward,
@@ -152,7 +159,7 @@ void Dispatcher::run(ProcessingContext& ctx)
               routeAsConcreteDataType.description,
               partInputHeader->subSpecification,
               std::move(headerStack)};
-            send(ctx.outputs(), part, output);
+            send(ctx.outputs(), part, parts.getPayloadAtIndices(partIt.indices()), output);
           }
         }
       }
@@ -193,10 +200,19 @@ DataSamplingHeader Dispatcher::prepareDataSamplingHeader(const DataSamplingPolic
     original};
 }
 
-void Dispatcher::send(DataAllocator& dataAllocator, const DataRef& inputData, const Output& output) const
+void Dispatcher::send(DataAllocator& dataAllocator, const DataRef& inputData, fair::mq::Message* inputPayload, const Output& output) const
 {
   const auto* inputHeader = DataRefUtils::getHeader<header::DataHeader*>(inputData);
-  dataAllocator.snapshot(output, inputData.payload, DataRefUtils::getPayloadSize(inputData), inputHeader->payloadSerializationMethod);
+  if (!mShallowCopy) {
+    dataAllocator.snapshot(output, inputData.payload, DataRefUtils::getPayloadSize(inputData), inputHeader->payloadSerializationMethod);
+    return;
+  }
+  // Shallow copy
+  if (inputPayload) {
+    dataAllocator.forwardPayload(output, *inputPayload, inputHeader->payloadSerializationMethod);
+  } else {
+    LOG(error) << "DS: got an empty payload, skipping";
+  }
 }
 
 void Dispatcher::registerPolicy(std::unique_ptr<DataSamplingPolicy>&& policy)
