@@ -114,6 +114,15 @@ void VDriftHelper::accountDriftCorrectionITSTPCTgl(const VDriftCorrFact* calib)
   mVDTPCITSTgl = *calib;
   mUpdated = true;
   mSource = Source::ITSTPCTgl;
+  if (!mVDTPCITSTgl.nodes.empty()) { // keep the reference of the object: it has to be the same for all jobs of a run
+    LOGP(info, "VDriftHelper: VDrift object with {} nodes from {} to {}, refVDrift={} refTimeOffset={}: linear interpolation in time without T/P scaling",
+         mVDTPCITSTgl.nodes.size(), mVDTPCITSTgl.nodes.front().time, mVDTPCITSTgl.nodes.back().time, mVDTPCITSTgl.refVDrift, mVDTPCITSTgl.refTimeOffset);
+    if (mForceTPScaling) {
+      LOGP(warn, "VDriftHelper: temperature and pressure from the command line are not applied to a VDrift object with nodes");
+    }
+    mMayRenormSrc &= ~(0x1U << Source::ITSTPCTgl); // unset MayRenorm
+    return;
+  }
   if (mMayRenormSrc & (0x1U << Source::ITSTPCTgl)) {         // this was 1st setting?
     if (!mForceParamDrift && mVDTPCITSTgl.corrFact != 1.f) { // this may happen if calibration from prevous run is used
       LOGP(warn, "VDriftHelper: renorming initial TPC refVDrift={}/correction={} to {}/1.0, source: {}", mVDTPCITSTgl.refVDrift, mVDTPCITSTgl.corrFact, mVDTPCITSTgl.getVDrift(), getSourceName(mSource));
@@ -167,7 +176,10 @@ void VDriftHelper::extractCCDBInputs(o2::ccdb::BasicCCDBManager& ccdb, long time
   }
   if (itstpcTgl) {
     if (auto* calib = ccdb.getForTimeStamp<o2::tpc::VDriftCorrFact>(CDBTypeMap.at(CDBType::CalVDriftTgl), timestampMS)) {
-      if (calib->creationTime != mVDTPCITSTgl.creationTime) { // account only if this is a genuinely new object
+      // account only if this is a genuinely new object. The references are compared only with nodes, without them they may have been renormalized
+      const bool newNodes = calib->nodes != mVDTPCITSTgl.nodes ||
+                            (!calib->nodes.empty() && (calib->refVDrift != mVDTPCITSTgl.refVDrift || calib->refTimeOffset != mVDTPCITSTgl.refTimeOffset));
+      if (calib->creationTime != mVDTPCITSTgl.creationTime || newNodes) {
         accountDriftCorrectionITSTPCTgl(calib);
       }
     }
@@ -182,8 +194,33 @@ void VDriftHelper::extractCCDBInputs(o2::ccdb::BasicCCDBManager& ccdb, long time
 }
 
 //________________________________________________________
+void VDriftHelper::updateVDriftFromNodes(long currentTimeMS)
+{
+  const auto saveVD = mVD;
+  mVD = mVDTPCITSTgl.getAtTime(currentTimeMS);
+  mSource = Source::ITSTPCTgl;
+  if (mForceParamDrift) {
+    mVD.refVDrift = saveVD.refVDrift;
+    mVD.corrFact = saveVD.corrFact;
+    mVD.corrFactErr = 0.f;
+  }
+  if (mForceParamOffset) {
+    mVD.refTimeOffset = saveVD.refTimeOffset;
+    mVD.timeOffsetCorr = 0.f;
+  }
+  // no update is needed as long as the values are those of the previous TF
+  if (mVD.refVDrift != saveVD.refVDrift || mVD.corrFact != saveVD.corrFact || mVD.refTimeOffset != saveVD.refTimeOffset || mVD.timeOffsetCorr != saveVD.timeOffsetCorr) {
+    mUpdated = true;
+  }
+}
+
+//________________________________________________________
 void VDriftHelper::updateVDrift(long currentTimeMS)
 {
+  if (!mVDTPCITSTgl.nodes.empty()) {
+    updateVDriftFromNodes(currentTimeMS);
+    return;
+  }
   if (mUpdated || mIsTPScalingPossible) { // there was a change
     // prefer among laser and tgl VDrift the one with the latest update time
     auto saveVD = mVD;
