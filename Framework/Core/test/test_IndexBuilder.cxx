@@ -12,6 +12,7 @@
 #include "Framework/AnalysisDataModel.h"
 #include "../src/IndexJSONHelpers.h"
 #include <catch_amalgamated.hpp>
+#include <random>
 
 using namespace o2::framework;
 using namespace arrow;
@@ -276,4 +277,83 @@ TEST_CASE("IndexRecordsSerialization")
   ism.str(osm.str());
   rmap = IndexJSONHelpers::read(ism);
   REQUIRE(map == rmap);
+}
+
+namespace
+{
+std::shared_ptr<arrow::ChunkedArray> makeColumn(std::vector<int> const& values, size_t chunkSize)
+{
+  arrow::ArrayVector chunks;
+  for (size_t start = 0; start == 0 || start < values.size(); start += chunkSize) {
+    arrow::Int32Builder builder;
+    auto end = std::min(values.size(), start + chunkSize);
+    REQUIRE(builder.AppendValues(values.data() + start, end - start).ok());
+    chunks.push_back(builder.Finish().ValueOrDie());
+  }
+  return std::make_shared<arrow::ChunkedArray>(chunks);
+}
+
+std::shared_ptr<arrow::Int32Array> flatResult(std::shared_ptr<arrow::ChunkedArray> const& result)
+{
+  if (result->type()->id() == arrow::Type::FIXED_SIZE_LIST) {
+    return std::static_pointer_cast<arrow::Int32Array>(std::static_pointer_cast<arrow::FixedSizeListArray>(result->chunk(0))->values());
+  }
+  return std::static_pointer_cast<arrow::Int32Array>(result->chunk(0));
+}
+
+// Look up increasing keys as IndexBuilder::materialize does and compare with a linear search:
+// SingleBuilder gives the last row holding the key, SliceBuilder the first and the last
+template <typename B>
+void checkIncreasingQueries(std::vector<int> const& values, std::vector<int> const& queries, size_t chunkSize = 1000)
+{
+  B builder{makeColumn(values, chunkSize), arrow::default_memory_pool()};
+  std::vector<int> expected;
+  for (auto q : queries) {
+    auto first = std::ranges::find(values, q);
+    auto last = std::find_if(first, values.end(), [q](int v) { return v != q; });
+    REQUIRE(builder.find(q) == (first != values.end()));
+    builder.fill(q);
+    if constexpr (std::same_as<B, SliceBuilder>) {
+      expected.push_back(first == values.end() ? -1 : first - values.begin());
+    }
+    expected.push_back(first == values.end() ? -1 : last - values.begin() - 1);
+  }
+  auto result = flatResult(builder.result());
+  REQUIRE(result->length() == (int64_t)expected.size());
+  for (auto i = 0U; i < expected.size(); ++i) {
+    REQUIRE(result->Value(i) == expected[i]);
+  }
+}
+} // namespace
+
+TEST_CASE("IndexBuilderFindWithGaps")
+{
+  checkIncreasingQueries<SingleBuilder>({2, 5, 9, 10, 11, 12, 13}, {13});
+  checkIncreasingQueries<SingleBuilder>({0, 1, 2, 3, 4, 5, 6, 7}, {7});
+  checkIncreasingQueries<SingleBuilder>({-1, -1, 0, 3, 4, 8, 9, 10, 11, 12, 14}, {0, 3, 14});
+  checkIncreasingQueries<SingleBuilder>({3, -1, 5, -1, 8}, {3, 5, 8});
+  checkIncreasingQueries<SliceBuilder>({-1, 1, 5}, {5});
+  checkIncreasingQueries<SliceBuilder>({4, -1, 8}, {4, 8});
+}
+
+TEST_CASE("IndexBuilderFindMatchesLinearSearch")
+{
+  std::mt19937 gen(4242);
+  auto uniform = [&gen](int lo, int hi) { return std::uniform_int_distribution<int>{lo, hi}(gen); };
+  for (auto trial = 0; trial < 2000; ++trial) {
+    // sorted sparse key column, possibly with unassigned (-1) rows at the front and repeated keys
+    std::vector<int> values(uniform(0, 3), -1);
+    auto n = uniform(1, 80);
+    auto repeat = trial % 2 == 0 ? 1 : 3;
+    for (auto key = uniform(0, 3); (int)values.size() < n; key += uniform(1, 12)) {
+      values.insert(values.end(), uniform(1, repeat), key);
+    }
+    std::vector<int> queries;
+    for (auto q = uniform(0, 5); q <= values.back() + 2; q += uniform(1, 15)) {
+      queries.push_back(q);
+    }
+    auto chunkSize = (size_t)uniform(1, 100);
+    checkIncreasingQueries<SingleBuilder>(values, queries, chunkSize);
+    checkIncreasingQueries<SliceBuilder>(values, queries, chunkSize);
+  }
 }

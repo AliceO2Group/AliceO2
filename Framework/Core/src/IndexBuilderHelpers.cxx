@@ -112,19 +112,10 @@ void SingleBuilder::reset(std::shared_ptr<arrow::ChunkedArray> source)
 
 bool SingleBuilder::find(int idx)
 {
-  auto count = mSourceSize - mPosition;
-  while (count > 0) {
-    size_t step = count / 2;
-    mPosition += step;
-    if (valueAt(mPosition) <= idx) {
-      count -= step + 1;
-    } else {
-      mPosition -= step;
-      count = step;
-    }
+  while (mPosition < mSourceSize && valueAt(mPosition) < idx) {
+    ++mPosition;
   }
-
-  if (mPosition < mSourceSize && valueAt(mPosition) < idx) {
+  while (mPosition + 1 < mSourceSize && valueAt(mPosition) == idx && valueAt(mPosition + 1) == idx) {
     ++mPosition;
   }
 
@@ -186,20 +177,8 @@ void SliceBuilder::reset(std::shared_ptr<arrow::ChunkedArray> source)
 
 bool SliceBuilder::find(int idx)
 {
-  auto count = mValues->length() - mValuePos;
-  while (count > 0) {
-    auto step = count / 2;
-    mValuePos += step;
-    if (mValues->Value(mValuePos) <= idx) {
-      count -= step + 1;
-    } else {
-      mValuePos -= step;
-      count = step;
-    }
-  }
-
-  if (mValuePos < mValues->length() && mValues->Value(mValuePos) <= idx) {
-    ++mPosition;
+  while (mValuePos < mValues->length() && mValues->Value(mValuePos) < idx) {
+    ++mValuePos;
   }
 
   return (mValuePos < mValues->length() && mValues->Value(mValuePos) == idx);
@@ -410,11 +389,9 @@ void ChunkedArrayIterator::nextChunk()
 
 void ChunkedArrayIterator::prevChunk()
 {
-  auto previousArray = getCurrentArray();
-  mFirstIndex -= previousArray->length();
-
   --mChunk;
   auto array = getCurrentArray();
+  mFirstIndex -= array->length();
   mCurrent = reinterpret_cast<int const*>(array->values()->data()) + mOffset - mFirstIndex;
   mLast = mCurrent + array->length() + mFirstIndex;
 }
