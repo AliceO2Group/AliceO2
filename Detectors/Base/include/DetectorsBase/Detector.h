@@ -322,7 +322,13 @@ template <typename T>
 TBranch* getOrMakeBranch(TTree& tree, const char* brname, T* ptr)
 {
   if (auto br = tree.GetBranch(brname)) {
-    br->SetAddress(static_cast<void*>(&ptr));
+    if constexpr (std::is_pointer_v<T>) {
+      // ptr is the address of the caller's pointer to the object
+      br->SetAddress(ptr);
+    } else {
+      // the branch keeps the object address itself, as for a branch made with Branch() below
+      br->SetObject(ptr);
+    }
     return br;
   }
   // otherwise make it
@@ -759,9 +765,9 @@ class DetImpl : public o2::base::Detector
   }
 
  protected:
-  static constexpr int NHITBUFFERS = 3;    // number of buffers for hits in order to allow async processing
-                                           // in the hit merger without blocking nor copying the data
-                                           // (like done in typical data aquisition systems)
+  static constexpr int NHITBUFFERS = 3;           // number of buffers for hits in order to allow async processing
+                                                  // in the hit merger without blocking nor copying the data
+                                                  // (like done in typical data aquisition systems)
   ShmBusyFlag* mShmBusy[NHITBUFFERS] = {nullptr}; //! pointer to flag in shared mem indicating of IO busy
   std::vector<void*> mCachedPtr[NHITBUFFERS];
   int mCurrentBuffer = 0; // holding the current buffer information
