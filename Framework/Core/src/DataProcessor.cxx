@@ -121,11 +121,11 @@ void DataProcessor::doSend(DataSender& sender, ArrowContext& context, ServiceReg
     DataProcessingHelpers::queueOutbound(registry, parts, {.kind = OutboundItem::Kind::Send, .channel = proxy.getOutputChannelIndex(messageRef.routeIndex)});
   }
   DataProcessingHelpers::drainOutbound(registry);
-  static int64_t previousBytesSent = 0;
-  auto disposeResources = [bs = context.bytesSent() - previousBytesSent](int taskId,
-                                                                         std::array<ComputingQuotaOffer, 32>& offers,
-                                                                         ComputingQuotaStats& stats,
-                                                                         std::function<void(ComputingQuotaOffer const&, ComputingQuotaStats&)> accountDisposed) {
+  auto [newBytes, newMessages] = context.newlySent();
+  auto disposeResources = [bs = newBytes](int taskId,
+                                          std::array<ComputingQuotaOffer, 32>& offers,
+                                          ComputingQuotaStats& stats,
+                                          std::function<void(ComputingQuotaOffer const&, ComputingQuotaStats&)> accountDisposed) {
     ComputingQuotaOffer disposed;
     disposed.sharedMemory = 0;
     int64_t bytesSent = bs;
@@ -143,10 +143,11 @@ void DataProcessor::doSend(DataSender& sender, ArrowContext& context, ServiceReg
     }
     return accountDisposed(disposed, stats);
   };
-  registry.get<DeviceState>().offerConsumers.emplace_back(disposeResources);
-  previousBytesSent = context.bytesSent();
-  stats.updateStats({static_cast<short>(ProcessingStatsId::ARROW_BYTES_CREATED), DataProcessingStats::Op::Set, static_cast<int64_t>(context.bytesSent())});
-  stats.updateStats({static_cast<short>(ProcessingStatsId::ARROW_MESSAGES_CREATED), DataProcessingStats::Op::Set, static_cast<int64_t>(context.messagesCreated())});
+  auto& state = registry.get<DeviceState>();
+  std::scoped_lock lock(state.offerConsumersMutex);
+  state.offerConsumers.emplace_back(disposeResources);
+  stats.updateStats({static_cast<short>(ProcessingStatsId::ARROW_BYTES_CREATED), DataProcessingStats::Op::Add, newBytes});
+  stats.updateStats({static_cast<short>(ProcessingStatsId::ARROW_MESSAGES_CREATED), DataProcessingStats::Op::Add, newMessages});
   stats.processCommandQueue();
 }
 

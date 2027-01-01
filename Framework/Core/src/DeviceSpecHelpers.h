@@ -68,6 +68,22 @@ struct DeviceSpecHelpers {
   /// accepts what the earlier one accepts, so that it never receives anything.
   /// Only concrete and data type matchers are compared.
   static std::vector<std::pair<size_t, size_t>> shadowedInputRoutes(DeviceSpec const& device);
+
+  /// Run several data processors in one device. @a groups is a ;-separated
+  /// list of ,-separated device names: each group becomes a single device,
+  /// with the name of its first member, running all of them. Empty does nothing.
+  /// What goes between two members of a group is handed over in process; a
+  /// member which sends on such an edge with a non-default policy is refused.
+  /// So are groups which make a cycle between devices, forwarding included, and
+  /// those whose members have different executables or arguments in @a infos,
+  /// differ in being expendable, or need resource offers without being first.
+  /// With @a o2control two members cannot talk to each other.
+  /// Only data processors labelled "shareable" can be grouped; they run
+  /// concurrently only if all of them are also labelled "thread-safe".
+  /// "thread-safe" is meant to be what also lets DPL_THREADPOOL_SIZE run the
+  /// callbacks of one data processor on several streams at once; for now they
+  /// run one at a time whatever the label (DataProcessorContext::dispatchMutex).
+  static void muxDevices(std::vector<DeviceSpec>& devices, std::string_view groups, std::vector<DataProcessorInfo> const& infos = {}, bool o2control = false);
   static void dataProcessorSpecs2DeviceSpecs(
     const WorkflowSpec& workflow,
     std::vector<ChannelConfigurationPolicy> const& channelPolicies,

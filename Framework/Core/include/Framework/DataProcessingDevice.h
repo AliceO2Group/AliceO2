@@ -66,6 +66,8 @@ struct TaskStreamInfo {
   uv_work_t* task;
   /// Wether or not this task is running
   bool running = false;
+  /// The data processor of the device it runs
+  short dataProcessorId = 0;
 };
 
 struct DeviceConfigurationHelpers {
@@ -87,6 +89,10 @@ class DataProcessingDevice : public fair::mq::Device
   void Run() final;
 
   // Processing functions are now renetrant
+  /// Whether each data processor of a device gets its own instance of @a service.
+  static bool isDataProcessorService(ServiceSpec const& service);
+  /// How many data processors the device runs.
+  static short dataProcessorCount(ServiceRegistryRef);
   static void doRun(ServiceRegistryRef);
   static void doHousekeeping(ServiceRegistryRef);
   static void doPrepare(ServiceRegistryRef);
@@ -96,7 +102,7 @@ class DataProcessingDevice : public fair::mq::Device
 
  protected:
   void error(const char* msg);
-  void fillContext(DataProcessorContext& context, DeviceContext& deviceContext);
+  void fillContext(ServiceRegistryRef ref, DeviceContext& deviceContext);
 
  private:
   /// Initialise the socket pollers / timers
@@ -106,7 +112,7 @@ class DataProcessingDevice : public fair::mq::Device
   /// The specification used to create the initial state of this device
   RunningDeviceRef mRunningDevice;
 
-  std::unique_ptr<ConfigParamRegistry> mConfigRegistry;
+  std::vector<std::unique_ptr<ConfigParamRegistry>> mConfigRegistries; /// The options of each data processor
   ServiceRegistry& mServiceRegistry;
 
   uint64_t mLastSlowMetricSentTimestamp = 0;             /// The timestamp of the last time we sent slow metrics
@@ -114,6 +120,7 @@ class DataProcessingDevice : public fair::mq::Device
   uint64_t mBeginIterationTimestamp = 0;                 /// The timestamp of when the current ConditionalRun was started
   std::vector<fair::mq::RegionInfo> mPendingRegionInfos; /// A list of the region infos not yet notified.
   std::mutex mRegionInfoMutex;
+  std::mutex mSharedDispatchMutex;      /// See DataProcessorContext::sharedDispatchMutex.
   std::vector<uv_work_t> mHandles;      /// Handles to use to schedule work.
   std::vector<TaskStreamInfo> mStreams; /// Information about the task running in the associated mHandle.
   /// Handle to wake up the main loop from other threads

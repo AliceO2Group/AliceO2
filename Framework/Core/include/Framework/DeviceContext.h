@@ -17,15 +17,40 @@
 
 #include "Framework/OutboundQueue.h"
 
+#include <cstdint>
+#include <deque>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
 typedef struct uv_timer_s uv_timer_t;
 typedef struct uv_signal_s uv_signal_t;
+typedef struct x9_inbox_internal x9_inbox;
 
 namespace o2::framework
 {
 struct ComputingQuotaStats;
 struct ProcessingPolicies;
+
+/// An edge between two data processors of the device. What is sent on it is
+/// handed over in process (DataProcessingHelpers::sendInProcess) rather than
+/// through its channel, whose only reader would be this device's own loop.
+struct InProcessEdge {
+  ~InProcessEdge();
+  /// The output channel, as the sending data processor names it.
+  std::string channel;
+  /// Its receiving end, in DeviceState::inputChannelInfos.
+  int input = -1;
+  /// Bit k set: data processor k sends on it.
+  uint64_t senders = 0;
+  /// Handed over (one fair::mq::Parts* each), not yet received by the loop.
+  x9_inbox* inbox = nullptr;
+  /// What did not fit in the inbox, in the order it was sent. It goes into
+  /// the inbox before anything sent later. Under mutex.
+  std::deque<fair::mq::Parts*> parked;
+  std::mutex mutex;
+};
 
 /// Stucture which holds the whole runtime context
 /// of a running device which is not stored as
@@ -43,6 +68,8 @@ struct DeviceContext {
   /// data processors sharing a device share their outbound ordering. Held by
   /// pointer so DeviceContext stays movable, which its construction relies on.
   std::unique_ptr<OutboundQueue> outbound;
+  /// The edges between data processors of the device, when it runs several.
+  std::vector<std::unique_ptr<InProcessEdge>> inProcessEdges;
 };
 
 } // namespace o2::framework

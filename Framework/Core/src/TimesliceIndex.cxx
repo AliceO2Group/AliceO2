@@ -17,9 +17,10 @@ O2_DECLARE_DYNAMIC_LOG(timeslice_index);
 namespace o2::framework
 {
 
-TimesliceIndex::TimesliceIndex(size_t maxLanes, std::vector<InputChannelInfo>& channels)
+TimesliceIndex::TimesliceIndex(size_t maxLanes, std::vector<InputChannelInfo>& channels, short dataProcessorId)
   : mMaxLanes{maxLanes},
-    mChannels{channels}
+    mChannels{channels},
+    mDataProcessorId{dataProcessorId}
 {
 }
 
@@ -125,7 +126,7 @@ bool TimesliceIndex::didReceiveData() const
   for (int ci = 0; ci < mChannels.size(); ci++) {
     auto& channel = mChannels[ci];
     // Ignore non data channels
-    if (channel.channelType != ChannelAccountingType::DPL) {
+    if (channel.channelType != ChannelAccountingType::DPL || channel.dataProcessorId != mDataProcessorId) {
       continue;
     }
     expectsData = true;
@@ -156,7 +157,7 @@ TimesliceIndex::OldestInputInfo TimesliceIndex::setOldestPossibleInput(Timeslice
   for (int ci = 0; ci < mChannels.size(); ci++) {
     // Check if this is a real channel which can still send data. Skip otherwise.
     auto& channelRef = mChannels[ci];
-    if (channelRef.channelType != ChannelAccountingType::DPL || done(channelRef)) {
+    if (channelRef.channelType != ChannelAccountingType::DPL || channelRef.dataProcessorId != mDataProcessorId || done(channelRef)) {
       continue;
     }
     auto& a = channelRef.oldestForChannel;
@@ -167,7 +168,7 @@ TimesliceIndex::OldestInputInfo TimesliceIndex::setOldestPossibleInput(Timeslice
   }
   // A timer (Pull) channel counts in wall-clock time: once the data channels completed, it must not move
   // the oldest possible input out of the timeslice numbering, here and downstream.
-  auto isData = [](InputChannelInfo const& info) { return info.channelType == ChannelAccountingType::DPL && info.state != InputChannelState::Pull; };
+  auto isData = [this](InputChannelInfo const& info) { return info.channelType == ChannelAccountingType::DPL && info.dataProcessorId == mDataProcessorId && info.state != InputChannelState::Pull; };
   bool dataDone = std::ranges::any_of(mChannels, isData) && std::ranges::none_of(mChannels, [&](InputChannelInfo const& info) { return isData(info) && !done(info); });
   if (TimesliceId::isValid(result.timeslice) == false || dataDone) {
     // Every data channel completed: nothing can arrive anymore.
@@ -279,7 +280,9 @@ auto TimesliceIndex::reset() -> void
     .channel = {ChannelIndex::INVALID},
     .slot = {(size_t)-1}};
   for (auto& channel : mChannels) {
-    channel.oldestForChannel = {0};
+    if (channel.dataProcessorId == mDataProcessorId) {
+      channel.oldestForChannel = {0};
+    }
   }
 }
 

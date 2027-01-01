@@ -19,6 +19,7 @@
 #include "Framework/DeviceState.h"
 #include "ContextHelpers.h"
 #include <fairmq/Device.h>
+#include <algorithm>
 #include <iostream>
 
 namespace o2::framework
@@ -26,7 +27,7 @@ namespace o2::framework
 
 ServiceRegistry::ServiceRegistry(ServiceRegistry const& other)
 {
-  for (size_t i = 0; i < MAX_SERVICES; ++i) {
+  for (size_t i = 0; i < mServicesKey.size(); ++i) {
     mServicesKey[i].store(other.mServicesKey[i].load());
   }
   mServicesValue = other.mServicesValue;
@@ -38,7 +39,7 @@ ServiceRegistry::ServiceRegistry(ServiceRegistry const& other)
 
 ServiceRegistry& ServiceRegistry::operator=(ServiceRegistry const& other)
 {
-  for (size_t i = 0; i < MAX_SERVICES; ++i) {
+  for (size_t i = 0; i < mServicesKey.size(); ++i) {
     mServicesKey[i].store(other.mServicesKey[i].load());
   }
   mServicesValue = other.mServicesValue;
@@ -109,7 +110,7 @@ void ServiceRegistry::declareService(ServiceSpec const& spec, DeviceState& state
   mSpecs.push_back(spec);
   // Services which are not stream must have a single instance created upfront.
   if (spec.kind != ServiceKind::Stream) {
-    ServiceHandle handle = spec.init(ServiceRegistryRef{*this}, state, options);
+    ServiceHandle handle = spec.init(ServiceRegistryRef{*this, salt}, state, options);
     this->registerService({handle.hash}, handle.instance, handle.kind, salt, handle.name.c_str());
     this->bindService(salt, spec, handle.instance);
   } else if (spec.kind == ServiceKind::Stream) {
@@ -130,8 +131,14 @@ void ServiceRegistry::lateBindStreamServices(DeviceState& state, fair::mq::ProgO
   if (salt.streamId == 0) {
     throw runtime_error_f("Late binding of stream services needs a stream context");
   }
-  for (auto& spec : mSpecs) {
+  for (int i = 0; i < (int)mSpecs.size(); ++i) {
+    auto& spec = mSpecs[i];
     if (spec.kind != ServiceKind::Stream) {
+      continue;
+    }
+    // Only those declared for the data processor of the stream.
+    auto pos = getPos({spec.uniqueId()}, dataProcessorSalt(salt.dataProcessorId));
+    if (pos == -1 || mServicesMeta[pos].specIndex.index != i) {
       continue;
     }
     ServiceHandle handle = spec.init(ServiceRegistryRef{*this, salt}, state, options);
@@ -204,6 +211,11 @@ void* ServiceRegistry::get(ServiceTypeHash typeHash, Salt salt, ServiceKind kind
       return ptr;
     }
   }
+  // A data processor other than the device which does not have its own
+  // instance of a service uses the device's.
+  if (salt.streamId == 0 && salt.dataProcessorId != GLOBAL_CONTEXT_SALT.dataProcessorId) {
+    return get(typeHash, GLOBAL_CONTEXT_SALT, kind, name);
+  }
   // We are looking up a service which is not of
   // stream kind and was not looked up by this thread
   // before.
@@ -223,6 +235,9 @@ void* ServiceRegistry::get(ServiceTypeHash typeHash, Salt salt, ServiceKind kind
 
   // Let's lookit up in the global context for the data processor.
   pos = getPos(typeHash, {.streamId = 0, .dataProcessorId = salt.dataProcessorId});
+  if (pos == -1 && kind != ServiceKind::Stream) {
+    pos = getPos(typeHash, GLOBAL_CONTEXT_SALT);
+  }
   if (pos != -1 && kind != ServiceKind::Stream) {
     // We found a global service. Register it for this stream and return it.
     // This will prevent ending up here in the future.
@@ -242,6 +257,9 @@ void* ServiceRegistry::get(ServiceTypeHash typeHash, Salt salt, ServiceKind kind
   if (kind == ServiceKind::Stream) {
     LOGP(detail, "Registering a stream service {} with hash {} and salt {}", name ? name : "", typeHash.hash, valueFromSalt(salt));
     auto pos = getPos(typeHash, {.streamId = GLOBAL_CONTEXT_SALT.streamId, .dataProcessorId = salt.dataProcessorId});
+    if (pos == -1) {
+      pos = getPos(typeHash, GLOBAL_CONTEXT_SALT);
+    }
     if (pos == -1) {
       throw runtime_error_f("Stream service %s with hash %d using salt %d for service kind %d was not declared upfront.",
                             name, typeHash, valueFromSalt(salt), (int)kind);

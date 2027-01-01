@@ -11,10 +11,33 @@
 #include "Framework/ServiceHandle.h"
 #include "Framework/ServiceRegistry.h"
 #include "Framework/CallbackService.h"
+#include "Framework/AsyncQueue.h"
 #include "Framework/CommonServices.h"
+#include "Framework/ComputingQuotaEvaluator.h"
+#include "Framework/ControlService.h"
+#include "Framework/DataAllocator.h"
+#include "Framework/DataProcessingContext.h"
+#include "Framework/DataProcessingStates.h"
+#include "Framework/DataProcessingStats.h"
+#include "Framework/DataRelayer.h"
+#include "Framework/DataSender.h"
+#include "Framework/DataTakingContext.h"
+#include "Framework/DeviceSpec.h"
+#include "Framework/DriverConfig.h"
+#include "Framework/FairMQDeviceProxy.h"
+#include "Framework/MessageContext.h"
+#include "Framework/ObjectCache.h"
+#include "Framework/RawDeviceService.h"
+#include "Framework/RunningWorkflowInfo.h"
+#include "Framework/StreamContext.h"
+#include "Framework/StringContext.h"
+#include "Framework/TimesliceIndex.h"
+#include "Framework/TimingInfo.h"
+#include "../src/DecongestionService.h"
 #include "Framework/ServiceRegistryHelpers.h"
 #include <Framework/DeviceState.h>
 #include <catch_amalgamated.hpp>
+#include <Monitoring/Monitoring.h>
 #include <fairmq/ProgOptions.h>
 #include <memory>
 #include <vector>
@@ -111,6 +134,27 @@ TEST_CASE("TestSerialServices")
   REQUIRE(tt0->threadId == 0);
   REQUIRE(tt1->threadId == 0);
   REQUIRE(tt2->threadId == 0);
+}
+
+TEST_CASE("TestDataProcessorServices")
+{
+  using namespace o2::framework;
+  ServiceRegistry registry;
+
+  // The device has an instance, data processor 2 has its own.
+  DummyService device{0};
+  DummyService own{2};
+  ServiceTypeHash hash{TypeIdHelpers::uniqueId<DummyService>()};
+  registry.registerService(hash, &device, ServiceKind::Serial, ServiceRegistry::globalDeviceSalt());
+  registry.registerService(hash, &own, ServiceKind::Serial, ServiceRegistry::dataProcessorSalt(2));
+
+  auto lookup = [&](ServiceRegistry::Salt salt) { return reinterpret_cast<DummyService*>(registry.get(hash, salt, ServiceKind::Serial)); };
+  REQUIRE(lookup(ServiceRegistry::dataProcessorSalt(0)) == &device);
+  REQUIRE(lookup(ServiceRegistry::dataProcessorSalt(1)) == &device);
+  REQUIRE(lookup(ServiceRegistry::dataProcessorSalt(2)) == &own);
+  REQUIRE(lookup(ServiceRegistry::streamSalt(1, 1)) == &device);
+  REQUIRE(lookup(ServiceRegistry::streamSalt(1, 2)) == &own);
+  REQUIRE(lookup(ServiceRegistry::streamSalt(3, 0)) == &device);
 }
 
 TEST_CASE("TestGlobalServices")
@@ -258,11 +302,93 @@ TEST_CASE("TestStreamServicesDoNotShareASlot")
   }
 }
 
+template <typename... T>
+constexpr std::array<o2::framework::ServiceTypeHash, sizeof...(T)> hashesOf()
+{
+  return {o2::framework::ServiceTypeHash{o2::framework::TypeIdHelpers::uniqueId<T>()}...};
+}
+
+TEST_CASE("TestServicesOfASharedDeviceFit")
+{
+  using namespace o2::framework;
+  // What a stream ends up with once it has worked, and what it can look up for the other data processors.
+  constexpr auto own = hashesOf<AsyncQueue, CallbackService, ComputingQuotaEvaluator, ControlService, DataAllocator, DataProcessingStates,
+                                DataProcessingStats, DataProcessorContext, DataRelayer, DataSender, DataTakingContext, DecongestionService,
+                                DeviceSpec const, DeviceState, DriverConfig const, FairMQDeviceProxy, MessageContext, ObjectCache, RawDeviceService,
+                                RunningWorkflowInfo const, StreamContext, StringContext, TimesliceIndex, TimingInfo, o2::monitoring::Monitoring>();
+  constexpr auto others = hashesOf<DeviceSpec const, DataProcessorContext, FairMQDeviceProxy, DataSender, RawDeviceService, DataRelayer, CallbackService>();
+  constexpr short MEMBERS = 4;
+  constexpr short POOL = 8;
+
+  ServiceRegistry registry;
+  std::vector<std::pair<ServiceTypeHash, ServiceRegistry::Salt>> registered;
+  for (short dp = 0; dp < MEMBERS; ++dp) {
+    for (auto& hash : own) {
+      registered.emplace_back(hash, ServiceRegistry::dataProcessorSalt(dp));
+    }
+  }
+  for (short stream = 0; stream < MEMBERS * POOL; ++stream) {
+    for (short dp = 0; dp < MEMBERS; ++dp) {
+      for (auto& hash : dp == stream / POOL ? std::vector(own.begin(), own.end()) : std::vector(others.begin(), others.end())) {
+        registered.emplace_back(hash, ServiceRegistry::streamSalt(stream + 1, dp));
+      }
+    }
+  }
+  for (auto& [hash, salt] : registered) {
+    REQUIRE_NOTHROW(registry.registerService(hash, &registered, ServiceKind::Stream, salt, "dummy-service", ServiceRegistry::SpecIndex{0}));
+  }
+  for (auto& [hash, salt] : registered) {
+    REQUIRE(registry.getPos(hash, salt) != -1);
+  }
+}
+
+TEST_CASE("TestStreamServicesOfADataProcessor")
+{
+  using namespace o2::framework;
+  ServiceRegistry registry;
+  DeviceState state;
+  fair::mq::ProgOptions options;
+  static int created = 0;
+  ServiceSpec context{.name = "stream-context",
+                      .uniqueId = CommonServices::simpleServiceId<StreamContext>(),
+                      .init = CommonServices::simpleServiceInit<StreamContext, StreamContext, ServiceKind::Stream>(),
+                      .kind = ServiceKind::Stream};
+  ServiceSpec spec{.name = "dummy-service",
+                   .uniqueId = CommonServices::simpleServiceId<DummyService>(),
+                   .init = [](ServiceRegistryRef ref, DeviceState&, fair::mq::ProgOptions&) {
+                     created++;
+                     return ServiceHandle{TypeIdHelpers::uniqueId<DummyService>(), new DummyService{ref.salt().dataProcessorId}, ServiceKind::Stream}; },
+                   .kind = ServiceKind::Stream};
+  // Only data processor 1 has the service, so only its stream gets one.
+  for (short dp : {0, 1}) {
+    registry.declareService(CommonServices::dataProcessorContextSpec(), state, options, ServiceRegistry::dataProcessorSalt(dp));
+    registry.declareService(context, state, options, ServiceRegistry::dataProcessorSalt(dp));
+  }
+  registry.declareService(spec, state, options, ServiceRegistry::dataProcessorSalt(1));
+  registry.lateBindStreamServices(state, options, ServiceRegistry::streamSalt(1, 0));
+  REQUIRE(created == 0);
+  registry.lateBindStreamServices(state, options, ServiceRegistry::streamSalt(2, 1));
+  REQUIRE(created == 1);
+}
+
 TEST_CASE("TestServiceRegistryCtor")
 {
   using namespace o2::framework;
   ServiceRegistry registry;
   registry = ServiceRegistry();
+  // The slots after the last bucket are copied as well.
+  ServiceTypeHash hash{ServiceRegistry::MAX_SERVICES - 1};
+  DummyService service{0};
+  for (short stream = 0; stream < 2; ++stream) {
+    registry.registerService({registry.instanceFromTypeSalt(hash, {stream, 0}).id}, &service, ServiceKind::Stream, {stream, 0}, "dummy-service", ServiceRegistry::SpecIndex{0});
+  }
+  ServiceRegistry copy{registry};
+  ServiceRegistry assigned;
+  assigned = registry;
+  ServiceTypeHash second{registry.instanceFromTypeSalt(hash, {1, 0}).id};
+  REQUIRE(registry.getPos(second, {1, 0}) == ServiceRegistry::MAX_SERVICES);
+  REQUIRE(copy.getPos(second, {1, 0}) == ServiceRegistry::MAX_SERVICES);
+  REQUIRE(assigned.getPos(second, {1, 0}) == ServiceRegistry::MAX_SERVICES);
 }
 
 TEST_CASE("TestServiceDeclaration")

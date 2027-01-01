@@ -18,6 +18,8 @@
 #include "Framework/Logger.h"
 #include "Headers/STFHeader.h"
 #include "DeviceSpecHelpers.h"
+#include "Framework/DataProcessingHelpers.h"
+#include "Framework/FairMQDeviceProxy.h"
 #include <fairmq/Device.h>
 
 #pragma GCC diagnostic push
@@ -105,6 +107,32 @@ std::vector<SendingPolicy> SendingPolicy::createDefaultPolicies()
               } else if (res == (size_t) fair::mq::TransferCode::error) {
                 LOGP(fatal, "Error while sending on channel {}", channel->GetName());
               } }}};
+}
+
+SendingPolicy const& SendingPolicy::inProcessPolicy()
+{
+  static SendingPolicy policy{
+    .name = "in-process",
+    .matcher = [](DataProcessorSpec const&, DataProcessorSpec const&, ConfigContext const&) { return false; },
+    .send = [](fair::mq::Parts& parts, ChannelIndex channelIndex, ServiceRegistryRef registry) {
+      auto& name = registry.get<FairMQDeviceProxy>().getOutputChannelInfo(channelIndex).name;
+      if (!DataProcessingHelpers::sendInProcess(registry, name, parts)) {
+        LOGP(fatal, "{} is not an edge inside the device.", name);
+      } }};
+  return policy;
+}
+
+ForwardingPolicy const& ForwardingPolicy::inProcessPolicy()
+{
+  static ForwardingPolicy policy{
+    .name = "in-process",
+    .matcher = [](DataProcessorSpec const&, DataProcessorSpec const&, ConfigContext const&) { return false; },
+    .forward = [](fair::mq::Parts& parts, ChannelIndex channelIndex, ServiceRegistryRef registry) {
+      auto& name = registry.get<FairMQDeviceProxy>().getForwardChannelInfo(channelIndex).name;
+      if (!DataProcessingHelpers::sendInProcess(registry, name, parts)) {
+        LOGP(fatal, "{} is not an edge inside the device.", name);
+      } }};
+  return policy;
 }
 
 ForwardingPolicy ForwardingPolicy::createDefaultForwardingPolicy()

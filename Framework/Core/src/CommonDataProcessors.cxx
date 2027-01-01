@@ -311,7 +311,9 @@ AlgorithmSpec CommonDataProcessors::wrapWithTimesliceConsumption(AlgorithmSpec s
       }
       return accountDisposed(disposed, stats);
     };
-    pcx.services().get<DeviceState>().offerConsumers.emplace_back(disposeResources);
+    auto& state = pcx.services().get<DeviceState>();
+    std::scoped_lock lock(state.offerConsumersMutex);
+    state.offerConsumers.emplace_back(disposeResources);
   });
 }
 

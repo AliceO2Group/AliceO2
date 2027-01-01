@@ -416,7 +416,7 @@ o2::framework::ServiceSpec CommonServices::timesliceIndex()
     .init = [](ServiceRegistryRef services, DeviceState& state, fair::mq::ProgOptions& options) -> ServiceHandle {
       auto& spec = services.get<DeviceSpec const>();
       return ServiceHandle{TypeIdHelpers::uniqueId<TimesliceIndex>(),
-                           new TimesliceIndex(InputRouteHelpers::maxLanes(spec.inputs), state.inputChannelInfos)};
+                           new TimesliceIndex(InputRouteHelpers::maxLanes(spec.inputs), state.inputChannelInfos, services.salt().dataProcessorId)};
     },
     .configure = noConfiguration(),
     .kind = ServiceKind::Serial};
@@ -465,7 +465,7 @@ o2::framework::ServiceSpec CommonServices::dataSender()
       auto& dataSender = *reinterpret_cast<DataSender*>(service);
       // If the quit was requested, the post dispatching can still happen
       // but with an empty set of data.
-      if (ctx.services().get<DeviceState>().quitRequested == false) {
+      if (ctx.services().get<DeviceState>().quitRequested == false && ctx.services().get<DataProcessorContext>().quitRequested == false) {
         dataSender.verifyMissingSporadic();
       } },
     .kind = ServiceKind::Serial};
@@ -1125,6 +1125,7 @@ o2::framework::ServiceSpec CommonServices::dataProcessingStats()
         MetricSpec{.name = "dropped_computations", .metricId = static_cast<short>(ProcessingStatsId::DROPPED_COMPUTATIONS), .kind = Kind::UInt64, .minPublishInterval = quickUpdateInterval},
         MetricSpec{.name = "dropped_incoming_messages", .metricId = static_cast<short>(ProcessingStatsId::DROPPED_INCOMING_MESSAGES), .kind = Kind::UInt64, .minPublishInterval = quickUpdateInterval},
         MetricSpec{.name = "relayed_messages", .metricId = static_cast<short>(ProcessingStatsId::RELAYED_MESSAGES), .kind = Kind::UInt64, .minPublishInterval = quickUpdateInterval},
+        MetricSpec{.name = "inprocess_messages", .metricId = static_cast<short>(ProcessingStatsId::INPROCESS_MESSAGES), .kind = Kind::UInt64, .minPublishInterval = quickUpdateInterval},
         MetricSpec{.name = "aod-invalid-read-skipped-timeframes",
                    .metricId = static_cast<short>(ProcessingStatsId::AOD_INVALID_READ_SKIPPED_TIMEFRAMES),
                    .kind = Kind::UInt64,
@@ -1393,8 +1394,9 @@ o2::framework::ServiceSpec CommonServices::objectCache()
 {
   return ServiceSpec{
     .name = "object-cache",
-    .init = [](ServiceRegistryRef, DeviceState&, fair::mq::ProgOptions&) -> ServiceHandle {
-      auto* cache = new ObjectCache();
+    .init = [](ServiceRegistryRef services, DeviceState&, fair::mq::ProgOptions&) -> ServiceHandle {
+      // The device's comes first, and the others share its mutex.
+      auto* cache = services.salt().dataProcessorId == 0 ? new ObjectCache() : new ObjectCache(services.forDataProcessor(0).get<ObjectCache>().shared);
       return ServiceHandle{TypeIdHelpers::uniqueId<ObjectCache>(), cache};
     },
     .configure = noConfiguration(),

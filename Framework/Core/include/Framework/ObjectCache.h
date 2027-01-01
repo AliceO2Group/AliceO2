@@ -58,9 +58,26 @@ struct ObjectCache {
     std::unique_ptr<std::map<std::string, std::string>> metadata;
   };
 
+  /// What all the caches of a device have in common: each of its data
+  /// processors has a cache, and so objects and callbacks, of its own.
+  struct Shared {
+    /// ROOT deserialises one object at a time.
+    std::recursive_mutex mutex;
+    /// Which payload each ConfigurableParam holds, by path. They are one per
+    /// process, so another cache may have put a different one there since.
+    std::unordered_map<std::string, Id> params;
+    /// How many dispatches are running in the device.
+    int dispatches = 0;
+  };
+
+  ObjectCache() = default;
+  explicit ObjectCache(Shared& device) : shared{device} {}
+
+  Shared ownShared;
+  Shared& shared = ownShared;
   /// Taken by InputRecord around a lookup, which several streams of a processor
   /// labelled reentrant can make at once.
-  std::recursive_mutex mutex;
+  std::recursive_mutex& mutex = shared.mutex;
 
   /// A per-path cache for deserialised objects.
   /// This keeps a mapping so that we can tell if a given
@@ -93,9 +110,11 @@ struct ObjectCache {
   {
     std::scoped_lock lock(mutex);
     inUse.insert(epoch);
+    ++shared.dispatches;
     auto done = [started = epoch](ObjectCache* cache) {
       std::scoped_lock lock(cache->mutex);
       cache->inUse.erase(cache->inUse.find(started));
+      --cache->shared.dispatches;
       cache->collect();
     };
     return std::unique_ptr<ObjectCache, decltype(done)>(this, done);

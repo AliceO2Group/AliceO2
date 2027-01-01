@@ -20,6 +20,7 @@
 #include <fairmq/Message.h>
 #include <vector>
 #include <span>
+#include <string_view>
 
 namespace o2::framework
 {
@@ -33,6 +34,7 @@ struct ProcessingPolicies;
 struct DeviceSpec;
 struct FairMQDeviceProxy;
 struct ChannelIndex;
+struct InputChannelInfo;
 enum struct StreamingState;
 enum struct TransitionHandlingState;
 
@@ -71,6 +73,21 @@ struct DataProcessingHelpers {
   static void queueOutbound(ServiceRegistryRef ref, fair::mq::Parts& parts, OutboundItem what);
   /// Hand everything queued to its channel, in the order it was queued.
   static void drainOutbound(ServiceRegistryRef ref);
+
+  /// Find the edges between the data processors of a device which runs several.
+  static void initInProcessEdges(ServiceRegistryRef ref);
+  /// Drop whatever is still on its way through them.
+  static void clearInProcessEdges(ServiceRegistryRef ref);
+  /// Hand @a parts over to the data processor of the device which receives on
+  /// @a channel. Never waits: what its inbox cannot take is parked, in order.
+  /// @returns false, leaving @a parts alone, if @a channel is not such an edge.
+  static bool sendInProcess(ServiceRegistryRef ref, std::string_view channel, fair::mq::Parts& parts);
+  /// On the loop: move what was handed over to @a info into its parts, as a
+  /// receive from its channel would. @returns whether anything moved.
+  static bool receiveInProcess(ServiceRegistryRef ref, InputChannelInfo& info);
+  /// Whether something @a dataProcessorId sent in process is still parked, so
+  /// that it should not run until its receiver catches up.
+  static bool inProcessBlocked(ServiceRegistryRef ref, short dataProcessorId);
 
   static void cleanForwardedMessages(std::span<fair::mq::MessagePtr> currentSetOfInputs, bool consume);
 };

@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <numeric>
+#include <ranges>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -1795,6 +1796,38 @@ void DeviceSpecHelpers::prepareArguments(bool defaultQuiet, bool defaultStopped,
         execution.args.emplace_back(strdup(value.c_str()));
       }
     }
+    // Each other data processor gets its options as it would in a device of its own, as --<name>.<option>.
+    for (auto& member : spec.processors) {
+      std::vector<DeviceSpec> alone{member};
+      alone[0].inputChannels.clear();
+      alone[0].outputChannels.clear();
+      std::vector<DeviceExecution> itsExecution(1);
+      std::vector<DeviceControl> itsControl(1);
+      prepareArguments(defaultQuiet, defaultStopped, interactive, driverPort, driverConfig, processorInfos,
+                       alone, itsExecution, itsControl, detectedOptions, uniqueWorkflowId);
+      auto& args = itsExecution[0].args;
+      auto sameArg = [](std::string wanted) { return [wanted](char const* arg) { return arg != nullptr && wanted == arg; }; };
+      for (auto& option : member.options) {
+        std::string const name = option.name.substr(0, option.name.find(','));
+        std::string const key = "--" + name;
+        if (name == "channel-config") {
+          // These channels are the device's.
+          for (auto arg = args.begin(); (arg = std::find_if(arg, args.end(), sameArg(key))) != args.end(); arg += 2) {
+            if (std::ranges::none_of(execution.args, sameArg(arg[1]))) {
+              execution.args.insert(execution.args.end(), {arg[0], arg[1]});
+            }
+          }
+          continue;
+        }
+        auto arg = std::ranges::find_if(args, sameArg(key));
+        if (arg != args.end()) {
+          execution.args.push_back(strdup(fmt::format("--{}.{}", member.name, name).c_str()));
+          if (option.type != VariantType::Bool) {
+            execution.args.push_back(arg[1]);
+          }
+        }
+      }
+    }
     // execvp wants a NULL terminated list.
     execution.args.push_back(nullptr);
 
@@ -1891,6 +1924,217 @@ std::string DeviceSpecHelpers::reworkTimeslicePlaceholder(std::string const& str
     fmt = match.prefix().str() + replacement + match.suffix().str();
   }
   return fmt;
+}
+
+// Data processors which share a device and get back, through another device, what
+// they send: each of the two devices would block sending to the other. Looks at
+// all of them at once, as groups which are fine alone can make a cycle together.
+static void refuseCycles(std::vector<DeviceSpec> const& devices)
+{
+  struct Edge {
+    size_t from;
+    size_t to;
+    std::string_view channel;
+  };
+  std::unordered_map<std::string_view, size_t> receivers;
+  for (size_t di = 0; di < devices.size(); ++di) {
+    for (auto& channel : devices[di].inputChannels) {
+      receivers[channel.name] = di;
+    }
+  }
+  // Not those inside a device, whose receiving end was renamed.
+  std::vector<Edge> edges;
+  for (size_t di = 0; di < devices.size(); ++di) {
+    for (auto& channel : devices[di].outputChannels) {
+      if (auto receiver = receivers.find(channel.name); receiver != receivers.end()) {
+        edges.push_back({di, receiver->second, channel.name});
+      }
+    }
+  }
+  // Remove whatever is not after a cycle.
+  for (bool removed = true; removed;) {
+    std::vector<bool> receives(devices.size());
+    for (auto& edge : edges) {
+      receives[edge.to] = true;
+    }
+    removed = std::erase_if(edges, [&receives](Edge const& edge) { return !receives[edge.from]; }) != 0;
+  }
+  if (edges.empty()) {
+    return;
+  }
+  // Going back from any of those left ends up in a cycle.
+  std::vector<Edge> cycle{edges.front()};
+  auto closing = cycle.end();
+  while ((closing = std::ranges::find(cycle, cycle.back().from, &Edge::to)) == cycle.end()) {
+    cycle.push_back(*std::ranges::find(edges, cycle.back().from, &Edge::to));
+  }
+  cycle.erase(cycle.begin(), closing);
+  std::ranges::reverse(cycle);
+  std::ranges::rotate(cycle, std::ranges::find_if(cycle, [&devices](Edge const& edge) { return !devices[edge.from].processors.empty(); }));
+  auto describe = [](DeviceSpec const& device) {
+    auto names = device.id;
+    for (auto& member : device.processors) {
+      names += "," + member.id;
+    }
+    return names;
+  };
+  auto path = describe(devices[cycle.front().from]);
+  std::string channels;
+  for (auto& edge : cycle) {
+    path += " -> " + describe(devices[edge.to]);
+    channels += fmt::format("{}{}", channels.empty() ? "" : ", ", edge.channel);
+  }
+  throw runtime_error_f("Cannot share devices: %s (%s). Add what is in between to the group or split it.", path.c_str(), channels.c_str());
+}
+
+void DeviceSpecHelpers::muxDevices(std::vector<DeviceSpec>& devices, std::string_view groups, std::vector<DataProcessorInfo> const& infos, bool o2control)
+{
+  // The profiling policies measure what goes through the channels, and what
+  // goes between data processors of one device does not: run unshared instead.
+  if (!groups.empty() && getenv("DPL_DEBUG_MESSAGE_SIZE")) {
+    LOGP(warning, "DPL_DEBUG_MESSAGE_SIZE is set: not sharing devices ({}).", groups);
+    return;
+  }
+  auto split = [](std::string_view what, char sep) {
+    std::vector<std::string> result;
+    for (auto part : std::views::split(what, sep)) {
+      if (!part.empty()) {
+        result.emplace_back(part.begin(), part.end());
+      }
+    }
+    return result;
+  };
+  for (auto& group : split(groups, ';')) {
+    auto names = split(group, ',');
+    if (names.size() < 2) {
+      throw runtime_error_f("Cannot run %s alone in a device: a group needs at least two data processors.", group.c_str());
+    }
+    std::vector<DeviceSpec> members;
+    std::vector<size_t> positions;
+    for (auto& name : names) {
+      auto it = std::ranges::find_if(devices, [&name](DeviceSpec const& d) { return d.id == name; });
+      if (it == devices.end()) {
+        throw runtime_error_f("Cannot run %s in a shared device: no such device.", name.c_str());
+      }
+      if (std::ranges::find(positions, it - devices.begin()) != positions.end()) {
+        throw runtime_error_f("Cannot run %s twice in the same device.", name.c_str());
+      }
+      if (it->maxInputTimeslices != 1 || it->name.starts_with("internal-dpl-") || !it->processors.empty()) {
+        throw runtime_error_f("Cannot run %s in a shared device: time pipelined, internal or already shared.", name.c_str());
+      }
+      // The device runs the executable of its first member, with its arguments.
+      auto first = std::ranges::find(infos, names.front(), &DataProcessorInfo::name);
+      auto own = std::ranges::find(infos, name, &DataProcessorInfo::name);
+      if (first != infos.end() && own != infos.end() && (own->executable != first->executable || own->cmdLineArgs != first->cmdLineArgs)) {
+        throw runtime_error_f("Cannot run %s in the same device as %s: it comes from another executable or command line, %s instead of %s.",
+                              name.c_str(), names.front().c_str(), own->executable.c_str(), first->executable.c_str());
+      }
+      // Being thread-safe is not enough: process-wide state (gROOT, singletons,
+      // the ConfigurableParam registry) is shared as well.
+      if (!hasLabel(*it, "shareable")) {
+        throw runtime_error_f("Cannot run %s in a shared device: it is not labelled shareable.", name.c_str());
+      }
+      // Ending a source ends the whole device, so only data processors which
+      // are told when their inputs end can share one, for now.
+      if (std::ranges::none_of(it->inputChannels, [](InputChannelSpec const& c) { return c.name.find("internal-dpl-clock") == std::string::npos; })) {
+        throw runtime_error_f("Cannot run %s in a shared device: it has no input channel which can end it.", name.c_str());
+      }
+      if (!members.empty()) {
+        auto refuse = [&name, &names](std::string const& reason) {
+          throw runtime_error_f("Cannot run %s in the same device as %s: %s.", name.c_str(), names.front().c_str(), reason.c_str());
+        };
+        // The offers of the driver go to the first one: the others only have the
+        // initial one of the ComputingQuotaEvaluator, which is empty.
+        if (it->resourcePolicy.request && it->resourcePolicy.request({.runtime = -1, .valid = true}, {}) != OfferScore::Enough) {
+          refuse("its resource policy " + it->resourcePolicy.name + " needs offers, which only the first one gets");
+        }
+        // DDS and ECS let a device die, or not, as a whole.
+        if (hasLabel(*it, "expendable") != hasLabel(members.front(), "expendable")) {
+          refuse("only one of them is expendable");
+        }
+        // The options of all but the first are passed as --<name>.<option>.
+        for (auto& option : members.front().options) {
+          auto optionName = option.name.substr(0, option.name.find(','));
+          if ((optionName + ".").starts_with(it->name + ".")) {
+            refuse("--" + optionName + " would be ambiguous");
+          }
+        }
+        for (auto& member : members) {
+          if (member.name.starts_with(it->name + ".") || it->name.starts_with(member.name + ".")) {
+            refuse("--" + std::max(member.name, it->name) + ".<option> would be ambiguous");
+          }
+        }
+      }
+      positions.push_back(it - devices.begin());
+      members.push_back(*it);
+    }
+    // A channel between two members has the same name at both ends, which a
+    // FairMQ device cannot have: the receiving end is renamed.
+    std::vector<std::string> sent;
+    for (auto& member : members) {
+      for (auto& channel : member.outputChannels) {
+        sent.push_back(channel.name);
+      }
+    }
+    std::vector<std::string> internal;
+    for (auto& member : members) {
+      for (auto& channel : member.inputChannels) {
+        if (std::ranges::find(sent, channel.name) == sent.end()) {
+          continue;
+        }
+        if (o2control) {
+          throw runtime_error_f("Cannot run %s in a shared device with --o2-control: %s is inside the device, which cannot be exported.", member.id.c_str(), channel.name.c_str());
+        }
+        internal.push_back(channel.name);
+        for (auto& route : member.inputs) {
+          if (route.sourceChannel == channel.name) {
+            route.sourceChannel += "_in";
+          }
+        }
+        channel.name += "_in";
+      }
+    }
+    // What goes between two members is handed over in process, so a policy
+    // picked for a channel on such an edge would be silently ignored: refuse.
+    // This includes expendable edges, for now.
+    auto inProcess = [&internal](auto& routes, auto const& policy, std::string const& name) {
+      for (auto& route : routes) {
+        if (std::ranges::find(internal, route.channel) == internal.end()) {
+          continue;
+        }
+        if (route.policy != nullptr && route.policy->name != "default") {
+          throw runtime_error_f("Cannot run %s in a shared device: it sends to %s with policy %s.", name.c_str(), route.channel.c_str(), route.policy->name.c_str());
+        }
+        route.policy = &policy;
+      }
+    };
+    for (auto& member : members) {
+      inProcess(member.outputs, SendingPolicy::inProcessPolicy(), member.id);
+      inProcess(member.forwards, ForwardingPolicy::inProcessPolicy(), member.id);
+    }
+    std::vector<InputChannelSpec> inputChannels;
+    std::vector<OutputChannelSpec> outputChannels;
+    for (auto& member : members) {
+      inputChannels.insert(inputChannels.end(), member.inputChannels.begin(), member.inputChannels.end());
+      outputChannels.insert(outputChannels.end(), member.outputChannels.begin(), member.outputChannels.end());
+    }
+    for (auto& member : members) {
+      member.inputChannels = inputChannels;
+      member.outputChannels = outputChannels;
+    }
+    // The device takes the place, and the name, of its first member.
+    auto& device = devices[positions.front()];
+    device = std::move(members.front());
+    device.processors.assign(std::make_move_iterator(members.begin() + 1), std::make_move_iterator(members.end()));
+    std::vector<size_t> others(positions.begin() + 1, positions.end());
+    std::ranges::sort(others, std::greater{});
+    for (auto position : others) {
+      devices.erase(devices.begin() + position);
+    }
+  }
+  if (!groups.empty()) {
+    refuseCycles(devices);
+  }
 }
 
 } // namespace o2::framework

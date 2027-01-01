@@ -18,6 +18,7 @@
 #include <vector>
 #include <string>
 #include <atomic>
+#include <mutex>
 
 typedef struct uv_loop_s uv_loop_t;
 typedef struct uv_timer_s uv_timer_t;
@@ -87,6 +88,9 @@ struct DeviceState {
   /// ComputingQuotaOffers which should be removed
   /// from the queue.
   std::vector<ComputingQuotaConsumer> offerConsumers;
+  /// Data processors sharing the device add to offerConsumers from their own
+  /// threads, while a completion on the loop takes them.
+  std::mutex offerConsumersMutex;
 
   // The libuv event loop which serves this device.
   uv_loop_t* loop = nullptr;

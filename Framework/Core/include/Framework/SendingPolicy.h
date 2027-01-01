@@ -30,6 +30,9 @@ struct SendingPolicy {
   EdgeMatcher matcher = nullptr;
   SendingCallback send = nullptr;
   static std::vector<SendingPolicy> createDefaultPolicies();
+  /// Hands what is sent over to another data processor of the same device.
+  /// Not matched: DeviceSpecHelpers::muxDevices puts it on such edges.
+  static SendingPolicy const& inProcessPolicy();
 };
 
 struct ForwardingPolicy {
@@ -39,6 +42,8 @@ struct ForwardingPolicy {
   ForwardingCallback forward = nullptr;
   static std::vector<ForwardingPolicy> createDefaultPolicies();
   static ForwardingPolicy createDefaultForwardingPolicy();
+  /// See SendingPolicy::inProcessPolicy.
+  static ForwardingPolicy const& inProcessPolicy();
 };
 
 } // namespace o2::framework

@@ -14,6 +14,8 @@
 #include "Framework/DataProcessorSpec.h"
 #include "Framework/DeviceExecution.h"
 #include "Framework/DriverConfig.h"
+#include "Framework/ResourcePolicyHelpers.h"
+#include "Framework/RuntimeError.h"
 #include "../src/DeviceSpecHelpers.h"
 #include <catch_amalgamated.hpp>
 #include <sstream>
@@ -364,6 +366,165 @@ TEST_CASE("Check validity of the workflow")
     },
   };
   REQUIRE_THROWS(DeviceSpecHelpers::validate(workflow4));
+}
+
+TEST_CASE("Devices which share cannot be in a cycle")
+{
+  // The channels as DPL would make them, forwarding included.
+  using Channels = std::vector<std::string>;
+  auto device = [](std::string const& name, Channels const& from, Channels const& to) {
+    DeviceSpec spec{.name = name, .id = name, .maxInputTimeslices = 1, .labels = {{"shareable"}}};
+    for (auto& other : from) {
+      spec.inputChannels.push_back({.name = "from_" + other + "_to_" + name});
+    }
+    for (auto& other : to) {
+      spec.outputChannels.push_back({.name = "from_" + name + "_to_" + other});
+    }
+    return spec;
+  };
+  // P is read by all of A, B and C: each forwards it to the next one.
+  std::vector<DeviceSpec> chain{device("P", {}, {"A"}), device("A", {"P"}, {"B"}), device("B", {"A"}, {"C"}), device("C", {"B"}, {})};
+  auto adjacent = chain;
+  REQUIRE_NOTHROW(DeviceSpecHelpers::muxDevices(adjacent, "A,B"));
+  auto whole = chain;
+  REQUIRE_NOTHROW(DeviceSpecHelpers::muxDevices(whole, "A,B,C"));
+  REQUIRE(whole.size() == 2);
+  REQUIRE_THROWS_AS(DeviceSpecHelpers::muxDevices(chain, "A,C"), RuntimeErrorRef);
+
+  // A -> B and C -> D: each group is fine alone, but not both.
+  std::vector<DeviceSpec> pairs{device("P", {}, {"A", "C"}), device("A", {"P"}, {"B"}), device("B", {"A"}, {}),
+                                device("C", {"P"}, {"D"}), device("D", {"C"}, {})};
+  for (auto* alone : {"A,D", "B,C"}) {
+    auto devices = pairs;
+    REQUIRE_NOTHROW(DeviceSpecHelpers::muxDevices(devices, alone));
+  }
+  REQUIRE_THROWS_AS(DeviceSpecHelpers::muxDevices(pairs, "A,D;B,C"), RuntimeErrorRef);
+}
+
+TEST_CASE("Devices which share keep their own options")
+{
+  std::vector<DeviceSpec> devices;
+  for (auto* name : {"A", "B"}) {
+    devices.push_back({.name = name, .id = name, .inputChannels = {{.name = std::string("from_P_to_") + name}}, .options = {{"mode", VariantType::String, std::string("default") + name, {"The Mode"}}, {"flag", VariantType::Bool, false, {"A flag"}}}, .maxInputTimeslices = 1, .labels = {{"shareable"}}});
+  }
+  devices[1].options.push_back({"list,l", VariantType::String, "", {"Only in B"}});
+  devices[1].options.push_back({"channel-config", VariantType::String, "name=raw", {"Of the device"}});
+  DeviceSpecHelpers::muxDevices(devices, "A,B");
+  REQUIRE(devices.size() == 1);
+  REQUIRE(devices[0].options.size() == 2);
+
+  auto arguments = [&devices](std::vector<std::string> const& commandLine) {
+    std::vector<DeviceExecution> executions(1);
+    std::vector<DeviceControl> controls(1);
+    std::vector<DataProcessorInfo> infos{{.name = "A", .executable = "exe", .cmdLineArgs = commandLine}, {.name = "B", .executable = "exe", .cmdLineArgs = commandLine}};
+    DeviceSpecHelpers::prepareArguments(true, true, false, 8080, DriverConfig{}, infos, devices, executions, controls, {}, "workflow-id");
+    return executions[0];
+  };
+  auto execution = arguments({});
+  REQUIRE(search(execution, "--mode", "defaultA"));
+  REQUIRE(search(execution, "--B.mode", "defaultB"));
+  REQUIRE(search(execution, "--B.list", ""));
+  REQUIRE(search(execution, "--channel-config", "name=raw"));
+  execution = arguments({"--mode", "x", "--list", "[1, 2]"});
+  REQUIRE(search(execution, "--mode", "x"));
+  REQUIRE(search(execution, "--B.mode", "x"));
+  REQUIRE(search(execution, "--B.list", "[1, 2]"));
+  execution = arguments({"--A", "--mode y", "--B", "--mode z --flag --session other"});
+  REQUIRE(search(execution, "--mode", "y"));
+  REQUIRE(search(execution, "--B.mode", "z"));
+  // What is the device's comes from the first one only.
+  REQUIRE(search(execution, "--session", "dpl_workflow-id"));
+  auto isArg = [&execution](std::string const& wanted) { return std::ranges::count_if(execution.args, [&wanted](char const* arg) { return arg && wanted == arg; }); };
+  REQUIRE(isArg("--B.flag") == 1);
+  REQUIRE(isArg("--flag") == 0);
+  REQUIRE(isArg("--session") == 1);
+}
+
+TEST_CASE("Devices which share come from one command line")
+{
+  std::vector<DeviceSpec> devices;
+  for (auto* name : {"A", "B"}) {
+    devices.push_back({.name = name, .id = name, .inputChannels = {{.name = std::string("from_P_to_") + name}}, .maxInputTimeslices = 1, .labels = {{"shareable"}}});
+  }
+  std::vector<DataProcessorInfo> infos{{.name = "A", .executable = "a", .cmdLineArgs = {"-b"}}, {.name = "B", .executable = "b", .cmdLineArgs = {"-b"}}};
+  REQUIRE_THROWS_AS(DeviceSpecHelpers::muxDevices(devices, "A,B", infos), RuntimeErrorRef);
+  infos[1] = {.name = "B", .executable = "a", .cmdLineArgs = {"--other"}};
+  REQUIRE_THROWS_AS(DeviceSpecHelpers::muxDevices(devices, "A,B", infos), RuntimeErrorRef);
+  infos[1].cmdLineArgs = infos[0].cmdLineArgs;
+  REQUIRE_NOTHROW(DeviceSpecHelpers::muxDevices(devices, "A,B", infos));
+  REQUIRE(devices.size() == 1);
+}
+
+TEST_CASE("Devices which cannot share")
+{
+  std::vector<DeviceSpec> devices;
+  for (auto* name : {"A", "B"}) {
+    devices.push_back({.name = name, .id = name, .inputChannels = {{.name = std::string("from_P_to_") + name}}, .resourcePolicy = ResourcePolicyHelpers::trivialTask(".*"), .maxInputTimeslices = 1, .labels = {{"shareable"}}});
+  }
+  auto refusal = [](std::vector<DeviceSpec> devices, bool o2control = false, std::string const& groups = "") -> std::string {
+    try {
+      DeviceSpecHelpers::muxDevices(devices, groups.empty() ? devices[0].id + "," + devices[1].id : groups, {}, o2control);
+    } catch (RuntimeErrorRef ref) {
+      return error_from_ref(ref).what;
+    }
+    return "";
+  };
+  REQUIRE(refusal(devices) == "");
+  SECTION("Each of them only once")
+  {
+    CHECK(refusal(devices, false, "A,A") == "Cannot run A twice in the same device.");
+    CHECK(refusal(devices, false, "A,B,A") == "Cannot run A twice in the same device.");
+  }
+  SECTION("Only the first one gets offers")
+  {
+    auto policy = [&](int which, ResourcePolicy const& policy) {
+      devices[0].resourcePolicy = devices[1].resourcePolicy = ResourcePolicyHelpers::trivialTask(".*");
+      devices[which].resourcePolicy = policy;
+      return refusal(devices);
+    };
+    auto memory = ResourcePolicyHelpers::sharedMemoryBoundTask(".*", 1000);
+    auto custom = memory;
+    custom.minRequired = {};
+    CHECK(policy(1, ResourcePolicy::createDefaultPolicies().back()) == "");
+    CHECK(policy(1, ResourcePolicy{}) == "");
+    CHECK(policy(1, ResourcePolicyHelpers::cpuBoundTask(".*")).starts_with("Cannot run B in the same device as A: its resource policy cpu-bound"));
+    CHECK(policy(0, memory) == "");
+    CHECK(policy(1, memory).starts_with("Cannot run B in the same device as A: its resource policy shm-bound"));
+    CHECK(policy(1, custom).starts_with("Cannot run B in the same device as A: its resource policy shm-bound"));
+    CHECK(policy(1, ResourcePolicyHelpers::rateLimitedSharedMemoryBoundTask(".*", 1000, 1)).starts_with("Cannot run B in the same device as A: its resource policy ratelimited-shm-bound"));
+  }
+  SECTION("The device is expendable or not as a whole")
+  {
+    devices[0].labels.push_back({"expendable"});
+    CHECK(refusal(devices) == "Cannot run B in the same device as A: only one of them is expendable.");
+    devices[1].labels.push_back({"expendable"});
+    CHECK(refusal(devices) == "");
+  }
+  SECTION("ECS does not know the channels inside a device")
+  {
+    CHECK(refusal(devices, true) == "");
+    devices[0].outputChannels = {{.name = "from_A_to_B"}};
+    devices[1].inputChannels = {{.name = "from_A_to_B"}};
+    CHECK(refusal(devices) == "");
+    CHECK(refusal(devices, true).starts_with("Cannot run B in a shared device with --o2-control"));
+  }
+  SECTION("<member>.<option> is an option of that member only")
+  {
+    auto option = [&](std::string const& name) {
+      devices[0].options = {{name, VariantType::Int, 1, {"An option"}}};
+      return refusal(devices);
+    };
+    CHECK(option("Bc") == "");
+    CHECK(option("B.c").starts_with("Cannot run B in the same device as A: --B.c"));
+    CHECK(option("B,b").starts_with("Cannot run B in the same device as A: --B"));
+    devices[0].options.clear();
+    devices[1].name = devices[1].id = "A.B";
+    CHECK(refusal(devices).starts_with("Cannot run A.B in the same device as A: --A.B"));
+    std::swap(devices[0], devices[1]);
+    CHECK(refusal(devices).starts_with("Cannot run A in the same device as A.B: --A.B"));
+    devices[0].name = devices[0].id = "AB";
+    CHECK(refusal(devices) == "");
+  }
 }
 
 TEST_CASE("CheckReworkingEnv")
