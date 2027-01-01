@@ -450,3 +450,55 @@ TEST_CASE("DataProcessingStatsConcurrentUpdates")
   stats->processCommandQueue();
   CHECK(stats->metrics[DummyMetric] == THREADS * UPDATES);
 }
+
+ TEST_CASE("DataProcessingStatsTags")
+ {
+   auto realtimeTimestamp = [](int64_t& base, int64_t& offset) {
+     base = 1000;
+     offset = 0;
+   };
+   auto cpuTimeTimestamp = [](int64_t base, int64_t offset) -> int64_t {
+     return base - offset;
+   };
+ 
+   DataProcessingStats stats(realtimeTimestamp, cpuTimeTimestamp, {});
+   stats.registerMetric({.name = "tagged_metric",
+                         .metricId = DummyMetric,
+                         .tags = {{.key = 4, .value = 18}, {.key = 10, .value = 20}}});
+   stats.registerMetric({.name = "untagged_metric",
+                         .metricId = DummyMetric2});
+ 
+   REQUIRE(stats.metricSpecs[DummyMetric].tags.size() == 2);
+   REQUIRE(stats.metricSpecs[DummyMetric].tags[0].key == 4);
+   REQUIRE(stats.metricSpecs[DummyMetric].tags[0].value == 18);
+   REQUIRE(stats.metricSpecs[DummyMetric].tags[1].key == 10);
+   REQUIRE(stats.metricSpecs[DummyMetric].tags[1].value == 20);
+   REQUIRE(stats.metricSpecs[DummyMetric2].tags.empty());
+ 
+   stats.updateStats({DummyMetric, DataProcessingStats::Op::Add, 42});
+   stats.updateStats({DummyMetric2, DataProcessingStats::Op::Set, 7});
+   stats.processCommandQueue();
+ 
+   struct FlushedMetric {
+     std::string name;
+     int64_t value;
+     std::vector<DataProcessingStats::Tag> tags;
+   };
+   std::vector<FlushedMetric> flushed;
+   stats.flushChangedMetrics([&flushed](DataProcessingStats::MetricSpec const& spec, int64_t, int64_t value) {
+     flushed.push_back({spec.name, value, spec.tags});
+   });
+ 
+   REQUIRE(flushed.size() == 2);
+   REQUIRE(flushed[0].name == "tagged_metric");
+   REQUIRE(flushed[0].value == 42);
+   REQUIRE(flushed[0].tags.size() == 2);
+   REQUIRE(flushed[0].tags[0].key == 4);
+   REQUIRE(flushed[0].tags[0].value == 18);
+   REQUIRE(flushed[0].tags[1].key == 10);
+   REQUIRE(flushed[0].tags[1].value == 20);
+ 
+   REQUIRE(flushed[1].name == "untagged_metric");
+   REQUIRE(flushed[1].value == 7);
+   REQUIRE(flushed[1].tags.empty());
+ }
