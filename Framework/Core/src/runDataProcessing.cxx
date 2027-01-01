@@ -1318,6 +1318,21 @@ void dumpRunSummary(DriverServerContext& context, DriverInfo const& driverInfo, 
   }
 }
 
+/// On macOS a port can be bound on 0.0.0.0 also when another program listens on
+/// 127.0.0.1 there, and that program then gets the connections of our devices.
+static bool isTakenOnLocalhost(unsigned short port)
+{
+  struct sockaddr_in addr;
+  uv_ip4_addr("127.0.0.1", port, &addr);
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  // As libuv does: old connections to the port do not matter
+  int on = 1;
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+  bool taken = bind(fd, (const struct sockaddr*)&addr, sizeof(addr)) != 0 && errno == EADDRINUSE;
+  close(fd);
+  return taken;
+}
+
 auto bindGUIPort = [](DriverInfo& driverInfo, DriverServerContext& serverContext, std::string frameworkId) {
   uv_tcp_init(serverContext.loop, &serverContext.serverHandle);
 
@@ -1352,8 +1367,8 @@ auto bindGUIPort = [](DriverInfo& driverInfo, DriverServerContext& serverContext
       }
       serverAddr = (sockaddr_in*)malloc(sizeof(sockaddr_in));
       uv_ip4_addr("0.0.0.0", driverInfo.port, serverAddr);
-      auto bindResult = uv_tcp_bind(&serverContext.serverHandle, (const struct sockaddr*)serverAddr, 0);
-      if (bindResult != 0) {
+      result = isTakenOnLocalhost(driverInfo.port) ? UV_EADDRINUSE : uv_tcp_bind(&serverContext.serverHandle, (const struct sockaddr*)serverAddr, 0);
+      if (result != 0) {
         driverInfo.port++;
         usleep(1000);
         continue;
@@ -1373,8 +1388,8 @@ auto bindGUIPort = [](DriverInfo& driverInfo, DriverServerContext& serverContext
       }
       serverAddr = (sockaddr_in*)malloc(sizeof(sockaddr_in));
       uv_ip4_addr("0.0.0.0", driverInfo.port, serverAddr);
-      auto bindResult = uv_tcp_bind(&serverContext.serverHandle, (const struct sockaddr*)serverAddr, 0);
-      if (bindResult != 0) {
+      result = isTakenOnLocalhost(driverInfo.port) ? UV_EADDRINUSE : uv_tcp_bind(&serverContext.serverHandle, (const struct sockaddr*)serverAddr, 0);
+      if (result != 0) {
         driverInfo.port++;
         usleep(1000);
         continue;

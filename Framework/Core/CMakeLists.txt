@@ -440,6 +440,7 @@ foreach(w
         RegionInfoCallbackService
         DanglingInputs
         DanglingOutputs
+        DriverPortInUse
         StaggeringWorkflow
         Forwarding
         ParallelPipeline

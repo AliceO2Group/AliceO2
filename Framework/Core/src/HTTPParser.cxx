@@ -248,6 +248,7 @@ void parse_http_request(char* start, size_t size, HTTPParser* parser)
   char const* spaces = "\t \v";
   char const* colon = ":";
   char const* newline = "\r\n";
+  char const* truncated = "Truncated HTTP message";
   bool done = false;
 
   while (!done) {
@@ -349,7 +350,7 @@ void parse_http_request(char* start, size_t size, HTTPParser* parser)
         parser->states.push_back(HTTPState::END_HEADER);
         break;
       case HTTPState::END_HEADER:
-        if (strncmp("\r\n", next, 2) == 0) {
+        if (next + 2 <= start + size && strncmp("\r\n", next, 2) == 0) {
           parser->header(lastKey, lastValue);
           parser->states.push_back(HTTPState::END_HEADERS);
           next += 2;
@@ -375,7 +376,9 @@ void parse_http_request(char* start, size_t size, HTTPParser* parser)
       case HTTPState::IN_SKIP_CHARS:
         while (true) {
           if (next - start == size) {
-            parser->remaining += std::string_view(cur, next - cur);
+            lastError = truncated;
+            parser->states.push_back(HTTPState::IN_ERROR);
+            break;
           }
           if (strchr(skippable, *next)) {
             next++;
@@ -396,7 +399,9 @@ void parse_http_request(char* start, size_t size, HTTPParser* parser)
       case HTTPState::IN_CAPTURE_DELIMITERS:
         while (true) {
           if (next - start == size) {
-            parser->remaining += std::string_view(cur, next - cur);
+            lastError = truncated;
+            parser->states.push_back(HTTPState::IN_ERROR);
+            break;
           }
           if (strchr(delimiters, *next) == nullptr) {
             next++;
@@ -409,8 +414,10 @@ void parse_http_request(char* start, size_t size, HTTPParser* parser)
         break;
       case HTTPState::IN_CAPTURE_SEPARATOR:
         while (true) {
-          if (next + strlen(separator) - start == size) {
-            parser->remaining += std::string_view(cur, next - cur);
+          if (next + strlen(separator) > start + size) {
+            lastError = truncated;
+            parser->states.push_back(HTTPState::IN_ERROR);
+            break;
           }
           if (memcmp(separator, next, strlen(separator)) != 0) {
             next++;
