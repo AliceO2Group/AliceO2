@@ -10,8 +10,8 @@
 # or submit itself to any jurisdiction.
 
 # ITS3's workflow: its chips as our sensors, O2's ITS3 clusters as ours, the
-# converter, the measurement producer and the tracker (its unit instantiating
-# the tracker), with the ITS's conditions (WorkflowITSMFT/ConditionsITSMFT.h).
+# converter, the measurement producer and the tracking device, with the ITS's
+# conditions (WorkflowITSMFT/ConditionsITSMFT.h).
 # It converts O2's ITS3 clusters with workflow-itsmft's converter
 # (WorkflowITSMFT/ClusterConverter.h), its own decode.
 set(trackerUnits src/TrackerITS3.cxx)
@@ -21,8 +21,8 @@ o2_add_library(GTrkWorkflowITS3
                PRIVATE_LINK_LIBRARIES O2::ITS3Base O2::ITS3Reconstruction
                TARGETVARNAME targetName)
 
-# The tracker's unit instantiates the header tracker (GTRK_TRACKER_OPTIMIZATION).
-set_source_files_properties(${trackerUnits} PROPERTIES COMPILE_OPTIONS "${GTRK_TRACKER_OPTIMIZATION}")
+# The tracking device's unit compiles the seeding vertexer (GTRK_TRACKER_OPTIONS).
+set_source_files_properties(${trackerUnits} PROPERTIES COMPILE_OPTIONS "${GTRK_TRACKER_OPTIONS}")
 
 gtrk_install_headers(${targetName})
 

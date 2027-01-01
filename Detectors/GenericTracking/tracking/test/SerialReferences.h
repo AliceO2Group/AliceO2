@@ -23,10 +23,12 @@
 #ifndef GTRK_TEST_SERIALREFERENCES_H_
 #define GTRK_TEST_SERIALREFERENCES_H_
 
-#include "GenericTracking/Tracking/Selection.h"
 #include "GenericTracking/Tracking/StageOutput.h"
+#include "GenericTracking/Tracking/TrackSelection.h"
 #include "GenericTracking/Tracking/TrackletSort.h"
 #include "GenericTracking/Tracking/Triplet.h"
+
+#include <boost/test/unit_test.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -188,6 +190,37 @@ StageStatus runSerial(StageOutput<S>& output, Generate generate)
   return SerialStage<S>{}.run(output, generate);
 }
 
+/// The stage output the serial reference makes of \a generate over
+/// \a elements elements, its run ending in \a expected.
+template <template <template <class> class> class S, typename Generate>
+std::unique_ptr<StageOutput<S>> serialOutput(Generate generate, std::uint32_t elements, StageStatus expected = StageStatus::kComplete)
+{
+  auto output = std::make_unique<StageOutput<S>>();
+  output->setMemoryPool(freshPool());
+  output->prepare(elements);
+  BOOST_REQUIRE((runSerial(*output, generate) == expected));
+  return output;
+}
+
+/// A stage output of one record per element.
+template <template <template <class> class> class S>
+std::unique_ptr<StageOutput<S>> recordsOf(const std::vector<typename StageOutput<S>::Record>& records)
+{
+  return serialOutput<S>([&](std::uint32_t element, auto& emitter) { emitter.emit(records[element]); }, static_cast<std::uint32_t>(records.size()));
+}
+
+/// A stage output of each element's own list of records.
+template <template <template <class> class> class S>
+std::unique_ptr<StageOutput<S>> recordsOf(const std::vector<std::vector<typename StageOutput<S>::Record>>& records)
+{
+  const auto generate = [&](std::uint32_t element, auto& emitter) {
+    for (const auto& record : records[element]) {
+      emitter.emit(record);
+    }
+  };
+  return serialOutput<S>(generate, static_cast<std::uint32_t>(records.size()));
+}
+
 /// The tracklet sort's serial reference for one range: an insertion sort over
 /// the columns, quadratic in the range's length.
 template <typename View>
@@ -246,12 +279,12 @@ template <std::size_t K, typename View>
 {
   std::vector<std::uint32_t> selected;
   for (const auto record : ranked) {
-    if (selection::conflicts(records.clusters[record], records.count[record], mask.data(), sharedInnermost)) {
+    if (track_selection::conflicts(records.clusters[record], records.count[record], mask.data(), sharedInnermost)) {
       continue;
     }
     selected.push_back(record);
     for (std::uint32_t position = 0; position < records.count[record]; ++position) {
-      mask[records.clusters[record].index[position]] = selection::shareable(position, sharedInnermost) ? kShared : kExclusive;
+      mask[records.clusters[record].index[position]] = track_selection::shareable(position, sharedInnermost) ? kShared : kExclusive;
     }
   }
   return selected;

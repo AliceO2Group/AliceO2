@@ -26,6 +26,7 @@
 #include "GenericTracking/Detectors/ITS.h"
 #include "GenericTracking/Detectors/MFT.h"
 #include "GenericTracking/Detectors/TRKFT3.h"
+#include "GenericTracking/Tracking/LinkMaterial.h"
 #include "GenericTracking/Tracking/Measurement.h"
 #include "GenericTracking/Tracking/PairCut.h"
 #include "GenericTracking/Workflow/GridConfig.h"
@@ -81,6 +82,13 @@ inline constexpr std::string_view kMeasurements{"MEAS"};
 /// the beam line subtracted from their x and y and the grid they are binned
 /// in, the producer's for this timeframe.
 inline constexpr std::string_view kMeasurementGeometry{"MEASGEO"};
+
+/// The tracking's material about that beam line (LinkMaterial.h's
+/// `LinkMaterial<Det>`, as its bytes), which the producer fills from the
+/// material LUT to size the grid: whoever carries tracks through the
+/// detector takes it from here, and only the producer needs the LUT for it.
+/// Every timeframe of one beam line gets the same shared-memory block.
+inline constexpr std::string_view kLinkMaterial{"LINKMAT"};
 
 /// The external seeding vertices, an optional input of the tracking: a flat array of
 /// gtrk::SeedingVertex sorted by `timePS`, `timePS` and `widthPS` in ps from the
@@ -222,18 +230,20 @@ template <DetectorLayout Det>
   return result;
 }
 
-/// The measurement message's inputs: its columns, its grid offsets and what
-/// they are relative to (MEASGEO); \a withVertices, the native seeds too.
+/// The measurement message's inputs: its columns, its grid offsets, what
+/// they are relative to (MEASGEO) and the link material (LINKMAT); \a
+/// withVertices, the native seeds too.
 template <DetectorLayout Det>
 [[nodiscard]] std::vector<o2::framework::InputSpec> measurementInputs(bool withVertices)
 {
   using o2::framework::Lifetime;
   std::vector<o2::framework::InputSpec> inputs;
-  inputs.reserve(kNMeasurementParts + 2U);
+  inputs.reserve(kNMeasurementParts + 3U);
   for (std::uint32_t part = 0; part < kNMeasurementParts; ++part) {
     inputs.emplace_back(columnBinding<Det>(part), gDataOrigin, description<Det>(kMeasurements), part, Lifetime::Timeframe);
   }
   inputs.emplace_back(inputBinding<Det>("measurementGeometry"), gDataOrigin, description<Det>(kMeasurementGeometry), 0, Lifetime::Timeframe);
+  inputs.emplace_back(inputBinding<Det>("linkMaterial"), gDataOrigin, description<Det>(kLinkMaterial), 0, Lifetime::Timeframe);
   if (withVertices) {
     inputs.emplace_back(inputBinding<Det>("externalSeedingVertices"), gDataOrigin, description<Det>(kExternalSeedingVertices), 0, Lifetime::Timeframe);
   }
@@ -247,7 +257,8 @@ using MessageSpan = gsl::span<const T>;
 /// The timeframe's inputs of `measurementInputs`, valid while its message is.
 template <DetectorLayout Det>
 struct TimeframeInput {
-  MeasurementGeometry<Det> shipped; ///< the producer's beam line and grid
+  MeasurementGeometry<Det> shipped;  ///< the producer's beam line and grid
+  const LinkMaterial<Det>* material; ///< the producer's, for that beam line
   memlayout::Wrapper<MeasurementT, MessageSpan, memlayout::Layout::soa> columns;
   std::span<const std::uint32_t> offsets; ///< the grid's prefix offsets
   std::span<const SeedingVertex> seeds;   ///< the native seeds; empty without them
@@ -262,6 +273,7 @@ template <DetectorLayout Det>
   const auto seeds = withVertices ? inputs.get<gsl::span<SeedingVertex>>(inputBinding<Det>("externalSeedingVertices").c_str()) : gsl::span<const SeedingVertex>{};
   return {
     .shipped = inputs.get<MeasurementGeometry<Det>>(inputBinding<Det>("measurementGeometry").c_str()),
+    .material = &inputs.get<LinkMaterial<Det>>(inputBinding<Det>("linkMaterial").c_str()),
     .columns = makeMeasurementColumns<MessageSpan>([&]<class T>(std::type_identity<T>, MeasurementColumn column) { return inputs.get<gsl::span<T>>(columnBinding<Det>(static_cast<std::uint32_t>(column)).c_str()); }),
     .offsets = {offsets.data(), offsets.size()},
     .seeds = {seeds.data(), seeds.size()},

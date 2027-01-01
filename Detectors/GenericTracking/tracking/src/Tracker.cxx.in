@@ -9,16 +9,17 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file SecondaryVertexerTRKFT3.cxx
-/// \brief TRKFT3's secondary vertexer device (SecondaryVertexerDevice.h).
+/// \file Tracker@LAYOUT@.cxx
+/// \brief The host tracker of the layout @LAYOUT@, generated from
+///        Tracker.cxx.in (tracking/CMakeLists.txt): instantiated here for every
+///        unit that declares it `extern template` (Tracker.h).
 
-#include "GenericTracking/Detectors/TRKFT3.h"
-#include "GenericTracking/Workflow/SecondaryVertexerDevice.h"
-#include "GenericTracking/WorkflowTRK/ConditionsTRK.h"
+#include "GenericTracking/Detectors/@LAYOUT@.h"
+#include "GenericTracking/Tracking/Tracker.h"
 
 namespace o2::gtrk
 {
 
-template o2::framework::DataProcessorSpec workflow::getSecondaryVertexerSpec<detectors::TRKFT3>(bool, bool);
+template class Tracker<detectors::@LAYOUT@>;
 
 } // namespace o2::gtrk

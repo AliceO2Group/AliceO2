@@ -9,17 +9,17 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file TrackerTRKFT3.cxx
-/// \brief The TRKFT3's tracking device (TrackerDevice.h): one unit per detector,
-///        each instantiating the tracker.
+/// \file TruthStudies@LAYOUT@.cxx
+/// \brief The truth studies of the layout @LAYOUT@, generated from
+///        TruthStudies.cxx.in (study/CMakeLists.txt): instantiated here for the
+///        bench and the sink, which declare them `extern template`.
 
-#include "GenericTracking/Detectors/TRKFT3.h"
-#include "GenericTracking/Workflow/TrackerDevice.h"
-#include "GenericTracking/WorkflowTRK/ConditionsTRK.h"
+#include "GenericTracking/Detectors/@LAYOUT@.h"
+#include "GenericTracking/Study/TruthStudies.h"
 
-namespace o2::gtrk
+namespace o2::gtrk::study
 {
 
-template o2::framework::DataProcessorSpec workflow::getTrackerSpec<detectors::TRKFT3>(bool withVertices);
+template class TruthStudies<detectors::@LAYOUT@>;
 
-} // namespace o2::gtrk
+} // namespace o2::gtrk::study

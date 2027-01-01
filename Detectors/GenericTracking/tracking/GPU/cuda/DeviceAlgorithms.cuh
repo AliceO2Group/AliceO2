@@ -29,7 +29,7 @@
 ///   sortPairs          a stable radix sort of key-value pairs, the same
 ///   sortKeys           a stable radix sort of keys alone, the same
 ///   segmentedStableSortPairs  key-value pairs sorted within each segment
-///   sweepToFixedPoint  a pass repeated until it changes nothing, its flags
+///   sweepToFixedPoint  a pass repeated until it changes nothing, its flag
 ///                      read back once per pass
 ///
 /// The two launchers are declared here and defined in KernelLaunch.cuh:
@@ -61,7 +61,6 @@
 #include "GenericTracking/Tracking/StageOutput.h"
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -368,39 +367,34 @@ template <typename Key, typename Value, typename Offsets>
 }
 
 /// What a sweep to a fixed point ended with.
-template <std::size_t Flags>
 struct SweepResult {
-  StageStatus status = StageStatus::kComplete; ///< kOutOfMemory if the flags could not be had
-  std::array<std::uint32_t, Flags> flags{};    ///< [0] is the change flag, 0 at the end; the others are sticky
+  StageStatus status = StageStatus::kComplete; ///< kOutOfMemory if the flag could not be had
   std::uint32_t changingSweeps = 0U;           ///< passes that raised the change flag; one readback per pass, the last unchanged
 };
 
 /// Repeat \a sweep until a pass leaves the change flag down. \a sweep is a
-/// host callable `void(std::uint32_t* flags)` that queues one pass on
-/// \a stream, the pass raising `flags[0]` when it changed anything and the
-/// others as it needs. `flags[0]` is cleared before every pass, the others
-/// only before the first, so they tell whether any pass raised them. All of
-/// them come back in one copy per pass. More than \a maxChangingSweeps
+/// host callable `void(std::uint32_t* changed)` that queues one pass on
+/// \a stream, the pass raising `*changed` when it changed anything: cleared
+/// before every pass and read back after it. More than \a maxChangingSweeps
 /// changing passes is a broken invariant of the caller's -- its fixed point
 /// is known to be that close -- and throws std::logic_error.
-template <std::size_t Flags, typename Sweep>
-[[nodiscard]] SweepResult<Flags> sweepToFixedPoint(DeviceRuntime& runtime, DeviceArena& arena, DeviceStream& stream, std::uint32_t maxChangingSweeps, const Sweep& sweep)
+template <typename Sweep>
+[[nodiscard]] SweepResult sweepToFixedPoint(DeviceRuntime& runtime, DeviceArena& arena, DeviceStream& stream, std::uint32_t maxChangingSweeps, const Sweep& sweep)
 {
-  static_assert(Flags >= 1U, "a sweep needs its change flag");
-  SweepResult<Flags> result;
+  SweepResult result;
   auto scratch = arena.scope(ArenaEnd::kScratch);
-  DeviceSpan<std::uint32_t> flags;
-  if (!flags.allocate(arena, Flags, ArenaEnd::kScratch)) {
+  DeviceSpan<std::uint32_t> changed;
+  if (!changed.allocate(arena, 1U, ArenaEnd::kScratch)) {
     result.status = StageStatus::kOutOfMemory;
     return result;
   }
-  runtime.fill(flags.data(), 0U, Flags * sizeof(std::uint32_t), stream);
   while (true) {
-    runtime.fill(flags.data(), 0U, sizeof(std::uint32_t), stream);
-    sweep(flags.data());
-    download(flags, result.flags.data(), Flags, stream);
+    runtime.fill(changed.data(), 0U, sizeof(std::uint32_t), stream);
+    sweep(changed.data());
+    std::uint32_t raised = 0U;
+    download(changed, &raised, 1U, stream);
     stream.synchronize();
-    if (result.flags[0] == 0U) {
+    if (raised == 0U) {
       return result;
     }
     if (++result.changingSweeps > maxChangingSweeps) {

@@ -113,7 +113,7 @@ void testJoinPair(const IterationParameters<Det>* parameters, const TimeFrame<De
   pair.outerLayer = geometry.surface(measurements.surface[view.clusters[outer].index[0]]).layer;
   pair.admitted = join::pairAdmitted(frame, geometry, view, inner, outer);
   pair.disjoint = (rowLayers(measurements, geometry, view.clusters[inner].index, view.count[inner]) & rowLayers(measurements, geometry, view.clusters[outer].index, view.count[outer])) == 0U;
-  pair.time = TimeEstPS{.start = view.timePS[inner], .width = view.widthPS[inner]}.isCompatible({.start = view.timePS[outer], .width = view.widthPS[outer]});
+  pair.time = timeBoxAt(view, inner).isCompatible(timeBoxAt(view, outer));
   pair.charge = (view.outwardState[inner].qOverP() > 0.F) == (view.state[outer].qOverP() > 0.F);
   if (!pair.admitted) {
     return;
@@ -151,7 +151,7 @@ void reachJoinPair(const IterationParameters<Det>* parameters, const TimeFrame<D
   const LayerID target = geometry.surface(measurements.surface[partnerEnd]).layer;
   const auto& own = parameters[view.iteration[piece]];
   pair.linked = ((join::reached(own, geometry.surface(measurements.surface[pieceEnd]).layer, direction) >> target) & 1U) != 0U ? 1 : 0;
-  const TimeEstPS box{.start = view.timePS[piece], .width = view.widthPS[piece]};
+  const auto box = timeBoxAt(view, piece);
   CandidateWindow window;
   if (!follow::layerWindow(propagator, own, geometry, state, factorCovariance(state.cov), target, direction, box, widthPS[target], window)) {
     return;

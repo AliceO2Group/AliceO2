@@ -37,36 +37,27 @@
 namespace o2::gtrk
 {
 
-/// Generate every accepted continuation of one first tracklet.
+/// The walk of `TripletStage`: a first tracklet's candidates, the middle's
+/// tracklets in its dip-angle windows, and an accepted candidate's record. All
+/// of the stage but the candidates' tests, in a type that knows nothing of
+/// their choice: a device lists and records the candidates in kernels apart
+/// from the tests', which the stages share.
 ///
 /// The device path reads the iteration's plain link-topology inputs, not host
 /// constexpr storage. Within each continuing link, the middle measurement's
 /// tracklets are searched by their sorted (link, lambda, target) key. Elements
 /// index a permutation of the first-tracklet arena in arena order
 /// (TripletPermutation.h).
-///
-/// The work in the pieces a flat run keeps apart:
-/// `prepareFirst` once per first tracklet, `forEachCandidate` its dip-angle
-/// windows' candidates in the serial order, `testCandidate` one candidate's
-/// cuts and fit, `record` its triplet. `operator()` runs them in sequence.
-///
-/// With \a Shape, the iteration's `shapeTest`: the line from the first
-/// measurement to the third must cross all three at a local slope in their
-/// slope intervals (`slopeAdmits`, Measurement.h), before the fit; the tracklet stage held each pair to its own line.
-template <DetectorLayout Det, bool Shape = false>
-class TripletStage
+template <DetectorLayout Det>
+class TripletWalk
 {
  public:
   using Index = StageRows::Index;
   using Sources = LayerRowMap<Det>;
-  using Tracklets = StageOutput<TrackletT>;
 
-  /// The stage over the host's outputs (defined outside a kernel's unit).
-  TripletStage(const IterationParameters<Det>& parameters, const Sources& sources, const TimeFrame<Det>& frame, const Tracklets& tracklets, const TripletTargetBounds* targetBounds, const Index* permutation, TrackletPathBounds paths);
-
-  /// The same stage over inputs wherever they are -- a device's copies:
-  /// every argument is only stored.
-  TripletStage(const IterationParameters<Det>* parameters, const Sources* sources, const TimeFrame<Det>* frame, TrackletConstView tracklets, const Index* trackletOffsets, const TripletTargetBounds* targetBounds, const Index* permutation, TrackletPathBounds paths)
+  /// Over inputs wherever they are -- the host's or a device's copies: every
+  /// argument is only stored.
+  TripletWalk(const IterationParameters<Det>* parameters, const Sources* sources, const TimeFrame<Det>* frame, TrackletConstView tracklets, const Index* trackletOffsets, const TripletTargetBounds* targetBounds, const Index* permutation, TrackletPathBounds paths)
     : mParameters(parameters),
       mSources(sources),
       mFrame(frame),
@@ -95,31 +86,6 @@ class TripletStage
     Scalar middleSecond = 0.F;
   };
 
-  /// The second gap's row of a first tracklet's middle on the last link
-  /// (`gapRowAt`): a window's candidates share their link.
-  struct GapRowMemo {
-    std::uint32_t link = ~0U; ///< none yet
-    std::uint32_t gapRow = 0U;
-  };
-
-  template <typename Emitter>
-  GPUhdi() void operator()(Index element, Emitter& emitter) const
-  {
-    FirstContext context;
-    if (!prepareFirst(element, context)) {
-      return;
-    }
-    GapRowMemo memo;
-    const auto one = [&](Index candidateIndex) {
-      TripletFitResult fit;
-      bool kinked = false;
-      if (testCandidate(context, candidateIndex, memo, fit, kinked)) {
-        emitter.emit(record(context, candidateIndex, fit, kinked));
-      }
-    };
-    forEachWindowCandidate(context, one);
-  }
-
   /// A continuing link's candidates: the middle's tracklets [begin, end) on
   /// it in the first tracklet's dip-angle window.
   struct Window {
@@ -127,28 +93,21 @@ class TripletStage
     Index end = 0U;
   };
 
-  /// \a element's context: false when it has no continuation -- its middle
-  /// outside the slice, or without a tracklet. Never inlined on a device, as
+  /// \a element's context: its middle is a source of the slice with tracklets
+  /// of its own (`firstTrackletEligible`). Never inlined on a device, as
   /// `window`: a flat run counts the candidates in one kernel and lists them
   /// in another (TripletWindow.h on the edges); the run's fill-mismatch check
   /// catches what still differs.
-  [[nodiscard]] GPUhdnii() bool prepareFirst(Index element, FirstContext& context) const
+  GPUhdnii() void prepareFirst(Index element, FirstContext& context) const
   {
     context.firstIndex = mPermutation[element];
     const std::uint32_t firstLink = mTracklets.link[context.firstIndex];
     context.middleLayer = mParameters->linkTargets[firstLink];
     const Index middleRow = mTracklets.target[context.firstIndex];
     countWork(WorkCounter::kTripletFirsts);
-    if (!mSources->contains(context.middleLayer, middleRow)) {
-      countWork(WorkCounter::kTripletNoMiddle);
-      return false;
-    }
     const Index middleElement = mSources->element(context.middleLayer, middleRow);
     context.begin = mOffsets[middleElement];
     context.end = mOffsets[middleElement + 1U];
-    if (context.begin == context.end) {
-      return false;
-    }
     // The first tracklet is on a path of minClusters (TripletPermutation);
     // each third must be too.
     const Index sourceRow = mTracklets.source[context.firstIndex];
@@ -158,7 +117,6 @@ class TripletStage
     context.middle = timedPointAt(columns, middleRow);
     context.lambda = mTracklets.lambda[context.firstIndex];
     context.material = tripletWindowMaterial(*mParameters, firstLink, context.first.point, context.middle.point, context.middlePhi, context.middleSecond);
-    return true;
   }
 
   /// \a body(candidateIndex) for every tracklet of the middle in the first
@@ -194,13 +152,84 @@ class TripletStage
   [[nodiscard]] GPUhdi() GPUAlwaysInline() std::uint32_t candidateCount(Index element) const
   {
     FirstContext context;
-    if (!prepareFirst(element, context)) {
-      return 0U;
-    }
+    prepareFirst(element, context);
     std::uint32_t count = 0U;
     const auto one = [&](Index) { ++count; };
     forEachWindowCandidate(context, one);
     return count;
+  }
+
+  /// The triplet of an accepted candidate.
+  [[nodiscard]] GPUhdi() GPUAlwaysInline() Triplet record(const FirstContext& context, Index candidateIndex, const TripletFitResult& fit, bool kinked) const
+  {
+    return Triplet{
+      .first = context.firstIndex,
+      .second = candidateIndex,
+      .curvature = fit.curvature,
+      .varCurvature = fit.varCurvature,
+      .level = 1U,
+      .kinked = kinked ? std::uint8_t{1} : std::uint8_t{0},
+    };
+  }
+
+ protected:
+  const IterationParameters<Det>* GPUrestrict() mParameters = nullptr;
+  const Sources* mSources = nullptr;
+  const TimeFrame<Det>* mFrame = nullptr;
+  TrackletConstView mTracklets;
+  const Index* mOffsets = nullptr;
+  const TripletTargetBounds* mTargetBounds = nullptr;
+  const Index* mPermutation = nullptr;
+  TrackletPathBounds mPaths;
+};
+
+/// Generate every accepted continuation of one first tracklet: the candidates
+/// of the walk (`TripletWalk`) and their tests.
+///
+/// The work in the pieces a flat run keeps apart:
+/// `prepareFirst` once per first tracklet, `forEachWindowCandidate` its
+/// dip-angle windows' candidates in the serial order, `testCandidate` one
+/// candidate's cuts and fit, `record` its triplet. `operator()` runs them in
+/// sequence.
+///
+/// With \a Shape, the iteration's `shapeTest`: the line from the first
+/// measurement to the third must cross all three at a local slope in their
+/// slope intervals (`slopeAdmits`, Measurement.h), before the fit; the tracklet stage held each pair to its own line.
+template <DetectorLayout Det, bool Shape = false>
+class TripletStage : public TripletWalk<Det>
+{
+ public:
+  using Walk = TripletWalk<Det>;
+  using typename Walk::FirstContext;
+  using typename Walk::Index;
+  using typename Walk::Sources;
+  using Tracklets = StageOutput<TrackletT>;
+
+  using Walk::Walk;
+  /// The stage over the host's outputs (defined outside a kernel's unit).
+  TripletStage(const IterationParameters<Det>& parameters, const Sources& sources, const TimeFrame<Det>& frame, const Tracklets& tracklets, const TripletTargetBounds* targetBounds, const Index* permutation, TrackletPathBounds paths);
+
+  /// The second gap's row of a first tracklet's middle on the last link
+  /// (`gapRowAt`): a window's candidates share their link.
+  struct GapRowMemo {
+    std::uint32_t link = ~0U; ///< none yet
+    std::uint32_t gapRow = 0U;
+  };
+
+  template <typename Emitter>
+  GPUhdi() void operator()(Index element, Emitter& emitter) const
+  {
+    FirstContext context;
+    this->prepareFirst(element, context);
+    GapRowMemo memo;
+    const auto one = [&](Index candidateIndex) {
+      TripletFitResult fit;
+      bool kinked = false;
+      if (testCandidate(context, candidateIndex, memo, fit, kinked)) {
+        emitter.emit(this->record(context, candidateIndex, fit, kinked));
+      }
+    };
+    this->forEachWindowCandidate(context, one);
   }
 
   /// One candidate's cuts: the path, the time, the curvature and the fit
@@ -239,34 +268,18 @@ class TripletStage
     return tripletCompatible(*mParameters, material, context.first, context.middle, third, fit, terms, kinked);
   }
 
-  /// The triplet of an accepted candidate.
-  [[nodiscard]] GPUhdi() GPUAlwaysInline() Triplet record(const FirstContext& context, Index candidateIndex, const TripletFitResult& fit, bool kinked) const
-  {
-    return Triplet{
-      .first = context.firstIndex,
-      .second = candidateIndex,
-      .curvature = fit.curvature,
-      .varCurvature = fit.varCurvature,
-      .level = 1U,
-      .kinked = kinked ? std::uint8_t{1} : std::uint8_t{0},
-    };
-  }
-
  private:
-  const IterationParameters<Det>* GPUrestrict() mParameters = nullptr;
-  const Sources* mSources = nullptr;
-  const TimeFrame<Det>* mFrame = nullptr;
-  TrackletConstView mTracklets;
-  const Index* mOffsets = nullptr;
-  const TripletTargetBounds* mTargetBounds = nullptr;
-  const Index* mPermutation = nullptr;
-  TrackletPathBounds mPaths;
+  using Walk::mFrame;
+  using Walk::mParameters;
+  using Walk::mPaths;
+  using Walk::mSources;
+  using Walk::mTracklets;
 };
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS
 template <DetectorLayout Det, bool Shape>
 TripletStage<Det, Shape>::TripletStage(const IterationParameters<Det>& parameters, const Sources& sources, const TimeFrame<Det>& frame, const Tracklets& tracklets, const TripletTargetBounds* targetBounds, const Index* permutation, TrackletPathBounds paths)
-  : TripletStage(&parameters, &sources, &frame, tracklets.view(), tracklets.offsets().data(), targetBounds, permutation, paths)
+  : Walk(&parameters, &sources, &frame, tracklets.view(), tracklets.offsets().data(), targetBounds, permutation, paths)
 {
   if (Shape != parameters.shapeTest) {
     throw std::invalid_argument("the shape-testing triplet stage serves exactly the iterations with shapeTest");

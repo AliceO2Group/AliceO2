@@ -169,21 +169,20 @@ namespace decay_fit_detail
 {
 
 /// The minimiser's buffers in a fitter's workspace, for n parameters and m
-/// constraint equations: the solve's in S, the trial parameters in double.
-template <typename S = double>
+/// constraint equations.
 struct SolveSpace {
-  S* normal = nullptr;       ///< n x n, packed
-  S* gradient = nullptr;     ///< n
-  S* factor = nullptr;       ///< max(n, m), packed: a Cholesky factor
-  S* step = nullptr;         ///< n
-  S* damped = nullptr;       ///< n x n, packed: the damped normal matrix
-  S* dampedStep = nullptr;   ///< n
-  S* curvature = nullptr;    ///< n x n, packed: the estimate S of the second-order terms (`minimiseFrozen`)
-  S* kept = nullptr;         ///< n: the gradient before a step, then its change along it
-  S* secant = nullptr;       ///< n: S's update's direction
-  double* trial = nullptr;   ///< n
-  S* multipliers = nullptr;  ///< m
-  LagrangeSpace<S> lagrange; ///< the Lagrange system's
+  double* normal = nullptr;      ///< n x n, packed
+  double* gradient = nullptr;    ///< n
+  double* factor = nullptr;      ///< max(n, m), packed: a Cholesky factor
+  double* step = nullptr;        ///< n
+  double* damped = nullptr;      ///< n x n, packed: the damped normal matrix
+  double* dampedStep = nullptr;  ///< n
+  double* curvature = nullptr;   ///< n x n, packed: the estimate S of the second-order terms (`minimiseFrozen`)
+  double* kept = nullptr;        ///< n: the gradient before a step, then its change along it
+  double* secant = nullptr;      ///< n: S's update's direction
+  double* trial = nullptr;       ///< n
+  double* multipliers = nullptr; ///< m
+  LagrangeSpace lagrange;        ///< the Lagrange system's
 };
 
 /// The global position of \a state on \a surface [cm].
@@ -571,26 +570,9 @@ template <DetectorLayout Det>
 /// `workspace()`'s bytes, carved by `layout`; the result goes to the caller's
 /// `DecayVertexFitResult`. On a device both can be slices of an arena, sized
 /// per decay.
-///
-/// Its arithmetic: ModelScalar evaluates the model from the parameters --
-/// the carry's crossings, the predictions, residuals, chain equations,
-/// constraint values and all their derivatives (dual numbers), the chains'
-/// Jacobians and the scattering they carry --; SolveScalar holds and solves
-/// what the model gives -- the measurements' weights, the normal matrix, the
-/// gradient, the constraint rows and values, the factors, the step, the
-/// multipliers, the covariances, the log-determinants, the Gaussian sum's
-/// collapse's scatter --. Always double, O(n) or O(1) on any device: the
-/// parameters and their update, the chi2 and merit sums, mu, the stopping
-/// test and its bound -- epsilon_ModelScalar (chi2 + ndf) plus the inputs'
-/// rounding --, the outer loop's shift. Both double hold the fit's precision
-/// for every input; float in either loses it for some (constrained masses of
-/// nearly collinear daughters, the covariance), which the decay fit study's
-/// reduced-precision records (`DecayPrecisionRecord`) show decay by decay.
-template <DetectorLayout Det, DecayFitVariant Variant, typename Material, DecayShape Shape = kLargestDecayShape, typename ModelScalar = double, typename SolveScalar = double>
+template <DetectorLayout Det, DecayFitVariant Variant, typename Material, DecayShape Shape = kLargestDecayShape>
 class DecayVertexFitter
 {
-  using M = ModelScalar;
-  using S = SolveScalar;
   static constexpr std::uint32_t kMaxVertices = Shape.vertices;
   static constexpr std::uint32_t kMaxDaughters = Shape.daughters;
   static constexpr auto kInputs = Shape.parameters();                              ///< the dual numbers' width
@@ -610,13 +592,13 @@ class DecayVertexFitter
     std::uint32_t first = 0;           ///< its first equation among the chains'
     std::uint32_t count = 0;           ///< two per row and two at its end
     std::uint32_t rowCount = 0;        ///< its rows
-    M* loss = nullptr;                 ///< the model: q/p's factor after each row (in the workspace)
-    M* lossBefore = nullptr;           ///< the model: q/p's factor at the start of each row's segment, its nearer part's
-    M* lossDerivative = nullptr;       ///< the two losses' d(q/p after) / d(q/p before) (`EnergyLoss`)
-    M* lossBeforeDerivative = nullptr;
+    double* loss = nullptr;            ///< the model: q/p's factor after each row (in the workspace)
+    double* lossBefore = nullptr;      ///< the model: q/p's factor at the start of each row's segment, its nearer part's
+    double* lossDerivative = nullptr;  ///< the two losses' d(q/p after) / d(q/p before) (`EnergyLoss`)
+    double* lossBeforeDerivative = nullptr;
     TrackingSurface endPlane; ///< the model: the plane about its end point
   };
-  using Measurement = vertex_fit_detail::TrackMeasurement<S>;
+  using Measurement = vertex_fit_detail::TrackMeasurement;
   // An electron's carried mixture, its components kept apart for the
   // Gaussian sum (`kGaussianSum`): ln of its normalised weight, its
   // measurement, ln det of its covariance.
@@ -638,39 +620,39 @@ class DecayVertexFitter
   };
   /// The chains' model's scratch, for the longest chain (`refreshChains`).
   struct ChainScratch {
-    std::array<M, 36>* step = nullptr;                 ///< each crossing's step Jacobian (rows + 1)
-    std::array<M, 12>* local = nullptr;                ///< and its local one (rows + 1)
+    std::array<double, 36>* step = nullptr;            ///< each crossing's step Jacobian (rows + 1)
+    std::array<double, 12>* local = nullptr;           ///< and its local one (rows + 1)
     o2::gtrk::detail::StepMaterial* segment = nullptr; ///< the segments' material (rows)
-    std::array<M, 6>* at = nullptr;                    ///< the states at the scatterers (rows + 1)
-    M* straggling = nullptr;                           ///< the loss's straggling (rows)
-    M* jac = nullptr;                                  ///< a kink's sensitivity of the equations (3 (2 rows + 2))
-    S* innermostCross = nullptr;                       ///< the root's kinks after its innermost row: their covariance with the equations (6 x c)
-    S* innermostGain = nullptr;                        ///< and what the nuisances give of them (6 x c, `innermostState`)
+    std::array<double, 6>* at = nullptr;               ///< the states at the scatterers (rows + 1)
+    double* straggling = nullptr;                      ///< the loss's straggling (rows)
+    double* jac = nullptr;                             ///< a kink's sensitivity of the equations (3 (2 rows + 2))
+    double* innermostCross = nullptr;                  ///< the root's kinks after its innermost row: their covariance with the equations (6 x c)
+    double* innermostGain = nullptr;                   ///< and what the nuisances give of them (6 x c, `innermostState`)
   };
   /// Where everything that grows with the decay lives in the workspace.
   struct Space {
-    double* parameters = nullptr;          ///< n
-    decay_fit_detail::SolveSpace<S> solve; ///< the minimiser's and the solves' buffers
-    S* rows = nullptr;                     ///< the constraints' rows of derivatives, m x n
-    S* values = nullptr;                   ///< the constraints' values, m
-    S* covariance = nullptr;               ///< n x n
-    S* chainCovariance = nullptr;          ///< c x c
-    S* chainFactor = nullptr;              ///< c x c, the scattered equations' L
-    std::uint32_t* factorOrder = nullptr;  ///< c
-    M* loss = nullptr;                     ///< the chains' rows' losses
-    M* lossBefore = nullptr;               ///< and their segments' nearer parts'
-    M* lossDerivative = nullptr;           ///< and the two's derivatives
-    M* lossBeforeDerivative = nullptr;
+    double* parameters = nullptr;         ///< n
+    decay_fit_detail::SolveSpace solve;   ///< the minimiser's and the solves' buffers
+    double* rows = nullptr;               ///< the constraints' rows of derivatives, m x n
+    double* values = nullptr;             ///< the constraints' values, m
+    double* covariance = nullptr;         ///< n x n
+    double* chainCovariance = nullptr;    ///< c x c
+    double* chainFactor = nullptr;        ///< c x c, the scattered equations' L
+    std::uint32_t* factorOrder = nullptr; ///< c
+    double* loss = nullptr;               ///< the chains' rows' losses
+    double* lossBefore = nullptr;         ///< and their segments' nearer parts'
+    double* lossDerivative = nullptr;     ///< and the two's derivatives
+    double* lossBeforeDerivative = nullptr;
     ChainScratch scratch;
     Measurement* measurements = nullptr; ///< one per daughter
     Component* components = nullptr;     ///< the Gaussian sum's: the electrons' kept components
     Measurement* saved = nullptr;        ///< and the collapsed measurements, while combinations replace them
     double* from = nullptr;              ///< its start (n)
     double* fitParameters = nullptr;     ///< a combination's parameters (n)
-    S* fitCovariance = nullptr;          ///< and covariance (n x n)
-    S* square = nullptr;                 ///< C C^T (m x m)
+    double* fitCovariance = nullptr;     ///< and covariance (n x n)
+    double* square = nullptr;            ///< C C^T (m x m)
     double* collapseMean = nullptr;      ///< the collapse's mean (n)
-    S* collapseScatter = nullptr;        ///< and scatter (n x n)
+    double* collapseScatter = nullptr;   ///< and scatter (n x n)
   };
 
  public:
@@ -804,32 +786,6 @@ class DecayVertexFitter
     innermostState();
   }
 
-  /// After `fit`: its parameters (n: the vertices, the momenta, the chains'
-  /// nuisances), as the solution or the Gaussian sum's collapse left them.
-  [[nodiscard]] GPUd() std::span<const double> solution() const { return {mSpace.parameters, mParameterCount}; }
-
-  /// After `fit`: the chi2 at \a p (n parameters, as `solution`) under the
-  /// fit's last model -- its last carry's measurements, its chains' last
-  /// model --, and the constraints' violation |c|_1 there; false if a helix
-  /// misses its plane.
-  [[nodiscard]] GPUd() bool frozenMerit(std::span<const double> p, double& chi2, double& violation)
-  {
-    double rounding = 0.;
-    violation = 0.;
-    if (!evaluate(p, chi2, rounding, nullptr, nullptr)) {
-      return false;
-    }
-    if (mConstrained) {
-      if (!constraintsAt(p)) {
-        return false;
-      }
-      for (const S c : values()) {
-        violation += o2::gpu::CAMath::Abs(static_cast<double>(c));
-      }
-    }
-    return true;
-  }
-
  private:
   /// The inputs checked, the counts and the chains set up; false (and
   /// `mResult`'s status) for inputs the fit refuses. Once.
@@ -856,7 +812,7 @@ class DecayVertexFitter
     }
     setUpChains();
     mParameterCount = mCore + mChainCount;
-    mScattered = ScatteredEquations<S>{.at = mCore, .count = mChainCount};
+    mScattered = ScatteredEquations{.at = mCore, .count = mChainCount};
     mValueCount = hardRows() + mChainCount;
     return true;
   }
@@ -892,39 +848,39 @@ class DecayVertexFitter
     std::size_t at = 0;
     space.parameters = place<double>(base, at, n);
     space.solve.trial = place<double>(base, at, n);
-    space.solve.normal = place<S>(base, at, covSize(k.parameters));
-    space.solve.gradient = place<S>(base, at, n);
-    space.solve.factor = place<S>(base, at, covSize(larger));
-    space.solve.step = place<S>(base, at, n);
-    space.solve.damped = place<S>(base, at, covSize(k.parameters));
-    space.solve.dampedStep = place<S>(base, at, n);
-    space.solve.curvature = place<S>(base, at, covSize(k.parameters));
-    space.solve.kept = place<S>(base, at, n);
-    space.solve.secant = place<S>(base, at, n);
-    space.solve.multipliers = place<S>(base, at, m);
-    space.rows = place<S>(base, at, m * n);
-    space.values = place<S>(base, at, m);
-    space.solve.lagrange.system = place<S>(base, at, covSize(k.parameters + k.values));
-    space.solve.lagrange.solution = place<S>(base, at, system);
-    space.covariance = place<S>(base, at, covSize(k.parameters));
-    space.chainCovariance = place<S>(base, at, covSize(k.chainEquations));
-    space.chainFactor = place<S>(base, at, c * c);
+    space.solve.normal = place<double>(base, at, covSize(k.parameters));
+    space.solve.gradient = place<double>(base, at, n);
+    space.solve.factor = place<double>(base, at, covSize(larger));
+    space.solve.step = place<double>(base, at, n);
+    space.solve.damped = place<double>(base, at, covSize(k.parameters));
+    space.solve.dampedStep = place<double>(base, at, n);
+    space.solve.curvature = place<double>(base, at, covSize(k.parameters));
+    space.solve.kept = place<double>(base, at, n);
+    space.solve.secant = place<double>(base, at, n);
+    space.solve.multipliers = place<double>(base, at, m);
+    space.rows = place<double>(base, at, m * n);
+    space.values = place<double>(base, at, m);
+    space.solve.lagrange.system = place<double>(base, at, covSize(k.parameters + k.values));
+    space.solve.lagrange.solution = place<double>(base, at, system);
+    space.covariance = place<double>(base, at, covSize(k.parameters));
+    space.chainCovariance = place<double>(base, at, covSize(k.chainEquations));
+    space.chainFactor = place<double>(base, at, c * c);
     space.solve.lagrange.swaps = place<std::uint32_t>(base, at, system);
     space.solve.lagrange.blocks = place<std::uint32_t>(base, at, system);
     space.factorOrder = place<std::uint32_t>(base, at, c);
-    space.loss = place<M>(base, at, k.chainRows);
-    space.lossBefore = place<M>(base, at, k.chainRows);
-    space.lossDerivative = place<M>(base, at, k.chainRows);
-    space.lossBeforeDerivative = place<M>(base, at, k.chainRows);
+    space.loss = place<double>(base, at, k.chainRows);
+    space.lossBefore = place<double>(base, at, k.chainRows);
+    space.lossDerivative = place<double>(base, at, k.chainRows);
+    space.lossBeforeDerivative = place<double>(base, at, k.chainRows);
     if (c > 0U) {
-      space.scratch.step = place<std::array<M, 36>>(base, at, rows + 1U);
-      space.scratch.local = place<std::array<M, 12>>(base, at, rows + 1U);
+      space.scratch.step = place<std::array<double, 36>>(base, at, rows + 1U);
+      space.scratch.local = place<std::array<double, 12>>(base, at, rows + 1U);
       space.scratch.segment = place<o2::gtrk::detail::StepMaterial>(base, at, rows);
-      space.scratch.at = place<std::array<M, 6>>(base, at, rows + 1U);
-      space.scratch.straggling = place<M>(base, at, rows);
-      space.scratch.jac = place<M>(base, at, 3U * ((2U * rows) + 2U));
-      space.scratch.innermostCross = place<S>(base, at, 6U * c);
-      space.scratch.innermostGain = place<S>(base, at, 6U * c);
+      space.scratch.at = place<std::array<double, 6>>(base, at, rows + 1U);
+      space.scratch.straggling = place<double>(base, at, rows);
+      space.scratch.jac = place<double>(base, at, 3U * ((2U * rows) + 2U));
+      space.scratch.innermostCross = place<double>(base, at, 6U * c);
+      space.scratch.innermostGain = place<double>(base, at, 6U * c);
     }
     space.measurements = place<Measurement>(base, at, k.daughters);
     if constexpr (Variant == DecayFitVariant::kGaussianSum) {
@@ -933,9 +889,9 @@ class DecayVertexFitter
       space.from = place<double>(base, at, n);
       space.fitParameters = place<double>(base, at, n);
       space.collapseMean = place<double>(base, at, n);
-      space.fitCovariance = place<S>(base, at, covSize(k.parameters));
-      space.square = place<S>(base, at, covSize(k.values));
-      space.collapseScatter = place<S>(base, at, covSize(k.parameters));
+      space.fitCovariance = place<double>(base, at, covSize(k.parameters));
+      space.square = place<double>(base, at, covSize(k.values));
+      space.collapseScatter = place<double>(base, at, covSize(k.parameters));
     }
     return at;
   }
@@ -951,10 +907,10 @@ class DecayVertexFitter
       chain.lossBefore = mSpace.lossBefore + first;
       chain.lossDerivative = mSpace.lossDerivative + first;
       chain.lossBeforeDerivative = mSpace.lossBeforeDerivative + first;
-      decay_fit_detail::fillN(chain.loss, chain.rowCount, M(1.));
-      decay_fit_detail::fillN(chain.lossBefore, chain.rowCount, M(1.));
-      decay_fit_detail::fillN(chain.lossDerivative, chain.rowCount, M(1.));
-      decay_fit_detail::fillN(chain.lossBeforeDerivative, chain.rowCount, M(1.));
+      decay_fit_detail::fillN(chain.loss, chain.rowCount, 1.);
+      decay_fit_detail::fillN(chain.lossBefore, chain.rowCount, 1.);
+      decay_fit_detail::fillN(chain.lossDerivative, chain.rowCount, 1.);
+      decay_fit_detail::fillN(chain.lossBeforeDerivative, chain.rowCount, 1.);
       first += chain.rowCount;
     }
     std::int32_t electron = 0; // NOLINT(misc-const-correctness): incremented under if constexpr, which the check does not see
@@ -970,7 +926,7 @@ class DecayVertexFitter
   }
 
   [[nodiscard]] GPUd() std::span<double> parameters() const { return {mSpace.parameters, mParameterCount}; }
-  [[nodiscard]] GPUd() std::span<const S> values() const { return {mSpace.values, mValueCount}; }
+  [[nodiscard]] GPUd() std::span<const double> values() const { return {mSpace.values, mValueCount}; }
 
   [[nodiscard]] GPUd() const DecayMother* rowsAt(std::uint32_t w) const
   {
@@ -1028,16 +984,16 @@ class DecayVertexFitter
     using namespace decay_fit_detail;
     const std::uint32_t c = mChainCount;
     const std::uint32_t n = mParameterCount;
-    const S* factor = mSpace.chainFactor;
-    S* gain = mSpace.scratch.innermostGain;
+    const double* factor = mSpace.chainFactor;
+    double* gain = mSpace.scratch.innermostGain;
     for (const auto& chain : mChains) {
       if (chain.vertex != 0 || chain.rowCount == 0U) {
         continue;
       }
       auto state = chainStart(parameters(), chain);
       for (std::uint32_t j = 0; j < chain.rowCount; ++j) {
-        FreeState<kInputs, M> to{};
-        std::array<Dual<kInputs, M>, 2> local{};
+        FreeState<kInputs> to{};
+        std::array<Dual<kInputs>, 2> local{};
         throughLoss(state[5], chain.lossBefore[j], chain.lossBeforeDerivative[j]);
         if (!crossToPlane(state, chain.rows->planes[j], mPhysicalField, to, local)) {
           return;
@@ -1048,16 +1004,17 @@ class DecayVertexFitter
       // G's rows: F g = -C's row; F's rows in its order are lower triangular
       // up to its rank, its columns from there on zero (`semidefiniteFactor`).
       for (std::uint32_t a = 0; a < 6; ++a) {
-        const S* cross = mSpace.scratch.innermostCross + (a * c);
-        S* g = gain + (a * c);
-        decay_fit_detail::fillN(g, c, S(0.));
+        const std::uint32_t row = a * c;
+        const double* cross = mSpace.scratch.innermostCross + row;
+        double* g = gain + row;
+        decay_fit_detail::fillN(g, c, 0.);
         for (std::uint32_t i = 0; i < c; ++i) {
           const std::uint32_t r = mSpace.factorOrder[i];
-          const S pivot = factor[(r * c) + i];
-          if (!(pivot > S(0.))) {
+          const double pivot = factor[(r * c) + i];
+          if (!(pivot > 0.)) {
             break;
           }
-          S value = -cross[r];
+          double value = -cross[r];
           for (std::uint32_t k = 0; k < i; ++k) {
             value -= factor[(r * c) + k] * g[k];
           }
@@ -1066,22 +1023,22 @@ class DecayVertexFitter
       }
       // the state's derivative by parameter k
       const auto derivative = [&](std::uint32_t a, std::uint32_t k) {
-        return k < mCore ? static_cast<double>(state[a].d[k]) : static_cast<double>(gain[(a * c) + (k - mCore)]);
+        return k < mCore ? static_cast<double>(state[a].d[k]) : gain[(a * c) + (k - mCore)];
       };
       for (std::uint32_t a = 0; a < 6; ++a) {
-        auto value = static_cast<double>(state[a].v);
+        auto value = state[a].v;
         for (std::uint32_t k = 0; k < c; ++k) {
-          value += static_cast<double>(gain[(a * c) + k]) * mSpace.parameters[mCore + k];
+          value += gain[(a * c) + k] * mSpace.parameters[mCore + k];
         }
         mResult->innermostState[a] = value;
         for (std::uint32_t b = 0; b <= a; ++b) {
           double covariance = mInnermostKinks[covIndex(a, b)];
           for (std::uint32_t k = 0; k < c; ++k) {
-            covariance -= static_cast<double>(gain[(a * c) + k]) * static_cast<double>(gain[(b * c) + k]);
+            covariance -= gain[(a * c) + k] * gain[(b * c) + k];
           }
           for (std::uint32_t k = 0; k < n; ++k) {
             for (std::uint32_t l = 0; l < n; ++l) {
-              covariance += derivative(a, k) * static_cast<double>(mSpace.covariance[covIndex(k, l)]) * derivative(b, l);
+              covariance += derivative(a, k) * mSpace.covariance[covIndex(k, l)] * derivative(b, l);
             }
           }
           mResult->innermostCovariance[covIndex(a, b)] = covariance;
@@ -1094,7 +1051,7 @@ class DecayVertexFitter
   // q/p through a segment's loss: its value times the loss's factor, its
   // derivatives times the loss's derivative (`EnergyLoss`).
   template <typename D>
-  GPUhdi() static void throughLoss(D& qOverP, M factor, M derivative)
+  GPUhdi() static void throughLoss(D& qOverP, double factor, double derivative)
   {
     qOverP.v = factor * qOverP.v;
     for (std::size_t c = 0; c < qOverP.d.size(); ++c) {
@@ -1120,13 +1077,13 @@ class DecayVertexFitter
   // int t^2 dx / X across, over sin^2(theta) along the beam). A neutral
   // particle crosses nothing: S = R. The chains are separate particles: S is
   // block diagonal. Highland and the loss take the chain's |q|.
-  [[nodiscard]] GPUd() decay_fit_detail::FreeState<kInputs, M> chainStart(std::span<const double> p, const Chain& chain) const
+  [[nodiscard]] GPUd() decay_fit_detail::FreeState<kInputs> chainStart(std::span<const double> p, const Chain& chain) const
   {
     using namespace decay_fit_detail;
-    using DC = Dual<kInputs, M>;
-    FreeState<kInputs, M> state{};
+    using DC = Dual<kInputs>;
+    FreeState<kInputs> state{};
     const std::uint32_t first = 3 * chain.vertex;
-    const auto vertex = vertexOfInputs<kInputs, M>({p[first], p[first + 1], p[first + 2]}, chain.vertex);
+    const auto vertex = vertexOfInputs<kInputs>({p[first], p[first + 1], p[first + 2]}, chain.vertex);
     for (std::uint32_t c = 0; c < 3; ++c) {
       state[c] = vertex[c];
     }
@@ -1134,28 +1091,28 @@ class DecayVertexFitter
     for (std::uint32_t i = 0; i < mCount; ++i) {
       if (mTopology.under(i, chain.vertex)) {
         const std::uint32_t q = (3 * mVertexCount) + (3 * i);
-        sum.add(momentumOfInputs<kInputs, M>(p[q], p[q + 1], p[q + 2], q, mCharges[i]).vector);
+        sum.add(momentumOfInputs<kInputs>(p[q], p[q + 1], p[q + 2], q, mCharges[i]).vector);
       }
     }
     const auto direction = directionOfMomentum(sum.vector);
     state[3] = direction.phi;
     state[4] = direction.theta;
-    state[5] = DC{static_cast<M>(chain.charge)} / direction.p;
+    state[5] = DC{chain.charge} / direction.p;
     return state;
   }
 
   // A chain's end point at \a p: C, or its parent's vertex (a parameter).
-  [[nodiscard]] GPUd() std::array<decay_fit_detail::Dual<kInputs, M>, 3> endPoint(std::span<const double> p, const Chain& chain) const
+  [[nodiscard]] GPUd() std::array<decay_fit_detail::Dual<kInputs>, 3> endPoint(std::span<const double> p, const Chain& chain) const
   {
     using namespace decay_fit_detail;
     if (chain.end != -1) {
       const auto parent = static_cast<std::uint32_t>(chain.end);
       const std::uint32_t first = 3 * parent;
-      return vertexOfInputs<kInputs, M>({p[first], p[first + 1], p[first + 2]}, parent);
+      return vertexOfInputs<kInputs>({p[first], p[first + 1], p[first + 2]}, parent);
     }
-    std::array<Dual<kInputs, M>, 3> point{};
+    std::array<Dual<kInputs>, 3> point{};
     for (std::uint32_t c = 0; c < 3; ++c) {
-      point[c].v = static_cast<M>(mConstraints.point[c]);
+      point[c].v = mConstraints.point[c];
     }
     return point;
   }
@@ -1171,33 +1128,33 @@ class DecayVertexFitter
   // The chains' equations at \a p, predicted less measured, their rows of
   // derivatives by (the vertices, the momenta), under the current model:
   // after \a out's equations.
-  [[nodiscard]] GPUd() bool chainEquations(std::span<const double> p, decay_fit_detail::EquationWriter<S>& out)
+  [[nodiscard]] GPUd() bool chainEquations(std::span<const double> p, decay_fit_detail::EquationWriter& out)
   {
     using namespace decay_fit_detail;
     for (const auto& chain : mChains) {
       auto state = chainStart(p, chain);
       const std::uint32_t rows = chain.rowCount;
       for (std::uint32_t j = 0; j < rows; ++j) {
-        FreeState<kInputs, M> to{};
-        std::array<Dual<kInputs, M>, 2> local{};
+        FreeState<kInputs> to{};
+        std::array<Dual<kInputs>, 2> local{};
         throughLoss(state[5], chain.lossBefore[j], chain.lossBeforeDerivative[j]);
         if (!crossToPlane(state, chain.rows->planes[j], mPhysicalField, to, local)) {
           return false;
         }
-        out.push(local[0] + static_cast<M>(-chain.rows->positions[j][0]));
-        out.push(local[1] + static_cast<M>(-chain.rows->positions[j][1]));
+        out.push(local[0] + (-chain.rows->positions[j][0]));
+        out.push(local[1] + (-chain.rows->positions[j][1]));
         state = to;
         throughLoss(state[5], chain.loss[j], chain.lossDerivative[j]);
       }
       if (chain.end != -2) {
-        FreeState<kInputs, M> to{};
-        std::array<Dual<kInputs, M>, 2> local{};
+        FreeState<kInputs> to{};
+        std::array<Dual<kInputs>, 2> local{};
         if (!crossToPlane(state, chain.endPlane, mPhysicalField, to, local)) {
           return false;
         }
         // the end point's own place on the plane
         const auto point = endPoint(p, chain);
-        Dual<kInputs, M> target[3];
+        Dual<kInputs> target[3];
         surfaceToLocal(chain.endPlane, point.data(), target);
         out.push(local[0] - target[0]);
         out.push(local[1] - target[1]);
@@ -1210,13 +1167,13 @@ class DecayVertexFitter
   [[nodiscard]] GPUd() VertexFitStatus refreshChains(std::span<const double> p)
   {
     using namespace decay_fit_detail;
-    S* covariance = mSpace.chainCovariance;
-    decay_fit_detail::fillN(covariance, covSize(mChainCount), S(0.));
+    double* covariance = mSpace.chainCovariance;
+    decay_fit_detail::fillN(covariance, covSize(mChainCount), 0.);
     mInnermostKinks = {};
-    decay_fit_detail::fillN(mSpace.scratch.innermostCross, 6U * mChainCount, S(0.));
+    decay_fit_detail::fillN(mSpace.scratch.innermostCross, 6U * mChainCount, 0.);
     for (auto& chain : mChains) {
       const auto begin = chainStart(p, chain);
-      std::array<M, 6> state{};
+      std::array<double, 6> state{};
       for (std::uint32_t c = 0; c < 6; ++c) {
         state[c] = begin[c].v;
       }
@@ -1234,7 +1191,7 @@ class DecayVertexFitter
       auto* local = mSpace.scratch.local;
       auto* segment = mSpace.scratch.segment;
       auto* at = mSpace.scratch.at;
-      M* straggling = mSpace.scratch.straggling;
+      double* straggling = mSpace.scratch.straggling;
       for (std::uint32_t j = 0; j <= rows; ++j) {
         step[j] = {};
         local[j] = {};
@@ -1242,7 +1199,7 @@ class DecayVertexFitter
       }
       for (std::uint32_t j = 0; j < rows; ++j) {
         segment[j] = {};
-        straggling[j] = M(0.);
+        straggling[j] = 0.;
       }
       at[0] = state;
       double totalX2X0 = 0.;
@@ -1256,33 +1213,38 @@ class DecayVertexFitter
           chain.endPlane = endPlaneOf(end, state[0], state[1], state[3], state[4], state[5]);
         }
         const auto& plane = isRow ? chain.rows->planes[j] : chain.endPlane;
-        FreeState<6, M> from{};
+        FreeState<6> from{};
         for (std::uint32_t c = 0; c < 6; ++c) {
           from[c].v = state[c];
           from[c].d[c] = static_cast<decay_fit_detail::Derivative>(1.);
         }
-        FreeState<6, M> to{};
-        std::array<Dual<6, M>, 2> loc{};
-        if (!crossToPlane(from, plane, mPhysicalField, to, loc)) {
+        FreeState<6> to{};
+        std::array<Dual<6>, 2> loc{};
+        // The crossing from `from`, its Jacobians kept.
+        const auto cross = [&] {
+          if (!crossToPlane(from, plane, mPhysicalField, to, loc)) {
+            return false;
+          }
+          for (std::uint32_t c = 0; c < 6; ++c) {
+            for (std::uint32_t r = 0; r < 6; ++r) {
+              step[j][(r * 6) + c] = static_cast<double>(to[r].d[c]);
+            }
+            for (std::uint32_t r = 0; r < 2; ++r) {
+              local[j][(r * 6) + c] = static_cast<double>(loc[r].d[c]);
+            }
+          }
+          return true;
+        };
+        if (!cross()) {
           return VertexFitStatus::kNoCrossing;
-        }
-        for (std::uint32_t r = 0; r < 6; ++r) {
-          for (std::uint32_t c = 0; c < 6; ++c) {
-            step[j][(r * 6) + c] = static_cast<M>(to[r].d[c]);
-          }
-        }
-        for (std::uint32_t r = 0; r < 2; ++r) {
-          for (std::uint32_t c = 0; c < 6; ++c) {
-            local[j][(r * 6) + c] = static_cast<M>(loc[r].d[c]);
-          }
         }
         const Scalar a[3] = {static_cast<Scalar>(state[0]), static_cast<Scalar>(state[1]), static_cast<Scalar>(state[2])};
         const Scalar b[3] = {static_cast<Scalar>(to[0].v), static_cast<Scalar>(to[1].v), static_cast<Scalar>(to[2].v)};
         if (isRow) {
-          M scale = 1.;
-          M scaleBefore = 1.;
-          M derivative = 1.;
-          M derivativeBefore = 1.;
+          double scale = 1.;
+          double scaleBefore = 1.;
+          double derivative = 1.;
+          double derivativeBefore = 1.;
           if (scatters) {
             segment[j] = o2::gtrk::detail::stepMaterialOf(mMaterial.segment(previousLayer, a, plane.layer, b));
             if (!segment[j].found) {
@@ -1296,31 +1258,21 @@ class DecayVertexFitter
             }
             if (segment[j].nearerXRho > 0.F) {
               // The segment again from its start, at the q/p past its nearer part.
-              scaleBefore = static_cast<M>(nearer.momentumScale);
-              derivativeBefore = static_cast<M>(nearer.qOverPDerivative);
+              scaleBefore = static_cast<double>(nearer.momentumScale);
+              derivativeBefore = static_cast<double>(nearer.qOverPDerivative);
               from[5].v = scaleBefore * state[5];
               from[5].d[5] = static_cast<decay_fit_detail::Derivative>(derivativeBefore);
-              if (!crossToPlane(from, plane, mPhysicalField, to, loc)) {
+              if (!cross()) {
                 return VertexFitStatus::kNoCrossing;
-              }
-              for (std::uint32_t r = 0; r < 6; ++r) {
-                for (std::uint32_t c = 0; c < 6; ++c) {
-                  step[j][(r * 6) + c] = static_cast<M>(to[r].d[c]);
-                }
-              }
-              for (std::uint32_t r = 0; r < 2; ++r) {
-                for (std::uint32_t c = 0; c < 6; ++c) {
-                  local[j][(r * 6) + c] = static_cast<M>(loc[r].d[c]);
-                }
               }
             }
             const auto farther = energyLoss(static_cast<Scalar>(to[5].v), static_cast<Scalar>(chain.mass), charge, segment[j].fartherXRho);
             if (!farther.ok) {
               return VertexFitStatus::kStopped;
             }
-            scale = static_cast<M>(farther.momentumScale);
-            derivative = static_cast<M>(farther.qOverPDerivative);
-            straggling[j] = static_cast<M>(nearer.varQOverP + farther.varQOverP);
+            scale = static_cast<double>(farther.momentumScale);
+            derivative = static_cast<double>(farther.qOverPDerivative);
+            straggling[j] = static_cast<double>(nearer.varQOverP + farther.varQOverP);
           }
           chain.lossBefore[j] = scaleBefore;
           chain.loss[j] = scale;
@@ -1340,61 +1292,61 @@ class DecayVertexFitter
             return VertexFitStatus::kNoMaterial;
           }
           last = momentOf(lastSegment);
-          lastLength = hypotOf(static_cast<double>(state[0]) - end[0], static_cast<double>(state[1]) - end[1], static_cast<double>(state[2]) - end[2]);
+          lastLength = hypotOf(state[0] - end[0], state[1] - end[1], state[2] - end[2]);
           totalX2X0 += static_cast<double>(last.x2X0);
         }
       }
       // This chain's block (packed, its lower triangle): its rows' own, then
       // each scatterer's kink carried to every later equation, then the last
       // segment's onto the end.
-      const auto entry = [&](std::uint32_t a, std::uint32_t b) -> S& { return covariance[covIndex(chain.first + a, chain.first + b)]; };
+      const auto entry = [&](std::uint32_t a, std::uint32_t b) -> double& { return covariance[covIndex(chain.first + a, chain.first + b)]; };
       for (std::uint32_t j = 0; j < rows; ++j) {
         const std::uint32_t e = 2 * j;
-        entry(e, e) = static_cast<S>(chain.rows->covariance[j][0]);
-        entry(e + 1, e) = static_cast<S>(chain.rows->covariance[j][1]);
-        entry(e + 1, e + 1) = static_cast<S>(chain.rows->covariance[j][2]);
+        entry(e, e) = chain.rows->covariance[j][0];
+        entry(e + 1, e) = chain.rows->covariance[j][1];
+        entry(e + 1, e + 1) = chain.rows->covariance[j][2];
       }
       if (!scatters) {
         continue;
       }
-      const auto theta0 = [&](Scalar x2X0, const std::array<M, 6>& where) {
-        return static_cast<double>(highlandTheta0(x2X0, static_cast<Scalar>(totalX2X0), static_cast<Scalar>(o2::gpu::CAMath::Abs(chain.charge / static_cast<double>(where[5]))), static_cast<Scalar>(chain.mass), static_cast<Scalar>(o2::gpu::CAMath::Abs(chain.charge))));
+      const auto theta0 = [&](Scalar x2X0, const std::array<double, 6>& where) {
+        return static_cast<double>(highlandTheta0(x2X0, static_cast<Scalar>(totalX2X0), static_cast<Scalar>(o2::gpu::CAMath::Abs(chain.charge / where[5])), static_cast<Scalar>(chain.mass), static_cast<Scalar>(o2::gpu::CAMath::Abs(chain.charge))));
       };
       // scatterer k sits at at[k]: V (k = 0) or after row k - 1
       for (std::uint32_t kink = 0; kink <= rows; ++kink) {
         const auto& where = at[kink];
-        M angle = 0.;
+        double angle = 0.;
         if (kink < rows) {
-          const auto nearer = static_cast<M>(theta0(segment[kink].nearerX2X0, where));
+          const auto nearer = theta0(segment[kink].nearerX2X0, where);
           angle += nearer * nearer;
         }
         if (kink > 0) {
-          const auto farther = static_cast<M>(theta0(segment[kink - 1].fartherX2X0, where));
+          const auto farther = theta0(segment[kink - 1].fartherX2X0, where);
           angle += farther * farther;
         }
-        const M sinTheta = sinOf(where[4]);
-        const std::array<M, 3> variance{angle / (sinTheta * sinTheta), angle, kink > 0 ? straggling[kink - 1] : M(0.)};
+        const double sinTheta = sinOf(where[4]);
+        const std::array<double, 3> variance{angle / (sinTheta * sinTheta), angle, kink > 0 ? straggling[kink - 1] : 0.};
         // the kink's sensitivity, 6 x 3, carried through the later crossings
-        std::array<M, 18> g{};
+        std::array<double, 18> g{};
         for (std::uint32_t c = 0; c < 3; ++c) {
-          g[((3 + c) * 3) + c] = M(1.);
+          g[((3 + c) * 3) + c] = 1.;
         }
         // and of the root's state after its innermost row (`innermostState`):
         // a kink at that row its own
-        std::array<M, 18> inner = g;
-        M* jac = mSpace.scratch.jac;
-        decay_fit_detail::fillN(jac, 3 * chain.count, M(0.));
+        std::array<double, 18> inner = g;
+        double* jac = mSpace.scratch.jac;
+        decay_fit_detail::fillN(jac, 3 * chain.count, 0.);
         for (std::uint32_t j = kink; j < planes; ++j) {
           for (std::uint32_t r = 0; r < 2; ++r) {
             for (std::uint32_t c = 0; c < 3; ++c) {
-              M value = 0.;
+              double value = 0.;
               for (std::uint32_t q = 0; q < 6; ++q) {
                 value += local[j][(r * 6) + q] * g[(q * 3) + c];
               }
               jac[(((2 * j) + r) * 3) + c] = value;
             }
           }
-          std::array<M, 18> next{};
+          std::array<double, 18> next{};
           for (std::uint32_t r = 0; r < 6; ++r) {
             for (std::uint32_t c = 0; c < 3; ++c) {
               for (std::uint32_t q = 0; q < 6; ++q) {
@@ -1415,7 +1367,7 @@ class DecayVertexFitter
         for (std::uint32_t a = 0; a < chain.count; ++a) {
           for (std::uint32_t b = 0; b <= a; ++b) {
             for (std::uint32_t c = 0; c < 3; ++c) {
-              entry(a, b) += static_cast<S>(jac[(a * 3) + c] * variance[c] * jac[(b * 3) + c]);
+              entry(a, b) += jac[(a * 3) + c] * variance[c] * jac[(b * 3) + c];
             }
           }
         }
@@ -1423,25 +1375,25 @@ class DecayVertexFitter
           for (std::uint32_t a = 0; a < 6; ++a) {
             for (std::uint32_t b = 0; b <= a; ++b) {
               for (std::uint32_t c = 0; c < 3; ++c) {
-                mInnermostKinks[covIndex(a, b)] += static_cast<double>(inner[(a * 3) + c] * variance[c] * inner[(b * 3) + c]);
+                mInnermostKinks[covIndex(a, b)] += inner[(a * 3) + c] * variance[c] * inner[(b * 3) + c];
               }
             }
-            S* cross = mSpace.scratch.innermostCross + (a * mChainCount) + chain.first;
+            double* cross = mSpace.scratch.innermostCross + (a * mChainCount) + chain.first;
             for (std::uint32_t e = 0; e < chain.count; ++e) {
               for (std::uint32_t c = 0; c < 3; ++c) {
-                cross[e] += static_cast<S>(inner[(a * 3) + c] * variance[c] * jac[(e * 3) + c]);
+                cross[e] += inner[(a * 3) + c] * variance[c] * jac[(e * 3) + c];
               }
             }
           }
         }
       }
       if (chain.end != -2 && last.x2X0 > 0.F) {
-        const auto t0 = static_cast<double>(highlandTheta0(last.x2X0, static_cast<Scalar>(totalX2X0), static_cast<Scalar>(o2::gpu::CAMath::Abs(chain.charge / static_cast<double>(state[5]))), static_cast<Scalar>(chain.mass), static_cast<Scalar>(o2::gpu::CAMath::Abs(chain.charge))));
+        const auto t0 = static_cast<double>(highlandTheta0(last.x2X0, static_cast<Scalar>(totalX2X0), static_cast<Scalar>(o2::gpu::CAMath::Abs(chain.charge / state[5])), static_cast<Scalar>(chain.mass), static_cast<Scalar>(o2::gpu::CAMath::Abs(chain.charge))));
         const double across = t0 * t0 * lastLength * lastLength * static_cast<double>(last.x2X0T2) / static_cast<double>(last.x2X0);
-        const double sinTheta = sinOf(static_cast<double>(state[4]));
+        const double sinTheta = sinOf(state[4]);
         const std::uint32_t e = 2 * rows;
-        entry(e, e) += static_cast<S>(across);
-        entry(e + 1, e + 1) += static_cast<S>(across / (sinTheta * sinTheta));
+        entry(e, e) += across;
+        entry(e + 1, e + 1) += across / (sinTheta * sinTheta);
       }
     }
     for (const auto& chain : mChains) {
@@ -1450,23 +1402,15 @@ class DecayVertexFitter
         // are the helix's crossing less the point's place there.
         const std::uint32_t e = chain.first + chain.count - 2;
         const auto& c = mConstraints.pointCovariance;
-        const auto onto = [&](const Scalar* u, const Scalar* v) {
-          double sum = 0.;
-          for (std::uint32_t k = 0; k < 3; ++k) {
-            for (std::uint32_t l = 0; l < 3; ++l) {
-              sum += static_cast<double>(u[k]) * c[covIndex(k, l)] * static_cast<double>(v[l]);
-            }
-          }
-          return static_cast<S>(sum);
-        };
+        const auto onto = [&](const Scalar* u, const Scalar* v) { return quadraticForm(u, v, 3, [&](std::uint32_t k, std::uint32_t l) { return c[covIndex(k, l)]; }); };
         covariance[covIndex(e, e)] += onto(chain.endPlane.axis0, chain.endPlane.axis0);
         covariance[covIndex(e + 1, e)] += onto(chain.endPlane.axis1, chain.endPlane.axis0);
         covariance[covIndex(e + 1, e + 1)] += onto(chain.endPlane.axis1, chain.endPlane.axis1);
-        mResult->pointSigma = sqrtOf(static_cast<double>(covariance[covIndex(e, e)]));
+        mResult->pointSigma = sqrtOf(covariance[covIndex(e, e)]);
       }
     }
     // the covariance factored in place (not needed after)
-    dense::semidefiniteFactor(dense::PackedView<S>{covariance}, mChainCount, mSpace.factorOrder, dense::MatrixView<S>{mSpace.chainFactor, mChainCount});
+    dense::semidefiniteFactor(dense::PackedView<double>{covariance}, mChainCount, mSpace.factorOrder, dense::MatrixView<double>{mSpace.chainFactor, mChainCount});
     mScattered.factor = mSpace.chainFactor;
     return VertexFitStatus::kOk;
   }
@@ -1526,14 +1470,14 @@ class DecayVertexFitter
   // normal equations' matrix and right-hand side; false if a helix misses
   // its plane. Never inlined on the device: one copy, not one at each of its
   // callers (the trials, the covariance, the Gaussian sum).
-  [[nodiscard]] GPUdnii() bool evaluate(std::span<const double> p, double& chi2, double& rounding, S* normal, S* gradient) const
+  [[nodiscard]] GPUdnii() bool evaluate(std::span<const double> p, double& chi2, double& rounding, double* normal, double* gradient) const
   {
     using namespace decay_fit_detail;
     chi2 = 0.;
     rounding = 0.;
     if (normal != nullptr) {
-      decay_fit_detail::fillN(normal, covSize(mParameterCount), S(0.));
-      decay_fit_detail::fillN(gradient, mParameterCount, S(0.));
+      decay_fit_detail::fillN(normal, covSize(mParameterCount), 0.);
+      decay_fit_detail::fillN(gradient, mParameterCount, 0.);
     }
     for (std::uint32_t i = 0; i < mCount; ++i) {
       const auto& daughter = mDaughters[i];
@@ -1548,8 +1492,8 @@ class DecayVertexFitter
       for (std::uint32_t c = 0; c < vertex_fit_detail::kTrackParameters; ++c) {
         at[c] = p[index[c]];
       }
-      vertex_fit_detail::TrackTerm<S> term;
-      if (!vertex_fit_detail::trackTerm<M>(mSpace.measurements[i], fieldScale, at, chi2, rounding, normal != nullptr ? &term : nullptr)) {
+      vertex_fit_detail::TrackTerm term;
+      if (!vertex_fit_detail::trackTerm(mSpace.measurements[i], fieldScale, at, chi2, rounding, normal != nullptr ? &term : nullptr)) {
         return false;
       }
       if (normal == nullptr) {
@@ -1573,31 +1517,31 @@ class DecayVertexFitter
     mScattered.addPrior(p, chi2, normal, gradient);
     // The resonances' masses (`Resonance`): Breit-Wigner terms.
     for (const auto& resonance : mConstraints.resonances) {
-      using DR = Dual<kInputs, M>;
+      using DR = Dual<kInputs>;
       PairwiseMass<DR, kMaxDaughters> sum;
       for (const std::int32_t daughter : resonance.daughters) {
         const auto i = static_cast<std::uint32_t>(daughter);
         const std::uint32_t q = (3 * mVertexCount) + (3 * i);
-        const auto momentum = momentumOfInputs<kInputs, M>(p[q], p[q + 1], p[q + 2], q, mCharges[i]);
+        const auto momentum = momentumOfInputs<kInputs>(p[q], p[q + 1], p[q + 2], q, mCharges[i]);
         sum.add(momentum, energyOf(momentum, mDaughters[i].mass), mDaughters[i].mass);
       }
       const DR mass2 = sum.massSquared();
-      if (!(static_cast<double>(mass2.v) > 0.)) {
+      if (!(mass2.v > 0.)) {
         return false;
       }
       const double big = resonance.massGeV;
-      const DR u = (mass2 + static_cast<M>(-(big * big))) / DR{static_cast<M>(big * resonance.widthGeV)};
-      const M u2 = u.v * u.v;
-      chi2 += 2. * log1pOf(static_cast<double>(u2));
-      const M weight = 0.5;                       // the Fisher information of chi2 / 2 per unit u^2
-      const M slope = M(2.) * u.v / (M(1.) + u2); // d(chi2 / 2) / du
+      const DR u = (mass2 + (-(big * big))) / DR{big * resonance.widthGeV};
+      const double u2 = u.v * u.v;
+      chi2 += 2. * log1pOf(u2);
+      const double weight = 0.5;                 // the Fisher information of chi2 / 2 per unit u^2
+      const double slope = 2. * u.v / (1. + u2); // d(chi2 / 2) / du
       if (normal == nullptr) {
         continue;
       }
       for (std::uint32_t a = 0; a < mCore; ++a) {
-        gradient[a] -= static_cast<S>(slope * static_cast<M>(u.d[a]));
+        gradient[a] -= slope * static_cast<double>(u.d[a]);
         for (std::uint32_t b = 0; b <= a; ++b) {
-          normal[covIndex(a, b)] += static_cast<S>(weight * static_cast<M>(u.d[a]) * static_cast<M>(u.d[b]));
+          normal[covIndex(a, b)] += weight * static_cast<double>(u.d[a]) * static_cast<double>(u.d[b]);
         }
       }
     }
@@ -1619,8 +1563,8 @@ class DecayVertexFitter
       const std::uint32_t q = (3 * mVertexCount) + (3 * i);
       momenta[i] = {p[q], p[q + 1], p[q + 2]};
     }
-    EquationWriter<S> out{.values = mSpace.values, .rows = mSpace.rows, .stride = mParameterCount, .width = mCore, .capacity = mValueCount};
-    if (!evaluateConstraints<Shape, M>(mConstraints, mTopology, std::span<const Vec3D>{vertices.data(), mVertexCount}, std::span<const Vec3D>{momenta.data(), mCount}, std::span<const double>{mMasses}, std::span<const double>{mCharges}, out)) {
+    EquationWriter out{.values = mSpace.values, .rows = mSpace.rows, .stride = mParameterCount, .width = mCore, .capacity = mValueCount};
+    if (!evaluateConstraints<Shape>(mConstraints, mTopology, std::span<const Vec3D>{vertices.data(), mVertexCount}, std::span<const Vec3D>{momenta.data(), mCount}, std::span<const double>{mMasses}, std::span<const double>{mCharges}, out)) {
       return false;
     }
     mScattered.row = out.written;
@@ -1631,7 +1575,7 @@ class DecayVertexFitter
       return false;
     }
     for (std::uint32_t a = 0; a < mValueCount; ++a) {
-      decay_fit_detail::fillN(mSpace.rows + (a * mParameterCount) + mCore, mParameterCount - mCore, S(0.));
+      decay_fit_detail::fillN(mSpace.rows + (a * mParameterCount) + mCore, mParameterCount - mCore, 0.);
     }
     if (mChainCount > 0) {
       mScattered.apply(p, mParameterCount, mSpace.values, mSpace.rows);
@@ -1652,12 +1596,12 @@ class DecayVertexFitter
     [[nodiscard]] GPUd() double violation() const
     {
       double sum = 0.;
-      for (const S c : fitter->values()) {
-        sum += o2::gpu::CAMath::Abs(static_cast<double>(c));
+      for (const double c : fitter->values()) {
+        sum += o2::gpu::CAMath::Abs(c);
       }
       return sum;
     }
-    [[nodiscard]] GPUd() VertexFitStatus newton(std::span<const double> p, S* step, double& mu, double& violationSum, double& lambdaC) const
+    [[nodiscard]] GPUd() VertexFitStatus newton(std::span<const double> p, double* step, double& mu, double& violationSum, double& lambdaC) const
     {
       using namespace decay_fit_detail;
       const auto& space = fitter->mSpace.solve;
@@ -1672,33 +1616,33 @@ class DecayVertexFitter
           return VertexFitStatus::kSingular;
         }
         for (std::uint32_t j = 0; j < values.size(); ++j) {
-          mu = o2::gpu::CAMath::Max(mu, o2::gpu::CAMath::Abs(static_cast<double>(space.multipliers[j])));
-          lambdaC += static_cast<double>(space.multipliers[j]) * static_cast<double>(values[j]);
+          mu = o2::gpu::CAMath::Max(mu, o2::gpu::CAMath::Abs(space.multipliers[j]));
+          lambdaC += space.multipliers[j] * values[j];
         }
         violationSum = violation();
         return VertexFitStatus::kOk;
       }
-      Cholesky<S> llt{.l = space.factor};
+      Cholesky llt{.l = space.factor};
       if (!llt.factor(space.normal, n)) {
         return VertexFitStatus::kSingular;
       }
       llt.solve(step);
       return VertexFitStatus::kOk;
     }
-    [[nodiscard]] GPUd() bool damped(double tau, bool curved, S* d) const
+    [[nodiscard]] GPUd() bool damped(double tau, bool curved, double* d) const
     {
       using namespace decay_fit_detail;
       const auto& space = fitter->mSpace.solve;
       const std::uint32_t n = fitter->mParameterCount;
       for (std::uint32_t a = 0; a < n; ++a) {
         for (std::uint32_t b = 0; b <= a; ++b) {
-          space.damped[covIndex(a, b)] = space.normal[covIndex(a, b)] + (curved ? space.curvature[covIndex(a, b)] : S(0.)) + (a == b ? static_cast<S>(tau) * space.normal[covIndex(a, a)] : S(0.));
+          space.damped[covIndex(a, b)] = space.normal[covIndex(a, b)] + (curved ? space.curvature[covIndex(a, b)] : 0.) + (a == b ? tau * space.normal[covIndex(a, a)] : 0.);
         }
       }
       if (constrained()) {
         return constrainedStep(space.lagrange, space.damped, n, space.gradient, fitter->mSpace.rows, fitter->values(), d, nullptr);
       }
-      Cholesky<S> llt{.l = space.factor};
+      Cholesky llt{.l = space.factor};
       if (!llt.factor(space.damped, n)) {
         return false;
       }
@@ -1706,35 +1650,35 @@ class DecayVertexFitter
       llt.solve(d);
       return true;
     }
-    [[nodiscard]] GPUd() double quadratic(const S* v, double start) const
+    [[nodiscard]] GPUd() double quadratic(const double* v, double start) const
     {
-      const S* normal = fitter->mSpace.solve.normal;
+      const double* normal = fitter->mSpace.solve.normal;
       const std::uint32_t n = fitter->mParameterCount;
       double sum = start;
       for (std::uint32_t a = 0; a < n; ++a) {
         for (std::uint32_t b = 0; b < n; ++b) {
-          sum += static_cast<double>(v[a]) * static_cast<double>(normal[covIndex(a, b)]) * static_cast<double>(v[b]);
+          sum += v[a] * normal[covIndex(a, b)] * v[b];
         }
       }
       return sum;
     }
-    GPUd() void forms(const S* v, double& gd, double& dNd, double& dDd, double& dSd) const
+    GPUd() void forms(const double* v, double& gd, double& dNd, double& dDd, double& dSd) const
     {
       const auto& space = fitter->mSpace.solve;
       const std::uint32_t n = fitter->mParameterCount;
       gd = dNd = dDd = dSd = 0.;
       for (std::uint32_t a = 0; a < n; ++a) {
-        gd += static_cast<double>(space.gradient[a]) * static_cast<double>(v[a]);
-        dDd += static_cast<double>(space.normal[covIndex(a, a)]) * static_cast<double>(v[a]) * static_cast<double>(v[a]);
+        gd += space.gradient[a] * v[a];
+        dDd += space.normal[covIndex(a, a)] * v[a] * v[a];
         for (std::uint32_t b = 0; b < n; ++b) {
-          dNd += static_cast<double>(v[a]) * static_cast<double>(space.normal[covIndex(a, b)]) * static_cast<double>(v[b]);
-          dSd += static_cast<double>(v[a]) * static_cast<double>(space.curvature[covIndex(a, b)]) * static_cast<double>(v[b]);
+          dNd += v[a] * space.normal[covIndex(a, b)] * v[b];
+          dSd += v[a] * space.curvature[covIndex(a, b)] * v[b];
         }
       }
     }
     GPUd() void restart() const
     {
-      decay_fit_detail::fillN(fitter->mSpace.solve.curvature, covSize(fitter->mParameterCount), S(0.));
+      decay_fit_detail::fillN(fitter->mSpace.solve.curvature, covSize(fitter->mParameterCount), 0.);
     }
     GPUd() void keep() const
     {
@@ -1747,7 +1691,7 @@ class DecayVertexFitter
     // symmetric rank-two change of least weighted size that gives S s = y#,
     // S += (w y^T + y w^T) / y.s - (w.s) y y^T / (y.s)^2, w = y# - S s. No
     // change where y.s <= 0 (no positive curvature along s to scale by).
-    GPUd() void secant(const S* d, double scale) const
+    GPUd() void secant(const double* d, double scale) const
     {
       using namespace decay_fit_detail;
       const auto& space = fitter->mSpace.solve;
@@ -1755,7 +1699,7 @@ class DecayVertexFitter
       double ys = 0.;
       for (std::uint32_t a = 0; a < n; ++a) {
         space.kept[a] -= space.gradient[a];
-        ys += static_cast<double>(space.kept[a]) * scale * static_cast<double>(d[a]);
+        ys += space.kept[a] * scale * d[a];
       }
       if (!(ys > 0.)) {
         return;
@@ -1766,33 +1710,33 @@ class DecayVertexFitter
         double ns = 0.;
         double ss = 0.;
         for (std::uint32_t b = 0; b < n; ++b) {
-          const double sb = scale * static_cast<double>(d[b]);
-          ns += static_cast<double>(space.normal[covIndex(a, b)]) * sb;
-          ss += static_cast<double>(space.curvature[covIndex(a, b)]) * sb;
+          const double sb = scale * d[b];
+          ns += space.normal[covIndex(a, b)] * sb;
+          ss += space.curvature[covIndex(a, b)] * sb;
         }
-        const double ysharp = static_cast<double>(space.kept[a]) - ns;
-        space.secant[a] = static_cast<S>(ysharp);
-        sYs += scale * static_cast<double>(d[a]) * ysharp;
-        sSs += scale * static_cast<double>(d[a]) * ss;
+        const double ysharp = space.kept[a] - ns;
+        space.secant[a] = ysharp;
+        sYs += scale * d[a] * ysharp;
+        sSs += scale * d[a] * ss;
       }
       const double size = o2::gpu::CAMath::Abs(sSs) > o2::gpu::CAMath::Abs(sYs) ? o2::gpu::CAMath::Abs(sYs) / o2::gpu::CAMath::Abs(sSs) : 1.;
       double ws = 0.;
       for (std::uint32_t a = 0; a < n; ++a) {
         double ss = 0.;
         for (std::uint32_t b = 0; b < n; ++b) {
-          ss += static_cast<double>(space.curvature[covIndex(a, b)]) * scale * static_cast<double>(d[b]);
+          ss += space.curvature[covIndex(a, b)] * scale * d[b];
         }
-        space.secant[a] -= static_cast<S>(size * ss);
-        ws += static_cast<double>(space.secant[a]) * scale * static_cast<double>(d[a]);
+        space.secant[a] -= size * ss;
+        ws += space.secant[a] * scale * d[a];
       }
       for (std::uint32_t a = 0; a < n; ++a) {
         for (std::uint32_t b = 0; b <= a; ++b) {
-          const auto ya = static_cast<double>(space.kept[a]);
-          const auto yb = static_cast<double>(space.kept[b]);
-          const auto wa = static_cast<double>(space.secant[a]);
-          const auto wb = static_cast<double>(space.secant[b]);
+          const auto ya = space.kept[a];
+          const auto yb = space.kept[b];
+          const auto wa = space.secant[a];
+          const auto wb = space.secant[b];
           const double change = (((wa * yb) + (ya * wb)) / ys) - (ws * ya * yb / (ys * ys));
-          space.curvature[covIndex(a, b)] = static_cast<S>((size * static_cast<double>(space.curvature[covIndex(a, b)])) + change);
+          space.curvature[covIndex(a, b)] = (size * space.curvature[covIndex(a, b)]) + change;
         }
       }
     }
@@ -1816,7 +1760,7 @@ class DecayVertexFitter
   {
     DenseSystem system{.fitter = this};
     const auto& space = mSpace.solve;
-    return vertex_fit_detail::minimiseFrozen<M>(system, mParameterCount, mNdf, parameters, space.trial, space.step, space.dampedStep, chi2, state);
+    return vertex_fit_detail::minimiseFrozen(system, mParameterCount, mNdf, parameters, space.trial, space.step, space.dampedStep, chi2, state);
   }
 
   // The carried measurements are the model (`modelLoop`): carried anew to
@@ -1851,7 +1795,7 @@ class DecayVertexFitter
         return false;
       }
     } else {
-      Cholesky<S> llt{.l = mSpace.solve.factor};
+      Cholesky llt{.l = mSpace.solve.factor};
       if (!llt.factor(mSpace.solve.normal, mParameterCount)) {
         mResult->status = VertexFitStatus::kSingular;
         return false;
@@ -1887,7 +1831,7 @@ class DecayVertexFitter
       for (const std::uint32_t e : electrons) {
         tried *= mComponents[e].size();
       }
-      MixtureCollapse<S> collapse(std::span<double>{mSpace.collapseMean, n}, std::span<S>{mSpace.collapseScatter, covSize(n)});
+      MixtureCollapse collapse(std::span<double>{mSpace.collapseMean, n}, std::span<double>{mSpace.collapseScatter, covSize(n)});
       const std::span<double> fitParameters{mSpace.fitParameters, n};
       for (std::uint32_t combination = 0; combination < tried; ++combination) {
         double logWeight = 0.;
@@ -1906,38 +1850,38 @@ class DecayVertexFitter
           continue;
         }
         double unusedRounding = 0.;
-        S* matrix = mSpace.solve.normal;
-        S* rhs = mSpace.solve.gradient;
+        double* matrix = mSpace.solve.normal;
+        double* rhs = mSpace.solve.gradient;
         bool ok = evaluate(fitParameters, fitChi2, unusedRounding, matrix, rhs);
         double logVolume = 0.;
         if (ok && mConstrained) {
-          S logKKT = 0.;
+          double logKKT = 0.;
           ok = constraintsAt(fitParameters) && constrainedStep(mSpace.solve.lagrange, matrix, mParameterCount, rhs, mSpace.rows, values(), nullptr, mSpace.fitCovariance, nullptr, &logKKT);
           // C C^T, m x m, packed.
           const std::uint32_t m = mValueCount;
-          S* square = mSpace.square;
+          double* square = mSpace.square;
           for (std::uint32_t j = 0; j < m; ++j) {
             for (std::uint32_t c = 0; c <= j; ++c) {
-              S sum = 0.;
+              double sum = 0.;
               for (std::uint32_t b = 0; b < mParameterCount; ++b) {
                 sum += mSpace.rows[(j * mParameterCount) + b] * mSpace.rows[(c * mParameterCount) + b];
               }
               square[covIndex(j, c)] = sum;
             }
           }
-          Cholesky<S> llt{.l = mSpace.solve.factor};
+          Cholesky llt{.l = mSpace.solve.factor};
           ok = ok && llt.factor(square, m);
-          logVolume = ok ? static_cast<double>(logKKT) - static_cast<double>(llt.logDeterminant()) : 0.;
+          logVolume = ok ? logKKT - llt.logDeterminant() : 0.;
         } else if (ok) {
-          Cholesky<S> llt{.l = mSpace.solve.factor};
+          Cholesky llt{.l = mSpace.solve.factor};
           ok = llt.factor(matrix, mParameterCount);
           if (ok) {
-            logVolume = static_cast<double>(llt.logDeterminant());
+            logVolume = llt.logDeterminant();
             llt.inverse(mSpace.fitCovariance);
           }
         }
         if (ok) {
-          collapse.add(logWeight - (0.5 * fitChi2) - (0.5 * logVolume), fitParameters, std::span<const S>{mSpace.fitCovariance, covSize(n)}, fitChi2);
+          collapse.add(logWeight - (0.5 * fitChi2) - (0.5 * logVolume), fitParameters, std::span<const double>{mSpace.fitCovariance, covSize(n)}, fitChi2);
         }
       }
       decay_fit_detail::copyN(mSpace.saved, mCount, mSpace.measurements);
@@ -1974,7 +1918,7 @@ class DecayVertexFitter
   FixedVector<double, kMaxDaughters> mCharges;
   FixedVector<Chain, kMaxVertices> mChains;
   std::array<double, covSize(6)> mInnermostKinks{}; ///< the root's kinks' covariance after its innermost row, the last model's (W, `innermostState`)
-  decay_fit_detail::ScatteredEquations<S> mScattered;
+  decay_fit_detail::ScatteredEquations mScattered;
   std::array<Components, kMaxDaughters> mComponents{};
   double mPhysicalField = 0.;
   FixedVector<double, kMaxDaughters> mMasses;
@@ -1987,12 +1931,12 @@ class DecayVertexFitter
 
 /// A `DecayVertexFitter`'s fit of one decay from `decayFitStart`'s start, in
 /// a workspace of its own.
-template <DetectorLayout Det, DecayFitVariant Variant, typename ModelScalar = double, typename SolveScalar = double, typename Material>
+template <DetectorLayout Det, DecayFitVariant Variant, typename Material>
 [[nodiscard]] DecayVertexFitResult fitDecayVertex(std::span<const DecayDaughter> daughters, const Material& material, const DecayConstraints& constraints = {}, const DecayTopology& topology = {}, std::span<const DecayMother> mothers = {})
 {
   std::array<Vec3D, decay_fit_detail::kMaxConstrainedVertices> start{};
   const bool started = decayFitStart<Det>(daughters, constraints, topology, mothers, start);
-  DecayVertexFitter<Det, Variant, Material, kLargestDecayShape, ModelScalar, SolveScalar> fitter(daughters, material, constraints, topology, mothers);
+  DecayVertexFitter<Det, Variant, Material, kLargestDecayShape> fitter(daughters, material, constraints, topology, mothers);
   WorkspaceBuffer workspace;
   DecayVertexFitResult result;
   fitter.fit(std::span<const Vec3D>{start.data(), started ? topology.vertices() : 0U}, workspace.take(fitter.workspace()), result);

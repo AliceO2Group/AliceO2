@@ -42,25 +42,6 @@
 namespace o2::gtrk
 {
 
-namespace decay_fit_detail
-{
-
-/// u^T C v over \a n entries of u and v, C's entry (a, b) \a at(a, b): a
-/// projection's variance, or two projections' covariance.
-template <typename U, typename V, typename At>
-[[nodiscard]] GPUhdi() double quadraticForm(const U& u, const V& v, std::uint32_t n, const At& at)
-{
-  double sum = 0.;
-  for (std::uint32_t a = 0; a < n; ++a) {
-    for (std::uint32_t b = 0; b < n; ++b) {
-      sum += static_cast<double>(u[a]) * at(a, b) * static_cast<double>(v[b]);
-    }
-  }
-  return sum;
-}
-
-} // namespace decay_fit_detail
-
 /// The invariant mass of a set of daughters and its sigma, and their summed
 /// |p| and its sigma.
 struct DecayKinematics {
@@ -81,7 +62,7 @@ template <DecayShape Shape = kLargestDecayShape, typename At>
   const auto count = static_cast<std::uint32_t>(momenta.size());
   MomentumSum<D> sum;
   for (std::uint32_t i = 0; i < count; ++i) {
-    const auto momentum = momentumOfInputs<D::kInputs, double, double>(momenta[i][0], momenta[i][1], momenta[i][2], 3 * i, charges[i]);
+    const auto momentum = momentumOfInputs<D::kInputs, double>(momenta[i][0], momenta[i][1], momenta[i][2], 3 * i, charges[i]);
     sum.add(momentum.vector, energyOf(momentum, masses[i]));
   }
   const D p = sqrtOf(sum.squared());
@@ -153,13 +134,13 @@ template <DecayShape Shape = kLargestDecayShape, typename At>
   const auto count = static_cast<std::uint32_t>(momenta.size());
   MomentumSum<D> sum;
   for (std::uint32_t i = 0; i < count; ++i) {
-    sum.add(momentumOfInputs<kInputs, double, double>(momenta[i][0], momenta[i][1], momenta[i][2], (3 * vertices) + (3 * i), charges[i]).vector);
+    sum.add(momentumOfInputs<kInputs, double>(momenta[i][0], momenta[i][1], momenta[i][2], (3 * vertices) + (3 * i), charges[i]).vector);
   }
   std::array<D, 3> from{};
   for (std::uint32_t k = 0; k < 3; ++k) {
     from[k].v = point[k];
   }
-  return flightBetween(vertexOfInputs<kInputs, double, double>(vertex, 0), from, sum.vector, mass, (3 * vertices) + (3 * count), at, pointCovariance);
+  return flightBetween(vertexOfInputs<kInputs, double>(vertex, 0), from, sum.vector, mass, (3 * vertices) + (3 * count), at, pointCovariance);
 }
 
 /// The flight of a composite of a tree fit -- decaying at vertex \a w into
@@ -178,9 +159,9 @@ template <DecayShape Shape = kLargestDecayShape, typename At>
   MomentumSum<D> sum;
   for (const std::int32_t leaf : leaves) {
     const auto i = static_cast<std::uint32_t>(leaf);
-    sum.add(momentumOfInputs<kInputs, double, double>(momenta[i][0], momenta[i][1], momenta[i][2], (3 * k) + (3 * i), charges[i]).vector);
+    sum.add(momentumOfInputs<kInputs, double>(momenta[i][0], momenta[i][1], momenta[i][2], (3 * k) + (3 * i), charges[i]).vector);
   }
-  return flightBetween(vertexOfInputs<kInputs, double, double>(vertices[w], w), vertexOfInputs<kInputs, double, double>(vertices[from], from), sum.vector, mass, (3 * k) + (3 * count), at, {});
+  return flightBetween(vertexOfInputs<kInputs, double>(vertices[w], w), vertexOfInputs<kInputs, double>(vertices[from], from), sum.vector, mass, (3 * k) + (3 * count), at, {});
 }
 
 /// The kinematics of \a leaves of a fit's \a momenta (`decayKinematics`),

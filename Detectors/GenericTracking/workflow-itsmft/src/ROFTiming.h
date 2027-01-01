@@ -17,12 +17,17 @@
 #ifndef GTRK_WORKFLOWITSMFT_ROFTIMING_H_
 #define GTRK_WORKFLOWITSMFT_ROFTIMING_H_
 
+#include "GenericTracking/Base/FrameTiming.h"
 #include "GenericTracking/Base/LayerSpec.h"
 #include "GenericTracking/WorkflowITSMFT/ConditionsITSMFT.h"
 
+#include "CommonConstants/LHCConstants.h"
 #include "ITSMFTTracking/ROFViews.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <span>
+#include <stdexcept>
 
 namespace o2::gtrk::workflow
 {
@@ -41,6 +46,20 @@ template <DetectorLayout Det>
     .mROFBias = static_cast<BC>(param.getROFBiasInBC(layer)),
     .mROFAddTimeErr = static_cast<BC>(marginBC),
   };
+}
+
+/// The layer whose frames O2 counts the output by: the one with the most
+/// frames per orbit, the first of equals, as its trackers
+/// (`ROFOverlapView::getClock`) and its TPC matching
+/// (`MatchTPCITS::setAlpideParam`) take it. It need not be the layer of the
+/// shortest frames: different lengths can fill an orbit with as many.
+[[nodiscard]] inline std::uint32_t clockLayer(std::span<const FrameTiming> timings)
+{
+  if (timings.empty() || std::ranges::any_of(timings, [](const auto& timing) { return timing.lengthBC <= 0; })) {
+    throw std::invalid_argument("output clock needs positive per-layer frame lengths");
+  }
+  const auto perOrbit = [](const FrameTiming& timing) { return o2::constants::lhc::LHCMaxBunches / timing.lengthBC; };
+  return static_cast<std::uint32_t>(std::ranges::max_element(timings, {}, perOrbit) - timings.begin());
 }
 
 } // namespace o2::gtrk::workflow

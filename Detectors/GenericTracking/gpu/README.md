@@ -20,10 +20,15 @@ The pieces:
 
 - **The kernel list**, `kernels.cmake`: one `gtrk_add_kernel` line per kernel, written by hand. A
   line names the kernel, its launcher (`forEach`, `forEach<lanes>` or `launchGrid`), the body (a
-  device functor type) and the header that defines the body. `LAYOUTS` expands a line into one kernel
+  device functor type) and the headers that define it, not one that only includes them: the unit
+  parses all of it. `LAYOUTS` expands a line into one kernel
   per detector layout, and `KLAYOUTS` into one per chain length, so a kernel that does not depend on
   the layout is compiled once per distinct length. `TEST` marks the kernels the device test library
   needs too; that library's own kernels are listed in `test/kernels.cmake`.
+- **Kernels shared by variants:** every template parameter of a body compiles its kernel again for each
+  of its values, whether or not the code depends on it. In a flat run (`FlatStage.cuh`) only the
+  kernel that tests the candidates takes the stage; the kernels that count, list and record them take
+  its walk (`TrackletWalk`, `TripletWalk`), so the stage variants with the same walk share them.
 - **The generator**, `GTrkKernels.cmake`: from each line it writes `kernels/krnl_<name>.cu` into the
   build tree from the template `cuda/KernelUnit.cu.in`. A unit holds the kernel `krnl_<name>`, which
   is also what profilers and the resource reports show, its `KernelEntry` (block size and launch),
@@ -40,7 +45,7 @@ The pieces:
     holds neither elsewhere), no other unit holds one, and no listed kernel goes unused.
 - **The bodies** live in headers that kernel units can include without the host stages:
   - `ElementBodies`, `StageBodies`, `FlatBodies`, `TrackerBodies`, `RoadBodies`, `RoadSummaryBodies`,
-    `SelectionBodies`, `SliceBodies`, `SeedingVertexBodies`, `PathBodies`, `CopyBodies`, and
+    `TrackSelectionBodies`, `SliceBodies`, `SeedingVertexBodies`, `PathBodies`, `CopyBodies`, and
     `SecondaryFitBodies` for the decay fits;
   - the algorithm headers in `tracking/include` and `vertexing/include` for the bodies they define.
 
@@ -86,6 +91,10 @@ This follows the way O2's GPU code is split:
   a host-only member (a flat run's `beginChunk`, a stage's constructor from the host's outputs) is
   declared in the class, with the host types it names declared ahead, and defined behind the fence.
 - **Guards:** the host-only headers stop with an `#error` when a kernel unit includes them.
+- **Include directories:** the kernel units see the directories they include from
+  (`GTRK_KERNEL_HEADERS` and `GTRK_KERNEL_SYSTEM_HEADERS` in `CMakeLists.txt`), not those of every
+  library the device library links: a compiler tries them one after the other for every include, for
+  the host and again for each architecture. A new include from another O2 module needs its directory added there.
 - **Shared types:** what both sides need stays visible to both, such as the row numbering
   (`StageRows`) and the column views (`ColumnsView`, `ColumnsConstView` in `Base/Columns.h`).
 - **Binary search:** `partitionPoint` comes from O2's `GPUCommonAlgorithmCore.h`, which holds O2's
@@ -99,12 +108,12 @@ This follows the way O2's GPU code is split:
   large ones while clang compresses none. HIP unpacks its code once per process when it is first
   used, which takes a fraction of a second.
 - **The large units:** a compile job of a decay fit (`secondary_fit_device::Fit`) takes many times
-  the memory of the other units', mostly in ptxas. `kernels.cmake` marks the fits with
-  `GTRK_KERNEL_LARGE`, and `gtrk_large_kernels` compiles them as an object library
-  `<library>-large`, with the library's own flags, in a Ninja job pool of its own, `gtrk_large`. It
-  is sized as O2's `analysis` pool (O2's `CMakeLists.txt`), but for at most 4 GB per job: one job per
-  4 GB of the build machine's memory beyond 4 GB (its memory, not a container's limit), or
-  `GTRK_LARGE_COMPILE_POOL`.
+  the memory of the other units', mostly in ptxas. `gtrk_kernel_objects` compiles a library's kernel
+  units as the object library `<library>-kernels`, with the library's own flags, and those
+  `kernels.cmake` marks with `GTRK_KERNEL_LARGE`, the fits, as `<library>-large` in a Ninja job pool
+  of its own, `gtrk_large`. It is sized as O2's `analysis` pool (O2's `CMakeLists.txt`), but for
+  at most 4 GB per job: one job per 4 GB of the build machine's memory beyond 4 GB (its memory, not a
+  container's limit), or `GTRK_LARGE_COMPILE_POOL`.
   - The pool bounds only the jobs in it; all other units share the build's normal `-j`.
 - **Unit size:** the decay fit's line search, `evaluate` and `minimise` are out of line on the device
   (`GPUdnii()`). Inlined at every caller, they made a fit unit too large for ptxas.
@@ -159,9 +168,6 @@ accepts kernels from outside `GPU/`:
 - **OpenCL and Metal:** these need GenericTracking's own device-wide scans, sorts and selects, since
   CUB and hipCUB exist only on CUDA and HIP. They also need O2's GPUCommon types in place of
   `std::span`, `std::array` and lambdas in device code.
-- **Narrower includes:** many lines in `kernels.cmake` include a whole bodies header where the body
-  itself is defined in a smaller algorithm header. Pointing each line at its body's own header saves
-  front-end time per unit.
 - **Generic helpers in O2:** the element functors (`Iota`, `Gather`, `MaxOf`, the index predicates,
   `CopyEach`) stay here as long as O2 has no launcher that takes a functor like `forEach`. If it gets
   one, they belong in O2's common GPU algorithms.

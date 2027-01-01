@@ -48,7 +48,7 @@ template <typename Summary>
     std::format("  iteration {}: {} slices, halo {} ps; {} roads, {} records ({:.1f} MB), {} duplicates, {} mismatches, {} rounds, {} tracks; "
                 "{} refit failed; {} followed (+{} outward, +{} inward), {} dropped; {:.3f} s slices, {:.3f} s roads, {:.3f} s selection, {:.3f} s refit, "
                 "{:.3f} s follow",
-                iteration, summary.slices, summary.haloPS, summary.roads, summary.records, static_cast<double>(summary.recordBytes) / 1.e6, summary.duplicates, summary.mismatches, summary.rounds, summary.tracks, summary.refitFailures, summary.tracksFollowed, summary.clustersFollowedOutward, summary.clustersFollowedInward, summary.tracksDropped, summary.seconds(profile::Phase::kSlices), summary.seconds(profile::Phase::kRoads), summary.seconds(profile::Phase::kSelection), summary.seconds(profile::Phase::kRefit), summary.seconds(profile::Phase::kFollow)));
+                iteration, summary.slices, summary.haloPS, summary.roads, summary.records, static_cast<double>(summary.recordBytes) / 1.e6, summary.duplicates, summary.mismatches, summary.rounds, summary.tracks, summary.refitFailures, summary.tracksFollowed, summary.clustersFollowedOutward, summary.clustersFollowedInward, summary.tracksDropped, summary.seconds(profile::Phase::kSlices), summary.seconds(profile::Phase::kRoads), summary.seconds(profile::Phase::kTrackSelection), summary.seconds(profile::Phase::kRefit), summary.seconds(profile::Phase::kFollow)));
   if (summary.inactiveRows != 0U) {
     lines.push_back(std::format("    tracks that took an inactive layer's row on their whole fit: {} in {:.3f} s", summary.inactiveRows, summary.seconds(profile::Phase::kInactiveRows)));
   }

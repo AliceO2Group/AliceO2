@@ -17,13 +17,14 @@
 #define GTRK_TRACKING_TRACKER_H_
 
 #include "GenericTracking/Base/BoundedAllocator.h"
-#include "GenericTracking/Base/CapacityEstimator.h"
 #include "GenericTracking/Base/HostAlgorithms.h"
 #include "GenericTracking/Base/LayerSpec.h"
+#include "GenericTracking/Tracking/ClusterJudge.h"
 #include "GenericTracking/Tracking/CpuBackend.h"
 #include "GenericTracking/Tracking/Definitions.h"
 #include "GenericTracking/Tracking/ElementFunctors.h"
 #include "GenericTracking/Tracking/Follow.h"
+#include "GenericTracking/Tracking/FollowedTrackInputs.h"
 #include "GenericTracking/Tracking/GridSizing.h"
 #include "GenericTracking/Tracking/InactiveMatch.h"
 #include "GenericTracking/Tracking/InactiveRows.h"
@@ -36,13 +37,15 @@
 #include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/RoadCount.h"
 #include "GenericTracking/Tracking/RoadFit.h"
-#include "GenericTracking/Tracking/Selection.h"
 #include "GenericTracking/Tracking/SensorCells.h"
 #include "GenericTracking/Tracking/SlicePlan.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
 #include "GenericTracking/Tracking/TimeFrameScratch.h"
 #include "GenericTracking/Tracking/TrackJoin.h"
 #include "GenericTracking/Tracking/TrackRefit.h"
+#include "GenericTracking/Tracking/TrackSelection.h"
+#include "GenericTracking/Tracking/TrackSelectionInputs.h"
+#include "GenericTracking/Tracking/TrackSelectionModel.h"
 #include "GenericTracking/Tracking/TrackStore.h"
 #include "GenericTracking/Tracking/TrackingSurface.h"
 #include "GenericTracking/Tracking/TrackletSort.h"
@@ -73,16 +76,6 @@
 namespace o2::gtrk
 {
 
-/// The stages whose per-thread staging the `CapacityEstimator` predicts, its
-/// site indices.
-enum class StagingSite : std::uint8_t {
-  kTracklets = 0,
-  kTriplets,
-  kNeighbours,
-  kRecords,
-};
-static_assert(static_cast<std::size_t>(StagingSite::kRecords) + 1U == CapacityEstimator::kSites);
-
 /// The tracking of a timeframe:
 /// every iteration, one after another, over every slice, the global
 /// selection between them into the used mask, and the refit of the
@@ -109,7 +102,7 @@ class Tracker
   using Index = Tracklets::Index;
   static constexpr std::uint32_t kLayerCount = Scratch::kLayerCount;
   static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
-  using Records = StageOutput<SelectionRecordOf<kMaxClusters>::template RecordT>;
+  using Records = StageOutput<TrackSelectionRecordOf<kMaxClusters>::template RecordT>;
 
   /// A slice's tracklets, the triplets built from them with their levels and
   /// each triplet's predecessors, all valid until the next run.
@@ -145,8 +138,8 @@ class Tracker
     std::uint32_t tracksFollowedEarlier = 0U;
     std::uint32_t clustersFollowedEarlierOutward = 0U;
     std::uint32_t clustersFollowedEarlierInward = 0U;
-    /// Tracks below the iteration's length after the follow, dropped;
-    /// `tracks` counts them.
+    /// Tracks below the iteration's length after the follow or, judged, below
+    /// the score's cut, dropped; `tracks` counts them.
     std::uint32_t tracksDropped = 0U;
     /// The iteration's tracks joined to an earlier iteration's (TrackJoin.h),
     /// which takes their rows; `tracks` counts them.
@@ -193,14 +186,16 @@ class Tracker
   };
 
   /// What a run left after its first iterations, all that a later iteration
-  /// reads: the tracks, the used
-  /// mask and the iterations' summaries, their profiles empty (`resume`
-  /// does not run them).
+  /// or the run's end reads: the tracks, the used mask, the pieces the looper
+  /// tag absorbed and the iterations' summaries, their profiles empty
+  /// (`resume` does not run them).
   struct Checkpoint {
     std::vector<typename TrackRefit<Det>::Tracks::Record> tracks;
     std::vector<std::uint8_t> used;
     std::vector<IterationSummary> summaries;
-    std::vector<PartnerClaim> claims; ///< the overlap partners claimed, not fitted yet
+    std::vector<PartnerClaim> claims;                            ///< the overlap partners claimed, not fitted yet
+    std::vector<typename LooperTag<Det>::Ghosts::Record> ghosts; ///< the absorbed pieces, which a later piece may continue
+    std::vector<TrackRow> legs;                                  ///< their rows, not committed yet
   };
 
   /// One tracker for every iteration of \a iterations, their parameters built
@@ -246,7 +241,7 @@ class Tracker
     mTripletStage.setPhases({.reset = Phase::kTripletReset, .generate = Phase::kTripletGenerate, .scan = Phase::kTripletScan, .place = Phase::kTripletPlace});
     mNeighbourStage.setPhases({.reset = Phase::kNeighbourReset, .generate = Phase::kNeighbourGenerate, .scan = Phase::kNeighbourScan, .place = Phase::kNeighbourPlace});
     mRecordStage.setPhases({.reset = Phase::kRoadFitReset, .generate = Phase::kRoadFitGenerate, .scan = Phase::kRoadFitScan, .place = Phase::kRoadFitPlace});
-    mSelection.setMemoryPool(mMemoryPool);
+    mTrackSelection.setMemoryPool(mMemoryPool);
     mRefit.setMemoryPool(mMemoryPool);
     mStore.setMemoryPool(mMemoryPool);
     mPartners.setMemoryPool(mMemoryPool);
@@ -256,7 +251,8 @@ class Tracker
     mLooperTag.setMemoryPool(mMemoryPool);
     mInactiveRows.setMemoryPool(mMemoryPool);
     mMatch.setMemoryPool(mMemoryPool);
-    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeSelection, mKeptTracks, mChangedTracks, mClaims, mPartnerCandidates);
+    mClusterJudge.setMemoryPool(mMemoryPool);
+    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeTrackSelection, mFollowUsed, mKeptTracks, mChangedTracks, mClaims, mPartnerCandidates);
     mDropScratch.setMemoryResource(mMemoryPool.get());
   }
 
@@ -282,51 +278,47 @@ class Tracker
   [[nodiscard]] std::uint32_t iterationCount() const { return static_cast<std::uint32_t>(mIterations.size()); }
   [[nodiscard]] const IterationParameters<Det>& iteration(std::uint32_t index) const { return mIterations[index]; }
 
-  /// Start a timeframe: every row free, and each stage's staging at what the
-  /// estimator learned (`stageStaging`).
+  /// Start a timeframe: every row free.
   [[nodiscard]] StageStatus beginTimeframe(const Frame& frame)
   {
     return guardOutOfMemory([&] {
       clearResizeBoundedVector(mUsed, frame.size(), mMemoryPool.get(), std::uint8_t{kFree});
-      mRows = frame.size();
       // The layers' rows in time for the follow's last-row trim; none for a
       // tracker that does not follow (the seeding-vertex pass's) or has no track
       // model (a run of the slice stages alone, `runSlice`).
       if (mGeometry != nullptr && std::ranges::any_of(mIterations, [](const auto& iteration) { return iteration.follow; })) {
         buildOccupancy(frame);
       }
-      stageStaging(StagingSite::kTracklets, mTrackletStage);
-      stageStaging(StagingSite::kTriplets, mTripletStage);
-      stageStaging(StagingSite::kNeighbours, mNeighbourStage);
-      stageStaging(StagingSite::kRecords, mRecordStage);
+      if (mClusterJudgeModels || mIterationObserver) {
+        clearResizeBoundedVector(mFollowUsed, frame.size(), mMemoryPool.get(), std::uint8_t{kFree});
+      }
       return StageStatus::kComplete;
     });
   }
 
   /// The end of a timeframe, after its caller has read `run`'s result:
-  /// the estimator learns each
-  /// stage's largest staging use, and everything that grew with the timeframe
-  /// goes back to the pool -- what each iteration releases
-  /// (`releaseIterationStorage`), the shared records, the tracks and the used
-  /// masks. The result, its tracks included, is invalid after.
+  /// everything that grew with the timeframe goes back to the pool -- what
+  /// each iteration releases (`releaseIterationStorage`), the shared records,
+  /// the tracks and the used masks. The result, its tracks included, is invalid
+  /// after.
   void endTimeframe() noexcept
   {
-    learnStaging(StagingSite::kTracklets, mTrackletStage);
-    learnStaging(StagingSite::kTriplets, mTripletStage);
-    learnStaging(StagingSite::kNeighbours, mNeighbourStage);
-    learnStaging(StagingSite::kRecords, mRecordStage);
     releaseIterationStorage();
     mLooperTag.clear();
-    mSelection.clearStorage();
+    mTrackSelection.clearStorage();
     mRefit.clearStorage();
     mStore.clearStorage();
-    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeSelection, mClaims);
+    mClusterJudge.clearStorage();
+    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeTrackSelection, mFollowUsed, mClaims);
     deepVectorClear(mMemoryPool.get(), mOccupancyOffsets, mOccupancyLower, mOccupancyUpper);
+    deepVectorClear(mMemoryPool.get(), mInactiveCandidates, mPartnerCandidates);
+    deepVectorClear(mTouched);
+    deepVectorClear(mTrimVersions);
+    deepVectorClear(mFollowedInputs);
     deepVectorClear(mFollowStartInner);
     deepVectorClear(mFollowStart);
     deepVectorClear(mFollowStartCount);
     deepVectorClear(mFollowKept);
-    deepVectorClear(mFollowUsed);
     deepVectorClear(mFollowEndClusters);
     deepVectorClear(mFollowEndCount);
     deepVectorClear(mFollowEndState);
@@ -426,13 +418,18 @@ class Tracker
   }
 
   /// What \a result, this tracker's last `run` and complete, left: its
-  /// tracks, the used mask, its iterations' summaries and the overlap
-  /// partners claimed (a run of every iteration has fitted them). Before
-  /// `endTimeframe`, which releases them.
-  [[nodiscard]] Checkpoint checkpoint(const TimeframeResult& result) const
+  /// tracks, the used mask, its iterations' summaries, the overlap
+  /// partners claimed and the looper tag's ghosts and legs. Before
+  /// `endTimeframe`, which releases them, and not of a run of every iteration:
+  /// it has fitted the partners and matched the inactive layers, which a run
+  /// resumed from it would do again.
+  [[nodiscard]] Checkpoint checkpoint(const TimeframeResult& result)
   {
     if (result.status != StageStatus::kComplete || result.store == nullptr) {
       throw std::invalid_argument("a checkpoint of an incomplete run");
+    }
+    if (result.iterations.size() == iterationCount()) {
+      throw std::invalid_argument("a checkpoint of a run of every iteration");
     }
     Checkpoint state;
     const auto& tracks = mRefit.tracks();
@@ -442,6 +439,13 @@ class Tracker
     }
     state.used.assign(mUsed.begin(), mUsed.end());
     state.claims.assign(mClaims.begin(), mClaims.end());
+    const auto& ghosts = mLooperTag.ghosts();
+    state.ghosts.reserve(ghosts.size());
+    for (std::uint32_t ghost = 0; ghost < ghosts.size(); ++ghost) {
+      state.ghosts.push_back(ghosts.read(ghost));
+    }
+    const auto legs = mLooperTag.legs();
+    state.legs.assign(legs.begin(), legs.end());
     state.summaries = result.iterations;
     for (auto& summary : state.summaries) {
       summary.profile = {};
@@ -449,15 +453,20 @@ class Tracker
     return state;
   }
 
-  /// `run(frame, plan)` from \a from: its tracks, used mask and summaries as
-  /// its iterations left them, then this tracker's iterations after those.
+  /// `run(frame, plan)` from \a from: what its iterations left, then this
+  /// tracker's iterations after those.
   /// The whole run's result where those iterations were this tracker's first
-  /// ones on the same frame and plan: the caller checks the settings.
+  /// ones on the same frame and plan: the caller checks the settings. Without
+  /// an iteration observer where \a from has ghosts: it does not hold the rows
+  /// the looper tag records for one.
   [[nodiscard]] TimeframeResult resume(const Frame& frame, const TimeframePlan<Det>& plan, const Checkpoint& from)
   {
     const auto first = static_cast<std::uint32_t>(from.summaries.size());
     if (first > iterationCount() || from.used.size() != frame.size()) {
       throw std::invalid_argument("a checkpoint of " + std::to_string(first) + " iterations on " + std::to_string(from.used.size()) + " rows for a tracker of " + std::to_string(mIterations.size()) + " on " + std::to_string(frame.size()));
+    }
+    if (mIterationObserver && !from.ghosts.empty()) {
+      throw std::invalid_argument("an iteration observer on a run resumed after the looper tag absorbed pieces");
     }
     return runIterations(frame, plan, &from, iterationCount());
   }
@@ -501,7 +510,7 @@ class Tracker
   /// done. The selection's records() are every slice's, appended in order.
   struct IterationObservation {
     std::uint32_t iteration = 0U;
-    const GlobalSelection<kMaxClusters>* selection = nullptr;
+    const GlobalTrackSelection<kMaxClusters>* selection = nullptr;
     const IterationSummary* summary = nullptr;
     std::span<const std::uint8_t> used;                        ///< the mask after the iteration
     const TrackRefit<Det>::Tracks* tracks = nullptr;           ///< every iteration's so far
@@ -536,6 +545,16 @@ class Tracker
     /// record, in its order), for a replay of the dropped tracks' follow;
     /// empty without.
     std::span<const typename Follow<Det>::Proposal> selectedProposals;
+    /// With the follow and `observeFollowedInputs`, the inputs
+    /// (`FollowedTrackInput`) of each selected record's track, before the cut
+    /// after the follow, 0 for one whose refit failed.
+    std::span<const float> followedInputs;
+    /// Each selected record's track's score by the cluster judge
+    /// (`ClusterJudge::scores`); empty without one.
+    std::span<const float> followedScores;
+    /// With `observeTrimVersions`, what the trim could leave of every track
+    /// this iteration followed (`follow::TrimVersion`); empty else.
+    std::span<const std::vector<follow::TrimVersion<Det>>> trimVersions;
     /// The looper tag's edges this iteration: which later pieces it took and
     /// the pieces before them.
     std::span<const typename LooperTag<Det>::Edge> looperEdges;
@@ -548,6 +567,34 @@ class Tracker
   /// Called by `run` after every completed iteration, as the slice observer.
   void setIterationObserver(IterationObserver observer) { mIterationObserver = std::move(observer); }
 
+  /// The model that scores each selection's records from the next run on
+  /// (`scoreRecords`); null, the selection takes them in the quality order.
+  void setTrackSelectionModel(std::shared_ptr<const TrackSelectionModel> model) { mTrackSelectionModel = std::move(model); }
+
+  /// The models that judge each iteration's tracks cluster by cluster after the
+  /// follow, in place of its trim (ClusterJudge.h), and with them the inactive
+  /// layers' rows the tracks get later, from the next timeframe on. A track is
+  /// kept from its score's cut on, its iteration's length after the follow and
+  /// pT floors not read; the clusters dropped are free for the iterations after.
+  /// Null, the trim, these and every row matched.
+  void setClusterJudge(std::shared_ptr<const ClusterJudgeModels> models)
+  {
+    if (models && std::ranges::none_of(mIterations, [](const auto& parameters) { return parameters.follow; })) {
+      throw std::invalid_argument("the cluster judge judges the tracks after the follow, and no iteration follows");
+    }
+    if (models && (!models->clusters.model || !models->tracks.model || (models->inactiveRows.model != nullptr) != (Detector<Det>::inactiveLayers != 0U))) {
+      throw std::invalid_argument("the cluster judge needs a model of the clusters, one of the tracks, and one of the inactive layers' rows for a layout that has them and for no other");
+    }
+    mClusterJudgeModels = std::move(models);
+  }
+  /// Sees every inactive layer's row the judge judges, for a study.
+  void setJudgedRowObserver(ClusterJudge<Det>::RowObserver observer) { mClusterJudge.setRowObserver(std::move(observer)); }
+  /// Fill the inputs of every track after the follow for the iteration
+  /// observer (`IterationObservation::followedInputs`), without a model too.
+  void observeFollowedInputs(bool enabled) { mObserveFollowedInputs = enabled; }
+  /// Record every version of each track the follow's trim could leave
+  /// (`IterationObservation::trimVersions`).
+  void observeTrimVersions(bool enabled) { mObserveTrimVersions = enabled; }
   /// The source map of the last slice: its halo rows.
   [[nodiscard]] const Scratch::Sources& sources() const { return mScratch.sources(); }
   /// The beam line as a seeding vertex, which a beam-line iteration reads.
@@ -557,39 +604,13 @@ class Tracker
   [[nodiscard]] std::uint32_t tripletHighWater() const { return mTripletHighWater; }
   [[nodiscard]] std::uint32_t neighbourHighWater() const { return mNeighbourHighWater; }
   [[nodiscard]] std::uint32_t stagingHighWater() const { return mStagingHighWater; }
-  [[nodiscard]] std::uint32_t stagingPredictionMisses() const { return mStagingPredictionMisses; }
   [[nodiscard]] std::size_t memoryHighWater() const { return mMemoryPool->getPeakMemory(); }
 
  private:
   [[nodiscard]] const IterationParameters<Det>& parameters() const { return mIterations[mIteration]; }
 
-  /// \a site's staging for the timeframe, in \a backend: what the estimator
-  /// learned from the timeframes before.
-  template <typename StageBackend>
-  void stageStaging(StagingSite site, StageBackend& backend)
-  {
-    auto& granted = mGranted[static_cast<std::uint32_t>(site)];
-    granted = mEstimator.perThread(static_cast<std::uint32_t>(site), mRows);
-    backend.prepareStagingPerThread(granted);
-    backend.resetLargestUse();
-  }
-
-  /// Teach the estimator what \a backend's buffers held over the timeframe.
-  template <typename StageBackend>
-  void learnStaging(StagingSite site, const StageBackend& backend)
-  {
-    mEstimator.learn(static_cast<std::uint32_t>(site), backend.largestUse(), mGranted[static_cast<std::uint32_t>(site)], mRows, backend.grewSinceReset());
-    mStagingPredictionMisses += backend.grewSinceReset() ? 1U : 0U;
-  }
-
   /// `run` from \a from (none: the start) to iteration \a last.
-  [[nodiscard]] TimeframeResult runIterations(const Frame& frame, const TimeframePlan<Det>& plan, const Checkpoint* from, std::uint32_t last)
-  {
-    plan.check(frame, mIterations);
-    TimeframeResult result;
-    profiled(result.profile, Phase::kRun, [&] { runTimeframe(frame, plan, result, from, last); });
-    return result;
-  }
+  [[nodiscard]] TimeframeResult runIterations(const Frame& frame, const TimeframePlan<Det>& plan, const Checkpoint* from, std::uint32_t last);
 
   /// `runIterations` without its profile's activation: the iterations after
   /// \a from's (from the first without one) to \a last into \a result.
@@ -619,6 +640,7 @@ class Tracker
           tracks.write(track, from->tracks[track]);
         }
         mClaims.assign(from->claims.begin(), from->claims.end());
+        mLooperTag.restore(from->ghosts, from->legs);
         return StageStatus::kComplete;
       });
       if (result.status == StageStatus::kComplete) {
@@ -681,9 +703,17 @@ class Tracker
   [[nodiscard]] StageStatus matchInactive(const Frame& frame, const TimeframePlan<Det>& plan, std::uint32_t& matches)
   {
     auto status = mMatch.run(spreadForEach(), mIterations.data(), frame, *mGeometry, mPropagator, std::as_const(mRefit).tracks(), std::span<std::uint8_t>{mUsed}, plan.layerMaxWidthPS);
-    matches = static_cast<std::uint32_t>(mMatch.matched().size());
+    auto matched = mMatch.matched();                 // NOLINT(misc-const-correctness): written under if constexpr, which the check does not see
+    BoundedVector<TrackRow> kept{mMemoryPool.get()}; // NOLINT(misc-const-correctness): as matched
+    if constexpr (Detector<Det>::inactiveLayers != 0U) {
+      if (mClusterJudgeModels && status == StageStatus::kComplete) {
+        status = mClusterJudge.refuse(forEachIn(1U), [&](std::uint32_t iteration) { return judging(iteration, frame, plan, mUsed.data()); }, *mClusterJudgeModels, std::as_const(mRefit).tracks(), matched, std::span<std::uint8_t>{mUsed}, kept);
+        matched = kept;
+      }
+    }
+    matches = static_cast<std::uint32_t>(matched.size());
     if (status == StageStatus::kComplete && matches != 0U) {
-      status = mStore.recommitMatched(spreadForEach(), spreadChunk(matches), mMatch.matched());
+      status = mStore.recommitMatched(spreadForEach(), spreadChunk(matches), matched);
     }
     mMatch.clearStorage();
     return status;
@@ -706,14 +736,10 @@ class Tracker
     return status;
   }
 
-  /// What one iteration grew, back to the pool at its end, after its
-  /// observers: the slices' storage -- the
-  /// scratch, the stages' staging and chunk lists, the road counts, the
-  /// records -- and the selection's records' and the follows'. Kept from one iteration
-  /// to the next, each buffer would hold the largest size any iteration gave
-  /// it, whichever shape the next one has. The staging sizes the estimator
-  /// granted stay; the next iteration allocates its own.
-  void releaseIterationStorage() noexcept
+  /// What the slices made on the way to their records, back to the pool: the
+  /// scratch, the staging and chunk lists a failed slice left
+  /// (`releasePlacedStaging`) and the road counts.
+  void releaseSliceStorage() noexcept
   {
     mScratch.clearStorage();
     mTrackletStage.releaseStorage();
@@ -721,8 +747,18 @@ class Tracker
     mNeighbourStage.releaseStorage();
     mRecordStage.releaseStorage();
     mRoads.clearStorage();
+  }
+
+  /// What one iteration grew, back to the pool at its end, after its
+  /// observers: what its slices still hold (`releaseSliceStorage`, the
+  /// records), the selection's records' and the follows'. Kept from one iteration
+  /// to the next, each buffer would hold the largest size any iteration gave
+  /// it, whichever shape the next one has.
+  void releaseIterationStorage() noexcept
+  {
+    releaseSliceStorage();
     mRecords.clearStorage();
-    mSelection.clearRecordStorage();
+    mTrackSelection.clearRecordStorage();
     mFollow.clearStorage();
     mFollowEarlier.clearStorage();
     mJoin.clearStorage();
@@ -743,7 +779,7 @@ class Tracker
     // The selection's sorts on the tracker's threads, as its loops.
     const auto sort = [&](std::span<std::uint32_t> indices, const auto& less) { mNeighbourStage.sortIndices(indices, less); };
     summary.haloPS = plan.haloPS;
-    mSelection.clear();
+    mTrackSelection.clear();
     mPartnerCandidates.clear();
     // With followEarlier the earlier iterations' tracks are followed first,
     // with this iteration's settings: the rows they take are theirs before
@@ -751,7 +787,8 @@ class Tracker
     const bool earlier = mIterations[iteration].followEarlier && mRefit.size() != 0U;
     if (earlier) {
       const profile::Zone zone{Phase::kFollowEarlier};
-      summary.status = runFollow(mFollowEarlier, mIterations[iteration], frame, plan, 0U, true, summary.tracksFollowedEarlier, summary.clustersFollowedEarlierOutward, summary.clustersFollowedEarlierInward);
+      summary.status = runFollow(mFollowEarlier, mIterations[iteration], frame, plan, 0U, true);
+      tallyFollow(mFollowEarlier, summary.tracksFollowedEarlier, summary.clustersFollowedEarlierOutward, summary.clustersFollowedEarlierInward);
       if (summary.status == StageStatus::kComplete) {
         // The tracks it extended or trimmed in place, committed again.
         summary.status = mStore.recommitChanged(spreadForEach(), spreadChunk(mStore.size()), std::as_const(mRefit).tracks(), mChangedTracks);
@@ -787,6 +824,17 @@ class Tracker
                                   .records = &mRecords,
                                 });
         }
+        if (summary.status == StageStatus::kComplete) {
+          // Past the slice's observer only its records are read, and past the
+          // last slice's append only the selection's copy of them.
+          if (mLastSlice) {
+            releaseSliceStorage();
+          }
+          summary.status = appendRecords();
+          if (mLastSlice) {
+            mRecords.clearStorage();
+          }
+        }
       }
       ++summary.slices;
     }
@@ -795,33 +843,40 @@ class Tracker
     }
 
     {
-      const profile::Zone zone{Phase::kSelection};
+      const profile::Zone zone{Phase::kTrackSelection};
       // The mask as the selection finds it, for the drop after the follow:
       // any selected track's refit may fail.
       summary.status = guardOutOfMemory([&] {
         // Overwritten whole: kept from iteration to iteration, copied in parallel.
-        resizeBoundedVector(mUsedBeforeSelection, mUsed.size(), mMemoryPool.get());
-        copyInParallel(std::span<const std::uint8_t>{mUsed}, std::span<std::uint8_t>{mUsedBeforeSelection});
+        resizeBoundedVector(mUsedBeforeTrackSelection, mUsed.size(), mMemoryPool.get());
+        copyInParallel(std::span<const std::uint8_t>{mUsed}, std::span<std::uint8_t>{mUsedBeforeTrackSelection});
         return StageStatus::kComplete;
       });
       if (summary.status != StageStatus::kComplete) {
         return;
       }
-      summary.status = mSelection.select(forEach, sort, mIterations[iteration].sharedInnermost, mUsed);
+      const auto select = [&](const auto& scorer) { return mTrackSelection.select(forEach, sort, mIterations[iteration].sharedInnermost, mUsed, scorer); };
+      if (mTrackSelectionModel) {
+        summary.status = select([&](std::span<const Index> ranked, std::span<float> scores) {
+          scoreRecords<Det, kMaxClusters>(*mTrackSelectionModel, mTrackSelection.records(), ranked, frame, *mGeometry, forEachIn(1U), [&](std::span<std::uint64_t> keys) { mNeighbourStage.sortKeys(keys); }, mMemoryPool.get(), scores);
+        });
+      } else {
+        summary.status = select(NoScorer{});
+      }
     }
-    summary.records = mSelection.recordCount();
-    summary.recordBytes = summary.records * sizeof(typename BoundedColumns<SelectionRecordOf<kMaxClusters>::template RecordT>::Record);
-    summary.duplicates = mSelection.duplicates();
-    summary.mismatches = mSelection.mismatches();
-    summary.rounds = mSelection.rounds();
-    summary.tracks = static_cast<std::uint32_t>(mSelection.selected().size());
+    summary.records = mTrackSelection.recordCount();
+    summary.recordBytes = summary.records * sizeof(typename BoundedColumns<TrackSelectionRecordOf<kMaxClusters>::template RecordT>::Record);
+    summary.duplicates = mTrackSelection.duplicates();
+    summary.mismatches = mTrackSelection.mismatches();
+    summary.rounds = mTrackSelection.rounds();
+    summary.tracks = static_cast<std::uint32_t>(mTrackSelection.selected().size());
     const auto trackOffset = mRefit.size();
     bool followed = false;
     bool started = false;
     if (summary.status == StageStatus::kComplete) {
       {
         const profile::Zone zone{Phase::kRefit};
-        summary.status = mRefit.run(fits, mSelection, mIterations[iteration], frame, *mGeometry, mPropagator, static_cast<std::uint8_t>(iteration));
+        summary.status = mRefit.run(fits, mTrackSelection, mIterations[iteration], frame, *mGeometry, mPropagator, static_cast<std::uint8_t>(iteration));
       }
       const auto status = mRefit.tracks().view().status;
       for (auto track = trackOffset; track < mRefit.size(); ++track) {
@@ -830,6 +885,9 @@ class Tracker
       if (summary.status == StageStatus::kComplete && mIterations[iteration].follow) {
         // What the follow starts from, kept only for an observer's replay.
         started = static_cast<bool>(mIterationObserver);
+        if (started || mClusterJudgeModels) {
+          copyInParallel(std::span<const std::uint8_t>{mUsed}, std::span<std::uint8_t>{mFollowUsed});
+        }
         if (started) {
           const auto view = std::as_const(mRefit.tracks()).view();
           mFollowStartInner.assign(view.state + trackOffset, view.state + mRefit.size());
@@ -837,11 +895,18 @@ class Tracker
           mFollowStartCount.assign(view.count + trackOffset, view.count + mRefit.size());
           mFollowKept.resize(mFollowStart.size());
           std::iota(mFollowKept.begin(), mFollowKept.end(), 0U);
-          mFollowUsed.assign(mUsed.begin(), mUsed.end());
         }
         {
           const profile::Zone zone{Phase::kFollow};
-          summary.status = runFollow(mFollow, mIterations[iteration], frame, plan, trackOffset, false, summary.tracksFollowed, summary.clustersFollowedOutward, summary.clustersFollowedInward);
+          mTrimVersions.resize(mObserveTrimVersions ? mRefit.size() - trackOffset : 0U);
+          summary.status = runFollow(mFollow, mIterations[iteration], frame, plan, trackOffset, false);
+        }
+        if (mClusterJudgeModels && summary.status == StageStatus::kComplete) {
+          const profile::Zone zone{Phase::kClusterJudge};
+          summary.status = mClusterJudge.run(forEachIn(1U), judging(iteration, frame, plan, mFollowUsed.data()), *mClusterJudgeModels, mRefit.tracks(), trackOffset, mFollow.proposals());
+        }
+        if (summary.status == StageStatus::kComplete) {
+          tallyFollow(mFollow, summary.tracksFollowed, summary.clustersFollowedOutward, summary.clustersFollowedInward);
         }
         followed = summary.status == StageStatus::kComplete;
         if (started && followed) {
@@ -854,10 +919,15 @@ class Tracker
         }
       }
     }
-    if ((summary.refitFailures != 0U || dropsAfterFollow(mIterations[iteration])) && summary.status == StageStatus::kComplete) {
+    const bool judged = followed && mClusterJudgeModels != nullptr;
+    mFollowedInputs.clear();
+    if (followed && mObserveFollowedInputs) {
+      fillFollowedInputs(frame, trackOffset);
+    }
+    if ((summary.refitFailures != 0U || dropsAfterFollow(mIterations[iteration]) || judged) && summary.status == StageStatus::kComplete) {
       const profile::Zone zone{Phase::kLengthCut};
       summary.status = guardOutOfMemory([&] {
-        summary.tracksDropped = dropTracks(mIterations[iteration], trackOffset, followed, started) - summary.refitFailures;
+        summary.tracksDropped = dropTracks(mIterations[iteration], trackOffset, followed, started, judged) - summary.refitFailures;
         return StageStatus::kComplete;
       });
     }
@@ -880,6 +950,15 @@ class Tracker
         const profile::Zone zone{Phase::kInactiveRows};
         summary.status = mInactiveRows.run(spreadForEach(), spreadChunk(static_cast<Index>(mInactiveCandidates.size())), mIterations[iteration], frame, *mGeometry, mPropagator, mRefit.tracks(), std::span<const std::uint32_t>{mInactiveCandidates}, std::span<std::uint8_t>{mUsed}, plan.layerMaxWidthPS, mSensorCells.view());
         summary.inactiveRows = static_cast<std::uint32_t>(mInactiveRows.changed().size());
+        if (mClusterJudgeModels && summary.status == StageStatus::kComplete) {
+          std::uint32_t out = 0U;
+          summary.status = guardOutOfMemory([&] {
+            BoundedVector<TrackRow> taken{mMemoryPool.get()};
+            mInactiveRows.taken(mInactiveCandidates, taken);
+            return mClusterJudge.takeOut(forEachIn(1U), judging(iteration, frame, plan, mUsed.data()), *mClusterJudgeModels, iteration, mRefit.tracks(), taken, std::span<std::uint8_t>{mUsed}, out);
+          });
+          summary.inactiveRows -= out;
+        }
       }
     }
     const auto changedEarlier = [&](std::span<const std::uint32_t> changed) { return !changed.empty() && changed.front() < trackOffset; };
@@ -906,7 +985,7 @@ class Tracker
       const profile::Zone zone{Phase::kObservers};
       mIterationObserver(*this, {
                                   .iteration = iteration,
-                                  .selection = &mSelection,
+                                  .selection = &mTrackSelection,
                                   .summary = &summary,
                                   .used = mUsed,
                                   .tracks = &mRefit.tracks(),
@@ -923,6 +1002,9 @@ class Tracker
                                   .followEndState = started && followed ? std::span<const BoundTrackState>{mFollowEndState} : std::span<const BoundTrackState>{},
                                   .followEndStatus = started && followed ? std::span<const PropagationStatus>{mFollowEndStatus} : std::span<const PropagationStatus>{},
                                   .selectedProposals = started && followed ? std::span<const typename Follow<Det>::Proposal>{mSelectedProposals} : std::span<const typename Follow<Det>::Proposal>{},
+                                  .followedInputs = mFollowedInputs,
+                                  .followedScores = judged ? mClusterJudge.scores() : std::span<const float>{},
+                                  .trimVersions = followed ? std::span<const std::vector<follow::TrimVersion<Det>>>{mTrimVersions} : std::span<const std::vector<follow::TrimVersion<Det>>>{},
                                   .looperEdges = mLooperTag.edges(),
                                 });
     }
@@ -930,17 +1012,18 @@ class Tracker
   }
 
   /// \a follow run on the tracks from \a trackOffset with \a parameters
-  /// (`Follow::run`), \a earlier for the earlier iterations' tracks; its
-  /// proposals tallied into \a tracks, \a outward and \a inward.
-  [[nodiscard]] StageStatus runFollow(Follow<Det>& follow, const IterationParameters<Det>& parameters, const Frame& frame, const TimeframePlan<Det>& plan, std::uint32_t trackOffset, bool earlier, std::uint32_t& tracks, std::uint32_t& outward, std::uint32_t& inward)
+  /// (`Follow::run`), \a earlier for the earlier iterations' tracks.
+  [[nodiscard]] StageStatus runFollow(Follow<Det>& follow, const IterationParameters<Det>& parameters, const Frame& frame, const TimeframePlan<Det>& plan, std::uint32_t trackOffset, bool earlier)
   {
     if (mOccupancyOffsets.empty()) {
       throw std::logic_error("the follow needs the track model set before the timeframe began (setTrackModel, beginTimeframe)");
     }
-    const auto status = follow.run(fitForEach(), parameters, frame, *mGeometry, mPropagator, mRefit.tracks(), trackOffset, parameters.sharedInnermost == 0U, earlier, mUsed, plan.layerMaxWidthPS, mSensorCells.view(), occupancy());
-    if (status != StageStatus::kComplete) {
-      return status;
-    }
+    return follow.run(fitForEach(), parameters, frame, *mGeometry, mPropagator, mRefit.tracks(), trackOffset, parameters.sharedInnermost == 0U, earlier, mUsed, plan.layerMaxWidthPS, mSensorCells.view(), occupancy(), !earlier && mObserveTrimVersions ? mTrimVersions.data() : nullptr, mClusterJudgeModels == nullptr);
+  }
+
+  /// \a follow's proposals tallied into \a tracks, \a outward and \a inward.
+  static void tallyFollow(const Follow<Det>& follow, std::uint32_t& tracks, std::uint32_t& outward, std::uint32_t& inward)
+  {
     const auto proposals = follow.proposals();
     const FollowChanged<typename Follow<Det>::Proposal> changed{.proposals = proposals.data()};
     for (Index at = 0; at < proposals.size(); ++at) {
@@ -948,7 +1031,6 @@ class Tracker
       outward += proposals[at].outwardCount;
       inward += proposals[at].inwardCount;
     }
-    return status;
   }
 
   /// \a body() with its profile \a into open and \a phase's zone, where
@@ -967,13 +1049,14 @@ class Tracker
 
   /// The tracks from \a trackOffset on whose refit failed, and those that
   /// \a parameters do not keep after the follow (`keptAfterFollow`: fewer
-  /// clusters than its length after it, or below its pT floor), dropped: the others keep their order, and their proposals with them when
+  /// clusters than its length after it, or below its pT floor; with \a judged by
+  /// the judge's score instead), dropped: the others keep their order, and their proposals with them when
   /// \a followed, and their selected records' places (`mFollowKept`) when
   /// \a started kept the follow's start for an observer. The used mask becomes the one before the
   /// selection plus the rows of every kept track, marked as they are now: a dropped track's rows
   /// no kept one holds are free again, an earlier iteration's are untouched.
   /// Returns how many were dropped.
-  std::uint32_t dropTracks(const IterationParameters<Det>& parameters, std::uint32_t trackOffset, bool followed, bool started)
+  std::uint32_t dropTracks(const IterationParameters<Det>& parameters, std::uint32_t trackOffset, bool followed, bool started, bool judged)
   {
     auto& tracks = mRefit.tracks();
     const auto view = std::as_const(tracks).view();
@@ -983,20 +1066,54 @@ class Tracker
     // The kept tracks, as offsets from trackOffset, in order (the serial
     // loop's result, in parallel).
     const KeptAfterFollow<Det> keep{.parameters = &parameters, .count = view.count + trackOffset, .state = view.state + trackOffset, .status = view.status + trackOffset};
-    host_algorithms::compactIndices(forEach, count, chunk, keep, mKeptTracks);
+    if (judged) {
+      host_algorithms::compactIndices(forEach, count, chunk, KeptByScore{.status = keep.status, .scores = mClusterJudge.scores().data(), .least = mClusterJudgeModels->tracks.cut}, mKeptTracks);
+    } else {
+      host_algorithms::compactIndices(forEach, count, chunk, keep, mKeptTracks);
+    }
     const auto kept = static_cast<Index>(mKeptTracks.size());
     // Their rows as they are now; two kept tracks sharing a row write the same value.
     forEachIn(spreadChunk(kept))(kept, [&](Index at) {
       const auto track = trackOffset + mKeptTracks[at];
       for (std::uint8_t i = 0U; i < view.count[track]; ++i) {
         const auto row = view.clusters[track].index[i];
-        std::atomic_ref<std::uint8_t>{mUsedBeforeSelection[row]}.store(mUsed[row], std::memory_order_relaxed);
+        std::atomic_ref<std::uint8_t>{mUsedBeforeTrackSelection[row]}.store(mUsed[row], std::memory_order_relaxed);
       }
     });
     const std::uint32_t dropped = count - kept;
     keepTracks(trackOffset, followed, started);
-    copyInParallel(std::span<const std::uint8_t>{mUsedBeforeSelection}, std::span<std::uint8_t>{mUsed});
+    copyInParallel(std::span<const std::uint8_t>{mUsedBeforeTrackSelection}, std::span<std::uint8_t>{mUsed});
     return dropped;
+  }
+
+  /// What iteration \a iteration's tracks are judged with, \a used the mask.
+  [[nodiscard]] cluster_judge::Judging<Det> judging(std::uint32_t iteration, const Frame& frame, const TimeframePlan<Det>& plan, const std::uint8_t* used) const
+  {
+    return {
+      .parameters = &mIterations[iteration],
+      .frame = &frame,
+      .geometry = mGeometry,
+      .propagator = mPropagator,
+      .used = used,
+      .maxCandidateWidthPS = plan.layerMaxWidthPS.data(),
+      .cells = mSensorCells.view(),
+      .occupancy = occupancy(),
+    };
+  }
+
+  /// The inputs of the tracks from \a trackOffset on after the follow, for the
+  /// iteration observer.
+  void fillFollowedInputs(const Frame& frame, std::uint32_t trackOffset)
+  {
+    const auto view = std::as_const(mRefit.tracks()).view();
+    const auto count = static_cast<Index>(mRefit.size() - trackOffset);
+    constexpr std::uint32_t kInputs = kNFollowedTrackInputs<Det>;
+    mFollowedInputs.assign(count * std::size_t{kInputs}, 0.F);
+    fitForEach()(count, [&](Index at) {
+      if (view.status[trackOffset + at] == PropagationStatus::kOk) {
+        followed_track::fillInputs<Det>(view, trackOffset + at, frame, *mGeometry, mPropagator, &mFollowedInputs[at * kInputs]);
+      }
+    });
   }
 
   /// The earlier tracks `TrackStore::recommitChanged` just listed as
@@ -1192,58 +1309,7 @@ class Tracker
   /// \a plan's frame-wide bounds; the stage reads \a beamLine or \a
   /// vertices, as the iteration chose, and its gate the core ranges of \a
   /// owner, the slice the caller keeps.
-  [[nodiscard]] Result runPlannedSlice(std::uint32_t iteration, const Frame& frame, const TimeframePlan<Det>& plan, const SlicePlan<Det>& slicePlan, const Frame::TimeSlice& owner, const SeedingVertex& beamLine, std::span<const SeedingVertex> vertices, const VertexWindows& vertexWindows, bool countRoads)
-  {
-    assert(iteration < mIterations.size() && mUsed.size() == frame.size());
-    const profile::Zone zone{Phase::kSlices};
-    mIteration = iteration;
-    const StageStatus status = guardOutOfMemory([&] {
-      auto result = StageStatus::kComplete;
-      {
-        const profile::Zone trackletZone{Phase::kTracklets};
-        std::optional<profile::Zone> setup{std::in_place, Phase::kTrackletSetup};
-        beginTrackletSlice(plan, slicePlan, owner);
-        const auto& parameters = *mTrackletInputs.parameters;
-        const auto ends = linkPathEnds(parameters);
-        result = withTrackletVariant(parameters, [&](auto source, auto shape, auto discWindow, auto displaced) {
-          const auto stage = trackletStage<decltype(source)::value, decltype(shape)::value, decltype(discWindow)::value, decltype(displaced)::value>(mTrackletInputs, frame, beamLine, vertices, vertexWindows);
-          setup.reset();
-          if (!ends.open) {
-            return mTrackletStage.run(mScratch.tracklets(), mChunkSize, ContinuingTracklets<std::remove_cvref_t<decltype(stage)>>{this, &stage, &frame, &plan, ends});
-          }
-          return mTrackletStage.run(mScratch.tracklets(), mChunkSize, stage);
-        });
-        if (result == StageStatus::kComplete && ends.open) {
-          // Each source's tracklets in (link, lambda, target) order, which the
-          // triplet stage searches; ContinuingTracklets sorts them staged.
-          const profile::Zone sortZone{Phase::kTrackletSort};
-          auto& tracklets = mScratch.tracklets();
-          const auto view = tracklets.view();
-          const auto offsets = tracklets.offsets();
-          mTrackletStage.forEachElement(tracklets.elementCount(), mChunkSize, [&](Index element) { sortTrackletSegmentOnHost(view, offsets[element], offsets[element + 1U]); });
-        }
-      }
-      if (result != StageStatus::kComplete) {
-        return result;
-      }
-      const auto triplets = runTriplets(frame, plan);
-      if (triplets != StageStatus::kComplete) {
-        return triplets;
-      }
-      return runNeighbours(frame, owner, countRoads);
-    });
-    if (status == StageStatus::kComplete) {
-      mTrackletHighWater = std::max(mTrackletHighWater, mScratch.tracklets().size());
-      mStagingHighWater = std::max(mStagingHighWater, mTrackletStage.stagingCapacity());
-    }
-    const bool complete = status == StageStatus::kComplete;
-    return {
-      .status = status,
-      .tracklets = complete ? &mScratch.tracklets() : nullptr,
-      .triplets = complete ? &mScratch.triplets() : nullptr,
-      .neighbours = complete ? &mScratch.neighbours() : nullptr,
-    };
-  }
+  [[nodiscard]] Result runPlannedSlice(std::uint32_t iteration, const Frame& frame, const TimeframePlan<Det>& plan, const SlicePlan<Det>& slicePlan, const Frame::TimeSlice& owner, const SeedingVertex& beamLine, std::span<const SeedingVertex> vertices, const VertexWindows& vertexWindows, bool countRoads);
 
   /// The tracklet stage, its tracklets kept only where they can be on a
   /// triplet path of the iteration's minClusters (TrackletContinuations.h).
@@ -1374,9 +1440,8 @@ class Tracker
 
   /// The triplet stage, its staged triplets kept only where they are on a
   /// triplet path of the iteration's minClusters: the bounds built from the staged triplets, then each chunk's
-  /// compacted before the place. The others make no neighbour, as element or
-  /// as predecessor (NeighbourStage.h), and in a low-pT pass they are most of
-  /// the triplets.
+  /// compacted before the place. The others belong to no road of minClusters,
+  /// and in a low-pT pass they are most of the triplets.
   template <typename Stage>
   struct OnPathTriplets {
     Tracker* tracker = nullptr;
@@ -1403,21 +1468,9 @@ class Tracker
   /// \a records, whose staging is that iteration's. An iteration with the
   /// beam constraint fits on the stage that also tests the beam line; the
   /// host alone makes it.
-  [[nodiscard]] StageStatus fitRoads(const Frame& frame, std::uint32_t owner, Records& records)
-  {
-    const auto roads = mRoads.roadCount();
-    mIteration = owner;
-    const auto& fitted = mIterations[owner];
-    std::optional<profile::Zone> setup{std::in_place, Phase::kRoadFitSetup};
-    records.prepare(roads);
-    return withRoadFitVariant(fitted, [&]<bool BeamLine, bool LastStepAllowance, bool Size>(std::bool_constant<BeamLine>, std::bool_constant<LastStepAllowance>, std::bool_constant<Size>) {
-      const RoadFitStage<Det, BeamLine, LastStepAllowance, Size> stage{fitted, frame, *mGeometry, mPropagator, mScratch.tracklets(), mScratch.triplets(), mRoads.walk(mScratch.triplets(), mScratch.neighbours())};
-      setup.reset();
-      return mRecordStage.run(records, fitChunk(roads), stage);
-    });
-  }
+  [[nodiscard]] StageStatus fitRoads(const Frame& frame, std::uint32_t owner, Records& records);
 
-  /// The slice's roads, fitted, into the selection.
+  /// The slice's roads, counted and fitted into its records.
   [[nodiscard]] StageStatus runRoads(const Frame& frame, IterationSummary& summary, std::uint32_t iteration)
   {
     const auto counted = countRoads();
@@ -1425,23 +1478,20 @@ class Tracker
       return counted;
     }
     summary.roads += mRoads.roadCount();
-    const auto fitted = fitRoads(frame, iteration, mRecords);
-    if (fitted != StageStatus::kComplete) {
-      return fitted;
-    }
-    const profile::Zone zone{Phase::kSelectionAppend};
-    return mSelection.append(mRecords, spreadForEach());
+    return fitRoads(frame, iteration, mRecords);
+  }
+
+  /// The slice's records into the selection.
+  [[nodiscard]] StageStatus appendRecords()
+  {
+    const profile::Zone roads{Phase::kRoads};
+    const profile::Zone zone{Phase::kTrackSelectionAppend};
+    return mTrackSelection.append(mRecords, spreadForEach());
   }
 
   /// The slice's roads numbered from the counts that came with the
   /// neighbours (`runNeighbours`, countRoads): `RoadCount::run`.
-  [[nodiscard]] StageStatus countRoads()
-  {
-    return guardOutOfMemory([&] {
-      const profile::Zone zone{Phase::kRoadCount};
-      return mRoads.run(hostForEach(), roadStartRule(parameters()), mScratch.tracklets(), mScratch.triplets(), mChunkSize);
-    });
-  }
+  [[nodiscard]] StageStatus countRoads();
 
   /// The slice's source map in the scratch, and the other inputs of its
   /// tracklet stage, from its plan and \a plan's widths, in mTrackletInputs.
@@ -1484,6 +1534,7 @@ class Tracker
     });
     if (result == StageStatus::kComplete) {
       mTripletHighWater = std::max(mTripletHighWater, triplets.size());
+      releasePlacedStaging(mTripletStage);
     }
     return result;
   }
@@ -1531,8 +1582,20 @@ class Tracker
     const auto result = mNeighbourStage.run(neighbours, mChunkSize, LayeredNeighbours{stage, boundaries});
     if (result == StageStatus::kComplete) {
       mNeighbourHighWater = std::max(mNeighbourHighWater, neighbours.size());
+      releasePlacedStaging(mNeighbourStage);
     }
     return result;
+  }
+
+  /// \a stage's staging back to the pool once its output is placed, in the
+  /// iteration's last slice: nothing reads it after. An earlier slice's stays
+  /// for the next slice, which would only allocate it again.
+  template <typename Stage>
+  void releasePlacedStaging(Stage& stage) noexcept
+  {
+    if (mLastSlice) {
+      stage.releaseStorage();
+    }
   }
 
   /// body(i) for every i in [0, count) on the host threads, in chunks of the
@@ -1597,10 +1660,12 @@ class Tracker
   std::vector<SearchWindowParams> mWindowSettings;
   std::vector<IterationParameters<Det>> mIterations;
   std::uint32_t mIteration = 0U;
+  bool mLastSlice = false; ///< the running slice is the timeframe's last (`releasePlacedStaging`, `releaseSliceStorage`)
   SeedingVertex mBeamLine;
   TrackletInputs<Det> mTrackletInputs;
   SliceObserver mSliceObserver;
   IterationObserver mIterationObserver;
+  std::shared_ptr<const TrackSelectionModel> mTrackSelectionModel;
   std::shared_ptr<BoundedMemoryResource> mMemoryPool;
   Scratch mScratch;
   /// The one arena of the tracker's stages and loops, and of a vertexing
@@ -1610,11 +1675,11 @@ class Tracker
   CpuStage<TrackletT> mTrackletStage;
   CpuStage<TripletT> mTripletStage;
   CpuStage<NeighbourT> mNeighbourStage;
-  CpuStage<SelectionRecordOf<kMaxClusters>::template RecordT> mRecordStage;
+  CpuStage<TrackSelectionRecordOf<kMaxClusters>::template RecordT> mRecordStage;
   RoadCount mRoads;
   std::array<MeasurementRange, kLayerCount> mRoadCores{}; ///< the slice's core as the road counting reads it, with a start-layer mask
   Records mRecords;
-  GlobalSelection<kMaxClusters> mSelection;
+  GlobalTrackSelection<kMaxClusters> mTrackSelection;
   TrackRefit<Det> mRefit;
   TrackStore<Det> mStore;
   OverlapPartners<Det> mPartners;
@@ -1632,7 +1697,6 @@ class Tracker
   std::vector<BoundTrackState> mFollowStart;
   std::vector<std::uint8_t> mFollowStartCount;
   std::vector<std::uint32_t> mFollowKept;
-  std::vector<std::uint8_t> mFollowUsed;
   /// What the follow left, before the length cut, for an iteration observer only.
   std::vector<ClusterList<kMaxClusters>> mFollowEndClusters;
   std::vector<std::uint8_t> mFollowEndCount;
@@ -1640,6 +1704,12 @@ class Tracker
   std::vector<PropagationStatus> mFollowEndStatus;
   /// What the follow proposed, before the cut after it, for an iteration observer only.
   std::vector<typename Follow<Det>::Proposal> mSelectedProposals;
+  std::shared_ptr<const ClusterJudgeModels> mClusterJudgeModels;
+  ClusterJudge<Det> mClusterJudge;
+  bool mObserveFollowedInputs = false;
+  bool mObserveTrimVersions = false;
+  std::vector<std::vector<follow::TrimVersion<Det>>> mTrimVersions;
+  std::vector<float> mFollowedInputs;
   SensorCells<Det> mSensorCells;
   // Every row's time box by layer, for the last-row trim's chance density (`buildOccupancy`).
   BoundedVector<std::uint32_t> mOccupancyOffsets;
@@ -1647,27 +1717,123 @@ class Tracker
   BoundedVector<std::uint32_t> mOccupancyUpper;
   std::array<Scalar, static_cast<std::size_t>(Detector<Det>::nLayers)> mOccupancyArea{};
   BoundedVector<std::uint8_t> mUsed;
-  BoundedVector<std::uint8_t> mUsedBeforeSelection; ///< the mask as the selection found it (`dropTracks`)
-  BoundedVector<Index> mKeptTracks;                 ///< `dropTracks`' kept tracks
-  TrackRefit<Det>::Tracks mDropScratch;             ///< `dropTracks`' moved tracks
-  BoundedVector<Index> mChangedTracks;              ///< `TrackStore::recommitChanged`'s scratch
-  BoundedVector<std::uint32_t> mPartnerCandidates;  ///< the iteration's earlier tracks changed, then its own: the overlap partners' candidates
-  BoundedVector<PartnerClaim> mClaims;              ///< the run's overlap partners, ordered by track
+  BoundedVector<std::uint8_t> mUsedBeforeTrackSelection; ///< the mask as the selection found it (`dropTracks`)
+  BoundedVector<std::uint8_t> mFollowUsed;               ///< the mask as the follow found it, for the judge or an iteration observer
+  BoundedVector<Index> mKeptTracks;                      ///< `dropTracks`' kept tracks
+  TrackRefit<Det>::Tracks mDropScratch;                  ///< `dropTracks`' moved tracks
+  BoundedVector<Index> mChangedTracks;                   ///< `TrackStore::recommitChanged`'s scratch
+  BoundedVector<std::uint32_t> mPartnerCandidates;       ///< the iteration's earlier tracks changed, then its own: the overlap partners' candidates
+  BoundedVector<PartnerClaim> mClaims;                   ///< the run's overlap partners, ordered by track
   const TrackingGeometry<Det>* mGeometry = nullptr;
   Propagator mPropagator;
   profile::Trace* mTrace = nullptr;
   bool mProfiling = false;
-  CapacityEstimator mEstimator;
-  std::uint32_t mRows = 0U;                                        ///< the timeframe's measurement rows
-  std::array<std::uint32_t, CapacityEstimator::kSites> mGranted{}; ///< per stage, the staging granted per thread
   Index mChunkSize = 1U;
   static constexpr Index kFitChunksPerThread = 8U; ///< `fitChunk`
   std::uint32_t mTrackletHighWater = 0U;
   std::uint32_t mStagingHighWater = 0U;
-  std::uint32_t mStagingPredictionMisses = 0U;
   std::uint32_t mTripletHighWater = 0U;
   std::uint32_t mNeighbourHighWater = 0U;
 };
+
+// What runs the stages is defined out of the class, so not inline: a unit that
+// declares its layout's tracker `extern template` calls the instantiation of
+// src/Tracker.cxx.in and does not compile the stages for the tracker again.
+
+template <DetectorLayout Det>
+auto Tracker<Det>::runIterations(const Frame& frame, const TimeframePlan<Det>& plan, const Checkpoint* from, std::uint32_t last) -> TimeframeResult
+{
+  plan.check(frame, mIterations);
+  TimeframeResult result;
+  profiled(result.profile, Phase::kRun, [&] { runTimeframe(frame, plan, result, from, last); });
+  return result;
+}
+
+template <DetectorLayout Det>
+auto Tracker<Det>::runPlannedSlice(std::uint32_t iteration, const Frame& frame, const TimeframePlan<Det>& plan, const SlicePlan<Det>& slicePlan, const Frame::TimeSlice& owner, const SeedingVertex& beamLine, std::span<const SeedingVertex> vertices, const VertexWindows& vertexWindows, bool countRoads) -> Result
+{
+  assert(iteration < mIterations.size() && mUsed.size() == frame.size());
+  const profile::Zone zone{Phase::kSlices};
+  mIteration = iteration;
+  mLastSlice = owner.coreBlocks.end == frame.grid().geometry().blockCount();
+  const StageStatus status = guardOutOfMemory([&] {
+    auto result = StageStatus::kComplete;
+    {
+      const profile::Zone trackletZone{Phase::kTracklets};
+      std::optional<profile::Zone> setup{std::in_place, Phase::kTrackletSetup};
+      beginTrackletSlice(plan, slicePlan, owner);
+      const auto& parameters = *mTrackletInputs.parameters;
+      const auto ends = linkPathEnds(parameters);
+      result = withTrackletVariant(parameters, [&](auto source, auto shape, auto discWindow, auto displaced) {
+        const auto stage = trackletStage<decltype(source)::value, decltype(shape)::value, decltype(discWindow)::value, decltype(displaced)::value>(mTrackletInputs, frame, beamLine, vertices, vertexWindows);
+        setup.reset();
+        if (!ends.open) {
+          return mTrackletStage.run(mScratch.tracklets(), mChunkSize, ContinuingTracklets<std::remove_cvref_t<decltype(stage)>>{this, &stage, &frame, &plan, ends});
+        }
+        return mTrackletStage.run(mScratch.tracklets(), mChunkSize, stage);
+      });
+      if (result == StageStatus::kComplete) {
+        mStagingHighWater = std::max(mStagingHighWater, mTrackletStage.stagingCapacity());
+        releasePlacedStaging(mTrackletStage);
+      }
+      if (result == StageStatus::kComplete && ends.open) {
+        // Each source's tracklets in (link, lambda, target) order, which the
+        // triplet stage searches; ContinuingTracklets sorts them staged.
+        const profile::Zone sortZone{Phase::kTrackletSort};
+        auto& tracklets = mScratch.tracklets();
+        const auto view = tracklets.view();
+        const auto offsets = tracklets.offsets();
+        mTrackletStage.forEachElement(tracklets.elementCount(), mChunkSize, [&](Index element) { sortTrackletSegmentOnHost(view, offsets[element], offsets[element + 1U]); });
+      }
+    }
+    if (result != StageStatus::kComplete) {
+      return result;
+    }
+    const auto triplets = runTriplets(frame, plan);
+    if (triplets != StageStatus::kComplete) {
+      return triplets;
+    }
+    return runNeighbours(frame, owner, countRoads);
+  });
+  if (status == StageStatus::kComplete) {
+    mTrackletHighWater = std::max(mTrackletHighWater, mScratch.tracklets().size());
+  }
+  const bool complete = status == StageStatus::kComplete;
+  return {
+    .status = status,
+    .tracklets = complete ? &mScratch.tracklets() : nullptr,
+    .triplets = complete ? &mScratch.triplets() : nullptr,
+    .neighbours = complete ? &mScratch.neighbours() : nullptr,
+  };
+}
+
+template <DetectorLayout Det>
+auto Tracker<Det>::fitRoads(const Frame& frame, std::uint32_t owner, Records& records) -> StageStatus
+{
+  const auto roads = mRoads.roadCount();
+  mIteration = owner;
+  const auto& fitted = mIterations[owner];
+  std::optional<profile::Zone> setup{std::in_place, Phase::kRoadFitSetup};
+  records.prepare(roads);
+  const auto result = withRoadFitVariant(fitted, [&]<bool BeamLine, bool LastStepAllowance, bool Size>(std::bool_constant<BeamLine>, std::bool_constant<LastStepAllowance>, std::bool_constant<Size>) {
+    const RoadFitStage<Det, BeamLine, LastStepAllowance, Size> stage{fitted, frame, *mGeometry, mPropagator, mScratch.tracklets(), mScratch.triplets(), mRoads.walk(mScratch.triplets(), mScratch.neighbours())};
+    setup.reset();
+    return mRecordStage.run(records, fitChunk(roads), stage);
+  });
+  if (result == StageStatus::kComplete) {
+    releasePlacedStaging(mRecordStage);
+  }
+  return result;
+}
+
+template <DetectorLayout Det>
+auto Tracker<Det>::countRoads() -> StageStatus
+{
+  return guardOutOfMemory([&] {
+    const profile::Zone zone{Phase::kRoadCount};
+    return mRoads.run(hostForEach(), roadStartRule(parameters()), mScratch.tracklets(), mScratch.triplets(), mChunkSize);
+  });
+}
 
 } // namespace o2::gtrk
 

@@ -45,7 +45,7 @@ constexpr std::array<char, 8> kMagic{'G', 'T', 'R', 'K', 'T', 'I', 'N', '1'};
 
 /// Bumped whenever the layout below, a column's type or a key of the
 /// configuration the dump is written with changes.
-constexpr std::uint32_t kVersion = 12U;
+constexpr std::uint32_t kVersion = 15U;
 
 /// The header: the blocks' element counts and the beam line the rows were
 /// placed about. The blocks follow: the readout frames, every measurement

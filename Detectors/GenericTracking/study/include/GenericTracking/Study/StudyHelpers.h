@@ -13,7 +13,7 @@
 /// \brief What the studies and their tools repeat: an output file opened or
 ///        refused, a CSV file appended to, raw blocks of plain records
 ///        written and read, numbers as a JSON array, a track's layers as a
-///        bit mask, a value's bin in an edge table.
+///        bit mask, a value's bin in an edge table, the filled bins as text.
 
 #ifndef GTRK_STUDY_STUDYHELPERS_H_
 #define GTRK_STUDY_STUDYHELPERS_H_
@@ -116,6 +116,40 @@ template <typename Edges, typename T>
 [[nodiscard]] std::uint32_t binIndex(const Edges& edges, const T& value)
 {
   return static_cast<std::uint32_t>(std::ranges::upper_bound(edges, value) - std::ranges::begin(edges));
+}
+
+/// The bin of \a value among \a bins, each starting at its own of the sorted
+/// \a edges: the first for a value below them all, the last for one beyond.
+template <typename Edges, typename T>
+[[nodiscard]] std::uint32_t clampedBin(const Edges& edges, const T& value, std::uint32_t bins)
+{
+  return std::clamp(binIndex(edges, value), 1U, bins) - 1U;
+}
+
+/// The nonzero \a counts, each with its index: " 3:12 5:1".
+template <typename Counts>
+[[nodiscard]] std::string filledBins(const Counts& counts)
+{
+  std::string text;
+  for (std::uint32_t bin = 0; bin < counts.size(); ++bin) {
+    if (counts[bin] != 0U) {
+      text += std::format(" {}:{}", bin, counts[bin]);
+    }
+  }
+  return text;
+}
+
+/// The nonzero \a counts, each with \a nameOf(index): " held 12; free 1;".
+template <typename Counts, typename NameOf>
+[[nodiscard]] std::string filledBins(const Counts& counts, const NameOf& nameOf)
+{
+  std::string text;
+  for (std::uint32_t bin = 0; bin < counts.size(); ++bin) {
+    if (counts[bin] != 0U) {
+      text += std::format(" {} {};", nameOf(bin), counts[bin]);
+    }
+  }
+  return text;
 }
 
 } // namespace o2::gtrk::study

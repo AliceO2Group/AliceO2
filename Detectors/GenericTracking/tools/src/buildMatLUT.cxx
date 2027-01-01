@@ -11,7 +11,8 @@
 
 /// \file buildMatLUT.cxx
 /// \brief Build the tracking material LUT from an o2sim geometry for the ITS,
-///        the MFT or the ALICE 3 barrel tracker.
+///        the MFT or the ALICE 3 barrel tracker; for the ITS also the part of
+///        it that its track adaptor reads.
 
 #include "GenericTracking/Base/Geometry.h"
 #include "GenericTracking/Base/ProgramOptions.h"
@@ -21,7 +22,9 @@
 #include "GenericTracking/Detectors/TRKFT3.h"
 #include "GenericTracking/Detectors/TRKFT3TOF.h"
 #include "GenericTracking/Alice/Placement.h"
+#include "GenericTracking/Tracking/LinkMaterialFill.h"
 #include "GenericTracking/Workflow/GeometryProvider.h"
+#include "GenericTracking/Workflow/MaterialLUT.h"
 #include "GenericTracking/Tools/Material.h"
 
 #include "DetectorsBase/GeometryManager.h"
@@ -36,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -464,6 +468,28 @@ std::vector<LUTLayer> itsBands()
   return itsLayers(envelopes, bands, rMax);
 }
 
+/// Writes to \a output the ITS's adaptor's LUT (`innerMaterialLutPath`), cut
+/// from the ITS's own, \a lut: each layer a track can start on, its whole
+/// material band (`lutBand`) along its sensors' z. The band goes on beyond the
+/// sensors, the last one's to where the next layer's begins, so that the
+/// sensors of a run aligned otherwise than the geometry here stay inside.
+void writeInnerLut(const o2::base::MatLayerCylSet& lut, const std::string& output)
+{
+  using o2::gtrk::detectors::ITS;
+  o2::base::MatLayerCylSet inner;
+  for (std::uint32_t layer = 0; layer < o2::gtrk::workflow::kInnermostLayers; ++layer) {
+    const auto id = static_cast<o2::gtrk::LayerID>(layer);
+    const auto& e = o2::gtrk::PlacedEnvelopes<ITS>::get(id);
+    const auto band = o2::gtrk::detail::lutBand<ITS>(lut, id);
+    o2::gtrk::tools::appendShells(lut, band.low, band.high, std::max(std::abs(e.zMin), std::abs(e.zMax)), inner);
+  }
+  inner.finalizeStructures();
+  inner.flatten();
+  inner.writeToFile(output);
+  std::cout << "\nwrote " << output << ", for the CCDB's " << o2::gtrk::workflow::innerMaterialLutPath() << " beside " << o2::gtrk::workflow::materialLutPath<ITS>() << '\n'
+            << "  flattened size  " << static_cast<double>(inner.getFlatBufferSize()) / (1024. * 1024.) << " MiB, " << inner.getNLayers() << " shells\n";
+}
+
 std::int32_t run(std::int32_t argc, char** argv)
 {
   std::string output;
@@ -474,17 +500,17 @@ std::int32_t run(std::int32_t argc, char** argv)
   float maxRelativeDifference = 0.05F;
 
   bpo::options_description opts("Build the GTRK material-budget LUT");
-  opts.add_options()                                                                        //
-    ("help,h", "print this help")                                                           //
-    ("output,o", bpo::value(&output)->default_value("gtrk_matlut.root"), "output LUT file") //
-    ("trials,n", bpo::value(&trials)->default_value(10), "lines per cell axis")             //
-    ("detector,d", bpo::value(&detector)->required(),                                       //
-     "ITS, ITS3, MFT, TRKFT3 or TRKFT3TOF: the detector's region, from --geometry")         //
-    ("geometry,g", bpo::value(&geometryFile)->required(),                                   //
-     "an o2sim geometry file (o2sim_geometry-aligned.root)")                                //
-    ("threads,j", bpo::value(&threads)->default_value(-1),                                  //
-     "fill threads; negative uses NTHREADS_MATBUD")                                         //
-    ("max-relative-difference", bpo::value(&maxRelativeDifference)->default_value(0.05F),   //
+  opts.add_options()                                                                                                                          //
+    ("help,h", "print this help")                                                                                                             //
+    ("output,o", bpo::value(&output)->default_value("gtrk_matlut.root"), "output LUT file; the ITS's adaptor's goes beside it, <name>_inner") //
+    ("trials,n", bpo::value(&trials)->default_value(10), "lines per cell axis")                                                               //
+    ("detector,d", bpo::value(&detector)->required(),                                                                                         //
+     "ITS, ITS3, MFT, TRKFT3 or TRKFT3TOF: the detector's region, from --geometry")                                                           //
+    ("geometry,g", bpo::value(&geometryFile)->required(),                                                                                     //
+     "an o2sim geometry file (o2sim_geometry-aligned.root)")                                                                                  //
+    ("threads,j", bpo::value(&threads)->default_value(-1),                                                                                    //
+     "fill threads; negative uses NTHREADS_MATBUD")                                                                                           //
+    ("max-relative-difference", bpo::value(&maxRelativeDifference)->default_value(0.05F),                                                     //
      "maximum relative difference when merging adjacent phi slices");
 
   bpo::variables_map vm;
@@ -535,6 +561,10 @@ std::int32_t run(std::int32_t argc, char** argv)
   std::cout << "\nwrote " << output << '\n'
             << "  flattened size  " << static_cast<double>(lut.getFlatBufferSize()) / (1024. * 1024.) << " MiB\n"
             << "  radial check    x/X0 = " << radial.meanX2X0 << ", rho*L = " << radial.getXRho() << " g/cm^2 over " << radial.length << " cm\n";
+  if (detector == ITS::name) {
+    const std::filesystem::path path{output};
+    writeInnerLut(*loaded, (path.parent_path() / (path.stem().string() + "_inner" + path.extension().string())).string());
+  }
   return 0;
 }
 

@@ -59,71 +59,87 @@ template <DetectorLayout Det>
 
 /// The envelopes' bands: each layer's sensors' extent along its depth.
 template <DetectorLayout Det>
+[[nodiscard]] inline LayerBand envelopeBand(LayerID layer)
+{
+  const auto& e = PlacedEnvelopes<Det>::get(layer);
+  return Detector<Det>::isBarrelLayer(layer) ? LayerBand{.low = e.rMin, .high = e.rMax} : LayerBand{.low = e.zMin, .high = e.zMax};
+}
+template <DetectorLayout Det>
 [[nodiscard]] inline std::array<LayerBand, Detector<Det>::nLayers> envelopeBands()
 {
   std::array<LayerBand, Detector<Det>::nLayers> bands{};
-  for (std::int32_t layer = 0; layer < Detector<Det>::nLayers; ++layer) {
-    const auto id = static_cast<LayerID>(layer);
-    const auto& e = PlacedEnvelopes<Det>::get(id);
-    bands[static_cast<std::uint32_t>(layer)] = Detector<Det>::isBarrelLayer(id) ? LayerBand{.low = e.rMin, .high = e.rMax} : LayerBand{.low = e.zMin, .high = e.zMax};
+  for (std::uint32_t layer = 0; layer < bands.size(); ++layer) {
+    bands[layer] = envelopeBand<Det>(static_cast<LayerID>(layer));
   }
   return bands;
 }
 
-/// Each layer's material band as \a lut holds it: on a barrel layer the run
-/// of the LUT's shells, each starting where the one before ends, that holds
-/// its sensors' middle radius -- the LUT's builder makes a layer's band
-/// (LayerBand) such a run of its own, apart from the next shell by a hole --
-/// and its sensors' envelope where no shell holds them; on a disc its
-/// sensors' envelope (the LUT's shells are radial). Throws
+/// Layer \a layer's material band as \a lut holds it: on a barrel layer the
+/// run of the LUT's shells, each starting where the one before ends, that
+/// holds its sensors' middle radius -- the LUT's builder makes a layer's band
+/// (LayerBand) such a run of its own, apart from the next shell by a hole --;
+/// on a disc its sensors' envelope (the LUT's shells are radial). Throws
 /// std::runtime_error where a run holds another barrel layer's sensors over a
 /// common z: a LUT not built so (o2-gtrk-build-matlut); and where the LUT
-/// does not reach a layer's sensors, in r or in z: a LUT of another layout or
-/// geometry. A material without shells (a test's medium) gives the envelopes.
+/// does not reach the layer's sensors, in r or in z: a LUT of another layout
+/// or geometry.
+template <DetectorLayout Det>
+[[nodiscard]] inline LayerBand lutBand(const o2::base::MatLayerCylSet& lut, LayerID layer)
+{
+  const auto& e = PlacedEnvelopes<Det>::get(layer);
+  const bool barrel = Detector<Det>::isBarrelLayer(layer);
+  const std::int32_t shells = lut.getNLayers();
+  std::int32_t at = -1;
+  for (std::int32_t i = 0; barrel && i < shells; ++i) {
+    if (e.position >= static_cast<double>(lut.getLayer(i).getRMin()) && e.position < static_cast<double>(lut.getLayer(i).getRMax())) {
+      at = i;
+    }
+  }
+  // The reach along z of the shell that holds the sensors, as the shells need
+  // not be of one length; at the LUT's precision, its edges are floats.
+  const float rMax = lut.getRMax();
+  const float zMax = at < 0 ? lut.getZMax() : lut.getLayer(at).getZMax();
+  if (static_cast<float>(e.rMax) > rMax || static_cast<float>(std::max(std::abs(e.zMin), std::abs(e.zMax))) > zMax) {
+    throw std::runtime_error(std::string{Det::name} + ": the material LUT (r < " + std::to_string(rMax) + " cm, |z| < " + std::to_string(zMax) + " cm) does not reach layer " + std::to_string(layer) + "'s sensors (r " + std::to_string(e.rMin) + " .. " + std::to_string(e.rMax) + " cm, z " + std::to_string(e.zMin) + " .. " + std::to_string(e.zMax) + " cm): build it for this layout and geometry (o2-gtrk-build-matlut)");
+  }
+  if (!barrel) {
+    return envelopeBand<Det>(layer);
+  }
+  if (at < 0) {
+    throw std::runtime_error(std::string{Det::name} + ": no shell of the material LUT holds layer " + std::to_string(layer) + "'s sensors (r " + std::to_string(e.position) + " cm)");
+  }
+  std::int32_t first = at;
+  while (first > 0 && exactlyEqual(lut.getLayer(first - 1).getRMax(), lut.getLayer(first).getRMin())) {
+    --first;
+  }
+  std::int32_t last = at;
+  while (last + 1 < shells && exactlyEqual(lut.getLayer(last).getRMax(), lut.getLayer(last + 1).getRMin())) {
+    ++last;
+  }
+  const LayerBand band{.low = std::min<double>(e.rMin, lut.getLayer(first).getRMin()), .high = std::max<double>(e.rMax, lut.getLayer(last).getRMax())};
+  for (std::int32_t other = 0; other < Detector<Det>::nBarrelLayers; ++other) {
+    const auto& o = PlacedEnvelopes<Det>::get(static_cast<LayerID>(other));
+    if (std::cmp_not_equal(other, layer) && o.position > band.low && o.position < band.high && o.zMin < e.zMax && e.zMin < o.zMax) {
+      throw std::runtime_error(std::string{Det::name} + ": the material LUT's shells around layer " + std::to_string(layer) + " (r " + std::to_string(band.low) + " .. " + std::to_string(band.high) + " cm) hold layer " + std::to_string(other) + " too: not a LUT of o2-gtrk-build-matlut, whose bands are runs of their own");
+    }
+  }
+  return band;
+}
+
+/// Every layer's material band in \a lut (`lutBand`); the envelopes' for a
+/// material without shells (a test's medium).
 template <DetectorLayout Det, typename Lut>
 [[nodiscard]] inline std::array<LayerBand, Detector<Det>::nLayers> lutBands([[maybe_unused]] const Lut& lut)
 {
-  auto bands = envelopeBands<Det>();
   if constexpr (std::is_same_v<Lut, o2::base::MatLayerCylSet>) {
-    for (std::int32_t layer = 0; layer < Detector<Det>::nLayers; ++layer) {
-      const auto& e = PlacedEnvelopes<Det>::get(static_cast<LayerID>(layer));
-      // At the LUT's precision: its edges are floats.
-      if (static_cast<float>(e.rMax) > lut.getRMax() || static_cast<float>(std::max(std::abs(e.zMin), std::abs(e.zMax))) > lut.getZMax()) {
-        throw std::runtime_error(std::string{Det::name} + ": the material LUT (r < " + std::to_string(lut.getRMax()) + " cm, |z| < " + std::to_string(lut.getZMax()) + " cm) does not reach layer " + std::to_string(layer) + "'s sensors (r " + std::to_string(e.rMin) + " .. " + std::to_string(e.rMax) + " cm, z " + std::to_string(e.zMin) + " .. " + std::to_string(e.zMax) + " cm): build it for this layout and geometry (o2-gtrk-build-matlut)");
-      }
+    std::array<LayerBand, Detector<Det>::nLayers> bands{};
+    for (std::uint32_t layer = 0; layer < bands.size(); ++layer) {
+      bands[layer] = lutBand<Det>(lut, static_cast<LayerID>(layer));
     }
-    const std::int32_t shells = lut.getNLayers();
-    for (std::int32_t layer = 0; layer < Detector<Det>::nBarrelLayers; ++layer) {
-      const auto id = static_cast<LayerID>(layer);
-      const auto& e = PlacedEnvelopes<Det>::get(id);
-      std::int32_t at = -1;
-      for (std::int32_t i = 0; i < shells; ++i) {
-        if (e.position >= static_cast<double>(lut.getLayer(i).getRMin()) && e.position < static_cast<double>(lut.getLayer(i).getRMax())) {
-          at = i;
-        }
-      }
-      if (at < 0) {
-        throw std::runtime_error(std::string{Det::name} + ": no shell of the material LUT holds layer " + std::to_string(layer) + "'s sensors (r " + std::to_string(e.position) + " cm)");
-      }
-      std::int32_t first = at;
-      while (first > 0 && exactlyEqual(lut.getLayer(first - 1).getRMax(), lut.getLayer(first).getRMin())) {
-        --first;
-      }
-      std::int32_t last = at;
-      while (last + 1 < shells && exactlyEqual(lut.getLayer(last).getRMax(), lut.getLayer(last + 1).getRMin())) {
-        ++last;
-      }
-      const LayerBand band{.low = std::min<double>(e.rMin, lut.getLayer(first).getRMin()), .high = std::max<double>(e.rMax, lut.getLayer(last).getRMax())};
-      for (std::int32_t other = 0; other < Detector<Det>::nBarrelLayers; ++other) {
-        const auto& o = PlacedEnvelopes<Det>::get(static_cast<LayerID>(other));
-        if (other != layer && o.position > band.low && o.position < band.high && o.zMin < e.zMax && e.zMin < o.zMax) {
-          throw std::runtime_error(std::string{Det::name} + ": the material LUT's shells around layer " + std::to_string(layer) + " (r " + std::to_string(band.low) + " .. " + std::to_string(band.high) + " cm) hold layer " + std::to_string(other) + " too: not a LUT of o2-gtrk-build-matlut, whose bands are runs of their own");
-        }
-      }
-      bands[static_cast<std::uint32_t>(layer)] = band;
-    }
+    return bands;
+  } else {
+    return envelopeBands<Det>();
   }
-  return bands;
 }
 
 /// Where origin + l u crosses a face of \a layer at \a face (a radius or a

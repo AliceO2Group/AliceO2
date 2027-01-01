@@ -21,6 +21,7 @@
 #include "GenericTracking/Tracking/Propagator.h"
 
 #include "ElectronChain.h"
+#include "GridTestSupport.h"
 #include "StageOutputComparison.h"
 #include "ToyBarrel4Disc8.h"
 #include "UniformMaterial.h"
@@ -101,19 +102,8 @@ struct Chain {
     boost::random::normal_distribution<double> gauss;
     constexpr Scalar kSigma = 5e-4F;
     for (std::uint32_t layer = 0; layer < N; ++layer) {
-      if (layer > 0) {
-        const auto& from = tracking->surface(state.surface);
-        bool crossed = false;
-        for (SensorID id = firstSensorOfLayer<Mixed>(static_cast<LayerID>(layer)); id < firstSensorOfLayer<Mixed>(static_cast<LayerID>(layer + 1)) && !crossed; ++id) {
-          BoundTrackState probe = state;
-          if (propagate(propagator, probe, from, tracking->surface(id), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-            state = probe;
-            crossed = true;
-          }
-        }
-        if (!crossed) {
-          return;
-        }
+      if (layer > 0 && !test::crossLayer(propagator, *tracking, tracking->surface(state.surface), state, static_cast<LayerID>(layer))) {
+        return;
       }
       auto& m = measurements[layer];
       m = Measurement{};

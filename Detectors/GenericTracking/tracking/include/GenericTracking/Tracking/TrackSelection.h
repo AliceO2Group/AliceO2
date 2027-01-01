@@ -9,7 +9,7 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file Selection.h
+/// \file TrackSelection.h
 /// \brief An iteration's global greedy selection, in a form the host and a
 ///        device run alike.
 ///
@@ -25,8 +25,8 @@
 /// conflict when they have a common row at a position beyond the first `k` in
 /// either of them.
 
-#ifndef GTRK_TRACKING_SELECTION_H_
-#define GTRK_TRACKING_SELECTION_H_
+#ifndef GTRK_TRACKING_TRACKSELECTION_H_
+#define GTRK_TRACKING_TRACKSELECTION_H_
 
 #include "GenericTracking/Base/Columns.h"
 #include "GenericTracking/Tracking/Definitions.h"
@@ -47,12 +47,13 @@
 
 #include <memory>
 #include <optional>
+#include <type_traits>
 #endif
 
 namespace o2::gtrk
 {
 
-namespace selection
+namespace track_selection
 {
 
 /// Whether a record's cluster at \a position is shareable.
@@ -257,23 +258,31 @@ struct Prune {
   }
 };
 
-} // namespace selection
+} // namespace track_selection
+
+/// The score below which the selection refuses a record. The model puts its own
+/// cut there: what it keeps scores one half or more, and orders by the score.
+inline constexpr float kMinTrackSelectionScore = 0.5F;
+
+/// The scorer of a selection in the quality order: none.
+struct NoScorer {
+};
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS // the host stage, not in a kernel unit
 /// One iteration's global selection over the records of every slice.
 template <std::size_t K>
-class GlobalSelection
+class GlobalTrackSelection
 {
  public:
-  using Records = StageOutput<SelectionRecordOf<K>::template RecordT>;
+  using Records = StageOutput<TrackSelectionRecordOf<K>::template RecordT>;
   using Index = std::uint32_t;
 
-  GlobalSelection() = default;
-  ~GlobalSelection() = default;
-  GlobalSelection(const GlobalSelection&) = delete;
-  GlobalSelection& operator=(const GlobalSelection&) = delete;
-  GlobalSelection(GlobalSelection&&) = delete;
-  GlobalSelection& operator=(GlobalSelection&&) = delete;
+  GlobalTrackSelection() = default;
+  ~GlobalTrackSelection() = default;
+  GlobalTrackSelection(const GlobalTrackSelection&) = delete;
+  GlobalTrackSelection& operator=(const GlobalTrackSelection&) = delete;
+  GlobalTrackSelection(GlobalTrackSelection&&) = delete;
+  GlobalTrackSelection& operator=(GlobalTrackSelection&&) = delete;
 
   void setMemoryPool(std::shared_ptr<BoundedMemoryResource> pool)
   {
@@ -298,29 +307,18 @@ class GlobalSelection
     });
   }
 
-  /// Append every record of \a other: an iteration's records made by the
-  /// previous iteration's slices (one graph for both rounds). Records whose rows an earlier track holds are out before the
-  /// selection's first round, as any.
-  template <typename ForEach>
-  [[nodiscard]] StageStatus append(const GlobalSelection& other, const ForEach& forEach)
-  {
-    return guardOutOfMemory([&] {
-      const Index begin = mRecords.size();
-      const Index count = other.mRecords.size();
-      mRecords.resize(begin + count);
-      copyRows(other.mRecords.view(), begin, count, forEach);
-      return StageStatus::kComplete;
-    });
-  }
-
   /// Select into \a mask, one entry per measurement row, which holds the
   /// earlier iterations' tracks. A record's `k` innermost clusters are
   /// shareable, \a sharedInnermost. \a forEach(elements, body) runs
   /// body(element) for every element, serially or in parallel, and
   /// \a sort(indices, less) sorts a span of indices by a strict total order,
-  /// on the same threads (`CpuStage::sortIndices`).
-  template <typename ForEach, typename Sort>
-  [[nodiscard]] StageStatus select(ForEach forEach, Sort sort, std::uint32_t sharedInnermost, std::span<std::uint8_t> mask)
+  /// on the same threads (`CpuStage::sortIndices`). With a \a scorer,
+  /// scorer(ranked, scores) scores the deduplicated records \a ranked, given in
+  /// the quality order (`scoreRecords`): they are taken by the score, the
+  /// highest first, and those below `kMinTrackSelectionScore` refused. With
+  /// `NoScorer`, in the quality order.
+  template <typename ForEach, typename Sort, typename Scorer = NoScorer>
+  [[nodiscard]] StageStatus select(ForEach forEach, Sort sort, std::uint32_t sharedInnermost, std::span<std::uint8_t> mask, [[maybe_unused]] const Scorer& scorer = {})
   {
     using profile::Phase;
     return guardOutOfMemory([&] {
@@ -333,34 +331,32 @@ class GlobalSelection
       // each run kept; a record found by more than one slice is the same
       // record in each.
       {
-        const profile::Zone zone{Phase::kSelectionKeys};
-        // The arrays are kept from iteration to iteration and filled in
-        // parallel, not reallocated.
+        const profile::Zone zone{Phase::kTrackSelectionKeys};
         resizeBoundedVector(mKeys, total, mMemoryPool.get());
-        forEach(total, [&](Index record) { mKeys[record] = selection::sortedKey(records.clusters[record], records.count[record]); });
+        forEach(total, [&](Index record) { mKeys[record] = track_selection::sortedKey(records.clusters[record], records.count[record]); });
       }
       {
-        const profile::Zone zone{Phase::kSelectionOrder};
+        const profile::Zone zone{Phase::kTrackSelectionOrder};
         resizeBoundedVector(mOrder, total, mMemoryPool.get());
         forEach(total, [&](Index record) { mOrder[record] = record; });
         // A total order -- the tie-break is the record index -- so the sorted
         // result is unique and a parallel unstable sort gives the serial one's.
         sort(std::span<Index>{mOrder}, [&](Index lhs, Index rhs) {
-          const std::int32_t order = selection::compareKeys(mKeys[lhs], mKeys[rhs]);
+          const std::int32_t order = track_selection::compareKeys(mKeys[lhs], mKeys[rhs]);
           if (order != 0) {
             return order < 0;
           }
           return lhs < rhs;
         });
       }
-      std::optional<profile::Zone> zone{std::in_place, Phase::kSelectionDeduplicate};
+      std::optional<profile::Zone> zone{std::in_place, Phase::kTrackSelectionDeduplicate};
       mUnique.resize(0U);
       for (Index i = 0; i < total; ++i) {
         const Index record = mOrder[i];
-        if (i != 0U && selection::compareKeys(mKeys[record], mKeys[mOrder[i - 1U]]) == 0) {
+        if (i != 0U && track_selection::compareKeys(mKeys[record], mKeys[mOrder[i - 1U]]) == 0) {
           const Index kept = mUnique.back();
           ++mDuplicates;
-          const bool same = selection::sameRecord(records, record, kept);
+          const bool same = track_selection::sameRecord(records, record, kept);
           mMismatches += same ? 0U : 1U;
           continue;
         }
@@ -368,29 +364,46 @@ class GlobalSelection
       }
 
       // The quality order: clusters descending, kinks ascending, the score
-      // ascending (`selection::qualityKey`, the device's sort key), the
+      // ascending (`track_selection::qualityKey`, the device's sort key), the
       // cluster set ascending; the rank gives each record its unique priority.
       // Also a total order: the deduplication above left one record per
       // cluster set, so the final key comparison never returns 0.
       zone.reset();
-      zone.emplace(Phase::kSelectionRank);
+      zone.emplace(Phase::kTrackSelectionRank);
       sort(std::span<Index>{mUnique}, [&](Index lhs, Index rhs) {
-        const auto lhsKey = selection::qualityKeyOf(records, lhs);
-        const auto rhsKey = selection::qualityKeyOf(records, rhs);
+        const auto lhsKey = track_selection::qualityKeyOf(records, lhs);
+        const auto rhsKey = track_selection::qualityKeyOf(records, rhs);
         if (lhsKey != rhsKey) {
           return lhsKey < rhsKey;
         }
-        return selection::compareKeys(mKeys[lhs], mKeys[rhs]) < 0;
+        return track_selection::compareKeys(mKeys[lhs], mKeys[rhs]) < 0;
       });
+      zone.reset();
+      mQuality.resize(0U);
+      if constexpr (!std::is_same_v<Scorer, NoScorer>) {
+        mQuality.assign(mUnique.begin(), mUnique.end());
+        resizeBoundedVector(mScores, mQuality.size(), mMemoryPool.get());
+        scorer(std::span<const Index>{mQuality}, std::span<float>{mScores});
+        zone.emplace(Phase::kTrackSelectionRank);
+        // The highest score first, the quality order breaking ties.
+        mUnique.resize(0U);
+        for (Index at = 0; at < mQuality.size(); ++at) {
+          if (mScores[at] >= kMinTrackSelectionScore) {
+            mUnique.push_back(at);
+          }
+        }
+        sort(std::span<Index>{mUnique}, [&](Index lhs, Index rhs) { return mScores[lhs] > mScores[rhs] || (!(mScores[rhs] > mScores[lhs]) && lhs < rhs); });
+        forEach(static_cast<Index>(mUnique.size()), [&](Index at) { mUnique[at] = mQuality[mUnique[at]]; });
+      }
       const auto unique = static_cast<Index>(mUnique.size());
       zone.reset();
-      zone.emplace(Phase::kSelectionFill);
+      zone.emplace(Phase::kTrackSelectionFill);
       resizeBoundedVector(mClusters, unique, mMemoryPool.get());
       resizeBoundedVector(mCount, unique, mMemoryPool.get());
       resizeBoundedVector(mPriority, unique, mMemoryPool.get());
       resizeBoundedVector(mLive, unique, mMemoryPool.get());
       resizeBoundedVector(mAccepted, unique, mMemoryPool.get());
-      forEach(unique, selection::RankFill<K>{
+      forEach(unique, track_selection::RankFill<K>{
                         .clusters = records.clusters,
                         .count = records.count,
                         .ranked = mUnique.data(),
@@ -405,21 +418,21 @@ class GlobalSelection
       // The rounds; a record conflicting with an earlier iteration's track is
       // out before the first.
       zone.reset();
-      zone.emplace(Phase::kSelectionSlots);
+      zone.emplace(Phase::kTrackSelectionSlots);
       // Kept from call to call and zeroed in parallel, not reallocated.
-      mSlotAll.resize(mask.size());
-      mSlotExclusive.resize(mask.size());
+      resizeBoundedVector(mSlotAll, mask.size(), mMemoryPool.get());
+      resizeBoundedVector(mSlotExclusive, mask.size(), mMemoryPool.get());
       forEach(static_cast<Index>(mask.size()), [&](Index row) {
         mSlotAll[row] = 0U;
         mSlotExclusive[row] = 0U;
       });
       zone.reset();
-      zone.emplace(Phase::kSelectionRounds);
+      zone.emplace(Phase::kTrackSelectionRounds);
       Index stillLive = 0U;
-      const selection::Prune<K> prune{mClusters.data(), mCount.data(), mLive.data(), mask.data(), sharedInnermost, &stillLive};
-      const selection::BidReset<K> reset{mClusters.data(), mCount.data(), mLive.data(), mSlotAll.data(), mSlotExclusive.data()};
-      const selection::Bid<K> bid{mClusters.data(), mCount.data(), mLive.data(), mPriority.data(), mSlotAll.data(), mSlotExclusive.data(), sharedInnermost};
-      const selection::Decide<K> decide{mClusters.data(), mCount.data(), mLive.data(), mAccepted.data(), mPriority.data(), mSlotAll.data(), mSlotExclusive.data(), mask.data(), sharedInnermost};
+      const track_selection::Prune<K> prune{mClusters.data(), mCount.data(), mLive.data(), mask.data(), sharedInnermost, &stillLive};
+      const track_selection::BidReset<K> reset{mClusters.data(), mCount.data(), mLive.data(), mSlotAll.data(), mSlotExclusive.data()};
+      const track_selection::Bid<K> bid{mClusters.data(), mCount.data(), mLive.data(), mPriority.data(), mSlotAll.data(), mSlotExclusive.data(), sharedInnermost};
+      const track_selection::Decide<K> decide{mClusters.data(), mCount.data(), mLive.data(), mAccepted.data(), mPriority.data(), mSlotAll.data(), mSlotExclusive.data(), mask.data(), sharedInnermost};
       forEach(unique, prune);
       mRounds = 0U;
       while (stillLive != 0U) {
@@ -432,7 +445,7 @@ class GlobalSelection
       }
 
       zone.reset();
-      zone.emplace(Phase::kSelectionCompact);
+      zone.emplace(Phase::kTrackSelectionCompact);
       mSelected.resize(0U);
       for (Index rank = 0; rank < unique; ++rank) {
         if (mAccepted[rank] != 0U) {
@@ -454,15 +467,18 @@ class GlobalSelection
   void clearRecordStorage() noexcept
   {
     mRecords.setMemoryResource(mMemoryPool.get());
-    deepVectorClear(mMemoryPool.get(), mKeys, mOrder, mUnique, mClusters, mCount, mPriority, mLive, mAccepted, mSelected);
+    deepVectorClear(mMemoryPool.get(), mKeys, mOrder, mUnique, mQuality, mScores, mClusters, mCount, mPriority, mLive, mAccepted, mSelected);
   }
 
   /// The records appended this iteration.
-  [[nodiscard]] ColumnsConstView<SelectionRecordOf<K>::template RecordT> records() const { return mRecords.view(); }
+  [[nodiscard]] ColumnsConstView<TrackSelectionRecordOf<K>::template RecordT> records() const { return mRecords.view(); }
   [[nodiscard]] Index recordCount() const { return mRecords.size(); }
   /// The accepted records, as indices into records(), best first.
   [[nodiscard]] std::span<const Index> selected() const { return mSelected; }
-  /// The deduplicated records, best first: the order the selection follows.
+  /// The deduplicated records in the quality order, whatever order the
+  /// selection takes them in.
+  [[nodiscard]] std::span<const Index> qualityOrder() const { return mQuality.empty() ? mUnique : mQuality; }
+  /// The records the selection takes, best first: the order it follows.
   [[nodiscard]] std::span<const Index> ranked() const { return mUnique; }
   [[nodiscard]] Index duplicates() const { return mDuplicates; }
   /// Duplicates that differ from the record they duplicate: a record found by
@@ -482,10 +498,12 @@ class GlobalSelection
   }
 
   std::shared_ptr<BoundedMemoryResource> mMemoryPool;
-  BoundedColumns<SelectionRecordOf<K>::template RecordT> mRecords;
+  BoundedColumns<TrackSelectionRecordOf<K>::template RecordT> mRecords;
   BoundedVector<ClusterList<K>> mKeys;
   BoundedVector<Index> mOrder;
   BoundedVector<Index> mUnique;
+  BoundedVector<Index> mQuality; ///< the quality order where a scorer's replaced it in mUnique, else empty
+  BoundedVector<float> mScores;
   BoundedVector<ClusterList<K>> mClusters;
   BoundedVector<std::uint8_t> mCount;
   BoundedVector<Index> mPriority;
@@ -502,4 +520,4 @@ class GlobalSelection
 
 } // namespace o2::gtrk
 
-#endif // GTRK_TRACKING_SELECTION_H_
+#endif // GTRK_TRACKING_TRACKSELECTION_H_

@@ -53,7 +53,7 @@ void PullTable::add(double pt, std::span<const double> residuals, std::span<cons
   if (pt < kPtEdges.front() || residuals.size() != mParameters.size() || sigmas.size() != mParameters.size()) {
     return;
   }
-  const auto bin = std::min<std::size_t>(binIndex(kPtEdges, pt) - 1U, kPtBins - 1U);
+  const auto bin = clampedBin(kPtEdges, pt, kPtBins);
   ++mTracks;
   for (std::size_t parameter = 0; parameter < mParameters.size(); ++parameter) {
     auto& samples = mSamples[parameter][bin];

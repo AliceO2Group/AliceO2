@@ -19,6 +19,7 @@
 #include "GenericTracking/Tracking/TrackTime.h"
 
 #include "ElectronChain.h"
+#include "RandomCovariance.h"
 
 #include <boost/random/mersenne_twister.hpp>
 #include <boost/random/normal_distribution.hpp>
@@ -58,11 +59,7 @@ ElectronChain pionChain(Scalar qOverP, boost::random::mt19937& rng)
 /// material's): \a bands on every layer of \a chain.
 void withBands(ElectronChain& chain, const test::ChainBands& bands)
 {
-  std::array<double, ElectronChain::kLayers> x2X0{};
-  std::array<double, ElectronChain::kLayers> xRho{};
-  x2X0.fill(bands.x2X0);
-  xRho.fill(bands.xRho);
-  chain.tracking->material() = *bandMaterial<ElectronChain::Barrel>(x2X0, {}, {.low = -20., .high = 20.}, xRho);
+  chain.tracking->material() = *bandMaterial<ElectronChain::Barrel>(bands.x2X0, {}, {.low = -20., .high = 20.}, bands.xRho);
 }
 
 Propagator withSpecies(Propagator prop, Species species)
@@ -121,27 +118,8 @@ struct DenseTimeFilter {
   }
 };
 
-/// A random covariance: A A^T plus a diagonal, at the scale of a fit's.
-void randomCovariance(boost::random::mt19937& rng, Scalar (&cov)[kBoundCovSize])
-{
-  boost::random::normal_distribution<double> gauss;
-  const double scale[5] = {2e-3, 3e-3, 1e-3, 1e-3, 1e-2};
-  double a[5][5];
-  for (auto& row : a) {
-    for (double& x : row) {
-      x = gauss(rng);
-    }
-  }
-  for (std::uint32_t i = 0; i < 5; ++i) {
-    for (std::uint32_t j = 0; j <= i; ++j) {
-      double sum = i == j ? 0.5 : 0.;
-      for (std::uint32_t k = 0; k < 5; ++k) {
-        sum += a[i][k] * a[j][k];
-      }
-      cov[covIndex(i, j)] = static_cast<Scalar>(sum * scale[i] * scale[j]);
-    }
-  }
-}
+/// The scales of a fit's covariance.
+constexpr std::array<double, kNBoundParams> kCovarianceScale{2e-3, 3e-3, 1e-3, 1e-3, 1e-2};
 
 } // namespace
 
@@ -312,7 +290,7 @@ BOOST_AUTO_TEST_CASE(TheEstimateIsTheSixParameterFiltersTime)
       measurements[k] = {.timePS = static_cast<Scalar>(1000. * (10. + k + gauss(rng))), .variancePS2 = static_cast<Scalar>(400. * (1. + k))};
     }
     Scalar cov[kBoundCovSize];
-    randomCovariance(rng, cov);
+    test::randomCovariance(rng, kCovarianceScale, cov);
     const TimedMeasurement prior{.timePS = 9000.F, .variancePS2 = 1000.F};
     for (const bool withPrior : {false, true}) {
       const auto estimate = estimateTrackTime(flight, measurements, cov, withPrior ? &prior : nullptr);
@@ -350,7 +328,7 @@ BOOST_AUTO_TEST_CASE(TheEstimateIsTheSixParameterFiltersTime)
     }
   }
   Scalar cov[kBoundCovSize];
-  randomCovariance(rng, cov);
+  test::randomCovariance(rng, kCovarianceScale, cov);
   double l[5][5]{};
   for (std::uint32_t i = 0; i < 5; ++i) {
     for (std::uint32_t j = 0; j <= i; ++j) {
@@ -444,7 +422,7 @@ BOOST_AUTO_TEST_CASE(TheIntervalDeterminantIsTheIntervalsCovariance)
       measurements[k] = {.timePS = static_cast<Scalar>(1000. * (10. + k + (0.05 * gauss(rng)))), .variancePS2 = static_cast<Scalar>(400. * (1. + k))};
     }
     Scalar cov[kBoundCovSize];
-    randomCovariance(rng, cov);
+    test::randomCovariance(rng, kCovarianceScale, cov);
     const TimedMeasurement prior{.timePS = 9000.F, .variancePS2 = 1000.F};
     for (const bool withPrior : {false, true}) {
       const auto estimate = estimateTrackTime(flight, measurements, cov, withPrior ? &prior : nullptr);

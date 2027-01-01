@@ -41,7 +41,7 @@ namespace o2::gtrk::study
 
 /// Why a cascade does not take an MC Lambda's own candidate
 /// (`CascadeFinderDecayRecord::lambdaRejection`): its V0 fit failed, or the
-/// secondary vertexing's `lambdaCut`.
+/// secondary vertexing's `compositeCut`.
 enum class LambdaRejection : std::uint8_t {
   kTaken = 0,
   kNotFitted,

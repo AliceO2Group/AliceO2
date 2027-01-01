@@ -19,6 +19,7 @@
 
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Base/Geometry.h"
+#include "GenericTracking/Base/ParseNumber.h"
 #include "GenericTracking/Base/ProgramOptions.h"
 #include "GenericTracking/Base/Statistics.h"
 #include "GenericTracking/Detectors/ITS.h"
@@ -38,9 +39,11 @@
 #include "GenericTracking/Workflow/GeometryProvider.h"
 #include "GenericTracking/Workflow/GridConfig.h"
 #include "GenericTracking/Workflow/MaterialLUT.h"
+#include "GenericTracking/Workflow/ModelConditions.h"
 #include "GenericTracking/Workflow/RecoParam.h"
 #include "GenericTracking/Workflow/TrackingInterface.h"
 #include "GenericTracking/Study/Alice/Hits.h"
+#include "GenericTracking/Study/HostScoredTrackSelection.h"
 #include "GenericTracking/Study/OptionText.h"
 #include "GenericTracking/Study/ParticleChains.h"
 #include "GenericTracking/Study/ProfileReport.h"
@@ -52,9 +55,11 @@
 #include "GenericTracking/Study/TruthStudies.h"
 #include "GenericTracking/Study/Validation.h"
 
+#include "ClusterJudgeStudy.h"
 #include "CompleteAnatomy.h"
 #include "FitInputs.h"
 #include "FollowAnatomy.h"
+#include "FollowedTrackStudy.h"
 #include "JoinStudy.h"
 #include "PVAssociationStudy.h"
 #include "PrimaryVertexingStudy.h"
@@ -63,6 +68,7 @@
 #include "SeedingVertexStudy.h"
 #include "TrackBreakdown.h"
 #include "TrackDump.h"
+#include "TrackSelectionStudy.h"
 #include "VertexDump.h"
 
 #include "CCDB/BasicCCDBManager.h"
@@ -144,7 +150,6 @@ struct Options { // NOLINT(clang-analyzer-optin.performance.Padding)
   std::string vertexPrior;                                       ///< --seeding-vertex-prior: an earlier pass's replay vertices the prior-* variants start from
   double findableMinPtGeV = 0.1;
   std::uint64_t findableAllLayers = 0U; ///< the score's "on every layer" mask; 0, every layer
-  std::string seedCoverage;             ///< --seed-coverage: layer masks, comma separated
   std::string seedingStrategy;          ///< --seeding-strategy: the truth-removal study's JSON lines, one per pass
   std::string seedingSteps;             ///< --seeding-steps: its pT steps [GeV], comma separated
   bool seedingNoRemoval = false;        ///< --seeding-no-removal: every pass on the whole frame
@@ -164,18 +169,24 @@ struct Options { // NOLINT(clang-analyzer-optin.performance.Padding)
   std::string json;
   std::string tracksOut;
   std::string fitResults;
-  std::string clonesOut;          ///< --clones-out
-  std::string legsOut;            ///< --legs-out
-  std::string rowsOut;            ///< --rows-out
-  std::string tofRows;            ///< --tof-rows
-  std::string joinStudy;          ///< --join-study
-  std::string fakesOut;           ///< --fakes-out
-  std::string recordFates;        ///< --record-fates
-  std::string rowRate;            ///< --row-rate
-  std::uint32_t rowRateFrom = 0U; ///< --row-rate-from, which --row-rate needs
-  std::string followSteps;        ///< --follow-steps
-  std::string cloneJoins;         ///< --clone-joins
-  bool materialCheck = false;     ///< --material-check
+  std::string clonesOut;                ///< --clones-out
+  std::string legsOut;                  ///< --legs-out
+  std::string rowsOut;                  ///< --rows-out
+  std::string tofRows;                  ///< --tof-rows
+  std::string joinStudy;                ///< --join-study
+  std::string trackSelectionCandidates; ///< --track-selection-candidates
+  std::string followedTracks;           ///< --followed-tracks
+  bool trimVersions = false;            ///< --trim-versions
+  std::vector<std::string> judgeModels; ///< --judge-models
+  std::string clusterJudgeTofRows;      ///< --cluster-judge-tof-rows
+  bool hostScores = false;              ///< --track-selection-model-on-host
+  std::string fakesOut;                 ///< --fakes-out
+  std::string recordFates;              ///< --record-fates
+  std::string rowRate;                  ///< --row-rate
+  std::uint32_t rowRateFrom = 0U;       ///< --row-rate-from, which --row-rate needs
+  std::string followSteps;              ///< --follow-steps
+  std::string cloneJoins;               ///< --clone-joins
+  bool materialCheck = false;           ///< --material-check
   std::string backend;
   std::int32_t gpuDevice = 0;
   std::size_t gpuArenaMB = 0U;
@@ -199,7 +210,6 @@ struct Options { // NOLINT(clang-analyzer-optin.performance.Padding)
   bool anatomyFindable = false;          ///< --anatomy-findable
   std::string anatomyBeamLine;           ///< --anatomy-beam-line
   std::string anatomyFollowLoss;         ///< --anatomy-follow-loss
-  bool anatomyRetry = false;             ///< --anatomy-retry
   std::string anatomyPairLoss;           ///< --anatomy-pair-loss
   std::uint32_t anatomyPairSample = 1U;  ///< --anatomy-pair-sample
   std::int32_t truthWalkIteration = -1;  ///< --truth-walk-iteration: the iteration of the truth walk (-1: the first holding the class's mask)
@@ -367,9 +377,9 @@ inline void printWork(const WorkCounts& work, std::uint32_t iteration)
   const auto at = [&](WorkCounter counter) { return work[static_cast<std::uint32_t>(counter)]; };
   const auto perFit = [&](WorkCounter nanoseconds, WorkCounter fits) { return at(fits) == 0U ? 0. : static_cast<double>(at(nanoseconds)) / static_cast<double>(at(fits)); };
   std::cout << std::format(
-    "  work, iteration {}, triplets: {} first tracklets ({} without a middle), {} in the dip-angle window; rejected {} by time, {} by "
+    "  work, iteration {}, triplets: {} first tracklets, {} in the dip-angle window; rejected {} by time, {} by "
     "curvature; {} fits, {} failed, {} over chi2, {} over chi2 at their own momentum; {} accepted ({} with the kink allowance); {:.1f} ns/fit\n",
-    iteration, at(kTripletFirsts), at(kTripletNoMiddle), at(kTripletWindow), at(kTripletTime), at(kTripletCurvature), at(kTripletFits), at(kTripletFitFailed), at(kTripletChi2), at(kTripletOwnMomentum), at(kTripletFits) - at(kTripletFitFailed) - at(kTripletChi2) - at(kTripletOwnMomentum), at(kTripletKinked), perFit(kTripletFitNS, kTripletFits));
+    iteration, at(kTripletFirsts), at(kTripletWindow), at(kTripletTime), at(kTripletCurvature), at(kTripletFits), at(kTripletFitFailed), at(kTripletChi2), at(kTripletOwnMomentum), at(kTripletFits) - at(kTripletFitFailed) - at(kTripletChi2) - at(kTripletOwnMomentum), at(kTripletKinked), perFit(kTripletFitNS, kTripletFits));
   std::cout << std::format(
     "  work, iteration {}, neighbours: {} triplets, {} candidates ({} both kinked); rejected {} by curvature, {} by time; {} fits, {} failed, {} over "
     "chi2; {} accepted; {:.1f} ns/fit\n",
@@ -514,81 +524,6 @@ inline std::string jsonScore(const study::TrackScore& score, const study::Compar
                      seconds, score.tracks, score.fakes, jsonArray(score.tracksByLength), jsonArray(score.fakesByLength), jsonScore(score.allLayers), jsonScore(score.minLayers), jsonScore(score.o2), jsonScores(score.originAllLayers), jsonScores(score.originMinLayers), jsonScores(score.originFindable), jsonScores(score.primaryRegion), jsonDecays(score, settings));
 }
 
-/// The seed sets' coverage of the findable: by class, the fraction with a measurement on every layer of a set,
-/// and on all but one, for each set of \a masks and for any of them.
-inline void printSeedCoverage(const study::TrackingTruth& truth, const study::ComparisonSettings& comparison, std::span<const std::uint64_t> masks)
-{
-  using study::ParticleOrigin;
-  constexpr std::size_t kClasses = 5U;
-  constexpr std::array<std::string_view, kClasses> kNames{"primaries", "barrel", "disc", "pT 0.1-0.2", "decays"};
-  // Layer counts up to this many, the last slot holding the longer ones.
-  constexpr std::uint32_t kLengthSlots = 12U;
-  struct Counts {
-    std::uint64_t findable = 0U;
-    std::vector<std::uint64_t> all;
-    std::vector<std::uint64_t> allButOne;
-    std::array<std::uint64_t, kLengthSlots + 1U> layers{};
-  };
-  std::array<Counts, kClasses> counts;
-  for (auto& count : counts) {
-    count.all.assign(masks.size() + 1U, 0U);
-    count.allButOne.assign(masks.size() + 1U, 0U);
-  }
-  study::forEachFindable(study::particleLayers(truth.rows, comparison), truth.particles, comparison, [&](std::uint64_t, const study::ParticleTruth& particle, const study::ParticleLayers& layers) {
-    std::array<bool, kClasses> in{};
-    if (particle.origin == ParticleOrigin::kPhysicalPrimary) {
-      const bool disc = (layers.layers & ~comparison.barrelLayers) != 0U;
-      in = {true, !disc, disc, particle.pt < 0.2F, false};
-    } else if (particle.origin == ParticleOrigin::kDecay) {
-      in[4] = true;
-    }
-    bool anyAll = false;
-    bool anyAllButOne = false;
-    std::vector<bool> all(masks.size());
-    std::vector<bool> allButOne(masks.size());
-    for (std::size_t set = 0; set < masks.size(); ++set) {
-      const std::int32_t missing = std::popcount(masks[set] & ~layers.layers);
-      all[set] = missing == 0;
-      allButOne[set] = missing <= 1;
-      anyAll = anyAll || all[set];
-      anyAllButOne = anyAllButOne || allButOne[set];
-    }
-    for (std::size_t c = 0; c < kClasses; ++c) {
-      if (!in[c]) {
-        continue;
-      }
-      ++counts[c].findable;
-      ++counts[c].layers[std::min(static_cast<std::uint32_t>(std::popcount(layers.layers)), kLengthSlots)];
-      for (std::size_t set = 0; set < masks.size(); ++set) {
-        counts[c].all[set] += all[set] ? 1U : 0U;
-        counts[c].allButOne[set] += allButOne[set] ? 1U : 0U;
-      }
-      counts[c].all.back() += anyAll ? 1U : 0U;
-      counts[c].allButOne.back() += anyAllButOne ? 1U : 0U;
-    }
-  });
-  std::cout << "seed coverage of the findable, % on every layer of a set (on all but one):\n";
-  for (std::size_t c = 0; c < kClasses; ++c) {
-    std::string line = std::format("  {:<11} {:8d}:", kNames[c], counts[c].findable);
-    for (std::size_t set = 0; set <= masks.size(); ++set) {
-      line += std::format(" {} {:.2f} ({:.2f})", set < masks.size() ? std::format("set {}", masks[set]) : std::string{"any"}, percent(counts[c].all[set], counts[c].findable), percent(counts[c].allButOne[set], counts[c].findable));
-    }
-    std::cout << line << '\n';
-  }
-  std::cout << "  the same by the layers they have a measurement on, % with at least n:\n";
-  for (std::size_t c = 0; c < kClasses; ++c) {
-    std::string line = std::format("  {:<11}", kNames[c]);
-    std::uint64_t atLeast = counts[c].findable;
-    for (std::uint32_t n = 0; n <= kLengthSlots; ++n) {
-      if (n >= 4U) {
-        line += std::format(" {}{}: {:.2f}", n, n == kLengthSlots ? "+" : "", percent(atLeast, counts[c].findable));
-      }
-      atLeast -= counts[c].layers[n];
-    }
-    std::cout << line << '\n';
-  }
-}
-
 /// The process's peak resident memory so far [bytes].
 inline std::uint64_t maxRssBytes()
 {
@@ -644,9 +579,7 @@ void writeFitResults(const std::string& path, const TrackStore<Det>& tracks, con
       if (it != truth->particles.end()) {
         mc = &it->second;
       }
-      for (const auto row : rows) {
-        layerMask |= std::uint64_t{1} << truth->rows[row].layer;
-      }
+      layerMask = layerMaskOf(truth->rows, rows);
     }
     out << track << ',' << static_cast<std::int32_t>(view.iteration[track]) << ',' << static_cast<std::int32_t>(view.status[track]) << ',' << rows.size() << ',' << layerMask
         << ',' << view.chi2[track] << ',' << view.ndf[track] << ',' << static_cast<std::int32_t>(view.kinks[track]) << ',' << (good != kNoTrackParticle) << ',' << particle
@@ -666,14 +599,16 @@ void writeFitResults(const std::string& path, const TrackStore<Det>& tracks, con
 }
 
 /// The checkpoint file of --save-state and --resume-state: a header, then
-/// each part raw -- the first iterations' settings, which --resume-state checks against its own, their summaries, the used mask and
-/// the tracks. The header's fingerprints hold what else the iterations read:
-/// the frame (every measurement column, so also the grid's row order, which
-/// the configuration's every iteration sizes) and the conditions (the beam
-/// line, the dump's vertices, the slicing). Read back by the same build only
-/// (the header's sizes; the caller's file names carry the build).
+/// each part raw -- the first iterations' settings, which --resume-state
+/// checks against its own, their summaries, the used mask, the tracks, the
+/// overlap partners claimed and the looper tag's ghosts and legs. The header's
+/// fingerprints hold what else the iterations read: the frame (every
+/// measurement column, so also the grid's row order, which the configuration's
+/// every iteration sizes) and the conditions (the beam line, the dump's
+/// vertices, the slicing, the track selection model). Read back by the same
+/// build only (the header's sizes; the caller's file names carry the build).
 struct CheckpointHeader {
-  std::array<char, 8> magic{'G', 'T', 'R', 'K', 'C', 'K', 'P', '3'};
+  std::array<char, 8> magic{'G', 'T', 'R', 'K', 'C', 'K', 'P', '5'};
   std::uint64_t frame = 0U;
   std::uint64_t conditions = 0U;
   std::uint64_t iterations = 0U;
@@ -684,6 +619,10 @@ struct CheckpointHeader {
   std::uint64_t trackBytes = 0U;
   std::uint64_t claims = 0U; ///< the overlap partners claimed, not fitted yet
   std::uint64_t claimBytes = 0U;
+  std::uint64_t ghosts = 0U; ///< the pieces the looper tag absorbed
+  std::uint64_t ghostBytes = 0U;
+  std::uint64_t legs = 0U; ///< their rows
+  std::uint64_t legBytes = 0U;
 };
 
 /// The checkpoint's frame fingerprint: every measurement column of \a frame.
@@ -695,8 +634,9 @@ std::uint64_t checkpointFrame(const TimeFrame<Det>& frame)
   return digest.result();
 }
 
-/// Its conditions' fingerprint: \a beamLine, \a vertices and \a blocksPerSlice.
-inline std::uint64_t checkpointConditions(const BeamLine& beamLine, std::span<const SeedingVertex> vertices, std::int32_t blocksPerSlice)
+/// Its conditions' fingerprint: \a beamLine, \a vertices, \a blocksPerSlice and
+/// the trained models' digest \a model, 0 without one.
+inline std::uint64_t checkpointConditions(const BeamLine& beamLine, std::span<const SeedingVertex> vertices, std::int32_t blocksPerSlice, std::uint64_t model)
 {
   Digest digest;
   for (const double value : {beamLine.x, beamLine.y, beamLine.z, beamLine.sigmaX, beamLine.sigmaY, beamLine.sigmaZ}) {
@@ -711,6 +651,7 @@ inline std::uint64_t checkpointConditions(const BeamLine& beamLine, std::span<co
     digest.add(vertex.varTransverse);
   }
   digest.add(blocksPerSlice);
+  digest.add(model);
   return digest.result();
 }
 
@@ -720,6 +661,8 @@ void writeCheckpoint(const std::string& path, const Checkpoint& state, std::span
   using Summary = decltype(state.summaries)::value_type;
   using Record = decltype(state.tracks)::value_type;
   using Claim = decltype(state.claims)::value_type;
+  using Ghost = decltype(state.ghosts)::value_type;
+  using Leg = decltype(state.legs)::value_type;
   auto out = openOutput(path, std::ios::binary);
   const CheckpointHeader header{
     .frame = frame,
@@ -732,6 +675,10 @@ void writeCheckpoint(const std::string& path, const Checkpoint& state, std::span
     .trackBytes = sizeof(Record),
     .claims = state.claims.size(),
     .claimBytes = sizeof(Claim),
+    .ghosts = state.ghosts.size(),
+    .ghostBytes = sizeof(Ghost),
+    .legs = state.legs.size(),
+    .legBytes = sizeof(Leg),
   };
   writeRaw(out, &header, 1U);
   writeRaw(out, settings.data(), state.summaries.size());
@@ -739,6 +686,8 @@ void writeCheckpoint(const std::string& path, const Checkpoint& state, std::span
   writeRaw(out, state.used.data(), state.used.size());
   writeRaw(out, state.tracks.data(), state.tracks.size());
   writeRaw(out, state.claims.data(), state.claims.size());
+  writeRaw(out, state.ghosts.data(), state.ghosts.size());
+  writeRaw(out, state.legs.data(), state.legs.size());
   if (!out) {
     throw std::runtime_error("cannot write " + path);
   }
@@ -752,6 +701,8 @@ Checkpoint readCheckpoint(const std::string& path, std::span<const IterationSett
   using Summary = decltype(Checkpoint::summaries)::value_type;
   using Record = decltype(Checkpoint::tracks)::value_type;
   using Claim = decltype(Checkpoint::claims)::value_type;
+  using Ghost = decltype(Checkpoint::ghosts)::value_type;
+  using Leg = decltype(Checkpoint::legs)::value_type;
   std::ifstream in(path, std::ios::binary);
   if (!in) {
     throw std::runtime_error("cannot read " + path);
@@ -764,15 +715,15 @@ Checkpoint readCheckpoint(const std::string& path, std::span<const IterationSett
   CheckpointHeader header;
   const auto magic = header.magic;
   read(&header, 1U);
-  if (header.magic != magic || header.settingsBytes != sizeof(IterationSettings) || header.summaryBytes != sizeof(Summary) || header.trackBytes != sizeof(Record) || header.claimBytes != sizeof(Claim)) {
+  if (header.magic != magic || header.settingsBytes != sizeof(IterationSettings) || header.summaryBytes != sizeof(Summary) || header.trackBytes != sizeof(Record) || header.claimBytes != sizeof(Claim) || header.ghostBytes != sizeof(Ghost) || header.legBytes != sizeof(Leg)) {
     throw std::runtime_error(path + " is not a checkpoint of this build");
   }
-  const auto bytes = sizeof(header) + (header.iterations * (header.settingsBytes + header.summaryBytes)) + header.rows + (header.tracks * header.trackBytes) + (header.claims * header.claimBytes);
+  const auto bytes = sizeof(header) + (header.iterations * (header.settingsBytes + header.summaryBytes)) + header.rows + (header.tracks * header.trackBytes) + (header.claims * header.claimBytes) + (header.ghosts * header.ghostBytes) + (header.legs * header.legBytes);
   if (std::filesystem::file_size(path) != bytes) {
     throw std::runtime_error(std::format("{} has {} bytes, its header promises {}", path, std::filesystem::file_size(path), bytes));
   }
   if (header.frame != frame || header.conditions != conditions) {
-    throw std::runtime_error(path + " was saved on another frame or with other conditions (beam line, vertices, slicing)");
+    throw std::runtime_error(path + " was saved on another frame or with other conditions (beam line, vertices, slicing, trained models)");
   }
   if (header.iterations > settings.size()) {
     throw std::runtime_error(std::format("{} holds {} iterations, the configuration has {}", path, header.iterations, settings.size()));
@@ -789,36 +740,78 @@ Checkpoint readCheckpoint(const std::string& path, std::span<const IterationSett
   state.used.resize(header.rows);
   state.tracks.resize(header.tracks);
   state.claims.resize(header.claims);
+  state.ghosts.resize(header.ghosts);
+  state.legs.resize(header.legs);
   read(state.summaries.data(), state.summaries.size());
   read(state.used.data(), state.used.size());
   read(state.tracks.data(), state.tracks.size());
   read(state.claims.data(), state.claims.size());
+  read(state.ghosts.data(), state.ghosts.size());
+  read(state.legs.data(), state.legs.size());
   return state;
 }
 
-/// The follow's rows of \a iteration's own tracks, inward and outward, into
-/// \a followed by track (for --fakes-out).
+/// A row on a track as the track's iteration left it.
+struct TakenRow {
+  std::uint32_t row = 0U;
+  std::uint8_t part = 0U; ///< 0 the road, 1 added inward, 2 outward
+};
+/// The rows every iteration's own tracks took, ascending by row.
+using TakenRows = std::vector<std::vector<TakenRow>>;
+
+/// The rows of \a iteration's own tracks, as it leaves them, into \a taken (for
+/// --fakes-out): later iterations reorder, join and extend the tracks, and may
+/// share a track's innermost row.
 template <typename Observation>
-void recordFollowed(const Observation& iteration, std::vector<std::array<std::uint8_t, 2>>& followed)
+void recordTakenRows(const Observation& iteration, TakenRows& taken)
 {
   if (iteration.iteration == 0U) {
-    followed.clear();
+    taken.clear();
   }
-  followed.resize(iteration.tracks->size());
-  for (std::uint32_t i = 0; i < iteration.proposals.size(); ++i) {
-    followed[iteration.trackOffset + i] = {iteration.proposals[i].inwardCount, iteration.proposals[i].outwardCount};
+  taken.resize(iteration.iteration + 1U);
+  auto& rows = taken.back();
+  const auto view = iteration.tracks->view();
+  for (std::uint32_t track = 0; track < iteration.tracks->size(); ++track) {
+    if (view.iteration[track] != iteration.iteration) {
+      continue;
+    }
+    const std::uint32_t count = view.count[track];
+    for (std::uint32_t i = 0; i < count; ++i) {
+      std::uint8_t part = 0U;
+      if (i < view.addedInward[track]) {
+        part = 1U;
+      } else if (i >= count - view.addedOutward[track]) {
+        part = 2U;
+      }
+      rows.push_back({.row = view.clusters[track].index[i], .part = part});
+    }
   }
+  std::ranges::sort(rows, {}, &TakenRow::row);
+}
+
+/// The part of \a row, on \a layer, on a track whose iteration took \a taken: as
+/// recorded, 3 if it came after the road's fit in another way -- on an inactive
+/// layer between the road's, or after the iteration.
+template <DetectorLayout Det>
+[[nodiscard]] std::uint32_t partOf(std::span<const TakenRow> taken, std::uint32_t row, LayerID layer)
+{
+  const auto found = std::ranges::lower_bound(taken, row, {}, &TakenRow::row);
+  if (found == taken.end() || found->row != row || (found->part == 0U && Detector<Det>::isInactiveLayer(layer))) {
+    return 3U;
+  }
+  return found->part;
 }
 
 /// Every track of the last run against \a truth, for the study of the
 /// follow's fakes: one `T` line per
-/// track -- iteration, clusters, its own iteration's follow's rows inward and
-/// outward (\a followed, from the iteration observer) and the earlier
-/// iterations' follows' (`followEarlier`: what the track added beyond its
-/// own follow's), good (1) or not, its majority particle's rows on it, then
-/// of the rows not carrying that particle those in the road, its follow's
-/// inward, outward and the earlier follows', and how many of them carry no
-/// particle at all;
+/// track -- iteration, clusters, the rows its own iteration added inward and
+/// outward, by its follow or on an inactive layer (\a taken, from the
+/// iteration observer), and those added otherwise (`partOf`: on an inactive
+/// layer between the road's, by a later follow, a join, as an overlap partner,
+/// by the last match), good (1) or not, its
+/// majority particle's rows on it, then of the rows not carrying that particle
+/// those in the road, its own iteration's inward, outward and the later ones',
+/// and how many of them carry no particle at all;
 /// then the majority particle (0 for noise only), its origin (0 primary, 1
 /// decay, 2 material, 3 none), pT, whether it is a findable physical
 /// primary, its rows in the frame, of them held by a good track of its own,
@@ -833,7 +826,7 @@ void recordFollowed(const Observation& iteration, std::vector<std::array<std::ui
 /// layers its rows sit on.
 /// A fake has a `W` line per wrong row: the track, the row's position on it
 /// and the road's first and end positions, its layer, its part (0 road, 1
-/// follow inward, 2 outward, 3 earlier follows), whether it carries no
+/// added inward, 2 outward, 3 otherwise), whether it carries no
 /// particle, its first particle, that one's origin and pT and whether it has
 /// a good track, then the majority particle's rows on that layer: how many,
 /// free, held by a good track of its own, held by another track; then the
@@ -843,7 +836,7 @@ void recordFollowed(const Observation& iteration, std::vector<std::array<std::ui
 /// of the wrong row's particle and of that one's mother, and the wrong row's
 /// particle's production radius [cm] (for the road fakes).
 template <DetectorLayout Det, typename StagesOf, typename RecordChi2>
-void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const study::TrackingTruth& truth, const study::ComparisonSettings& settings, const TimeFrame<Det>& frame, const std::vector<std::array<std::uint8_t, 2>>& followed, StagesOf stagesOf, RecordChi2 recordChi2)
+void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const study::TrackingTruth& truth, const study::ComparisonSettings& settings, const TimeFrame<Det>& frame, const TakenRows& taken, StagesOf stagesOf, RecordChi2 recordChi2)
 {
   auto out = openOutput(path);
   const auto view = tracks.tracks().view();
@@ -868,13 +861,20 @@ void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const st
   for (std::uint32_t track = 0; track < rows.size(); ++track) {
     const auto& own = rows[track];
     const auto count = static_cast<std::uint32_t>(own.size());
-    // The rows in order: the earlier follows' inward, the own follow's
-    // inward, the road, the own follow's outward, the earlier follows'
-    // outward.
-    const std::uint32_t followIn = track < followed.size() ? followed[track][0] : 0U;
-    const std::uint32_t followOut = track < followed.size() ? followed[track][1] : 0U;
-    const std::uint32_t earlierIn = view.addedInward[track] >= followIn ? view.addedInward[track] - followIn : 0U;
-    const std::uint32_t earlierOut = view.addedOutward[track] >= followOut ? view.addedOutward[track] - followOut : 0U;
+    std::vector<std::uint32_t> parts(count);
+    std::array<std::uint32_t, 4> partCounts{};
+    std::vector<std::uint32_t> road;
+    std::uint32_t roadBegin = count;
+    std::uint32_t roadEnd = count;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      parts[i] = partOf<Det>(taken[view.iteration[track]], own[i], truth.rows[own[i]].layer);
+      ++partCounts[parts[i]];
+      if (parts[i] == 0U) {
+        roadBegin = road.empty() ? i : roadBegin;
+        roadEnd = i + 1U;
+        road.push_back(own[i]);
+      }
+    }
     const auto majority = majorityParticle(truth.rows, own);
     std::array<std::uint32_t, 4> wrong{};
     std::uint32_t noise = 0U;
@@ -885,16 +885,8 @@ void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const st
       if (majority.particle != kNoTrackParticle && at.carries(majority.particle)) {
         continue;
       }
-      std::uint32_t part = 0U; // the road
-      if (i < earlierIn || i >= count - earlierOut) {
-        part = 3U;
-      } else if (i < earlierIn + followIn) {
-        part = 1U;
-      } else if (i >= count - earlierOut - followOut) {
-        part = 2U;
-      }
-      ++wrong[part];
-      wrongRows.emplace_back(i, part);
+      ++wrong[parts[i]];
+      wrongRows.emplace_back(i, parts[i]);
       noise += at.count == 0U ? 1U : 0U;
       if (firstWrongLayer < 0) {
         firstWrongLayer = at.layer;
@@ -923,7 +915,7 @@ void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const st
         (goodOf[by] == majority.particle ? heldGood : heldOther) += 1U;
       }
     }
-    out << std::format("T {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {:.4f} {} {} {} {} {}", static_cast<std::int32_t>(view.iteration[track]), count, followIn, followOut, earlierIn + earlierOut, goodOf[track] != kNoTrackParticle ? 1 : 0, majority.carried, wrong[0], wrong[1], wrong[2], wrong[3], noise, majority.particle == kNoTrackParticle ? 0U : majority.particle, origin, findable, static_cast<double>(pt), total, heldGood, heldOther, firstWrongLayer, track);
+    out << std::format("T {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {:.4f} {} {} {} {} {}", static_cast<std::int32_t>(view.iteration[track]), count, partCounts[1], partCounts[2], partCounts[3], goodOf[track] != kNoTrackParticle ? 1 : 0, majority.carried, wrong[0], wrong[1], wrong[2], wrong[3], noise, majority.particle == kNoTrackParticle ? 0U : majority.particle, origin, findable, static_cast<double>(pt), total, heldGood, heldOther, firstWrongLayer, track);
     out << std::format(" {:.6g}", static_cast<double>(view.chi2[track]));
     const auto stages = majority.particle == kNoTrackParticle ? std::nullopt : stagesOf(majority.particle, view.iteration[track]);
     for (std::uint32_t stage = 0; stage < 5U; ++stage) {
@@ -933,9 +925,7 @@ void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const st
     for (std::uint32_t reason = 0; reason < study::kPairLosses; ++reason) {
       out << ' ' << (stages ? static_cast<std::int64_t>(stages->lostPairs[reason]) : -1);
     }
-    const std::uint32_t roadBegin = earlierIn + followIn;
-    const std::uint32_t roadEnd = count - earlierOut - followOut;
-    const auto ownRecord = recordChi2(view.iteration[track], std::span<const std::uint32_t>{own}.subspan(roadBegin, roadEnd - roadBegin));
+    const auto ownRecord = recordChi2(view.iteration[track], std::span<const std::uint32_t>{road});
     out << std::format(" {:.6g} {:.6g}", stages ? static_cast<double>(stages->recordChi2) : -1., ownRecord ? static_cast<double>(*ownRecord) : -1.);
     const auto majorityFound = truth.particles.find(majority.particle);
     std::uint64_t layerBits = layerMaskOf(truth.rows, own);
@@ -1334,6 +1324,38 @@ void writeCloneJoins(const std::string& path, const TrackStore<Det>& tracks, con
   });
 }
 
+/// The most common box start [ps] of the measurements \a members on \a layer;
+/// none without one there.
+inline std::optional<std::uint32_t> commonStart(const study::TrackingInput& input, const study::TrackingTruth& truth, const std::vector<std::uint32_t>& members, LayerID layer)
+{
+  std::map<std::uint32_t, std::uint32_t> counts;
+  for (const auto row : members) {
+    if (truth.rows[row].layer == layer) {
+      ++counts[input.columns.timePS[row]];
+    }
+  }
+  return counts.empty() ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>{std::ranges::max_element(counts, {}, [](const auto& entry) { return entry.second; })->first};
+}
+
+/// The shift in time [ps] that takes a collision's measurements \a from to
+/// the readout frames of another's, \a to, on each layer \a from has one on:
+/// the difference of their box starts there (`commonStart`), \a layer0 where
+/// \a to has none.
+inline std::map<LayerID, std::int64_t> frameShifts(const study::TrackingInput& input, const study::TrackingTruth& truth, const std::vector<std::uint32_t>& to, const std::vector<std::uint32_t>& from, std::int64_t layer0)
+{
+  std::map<LayerID, std::int64_t> shifts;
+  for (const auto row : from) {
+    const auto layer = truth.rows[row].layer;
+    if (shifts.contains(layer)) {
+      continue;
+    }
+    const auto source = commonStart(input, truth, from, layer);
+    const auto target = commonStart(input, truth, to, layer);
+    shifts[layer] = source && target ? static_cast<std::int64_t>(*target) - static_cast<std::int64_t>(*source) : layer0;
+  }
+  return shifts;
+}
+
 /// Close collisions for the seeding vertexer's study, made from \a input's own: the
 /// collisions alone in their readout frame (no other collision's measurement
 /// on layer 0 at their box start), in order of their true z, paired with the
@@ -1389,16 +1411,6 @@ inline std::string overlayCollisions(study::TrackingInput& input, study::Trackin
     }
   }
   std::ranges::sort(alone, {}, [&](std::uint64_t c) { return truth.collisions.at(c)[2]; });
-  // A row's layer-wise box start of a collision: the most common one there.
-  const auto startOn = [&](const Members& m, LayerID layer) {
-    std::map<std::uint32_t, std::uint32_t> counts;
-    for (const auto row : m.rows) {
-      if (truth.rows[row].layer == layer) {
-        ++counts[columns.timePS[row]];
-      }
-    }
-    return counts.empty() ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>{std::ranges::max_element(counts, {}, [](const auto& entry) { return entry.second; })->first};
-  };
   std::ofstream list;
   if (!listPath.empty()) {
     list.open(listPath);
@@ -1420,20 +1432,11 @@ inline std::string overlayCollisions(study::TrackingInput& input, study::Trackin
     const double zA = truth.collisions.at(a)[2];
     const double zBBefore = truth.collisions.at(b)[2];
     const double delta = zA + dzCM - zBBefore;
-    // The time offset per layer: A's box start less B's, the layer-0 one
-    // where A or B has none there.
-    const auto offset0 = static_cast<std::int64_t>(ma.start) - static_cast<std::int64_t>(mb.start);
-    std::map<LayerID, std::int64_t> offsets;
+    const auto shifts = frameShifts(input, truth, ma.rows, mb.rows, static_cast<std::int64_t>(ma.start) - static_cast<std::int64_t>(mb.start));
     for (const auto row : mb.rows) {
-      const auto layer = truth.rows[row].layer;
-      if (!offsets.contains(layer)) {
-        const auto sa = startOn(ma, layer);
-        const auto sb = startOn(mb, layer);
-        offsets[layer] = sa && sb ? static_cast<std::int64_t>(*sa) - static_cast<std::int64_t>(*sb) : offset0;
-      }
       columns.z[row] = static_cast<Scalar>(static_cast<double>(columns.z[row]) + delta);
       truth.rows[row].z = columns.z[row];
-      columns.timePS[row] = static_cast<std::uint32_t>(static_cast<std::int64_t>(columns.timePS[row]) + offsets[layer]);
+      columns.timePS[row] = static_cast<std::uint32_t>(static_cast<std::int64_t>(columns.timePS[row]) + shifts.at(truth.rows[row].layer));
     }
     for (auto& [particle, info] : truth.particles) {
       if (study::collisionOf(particle) == b) {
@@ -1456,9 +1459,9 @@ inline std::string overlayCollisions(study::TrackingInput& input, study::Trackin
 /// physical primaries -- pi, K or p, of alternating charge, pT in
 /// [\a ptLow, \a ptHigh), each with a measurement on layers 0, 1 and 2 -- become
 /// a collision of their own: their measurements (those whose first particle
-/// they are) move in time to a target's readout frame and in global z by
-/// delta, their production points with them, their identities to a new
-/// collision whose vertex is the donor's moved by delta. The target: with
+/// they are) move in time to a target's readout frame (`frameShifts`) and in
+/// global z by delta, their production points with them, their identities to a
+/// new collision whose vertex is the donor's moved by delta. The target: with
 /// \a dzCM, the collisions alone in their frame (as `overlayCollisions`), the
 /// most measurements first, the mock at dz from one's true z; without
 /// (\a empty), the frames whose layer-0 measurements belong to no collision,
@@ -1490,15 +1493,7 @@ inline std::string mockUpcVertices(study::TrackingInput& input, study::TrackingT
       collisionsAtStart[columns.timePS[row]].insert(study::collisionOf(particle));
     }
   }
-  const auto startOf = [&](const std::vector<std::uint32_t>& members) {
-    std::map<std::uint32_t, std::uint32_t> counts;
-    for (const auto row : members) {
-      if (truth.rows[row].layer == 0) {
-        ++counts[columns.timePS[row]];
-      }
-    }
-    return counts.empty() ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>{std::ranges::max_element(counts, {}, [](const auto& e) { return e.second; })->first};
-  };
+  const auto startOf = [&](const std::vector<std::uint32_t>& members) { return commonStart(input, truth, members, 0); };
   // Donors: the most measurements first; their prongs.
   std::vector<std::uint64_t> donors;
   donors.reserve(rowsOfCollision.size());
@@ -1593,7 +1588,7 @@ inline std::string mockUpcVertices(study::TrackingInput& input, study::TrackingT
     const auto& donorVertex = truth.collisions.at(donor);
     const double zMock = target.collision == kNone ? donorVertex[2] : truth.collisions.at(target.collision)[2] + dzCM;
     const double delta = zMock - donorVertex[2];
-    const auto offset = static_cast<std::int64_t>(target.start) - static_cast<std::int64_t>(*donorStart);
+    const auto shifts = frameShifts(input, truth, target.collision == kNone ? std::vector<std::uint32_t>{} : rowsOfCollision[target.collision], rowsOfCollision[donor], static_cast<std::int64_t>(target.start) - static_cast<std::int64_t>(*donorStart));
     const auto key = nextKey++;
     truth.collisions[key] = {donorVertex[0], donorVertex[1], zMock};
     std::string pts;
@@ -1602,7 +1597,7 @@ inline std::string mockUpcVertices(study::TrackingInput& input, study::TrackingT
       for (const auto row : rowsOfParticle[particle]) {
         columns.z[row] = static_cast<Scalar>(static_cast<double>(columns.z[row]) + delta);
         truth.rows[row].z = columns.z[row];
-        columns.timePS[row] = static_cast<std::uint32_t>(static_cast<std::int64_t>(columns.timePS[row]) + offset);
+        columns.timePS[row] = static_cast<std::uint32_t>(static_cast<std::int64_t>(columns.timePS[row]) + shifts.at(truth.rows[row].layer));
       }
       for (auto& row : truth.rows) {
         for (std::uint32_t k = 0; k < row.count; ++k) {
@@ -1759,7 +1754,7 @@ inline std::string describeVertexAgreement(const SeedingVertexerResult& device, 
 /// the configured iterations after it. 0 when every pass completed, 2 when
 /// one failed (a pass over the pool's limit), which ends the study.
 template <DetectorLayout Det>
-std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, const TimeFrame<Det>& frame, const study::TrackingTruth& truth, const study::ComparisonSettings& comparison, std::span<const IterationSettings> settings, const BeamLine& beamLine, std::span<const SeedingVertex> vertices, std::int32_t blocksPerSlice, BoundedMemoryResource& pool, const TrackingGeometry<Det>& tracking, const o2::base::MatLayerCylSet& material, const Propagator& propagator)
+std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, const TimeFrame<Det>& frame, const study::TrackingTruth& truth, const study::ComparisonSettings& comparison, std::span<const IterationSettings> settings, const BeamLine& beamLine, std::span<const SeedingVertex> vertices, std::int32_t blocksPerSlice, std::uint64_t model, BoundedMemoryResource& pool, const TrackingGeometry<Det>& tracking, const Propagator& propagator)
 {
   using Clock = std::chrono::steady_clock;
   const auto& param = recoParam<Det>();
@@ -1781,7 +1776,7 @@ std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, c
   }
   std::optional<typename Controller<Det>::Checkpoint> resumeFrom;
   if (!options.resumeState.empty()) {
-    resumeFrom = readCheckpoint<typename Controller<Det>::Checkpoint>(options.resumeState, settings, checkpointFrame(frame), checkpointConditions(beamLine, vertices, blocksPerSlice));
+    resumeFrom = readCheckpoint<typename Controller<Det>::Checkpoint>(options.resumeState, settings, checkpointFrame(frame), checkpointConditions(beamLine, vertices, blocksPerSlice, model));
   }
   const auto first = static_cast<std::uint32_t>(resumeFrom ? resumeFrom->summaries.size() : 0U);
   auto json = openOutput(options.seedingStrategy);
@@ -1833,7 +1828,7 @@ std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, c
     };
     // The road fit stage's tests on one road (`roadFitRefusal`).
     const auto& parameters = tracker.iteration(pass);
-    const typename study::SeedingStrategy<Det>::Refit refit = [&](std::span<const std::uint32_t> road) { return roadFitRefusal(parameters, propagator, tracking, material, frame, road); };
+    const typename study::SeedingStrategy<Det>::Refit refit = [&](std::span<const std::uint32_t> road) { return roadFitRefusal(parameters, propagator, tracking, detail::LinkSteps{}, frame, road); };
     const auto rows = study.endPass(settings[pass],
                                     {
                                       .seconds = seconds,
@@ -1856,22 +1851,17 @@ std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, c
     throw std::runtime_error("cannot write " + options.seedingStrategy);
   }
   if (!options.seedingParticles.empty()) {
-    std::ofstream particles(options.seedingParticles);
-    study.writeParticles(particles);
-    particles.close();
-    if (!particles) {
-      throw std::runtime_error("cannot write " + options.seedingParticles);
-    }
+    study.writeParticles(options.seedingParticles);
   }
   return status;
 }
 
-/// The truth studies that watch every iteration: the follow's rows per track for --fakes-out and the follow's
+/// The truth studies that watch every iteration: where each row was taken for --fakes-out and the follow's
 /// replay for --follow-steps and --follow-stops.
 template <DetectorLayout Det>
 struct IterationStudies {
-  std::vector<std::array<std::uint8_t, 2>> followed;
-  std::optional<FollowAnatomy<Det, o2::base::MatLayerCylSet>> follow;
+  TakenRows taken;
+  std::optional<FollowAnatomy<Det>> follow;
   std::optional<study::JoinStudy<Det>> join;
   bool fakes = false;
 
@@ -1890,13 +1880,13 @@ struct IterationStudies {
   [[nodiscard]] bool active() const { return fakes || follow.has_value() || join.has_value(); }
 
   template <typename Observation>
-  void observe(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const o2::base::MatLayerCylSet& material, const Propagator& propagator)
+  void observe(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     if (follow) {
-      follow->observe(iteration, parameters, frame, geometry, material, propagator);
+      follow->observe(iteration, parameters, frame, geometry, propagator);
     }
     if (fakes) {
-      recordFollowed(iteration, followed);
+      recordTakenRows(iteration, taken);
     }
   }
 };
@@ -1981,10 +1971,10 @@ void printMaterialCheck(const TrackStore<Det>& tracks, const TimeFrame<Det>& fra
 /// The last run's truth studies the options ask for: the fakes, the rows'
 /// rate (on \a arena), the clones, the rows and the clone joins.
 template <DetectorLayout Det, typename ParametersOf, typename StagesOf, typename RecordChi2>
-void writeTruthStudies(const Options& options, const TrackStore<Det>& tracks, const study::TrackingTruth& truth, const study::ComparisonSettings& comparison, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& tracking, const Propagator& propagator, const std::vector<std::array<std::uint8_t, 2>>& followed, ParametersOf parametersOf, StagesOf stagesOf, RecordChi2 recordChi2, detail::TaskArena& arena)
+void writeTruthStudies(const Options& options, const TrackStore<Det>& tracks, const study::TrackingTruth& truth, const study::ComparisonSettings& comparison, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& tracking, const Propagator& propagator, const TakenRows& taken, ParametersOf parametersOf, StagesOf stagesOf, RecordChi2 recordChi2, detail::TaskArena& arena)
 {
   if (!options.fakesOut.empty()) {
-    writeFakes<Det>(options.fakesOut, tracks, truth, comparison, frame, followed, stagesOf, recordChi2);
+    writeFakes<Det>(options.fakesOut, tracks, truth, comparison, frame, taken, stagesOf, recordChi2);
   }
   if (!options.rowRate.empty()) {
     writeRowRate<Det>(options.rowRate, tracks, truth, frame, tracking, propagator, parametersOf, options.rowRateFrom, arena);
@@ -2088,21 +2078,61 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   workflow::TrackingInterface<Det> interface{!param.seedingVertexer};
   interface.initGeometry(input.depths);
   const auto* material = o2::base::MatLayerCylSet::rectifyPtrFromFile(ccdb.get<o2::base::MatLayerCylSet>(workflow::materialLutPath<Det>()));
-  // The grid as the producer derives it: sized with the run's link material,
-  // which the tracker fills again for itself (`configure`).
-  const auto geometry = [&] {
-    const auto table = std::make_unique<LinkMaterial<Det>>();
-    workflow::fillRunLinkMaterial<Det>(*table, param, workflow::beamSpotConstraint(input.beamLine, param), *material);
-    return workflow::makeGridGeometry<Det>(param, input.beamLine, frames, orbitsPerTimeframe, *table);
-  }();
+  // The run's link material and the grid it sizes, as the producer derives
+  // them; the tracker copies the first (`configure`).
+  auto linkMaterial = std::make_unique<LinkMaterial<Det>>();
+  workflow::fillRunLinkMaterial<Det>(*linkMaterial, param, workflow::beamSpotConstraint(input.beamLine, param), *material);
+  const auto geometry = workflow::makeGridGeometry<Det>(param, input.beamLine, frames, orbitsPerTimeframe, *linkMaterial);
   const bool device = options.backend != "cpu";
+  if (options.hostScores && (!device || param.mlTrackSelectionModel.empty())) {
+    throw std::runtime_error("--track-selection-model-on-host needs a GPU --backend and GTRKReco<DET>.mlTrackSelectionModel");
+  }
   if (options.noTracking && device) {
     throw std::runtime_error("--no-tracking runs on the host: no --backend");
   }
   if (device) {
     interface.initDevice({.backend = options.backend, .device = options.gpuDevice, .arenaMB = options.gpuArenaMB});
   }
-  interface.configure({workflow::nominalBzKiloGauss(), input.depths, material}, {input.beamLine, geometry, {}, {}});
+  // The model that scores the selections, the workflow's condition; with a
+  // GPU backend the host's too where the host scores.
+  Digest modelDigests;
+  const auto modelAt = [&](const std::string& path) {
+    const auto* object = ccdb.get<o2::tpc::ORTRootSerializer>(path);
+    if (object == nullptr) {
+      throw std::runtime_error(std::format("no {} at {}", path, options.ccdbUrl));
+    }
+    const auto onnx = workflow::onnxOf(*object);
+    modelDigests.column(onnx);
+    return onnx;
+  };
+  if (!param.mlTrackSelectionModel.empty()) {
+    const auto onnx = modelAt(param.mlTrackSelectionModel);
+    if (!options.hostScores) {
+      interface.loadTrackSelectionModel(onnx);
+    }
+    if (device && (options.hostReference || options.hostScores)) {
+      const auto model = loadTrackSelectionModel(onnx, kNTrackSelectionInputs<Det>);
+      interface.setTrackSelectionModel(model);
+      if (options.hostScores) {
+        interface.setDeviceTrackSelectionModel(std::make_shared<study::HostScoredTrackSelection>(model, kNTrackSelectionInputs<Det>));
+      }
+    }
+  }
+  // The cluster judge's, likewise.
+  if (!param.mlClusterJudge.empty()) {
+    for (const auto role : {ClusterJudgeRole::kClusters, ClusterJudgeRole::kTracks, ClusterJudgeRole::kInactiveRows}) {
+      if (role != ClusterJudgeRole::kInactiveRows || Detector<Det>::inactiveLayers != 0U) {
+        interface.setClusterJudgeFile(role, modelAt(workflow::clusterJudgePath(param.mlClusterJudge, role)));
+      }
+    }
+    interface.loadClusterJudge();
+    if (device && options.hostReference) {
+      interface.loadHostClusterJudge();
+    }
+  }
+  const std::uint64_t modelDigest = param.mlTrackSelectionModel.empty() && param.mlClusterJudge.empty() ? 0U : modelDigests.result();
+  interface.configure({workflow::nominalBzKiloGauss(), input.depths}, {input.beamLine, geometry, {}, {}}, *linkMaterial);
+  linkMaterial.reset();
   auto& tracker = interface.tracker();
   const auto& pool = interface.pool();
   auto* vertexing = interface.vertexing();
@@ -2200,20 +2230,6 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   const auto gridJson = std::format(R"("grid":{{"blocks":{},"blockWidthPS":{:.3f},"phi":[{}],"second":[{}],"buckets":{},"offsetBytes":{},"rebinSeconds":{:.6f}}},)", geometry.blockCount(), blockWidthPS(geometry), phiCells, secondCells, geometry.bucketCount(), input.offsets.size() * sizeof(std::uint32_t), rebinSeconds);
   auto comparison = study::comparisonSettings<Det>(4, options.findableMinPtGeV);
   comparison.allLayersMask = options.findableAllLayers;
-  if (!options.seedCoverage.empty()) {
-    if (!truth) {
-      throw std::runtime_error("--seed-coverage needs the MC truth");
-    }
-    std::vector<std::uint64_t> masks;
-    for (const auto token : splitList(options.seedCoverage, ',')) {
-      const auto mask = parseNumber<std::uint64_t>(token);
-      if (!mask) {
-        throw std::runtime_error("--seed-coverage " + options.seedCoverage + ": layer masks, comma separated");
-      }
-      masks.push_back(*mask);
-    }
-    printSeedCoverage(*truth, comparison, masks);
-  }
 
   std::vector<IterationSettings> settings;
   for (std::uint32_t iteration = 0; iteration < workflow::iterationCount(param); ++iteration) {
@@ -2286,8 +2302,11 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     throw std::runtime_error("--dram: the memory controllers' counters (amd_umc) cannot be opened");
   }
   if (device) {
-    if (options.funnel || options.digestStages || !options.fitInputs.empty() || !options.trace.empty()) {
-      throw std::runtime_error("--funnel, --digest-stages, --fit-inputs and --trace observe the host tracker: not with a GPU backend");
+    const auto given = [](const std::string& path) { return !path.empty(); };
+    for (const auto& [name, asked] : {std::pair{"--funnel", options.funnel}, std::pair{"--digest-stages", options.digestStages}, std::pair{"--fit-inputs", given(options.fitInputs)}, std::pair{"--trace", given(options.trace)}, std::pair{"--track-selection-candidates", given(options.trackSelectionCandidates)}, std::pair{"--follow-steps", given(options.followSteps)}, std::pair{"--follow-stops", options.followStops}, std::pair{"--join-study", given(options.joinStudy)}, std::pair{"--complete-anatomy", options.completeAnatomy}, std::pair{"--seeding-real", given(options.seedingReal)}, std::pair{"--cluster-judge-tof-rows", given(options.clusterJudgeTofRows)}, std::pair{"--legs-out", given(options.legsOut)}, std::pair{"--fakes-out", given(options.fakesOut)}, std::pair{"--row-rate", given(options.rowRate)}, std::pair{"--clones-out", given(options.clonesOut)}, std::pair{"--rows-out", given(options.rowsOut)}, std::pair{"--tof-rows", given(options.tofRows)}, std::pair{"--clone-joins", given(options.cloneJoins)}, std::pair{"--breakdown", given(options.breakdown)}, std::pair{"--breakdown-particles", given(options.breakdownParticles)}, std::pair{"--material-check", options.materialCheck}}) {
+      if (asked) {
+        throw std::runtime_error(std::format("{} observes the host tracker's run: not with a GPU backend", name));
+      }
     }
   } else if (options.hostReference) {
     throw std::runtime_error("--host-reference compares a GPU backend's tracks with the host's: it needs --backend cuda or hip");
@@ -2342,7 +2361,56 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   if (options.verticesOnly && (!truth || device || !param.seedingVertexer)) {
     throw std::runtime_error("--seeding-vertices-only needs the MC truth, the host and GTRKReco<DET>.seedingVertexer");
   }
-  if (options.digestStages || !options.fitInputs.empty() || options.funnel) {
+  if (device && !options.followedTracks.empty()) {
+    throw std::runtime_error("--followed-tracks runs on the host");
+  }
+  const auto readModel = [](const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    std::vector<char> onnx{std::istreambuf_iterator<char>{file}, {}};
+    if (onnx.empty()) {
+      throw std::runtime_error("cannot read " + path);
+    }
+    return onnx;
+  };
+  if (!options.judgeModels.empty() && options.followedTracks.empty()) {
+    throw std::runtime_error("--judge-models needs --followed-tracks");
+  }
+  // Before a recorder opens its files.
+  if (!options.resumeState.empty() && (!options.followedTracks.empty() || !options.clusterJudgeTofRows.empty() || !options.trackSelectionCandidates.empty() || !options.legsOut.empty())) {
+    throw std::runtime_error("--resume-state would leave the saved iterations out of --followed-tracks, --cluster-judge-tof-rows, --track-selection-candidates and --legs-out");
+  }
+  std::optional<study::FollowedTrackStudy<Det>> followedTrackStudy;
+  if (!options.followedTracks.empty()) {
+    if (!truth) {
+      throw std::runtime_error("--followed-tracks needs the MC truth");
+    }
+    std::vector<study::Judge> judges;
+    judges.reserve(options.judgeModels.size());
+    for (const auto& path : options.judgeModels) {
+      judges.push_back({.name = std::filesystem::path{path}.stem().string(), .model = loadTrackSelectionModel(readModel(path), kNClusterJudgeInputs<Det>)});
+    }
+    tracker.observeFollowedInputs(true);
+    tracker.observeTrimVersions(options.trimVersions || !judges.empty());
+    followedTrackStudy.emplace(options.followedTracks, *truth, comparison, options.trimVersions, std::move(judges));
+  }
+  if (!param.mlClusterJudge.empty() && (options.completeAnatomy || options.funnel || !options.followSteps.empty() || options.followStops)) {
+    throw std::runtime_error("--complete-anatomy, --funnel, --follow-steps and --follow-stops replay the follow and its trim: not with GTRKReco<DET>.mlClusterJudge");
+  }
+  if (!options.clusterJudgeTofRows.empty()) {
+    if (param.mlClusterJudge.empty() || Detector<Det>::inactiveLayers == 0U || !truth || options.repeat != 1U) {
+      throw std::runtime_error("--cluster-judge-tof-rows writes one run of a detector with inactive layers: GTRKReco<DET>.mlClusterJudge, the MC truth and -n 1");
+    }
+    const auto recorder = std::make_shared<study::JudgedRowRecorder<Det>>(options.clusterJudgeTofRows, *truth);
+    tracker.setJudgedRowObserver([recorder](const cluster_judge::JudgedInactiveRow<Det>& judged) { (*recorder)(judged); });
+  }
+  std::optional<study::TrackSelectionStudy<Det>> trackSelectionStudy;
+  if (!options.trackSelectionCandidates.empty()) {
+    if (!truth) {
+      throw std::runtime_error("--track-selection-candidates needs the MC truth");
+    }
+    trackSelectionStudy.emplace(options.trackSelectionCandidates, *truth, comparison);
+  }
+  if (options.digestStages || !options.fitInputs.empty() || options.funnel || trackSelectionStudy) {
     tracker.setSliceObserver([&](const Controller& observed, const Controller::SliceObservation& slice) {
       if (options.digestStages) {
         printStageDigests<Det>(slice);
@@ -2352,6 +2420,9 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
       }
       if (funnel) {
         funnel->observeSlice(observed, slice);
+      }
+      if (trackSelectionStudy) {
+        trackSelectionStudy->observeSlice(slice.iteration, observed.used());
       }
     });
   }
@@ -2393,9 +2464,6 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     }
     if (!options.anatomyFollowLoss.empty()) {
       completeAnatomy->keepFollowLoss();
-    }
-    if (options.anatomyRetry) {
-      completeAnatomy->keepRetry();
     }
     if (!options.anatomyPairLoss.empty()) {
       if (options.hits.empty()) {
@@ -2471,7 +2539,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   }
   // The looper tag's edges of a run, for --legs-out: each with its iteration.
   std::vector<std::pair<std::uint32_t, typename LooperTag<Det>::Edge>> looperEdges;
-  if (kWorkCounters || options.funnel || completeAnatomy || studies.active() || seedingReal || !options.legsOut.empty()) {
+  if (kWorkCounters || options.funnel || completeAnatomy || studies.active() || seedingReal || !options.legsOut.empty() || trackSelectionStudy || followedTrackStudy) {
     tracker.setIterationObserver([&](const Controller& observed, const Controller::IterationObservation& iteration) {
       if (!options.legsOut.empty()) {
         // A run's iterations come in order: an earlier one begins the next run.
@@ -2491,12 +2559,12 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
         const auto& summary = *iteration.summary;
         seedingReal->observeReal(iteration.tracks->view(), iteration.trackOffset, iteration.tracks->size(), iteration.used, summary.roads);
         double seconds = 0.;
-        for (const auto phase : {profile::Phase::kSlices, profile::Phase::kRoads, profile::Phase::kSelection, profile::Phase::kRefit, profile::Phase::kFollow}) {
+        for (const auto phase : {profile::Phase::kSlices, profile::Phase::kRoads, profile::Phase::kTrackSelection, profile::Phase::kRefit, profile::Phase::kFollow}) {
           seconds += summary.seconds(phase);
         }
         static_cast<void>(seedingReal->endPass(settings[iteration.iteration], {.seconds = seconds}, std::cout, &seedingRealJson));
       }
-      studies.observe(iteration, observed.iteration(iteration.iteration), frame, tracking, *material, propagator);
+      studies.observe(iteration, observed.iteration(iteration.iteration), frame, tracking, propagator);
       if (studies.join) {
         studies.join->observe(iteration, observed, frame, tracking, propagator);
       }
@@ -2529,6 +2597,12 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
       }
       if (funnel) {
         funnel->observeIteration(observed, iteration);
+      }
+      if (trackSelectionStudy) {
+        trackSelectionStudy->observe(iteration, observed.iteration(iteration.iteration), frame, tracking);
+      }
+      if (followedTrackStudy) {
+        followedTrackStudy->observe(iteration, observed.iteration(iteration.iteration), frame, tracking, propagator, *studyArena);
       }
     });
   }
@@ -2581,7 +2655,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     if (!truth) {
       throw std::runtime_error("--seeding-strategy needs the MC truth");
     }
-    return seedingStrategy<Det>(options, tracker, frame, *truth, comparison, settings, input.beamLine, input.vertices, blocksPerSlice, *pool, tracking, *material, propagator);
+    return seedingStrategy<Det>(options, tracker, frame, *truth, comparison, settings, input.beamLine, input.vertices, blocksPerSlice, modelDigest, *pool, tracking, propagator);
   }
   const bool deviceVertexing = vertexing && device;
   bool referenceSame = true;
@@ -2590,10 +2664,10 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   // observers, which would miss its iterations. Its conditions hold the run's
   // vertices, the dump's or the seeding vertexer's (the same on the host every
   // run), so a resumed run reads it after its vertexing.
-  if (!options.saveState.empty() && (options.stateIterations == 0U || options.stateIterations > settings.size() || !options.resumeState.empty())) {
-    throw std::runtime_error("--save-state needs --state-iterations between 1 and the configuration's iterations, and no --resume-state");
+  if (!options.saveState.empty() && (options.stateIterations == 0U || options.stateIterations >= settings.size() || !options.resumeState.empty())) {
+    throw std::runtime_error("--save-state needs --state-iterations of at least 1 and fewer than the configuration's iterations, and no --resume-state");
   }
-  const auto checkpointConditionsOf = [&](std::span<const SeedingVertex> vertices) { return checkpointConditions(input.beamLine, vertices, blocksPerSlice); };
+  const auto checkpointConditionsOf = [&](std::span<const SeedingVertex> vertices) { return checkpointConditions(input.beamLine, vertices, blocksPerSlice, modelDigest); };
   std::optional<typename Controller::Checkpoint> resumeFrom;
   if (!options.resumeState.empty() && (device || kWorkCounters || options.funnel || completeAnatomy || studies.active() || seedingReal || options.digestStages || !options.fitInputs.empty() || options.vertexStudy || options.verticesOnly)) {
     throw std::runtime_error("--resume-state runs the host tracker without observers");
@@ -2642,16 +2716,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     funnel.reset();
     vertexStudy.reset();
     if (options.vertexStudy && last) {
-      vertexStudy.emplace(frame, truth->rows, truth->particles, 0U, param.seedingVertexerMinPtGeV, comparison, workflow::seedingVertexerSettings(param),
-                          typename study::SeedingVertexStudy<Det, Controller>::Settings{
-                            .windowUM = param.seedingVertexerWindowUM,
-                            .claimUM = param.seedingVertexerClaimUM,
-                            .minContributors = static_cast<std::uint32_t>(param.seedingVertexerMinContributors),
-                            .significance = param.seedingVertexerSignificance,
-                            .maxChi2RZ = param.seedingVertexerMaxChi2RZ,
-                            .dcaNSigma = param.windowNSigma,
-                          },
-                          threads);
+      vertexStudy.emplace(frame, truth->rows, truth->particles, 0U, comparison, param, threads);
       vertexStudy->setBeamLine(input.beamLine.x, input.beamLine.y);
       if (!options.vertexPrior.empty()) {
         vertexStudy->setPriorVertices(options.vertexPrior);
@@ -2745,6 +2810,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
         if (last) {
           // The host's list on the same frame, against the device's.
           auto host = vertexing->find(frame, bounds, blocksPerSlice);
+          vertexing->endTimeframe(); // the result is a copy
           if (host.status != StageStatus::kComplete) {
             throw std::runtime_error(std::format("the host's seeding-vertex pass failed with status {}", static_cast<std::int32_t>(host.status)));
           }
@@ -2933,7 +2999,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
       writeLegs<Det>(options.legsOut, *result.store, *truth, frame, tracking, propagator, *particleChains, looperEdges);
     }
     if (truth && last) {
-      writeTruthStudies<Det>(options, *result.store, *truth, comparison, frame, tracking, propagator, studies.followed, [&](std::uint32_t iteration) -> const IterationParameters<Det>& { return tracker.iteration(iteration); }, [&](std::uint64_t id, std::uint32_t iteration) { return funnel ? funnel->stages(id, iteration) : std::nullopt; }, [&](std::uint32_t iteration, std::span<const std::uint32_t> rows) { return funnel ? funnel->recordChi2(iteration, rows) : std::nullopt; }, *studyArena);
+      writeTruthStudies<Det>(options, *result.store, *truth, comparison, frame, tracking, propagator, studies.taken, [&](std::uint32_t iteration) -> const IterationParameters<Det>& { return tracker.iteration(iteration); }, [&](std::uint64_t id, std::uint32_t iteration) { return funnel ? funnel->stages(id, iteration) : std::nullopt; }, [&](std::uint32_t iteration, std::span<const std::uint32_t> rows) { return funnel ? funnel->recordChi2(iteration, rows) : std::nullopt; }, *studyArena);
       if (studies.join) {
         for (const auto& line : studies.join->summary()) {
           std::cout << line << '\n';
@@ -2992,7 +3058,6 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
         return std::pair{stages->longest[static_cast<std::uint32_t>(study::FunnelStage::kRoads)], static_cast<std::int32_t>(stages->fitLoss)};
       });
       completeAnatomy->printRecordLosses();
-      completeAnatomy->printRetry();
       if (!options.anatomyBeamLine.empty()) {
         completeAnatomy->writeBeamLine(options.anatomyBeamLine);
       }
@@ -3077,12 +3142,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   }
 
   if (seedingReal && !options.seedingParticles.empty()) {
-    std::ofstream particles(options.seedingParticles);
-    seedingReal->writeParticles(particles);
-    particles.close();
-    if (!particles) {
-      throw std::runtime_error("cannot write " + options.seedingParticles);
-    }
+    seedingReal->writeParticles(options.seedingParticles);
   }
   const bool same = std::ranges::all_of(digests, [&](std::uint64_t digest) { return digest == digests.front(); });
   std::vector<double> warm{walls.begin() + (walls.size() > 1U ? 1 : 0), walls.end()};

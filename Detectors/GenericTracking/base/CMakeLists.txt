@@ -11,12 +11,10 @@
 
 # The base: what includes no tracking code -- the geometry and time model
 # (Base/, the detectors' layouts in Detectors/), the particle species, the
-# bounded allocator, the SoA columns, the host algorithms, the lanes, the
-# portable math and the capacity estimator. Header code but for the three
-# sources; host only.
+# bounded allocator, the SoA columns, the host algorithms, the lanes and the
+# portable math. Header code but for the two sources; host only.
 o2_add_library(GTrkBase
                SOURCES src/BoundedAllocator.cxx
-                       src/CapacityEstimator.cxx
                        src/LayerEnvelopes.cxx
                PUBLIC_LINK_LIBRARIES O2::GPUCommon O2::CommonConstants
                TARGETVARNAME targetName)

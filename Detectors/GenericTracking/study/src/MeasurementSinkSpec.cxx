@@ -26,14 +26,18 @@
 #include "GenericTracking/Tracking/LinkMaterial.h"
 #include "GenericTracking/Tracking/MeasurementGridBuilder.h"
 #include "GenericTracking/Tracking/PairCut.h"
+#include "GenericTracking/Tracking/RoadFit.h"
 #include "GenericTracking/Tracking/SeedingVertexPass.h"
 #include "GenericTracking/Tracking/SlicePlan.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
+#include "GenericTracking/Tracking/TrackSelection.h"
 #include "GenericTracking/Tracking/TrackStore.h"
 #include "GenericTracking/Tracking/Tracker.h"
 #include "GenericTracking/Workflow/BeamLine.h"
 #include "GenericTracking/Workflow/DataSpecs.h"
 #include "GenericTracking/Workflow/GridConfig.h"
+#include "GenericTracking/Workflow/MaterialLUT.h"
+#include "GenericTracking/Workflow/ModelConditions.h"
 #include "GenericTracking/Workflow/RecoParam.h"
 #include "GenericTracking/Workflow/TrackingInterface.h"
 #include "GenericTracking/WorkflowITSMFT/ConditionsITSMFT.h"
@@ -47,6 +51,7 @@
 #include "GenericTracking/Study/SeedingVertexQA.h"
 #include "GenericTracking/Study/StageFunnel.h"
 #include "GenericTracking/Study/StateTruth.h"
+#include "GenericTracking/Study/StudyHelpers.h"
 #include "GenericTracking/Study/TrackComparison.h"
 #include "GenericTracking/Study/TrackPulls.h"
 #include "GenericTracking/Study/TrackingInput.h"
@@ -103,17 +108,26 @@
 
 using namespace o2::framework;
 
+// The sink is compiled once per detector, which GTRK_SINK_DETECTOR names
+// (CMakeLists.txt).
+#ifndef GTRK_SINK_DETECTOR
+#error "GTRK_SINK_DETECTOR names the sink's detector"
+#endif
+
+namespace o2::gtrk
+{
+extern template class Tracker<detectors::GTRK_SINK_DETECTOR>;
+} // namespace o2::gtrk
+
 namespace o2::gtrk::study
 {
+
+extern template class TruthStudies<detectors::GTRK_SINK_DETECTOR>;
 
 namespace
 {
 
-// The sink is compiled once per detector, which GTRK_SINK_DETECTOR names
-// (CMakeLists.txt): everything below is bound to it through this one alias.
-#ifndef GTRK_SINK_DETECTOR
-#error "GTRK_SINK_DETECTOR names the sink's detector"
-#endif
+// Everything below is bound to the sink's detector through this one alias.
 using Det = detectors::GTRK_SINK_DETECTOR;
 /// ALICE 3's tracker, with or without its TOF layers: TRK's and FT3's MC files.
 constexpr bool kAlice3Tracker = std::is_same_v<Det, detectors::TRKFT3> || std::is_same_v<Det, detectors::TRKFT3TOF>;
@@ -158,7 +172,6 @@ struct TrackletRunSummary {
   std::uint32_t maxPerSource = 0U;
   std::uint32_t trackletHighWater = 0U;
   std::uint32_t stagingHighWater = 0U;
-  std::uint32_t stagingPredictionMisses = 0U;
   std::size_t poolHighWater = 0U;
   std::array<std::uint64_t, nLinks<Det>> truePairs{};
   std::array<std::uint64_t, nLinks<Det>> truePairsKept{};
@@ -262,16 +275,6 @@ struct TrueChain {
   return chains;
 }
 
-template <std::size_t N>
-[[nodiscard]] std::size_t binOf(Scalar value, const std::array<Scalar, N>& edges)
-{
-  const auto upper = std::ranges::upper_bound(edges, value);
-  if (upper == edges.begin()) {
-    return 0U;
-  }
-  return std::min<std::size_t>(static_cast<std::size_t>(upper - edges.begin() - 1), N - 2U);
-}
-
 /// One MC-true kept triplet's curvature pull and relative residual, overall
 /// and in its particle's pT bin.
 /// \a relativeResidual NaN: none, the MC curvature being 0 (zero field).
@@ -279,8 +282,8 @@ void addCurvaturePull(TrackletRunSummary& summary, Scalar pt, double pull, doubl
 {
   summary.curvaturePullSum += pull;
   summary.curvaturePullSum2 += pull * pull;
-  summary.curvaturePullSumByPt[binOf(pt, kPtEdges)] += pull;
-  summary.curvaturePullSum2ByPt[binOf(pt, kPtEdges)] += pull * pull;
+  summary.curvaturePullSumByPt[clampedBin(kPtEdges, pt, kPtBins)] += pull;
+  summary.curvaturePullSum2ByPt[clampedBin(kPtEdges, pt, kPtBins)] += pull * pull;
   if (std::isfinite(relativeResidual)) {
     summary.curvatureResidualSum2 += relativeResidual * relativeResidual;
     ++summary.curvatureResiduals;
@@ -442,16 +445,6 @@ std::vector<TrueCrossingReport> trueAnatomy(const Frame& frame, const LinkMateri
 constexpr std::array<double, 6> kKinkEdges{0., 1., 2., 3., 5., 10.};
 constexpr double kHardKink = 5.;
 constexpr double kTailKink = 3.;
-[[nodiscard]] std::size_t kinkBin(double kink)
-{
-  std::size_t bin = 0U;
-  for (std::size_t i = 1; i < kKinkEdges.size(); ++i) {
-    if (kink >= kKinkEdges[i]) {
-      bin = i;
-    }
-  }
-  return bin;
-}
 [[nodiscard]] std::string kinkBinsLine(std::span<const std::uint64_t> counts)
 {
   std::string line;
@@ -647,10 +640,10 @@ void reportLostPairs(const Frame& frame, const IterationParameters<Det>& paramet
         ++notTaken;
         continue;
       }
-      const auto ptBin = binOf(truth.pt, kPtEdges);
+      const auto ptBin = clampedBin(kPtEdges, truth.pt, kPtBins);
       ++pairsByKind[kind];
       ++pairsByPt[ptBin];
-      ++originAll[binOf(truth.originR, kOriginEdges)];
+      ++originAll[clampedBin(kOriginEdges, truth.originR, originAll.size())];
       if (pairKept[pair]) {
         ++keptByPt[ptBin];
         continue;
@@ -661,17 +654,6 @@ void reportLostPairs(const Frame& frame, const IterationParameters<Det>& paramet
       const auto verdict = pairCutLoss(frame, parameters, beamLine, truth.link, sourceIndex, targetIndex);
       const auto reason = verdict.loss == PairLoss::kElsewhere ? lossPastCut(ends, truth.link) : verdict.loss;
       const auto& terms = verdict.terms;
-      const auto pullBin = [&](double pull, auto& histogram) {
-        std::size_t at = 0U;
-        for (std::size_t bin = kPullEdges.size(); bin-- > 0U;) {
-          if (pull >= kPullEdges[bin]) {
-            at = bin;
-            break;
-          }
-        }
-        ++histogram[at];
-        return at;
-      };
       if (reason == PairLoss::kTime) {
         // How many of the source's boxes apart the two start.
         const auto sourceRow = frame.measurement(sourceIndex);
@@ -679,11 +661,13 @@ void reportLostPairs(const Frame& frame, const IterationParameters<Det>& paramet
         const auto ticks = std::lround((static_cast<double>(targetRow.timePS) - static_cast<double>(sourceRow.timePS)) / static_cast<double>(sourceRow.widthPS));
         ++timeTicksByLayer[from][static_cast<std::size_t>(std::clamp<std::int64_t>(ticks, -3, 3) + 3)];
       } else if (reason == PairLoss::kCurvature) {
-        ++originCurvature[binOf(truth.originR, kOriginEdges)];
-        const auto pullAt = pullBin((static_cast<double>(terms.curvature) - static_cast<double>(terms.bound)) / std::sqrt(static_cast<double>(terms.varCurvature)), curvaturePulls);
+        ++originCurvature[clampedBin(kOriginEdges, truth.originR, originCurvature.size())];
+        const auto pullAt = clampedBin(kPullEdges, (static_cast<double>(terms.curvature) - static_cast<double>(terms.bound)) / std::sqrt(static_cast<double>(terms.varCurvature)), kPullEdges.size());
+        ++curvaturePulls[pullAt];
         lostSpatial.push_back({.pair = pair, .pullBin = pullAt, .reason = reason});
       } else if (reason == PairLoss::kLongitudinal) {
-        const auto pullAt = pullBin(std::sqrt(static_cast<double>(terms.collinearity2) / static_cast<double>(terms.varCollinearity)), longitudinalPulls);
+        const auto pullAt = clampedBin(kPullEdges, std::sqrt(static_cast<double>(terms.collinearity2) / static_cast<double>(terms.varCollinearity)), kPullEdges.size());
+        ++longitudinalPulls[pullAt];
         lostSpatial.push_back({.pair = pair, .pullBin = pullAt, .reason = reason});
       }
       ++byKind[kind][static_cast<std::size_t>(reason)];
@@ -746,13 +730,7 @@ void reportLostPairs(const Frame& frame, const IterationParameters<Det>& paramet
       for (const auto& spatial : lostSpatial) {
         rowsOf[truePairs[spatial.pair].particle];
       }
-      for (Frame::Index row = 0U; row < frame.size() && row < rows.size(); ++row) {
-        for (std::uint8_t i = 0; i < rows[row].count; ++i) {
-          if (const auto found = rowsOf.find(rows[row].particles[i]); found != rowsOf.end()) {
-            found->second.push_back(row);
-          }
-        }
-      }
+      fillRowsOf(rows, rowsOf);
       std::unordered_map<std::uint64_t, std::vector<TrueCrossingReport>> reportsOf;
       for (auto& [id, particleRows] : rowsOf) {
         reportsOf[id] = trueAnatomy(frame, *scattering, bzKiloGauss, crossings(id, particleRows), material);
@@ -881,8 +859,7 @@ class StageTruth
       mScattering{&scattering},
       mMaterial{material},
       mCrossings{&crossings},
-      mUsed(tracker.used().begin(), tracker.used().end()),
-      mInitialPredictionMisses{tracker.stagingPredictionMisses()}
+      mUsed(tracker.used().begin(), tracker.used().end())
   {
     auto& summary = mSummary;
     for (const auto& pair : allPairs) {
@@ -893,7 +870,7 @@ class StageTruth
     const auto& truePairs = mTruePairs;
     for (const auto& pair : truePairs) {
       ++summary.truePairs[pair.link];
-      ++summary.truthBreakdown[pair.link][binOf(pair.pt, kPtEdges)][binOf(pair.cotTheta, kCotThetaEdges)];
+      ++summary.truthBreakdown[pair.link][clampedBin(kPtEdges, pair.pt, kPtBins)][clampedBin(kCotThetaEdges, pair.cotTheta, kCotThetaBins)];
     }
     // Every MC-true triplet, as the indices of its two pairs, one particle's,
     // in truePairs.
@@ -977,7 +954,7 @@ class StageTruth
       const auto found = std::ranges::lower_bound(truePairs, key, {}, &TruePair::key);
       if (found != truePairs.end() && found->key == key) {
         ++summary.truePairsKept[link];
-        ++summary.truthBreakdownKept[link][binOf(found->pt, kPtEdges)][binOf(found->cotTheta, kCotThetaEdges)];
+        ++summary.truthBreakdownKept[link][clampedBin(kPtEdges, found->pt, kPtBins)][clampedBin(kCotThetaEdges, found->cotTheta, kCotThetaBins)];
         pairKept[static_cast<std::size_t>(found - truePairs.begin())] = true;
       }
     }
@@ -1008,7 +985,7 @@ class StageTruth
       }
       ++summary.trueTripletsKept;
       summary.trueTripletsKinked += kinkedTriplet ? 1U : 0U;
-      ++summary.trueTripletsKeptByPt[binOf(firstPair->pt, kPtEdges)];
+      ++summary.trueTripletsKeptByPt[clampedBin(kPtEdges, firstPair->pt, kPtBins)];
       const auto trueIndex = trueTripletIndex(static_cast<std::size_t>(firstPair - truePairs.begin()), static_cast<std::size_t>(secondPair - truePairs.begin()));
       if (trueIndex < trueTriplets.size()) {
         trueTripletStates[trueIndex] = {.kept = true, .level = tripletView.level[i]};
@@ -1088,7 +1065,6 @@ class StageTruth
     const auto& scattering = *mScattering;
     const auto* material = mMaterial;
     const auto vertexSource = parameters.vertexSource;
-    const auto initialPredictionMisses = mInitialPredictionMisses;
     auto& summary = mSummary;
     if (vertexSource == VertexSource::kBeamLine) {
       reportLostPairs(frame, parameters, beamLine, truePairs, pairKept, rows, crossings, &scattering, mBzKiloGauss, settings.windows.minPtGeV, material);
@@ -1102,8 +1078,8 @@ class StageTruth
         continue;
       }
       const auto& ab = truePairs[trueTriplets[firstTriplet].first];
-      const auto ptBin = binOf(ab.pt, kPtEdges);
-      const auto cotBin = binOf(ab.cotTheta, kCotThetaEdges);
+      const auto ptBin = clampedBin(kPtEdges, ab.pt, kPtBins);
+      const auto cotBin = clampedBin(kCotThetaEdges, ab.cotTheta, kCotThetaBins);
       ++summary.trueNeighboursTripletsKept;
       ++summary.trueNeighboursTripletsKeptByPt[ptBin];
       ++summary.trueNeighboursTripletsKeptByCot[cotBin];
@@ -1157,14 +1133,13 @@ class StageTruth
     for (const auto& [first, second] : trueTriplets) {
       if (pairKept[first] && pairKept[second]) {
         ++summary.trueTripletsPairsKept;
-        ++summary.trueTripletsPairsKeptByPt[binOf(truePairs[first].pt, kPtEdges)];
+        ++summary.trueTripletsPairsKeptByPt[clampedBin(kPtEdges, truePairs[first].pt, kPtBins)];
       }
     }
     summary.tripletHighWater = tracker.tripletHighWater();
     summary.neighbourHighWater = tracker.neighbourHighWater();
     summary.trackletHighWater = tracker.trackletHighWater();
     summary.stagingHighWater = tracker.stagingHighWater();
-    summary.stagingPredictionMisses = tracker.stagingPredictionMisses() - initialPredictionMisses;
     summary.poolHighWater = tracker.memoryHighWater();
 
     const auto label = fmt::format("iteration {}, {}", mIteration, vertexSource == VertexSource::kBeamLine ? "beam line" : (vertexSource == VertexSource::kNone ? "no origin" : "seeding-vertex list"));
@@ -1177,8 +1152,8 @@ class StageTruth
     LOGP(info, "  halo {} ps", observed.summary->haloPS);
     LOGP(info,
          "  arena/staging high-water {} / {} records ({:.1f} / {:.1f} MB), "
-         "pool {:.1f} MB, {} staging prediction misses",
-         summary.trackletHighWater, summary.stagingHighWater, static_cast<double>(std::size_t{summary.trackletHighWater} * kTrackletBytes) / 1.e6, static_cast<double>(std::size_t{summary.stagingHighWater} * kTrackletBytes) / 1.e6, static_cast<double>(summary.poolHighWater) / 1.e6, summary.stagingPredictionMisses);
+         "pool {:.1f} MB",
+         summary.trackletHighWater, summary.stagingHighWater, static_cast<double>(std::size_t{summary.trackletHighWater} * kTrackletBytes) / 1.e6, static_cast<double>(std::size_t{summary.stagingHighWater} * kTrackletBytes) / 1.e6, static_cast<double>(summary.poolHighWater) / 1.e6);
     LOGP(info, "  accepted per source, max {}: {}", summary.maxPerSource, histogramText(summary.countHistogram));
     std::uint64_t trueTotal = 0U;
     std::uint64_t trueKept = 0U;
@@ -1284,8 +1259,7 @@ class StageTruth
   const LinkMaterial<Det>* mScattering;
   const o2::base::MatLayerCylSet* mMaterial;
   const TrueCrossings* mCrossings;
-  std::vector<std::uint8_t> mUsed; ///< the mask the iteration read
-  std::uint32_t mInitialPredictionMisses;
+  std::vector<std::uint8_t> mUsed;  ///< the mask the iteration read
   std::vector<TruePair> mTruePairs; ///< above pT_min, on free clusters
   std::vector<std::pair<std::size_t, std::size_t>> mTrueTriplets;
   std::vector<std::pair<std::size_t, std::size_t>> mTrueChains;
@@ -1637,23 +1611,52 @@ void reportTrueRoadChi2(const Frame& frame, const RecoSettings& param, const Con
   }
 }
 
+using RoadRecord = RoadRowsFit<Det, false, false, false>::Record;
+
+/// The record the road fit stage makes of the road of \a rows, innermost
+/// first (`RoadRowsFit`, its shorter fits of a refused road included); none
+/// where it refuses it.
+std::optional<RoadRecord> roadRecord(const IterationParameters<Det>& parameters, const Propagator& propagator, const TrackingGeometry<Det>& tracking, const Frame& frame, std::span<const std::uint32_t> rows)
+{
+  struct {
+    std::optional<RoadRecord> record;
+    void emit(const RoadRecord& one) { record = one; }
+  } emitter;
+  withRoadFitVariant(parameters, [&]<bool BeamLine, bool LastStepAllowance, bool Size>(std::bool_constant<BeamLine>, std::bool_constant<LastStepAllowance>, std::bool_constant<Size>) {
+    const RoadRowsFit<Det, BeamLine, LastStepAllowance, Size> fit{&parameters, &frame, &tracking, propagator};
+    fit(rows.data(), static_cast<std::uint32_t>(rows.size()), emitter);
+  });
+  return emitter.record;
+}
+
+/// Whether the track selection's quality order has \a lhs before \a rhs.
+bool outranks(const RoadRecord& lhs, const RoadRecord& rhs)
+{
+  const auto keyOf = [](const RoadRecord& one) { return track_selection::qualityKey(one.count, static_cast<std::uint8_t>(one.kinks + one.allowance), one.score); };
+  if (keyOf(lhs) != keyOf(rhs)) {
+    return keyOf(lhs) < keyOf(rhs);
+  }
+  return track_selection::compareKeys(track_selection::sortedKey(lhs.clusters, lhs.count), track_selection::sortedKey(rhs.clusters, rhs.count)) < 0;
+}
+
 /// Where the fakes go wrong, under the comparison's rule (TrackComparison.h:
 /// the label is the particle most clusters carry, one cluster without it
 /// makes a fake), by the track's layers -- every layer, the innermost four,
 /// the outermost four, other -- and, for the fakes with one wrong cluster, by
 /// what the label's own cluster on that layer could have made of it: none
-/// there (the particle ended before the layer, or skipped it), or there, and
-/// the track with it in place of the wrong one refitted as the road fit:
-/// whether it passes the road cut, and whether it would have outranked the
-/// fake in the selection (fewer kinks, then the lower outward chi2). A
-/// passing alternative that outranks the fake never reached the selection,
-/// so the label's stage record says where its chain was lost (the fake's
+/// there (the particle ended before the layer, or skipped it), or there. A
+/// wrong cluster the follow took was no road's; else the track's road, its
+/// rows without the follow's, is judged against the same with the label's
+/// cluster in place of the wrong one, as the road fit stage makes their
+/// records (`roadRecord`) and the selection ranks them (`outranks`; where a
+/// learned selection ranks, the order it starts from). An alternative the
+/// stage takes and that outranks the fake never reached the selection, so the
+/// label's stage record says where its chain was lost (the fake's
 /// iteration's, in the tracker's own run: \a funnel; none for a label not
-/// findable by the funnel's rule); one
-/// that ranks below it was beaten by the wrong cluster on chi2. Also the
-/// refit's chi2 per degree of freedom of the good tracks against the fakes',
-/// for what a cut on it would reach.
-void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<const TruthRow> rows, const ParticleTable& particles, const Funnel* funnel, const Controller& tracker, const TrackStore<Det>& tracks, const TrackingGeometry<Det>& tracking, const o2::base::MatLayerCylSet& material, const Propagator& propagator, const char* label)
+/// findable by the funnel's rule); one that ranks below it was beaten by the
+/// wrong cluster. Also the refit's chi2 per degree of freedom of the good
+/// tracks against the fakes', for what a cut on it would reach.
+void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<const TruthRow> rows, const ParticleTable& particles, const Funnel* funnel, const Controller& tracker, const TrackStore<Det>& tracks, const TrackingGeometry<Det>& tracking, const Propagator& propagator, const char* label)
 {
   constexpr auto kMaxClusters = maxChainLayers<Det>;
   constexpr std::size_t kClasses = 4U;
@@ -1715,15 +1718,7 @@ void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<
       ownRows.try_emplace(id);
     }
   }
-  for (Frame::Index row = 0U; row < frame.size(); ++row) {
-    const auto& truth = rows[row];
-    for (std::uint8_t p = 0; p < truth.count; ++p) {
-      const auto found = ownRows.find(truth.particles[p]);
-      if (found != ownRows.end()) {
-        found->second.push_back(row);
-      }
-    }
-  }
+  fillRowsOf(rows, ownRows);
 
   // The fakes with one wrong cluster, and the alternative with the label's own.
   struct ClassTally {
@@ -1732,19 +1727,20 @@ void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<
     std::uint64_t wrongSecondary = 0U;      ///< the wrong cluster carries no primary
     std::uint64_t holeEnded = 0U;           ///< the label has no cluster on the layer, nor beyond it
     std::uint64_t holeSkipped = 0U;         ///< none on the layer, some beyond
+    std::uint64_t followed = 0U;            ///< its own there, the wrong one taken by the follow
     std::uint64_t altFitFailed = 0U;
-    std::uint64_t altFailsCut = 0U;
-    std::uint64_t altAbove = 0U;                ///< passes and outranks the fake
-    std::uint64_t altBelow = 0U;                ///< passes and ranks below it
+    std::uint64_t altRefused = 0U;              ///< by the road fit stage's tests
+    std::uint64_t altAbove = 0U;                ///< taken and outranks the fake
+    std::uint64_t altBelow = 0U;                ///< taken and ranks below it
     std::array<std::uint64_t, 7> aboveLostAt{}; ///< tracklets, triplets, neighbours, roads, road cut, not lost, no record
     std::array<std::uint64_t, 3> noRecord{};    ///< of the last: a primary below the iteration's pT floor, a secondary, other
-    std::vector<float> belowGap;                ///< ranks below: the alternative's outward chi2 less the fake's
+    std::vector<float> belowGap;                ///< ranks below at equal clusters and kinks: the alternative's score less the fake's
   };
   std::array<ClassTally, kClasses> tally{};
   std::array<std::uint32_t, kMaxClusters> trackRows{};
   std::array<std::uint32_t, kMaxClusters> altRows{};
   for (const auto& fake : fakes) {
-    // Its layer rows, one per layer: the fits below are the tracker's.
+    // Its layer rows, one per layer.
     const auto count = tracks.layerRows(fake.track, trackRows);
     std::uint32_t wrong = 0U;
     std::uint32_t wrongRows = 0U;
@@ -1778,51 +1774,47 @@ void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<
       ++((labelLayers >> layer) == 0U ? t.holeEnded : t.holeSkipped);
       continue;
     }
+    // Its road, the rows between the follow's.
+    const std::uint32_t inward = view.addedInward[fake.track];
+    const std::uint32_t outward = view.addedOutward[fake.track];
+    if (wrong < inward || wrong >= count - outward) {
+      ++t.followed;
+      continue;
+    }
     const auto& parameters = tracker.iteration(view.iteration[fake.track]);
-    const auto n = static_cast<std::int32_t>(count);
-    const auto fitRows = [&](const std::uint32_t* chain) { return fitMeasurements(propagator, tracking, material, RowChain<Det>{.frame = &frame, .rows = chain}, n, kinkBudget(parameters)); };
-    const auto fakeFit = fitRows(trackRows.data());
-    const auto passes = [&](const TrackFitResult& fit) { return fit.status == PropagationStatus::kOk && fit.outwardChi2 <= roadChi2Cut(parameters, propagator, count, fit.outwardKinks); };
-    // The best alternative: a passing one with the lowest chi2, else the lowest.
-    std::optional<TrackFitResult> best;
+    const auto roadOf = [&](const std::array<std::uint32_t, kMaxClusters>& all) { return std::span<const std::uint32_t>{all}.subspan(inward, count - inward - outward); };
+    const auto fakeRecord = roadRecord(parameters, propagator, tracking, frame, roadOf(trackRows));
+    // The best alternative: the one the selection has first, of the ones the
+    // road fit stage takes; without any, whether a test refused one.
+    std::optional<RoadRecord> best;
+    bool refused = false;
     for (const auto row : own) {
       if (rows[row].layer != layer) {
         continue;
       }
       altRows = trackRows;
       altRows[wrong] = row;
-      const auto fit = fitRows(altRows.data());
-      if (fit.status != PropagationStatus::kOk) {
-        if (!best) {
-          best = fit;
-        }
-        continue;
-      }
-      const bool better = !best || best->status != PropagationStatus::kOk || (passes(fit) && !passes(*best)) || (passes(fit) == passes(*best) && fit.outwardChi2 < best->outwardChi2);
-      if (better) {
-        best = fit;
+      if (const auto record = roadRecord(parameters, propagator, tracking, frame, roadOf(altRows))) {
+        best = !best || outranks(*record, *best) ? record : best;
+      } else {
+        refused = refused || roadFitRefusal(parameters, propagator, tracking, o2::gtrk::detail::LinkSteps{}, frame, roadOf(altRows)) != FitRefusal::kPropagation;
       }
     }
-    if (!best || best->status != PropagationStatus::kOk) {
-      ++t.altFitFailed;
+    if (!best) {
+      ++(refused ? t.altRefused : t.altFitFailed);
       continue;
     }
-    if (!passes(*best)) {
-      ++t.altFailsCut;
-      continue;
-    }
-    const bool above = fakeFit.status != PropagationStatus::kOk || best->outwardKinks < fakeFit.outwardKinks || (best->outwardKinks == fakeFit.outwardKinks && best->outwardChi2 < fakeFit.outwardChi2);
-    if (!above) {
+    if (fakeRecord && !outranks(*best, *fakeRecord)) {
       ++t.altBelow;
-      if (fakeFit.status == PropagationStatus::kOk) {
-        t.belowGap.push_back(best->outwardChi2 - fakeFit.outwardChi2);
+      if (best->count == fakeRecord->count && best->kinks + best->allowance == fakeRecord->kinks + fakeRecord->allowance) {
+        t.belowGap.push_back(best->score - fakeRecord->score);
       }
       continue;
     }
     ++t.altAbove;
     std::size_t lostAt = 6U;
     if (const auto stage = funnel != nullptr ? funnel->stages(fake.label, view.iteration[fake.track]) : std::nullopt; stage.has_value()) {
-      lostAt = static_cast<std::size_t>(firstLoss(stage->longest, count, false));
+      lostAt = static_cast<std::size_t>(firstLoss(stage->longest, best->count, false));
     }
     ++t.aboveLostAt[lostAt];
     if (lostAt == 6U) {
@@ -1838,7 +1830,7 @@ void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<
   }
 
   const auto at = [](std::vector<float>& values, double q) { return values.empty() ? 0. : static_cast<double>(quantile(values, q)); };
-  LOGP(info, "fake anatomy, {}: the comparison's rule, by the track's layers; the one-wrong-cluster fakes by the label's own cluster on that layer", label);
+  LOGP(info, "fake anatomy, {}: the comparison's rule, by the track's layers; the one-wrong-cluster fakes by the label's own cluster on that layer{}", label, param.mlTrackSelectionModel.empty() ? "" : "; ranked by the quality order, not by the learned selection's score");
   for (std::size_t cls = 0; cls < kClasses; ++cls) {
     const auto good = tracksByClass[cls][0];
     const auto bad = tracksByClass[cls][1];
@@ -1858,14 +1850,15 @@ void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<
     if (t.oneWrong == 0U) {
       continue;
     }
-    const auto swaps = t.altFitFailed + t.altFailsCut + t.altAbove + t.altBelow;
+    const auto swaps = t.followed + t.altFitFailed + t.altRefused + t.altAbove + t.altBelow;
     auto& gap = tally[cls].belowGap;
     LOGP(info,
          "    one wrong cluster {} ({:.1f} % of the fakes): innermost {}, outermost {}, inside {}; it carries no primary {:.1f} %; the label has none on "
-         "that layer {} (ended before it {}, skipped it {}), its own there {}: with it the track fails to fit {}, fails the road cut {}, passes and "
-         "outranks the fake {} (its chain lost at tracklets {}, triplets {}, neighbours {}, roads {}, the road cut {}; not lost {}; no record {}: a "
-         "primary below the pT floor {}, a secondary {}, other {}), passes but ranks below the fake {} (the chi2 gap, 10/50/90 %: {:.2f}/{:.2f}/{:.2f})",
-         t.oneWrong, percent(t.oneWrong, bad), t.wrongAt[0], t.wrongAt[1], t.wrongAt[2], percent(t.wrongSecondary, t.oneWrong), t.holeEnded + t.holeSkipped, t.holeEnded, t.holeSkipped, swaps, t.altFitFailed, t.altFailsCut, t.altAbove, t.aboveLostAt[0], t.aboveLostAt[1], t.aboveLostAt[2], t.aboveLostAt[3], t.aboveLostAt[4], t.aboveLostAt[5], t.aboveLostAt[6], t.noRecord[0], t.noRecord[1], t.noRecord[2], t.altBelow, at(gap, 0.1), at(gap, 0.5), at(gap, 0.9));
+         "that layer {} (ended before it {}, skipped it {}), its own there {}: the wrong one taken by the follow {}; with its own the road fails to "
+         "fit {}, is refused by the road fit's tests {}, outranks the fake's {} (its chain lost at tracklets {}, triplets {}, neighbours {}, roads {}, "
+         "the road cut {}; not lost {}; no record {}: a primary below the pT floor {}, a secondary {}, other {}), ranks below it {} (the score's gap at "
+         "equal clusters and kinks, 10/50/90 %: {:.2f}/{:.2f}/{:.2f})",
+         t.oneWrong, percent(t.oneWrong, bad), t.wrongAt[0], t.wrongAt[1], t.wrongAt[2], percent(t.wrongSecondary, t.oneWrong), t.holeEnded + t.holeSkipped, t.holeEnded, t.holeSkipped, swaps, t.followed, t.altFitFailed, t.altRefused, t.altAbove, t.aboveLostAt[0], t.aboveLostAt[1], t.aboveLostAt[2], t.aboveLostAt[3], t.aboveLostAt[4], t.aboveLostAt[5], t.aboveLostAt[6], t.noRecord[0], t.noRecord[1], t.noRecord[2], t.altBelow, at(gap, 0.1), at(gap, 0.5), at(gap, 0.9));
   }
 }
 
@@ -1946,23 +1939,13 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
       rowsOf[id];
     }
   }
-  for (Frame::Index row = 0U; row < frame.size(); ++row) {
-    for (std::uint8_t i = 0; i < truthRows[row].count; ++i) {
-      if (const auto found = rowsOf.find(truthRows[row].particles[i]); found != rowsOf.end()) {
-        found->second.push_back(row);
-      }
-    }
-  }
+  fillRowsOf(truthRows, rowsOf);
+  // Every lacking cluster free: `kWhyFree` + the FunnelStage the chain was lost at.
   enum Why : std::uint8_t { kWhyBelowFloor,
                             kWhyTaken,
-                            kWhyFreeTracklets,
-                            kWhyFreeTriplets,
-                            kWhyFreeNeighbours,
-                            kWhyFreeRoads,
-                            kWhyFreeFit,
-                            kWhyFreeSelection,
-                            kWhyFreeLater,
-                            kWhys };
+                            kWhyFree };
+  constexpr std::size_t kWhyFreeLater = kWhyFree + static_cast<std::size_t>(FunnelStage::kFound);
+  constexpr std::size_t kWhys = kWhyFreeLater + 1U;
   constexpr std::array<const char*, kWhys> kWhyNames{"below the iteration's floors", "a lacking cluster taken by another track", "free, chain lost at tracklets", "free, at triplets", "free, at neighbours", "free, at roads", "free, at the road fit", "free, in the selection", "free, not in the funnel"};
   std::array<std::uint64_t, kWhys> whys{};
   std::array<std::array<std::uint64_t, 3>, kWhys> whysByPt{}; // below 0.3 GeV, 0.3-1, above 1
@@ -1991,13 +1974,6 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
   // The same by |z| of the crossing the kink shows at: the material between
   // the barrels depends on z (the services), the layer's band average does not.
   constexpr std::array<double, 4> kZEdges{0., 10., 20., std::numeric_limits<double>::infinity()};
-  const auto zBinOf = [&](double z) {
-    std::size_t zBin = 0U;
-    while (zBin + 2U < kZEdges.size() && std::abs(z) >= kZEdges[zBin + 1U]) {
-      ++zBin;
-    }
-    return zBin;
-  };
   std::array<std::array<std::array<std::uint64_t, kKinkEdges.size()>, kZEdges.size() - 1U>, kLayerSlots> kinkByScattererZ{};
   // Over the LUT's own theta0 along the path, and that path's mean x/X0.
   std::array<std::array<std::uint64_t, kKinkEdges.size()>, kLayerSlots> kinkPathByScatterer{};
@@ -2015,7 +1991,7 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
     const auto& list = goodTracks.at(id);
     const auto best = *std::ranges::max_element(list, {}, [&](std::uint32_t track) { return tracks.rows(track).size(); });
     const auto& particle = particles.at(id);
-    const auto ptBin = binOf(particle.pt, kTrackPtEdges);
+    const auto ptBin = clampedBin(kTrackPtEdges, particle.pt, kTrackPtBins);
     ++allLayerFound;
     ++allLayerByPt[ptBin];
     std::vector<TrueCrossingReport> reports;
@@ -2028,10 +2004,10 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
       for (const auto& report : reports) {
         if (std::isfinite(report.kinkPath)) {
           const auto slot = std::min(report.scatterer, kLayerSlots - 1U);
-          ++kinkPathByScatterer[slot][kinkBin(report.kinkPath)];
+          ++kinkPathByScatterer[slot][clampedBin(kKinkEdges, report.kinkPath, kKinkEdges.size())];
           pathX2X0Sum[slot] += report.pathX2X0;
           ++pathCount[slot];
-          const auto zBin = zBinOf(report.z);
+          const auto zBin = clampedBin(kZEdges, std::abs(report.z), kZEdges.size() - 1U);
           pathNormalSumZ[slot][zBin] += report.pathNormalX2X0;
           ++pathCountZ[slot][zBin];
         }
@@ -2041,8 +2017,8 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
           hardestAt = report.scatterer;
         }
         if (std::isfinite(report.kink)) {
-          ++kinkByScatterer[std::min(report.scatterer, kLayerSlots - 1U)][kinkBin(report.kink)];
-          ++kinkByScattererZ[std::min(report.scatterer, kLayerSlots - 1U)][zBinOf(report.z)][kinkBin(report.kink)];
+          ++kinkByScatterer[std::min(report.scatterer, kLayerSlots - 1U)][clampedBin(kKinkEdges, report.kink, kKinkEdges.size())];
+          ++kinkByScattererZ[std::min(report.scatterer, kLayerSlots - 1U)][clampedBin(kZEdges, std::abs(report.z), kZEdges.size() - 1U)][clampedBin(kKinkEdges, report.kink, kKinkEdges.size())];
         }
         if (report.offsetCM > kOffsetCM) {
           ++offByLayer[std::min(report.layer, kLayerSlots - 1U)];
@@ -2090,32 +2066,16 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
     const auto settings = workflow::iterationSettings(param, iteration);
     const double fullFloor = nLayers < settings.minPtGeVByClusters.size() ? settings.minPtGeVByClusters[nLayers] : 0.;
     const auto survived = funnel != nullptr ? funnel->stages(id, iteration) : std::nullopt;
-    Why why = kWhyFreeLater;
+    std::size_t why = kWhyFreeLater;
     if (static_cast<double>(particle.pt) < std::max(settings.windows.minPtGeV, fullFloor)) {
       why = kWhyBelowFloor;
     } else if (anyTaken) {
       why = kWhyTaken;
     } else if (survived.has_value()) {
-      switch (firstLoss(survived->longest, nLayers, false)) {
-        case FunnelStage::kTracklets:
-          why = kWhyFreeTracklets;
-          addLostPairs(*survived, trackletLostPairs, trackletLostNone);
-          break;
-        case FunnelStage::kTriplets:
-          why = kWhyFreeTriplets;
-          break;
-        case FunnelStage::kNeighbours:
-          why = kWhyFreeNeighbours;
-          break;
-        case FunnelStage::kRoads:
-          why = kWhyFreeRoads;
-          break;
-        case FunnelStage::kFit:
-          why = kWhyFreeFit;
-          break;
-        default:
-          why = kWhyFreeSelection;
-          break;
+      const auto lostAt = firstLoss(survived->longest, nLayers, false);
+      why = kWhyFree + static_cast<std::size_t>(lostAt);
+      if (lostAt == FunnelStage::kTracklets) {
+        addLostPairs(*survived, trackletLostPairs, trackletLostNone);
       }
     }
     ++whys[why];
@@ -2145,7 +2105,7 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
       if (reports.empty()) {
         ++incompleteNoHits[why];
       } else {
-        ++incompleteKink[why][kinkBin(hardest)];
+        ++incompleteKink[why][clampedBin(kKinkEdges, hardest, kKinkEdges.size())];
         if (hardest >= kHardKink) {
           ++incompleteKinkLayer[why][std::min(hardestAt, kLayerSlots - 1U)];
           incompleteKinkAtBroken[why] += hardestAt == brokenInner ? 1U : 0U;
@@ -2312,7 +2272,7 @@ class OriginZTally
   static constexpr std::array<Scalar, 6> kEdges{0.F, 1.F, 2.F, 3.F, 4.F, std::numeric_limits<Scalar>::infinity()};
   static constexpr std::size_t kBins = kEdges.size() - 1U;
 
-  [[nodiscard]] std::size_t binOfZ(Scalar originZ) const { return binOf(static_cast<Scalar>(std::abs(static_cast<double>(originZ) - mBeamSpot.z) / mBeamSpot.sigmaZ), kEdges); }
+  [[nodiscard]] std::size_t binOfZ(Scalar originZ) const { return clampedBin(kEdges, static_cast<Scalar>(std::abs(static_cast<double>(originZ) - mBeamSpot.z) / mBeamSpot.sigmaZ), kBins); }
 
   VertexConstraint mBeamSpot;
   std::array<std::uint64_t, kBins> mFindable{};
@@ -2329,11 +2289,10 @@ class OriginZTally
 /// if a good track is its; each further good track of it is a **clone**.
 /// \a tracked, the comparisons, gets the tracks of a complete run first. The
 /// run is \a interface's; its timeframe ends with the caller's guard.
-void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const RecoSettings& param, const VertexConstraint& beamSpot, std::span<const SeedingVertex> vertices, std::span<const TruthRow> truthRows, const ParticleTable& truth, const Funnel* funnel, const ComparisonSettings& findableRule, workflow::TrackingInterface<Det>& interface, const std::function<void(const TrackStore<Det>&)>& tracked = {}, const TrueCrossings& crossings = {})
+void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const RecoSettings& param, const VertexConstraint& beamSpot, std::span<const SeedingVertex> vertices, std::span<const TruthRow> truthRows, const ParticleTable& truth, const Funnel* funnel, const ComparisonSettings& findableRule, workflow::TrackingInterface<Det>& interface, const o2::base::MatLayerCylSet& material, const std::function<void(const TrackStore<Det>&)>& tracked = {}, const TrueCrossings& crossings = {})
 {
   const auto* label = interface.trackerLabel().c_str();
   const auto& tracking = interface.tracking();
-  const auto& material = interface.material();
   const auto* scattering = &interface.linkMaterial();
   // Findable by the comparison's rule (isFindable): the funnel's, the QA's.
   const auto first = workflow::iterationSettings(param, 0);
@@ -2517,14 +2476,9 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
   // The particles, per set: findable or not, found, cloned; by pT,
   // cot(theta), kind of layers and longest run; the missed by the first stage
   // of the first iteration without a chain of the minimum of their own.
-  enum Loss : std::uint8_t { kTracklets,
-                             kTriplets,
-                             kNeighbours,
-                             kRoads,
-                             kFit,
-                             kSelectionOwnFake,
-                             kSelectionOtherFake,
-                             kSelectionElse,
+  // Those lost in the selection to a fake come after the stages.
+  enum Loss : std::uint8_t { kToOwnFake = kFunnelStages,
+                             kToOtherFake,
                              kLosses };
   struct SetTally {
     explicit SetTally(const VertexConstraint& beamSpot) : byOriginZ{beamSpot} {}
@@ -2576,16 +2530,16 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
     ++set.findable;
     set.findableAboveFirst += static_cast<double>(particle.pt) >= first.windows.minPtGeV ? 1U : 0U;
     ++set.findableByKind[kind];
-    ++set.findableByPt[binOf(particle.pt, kTrackPtEdges)];
-    ++set.findableByCot[binOf(particle.cotTheta, kCotThetaEdges)];
+    ++set.findableByPt[clampedBin(kTrackPtEdges, particle.pt, kTrackPtBins)];
+    ++set.findableByCot[clampedBin(kCotThetaEdges, particle.cotTheta, kCotThetaBins)];
     ++set.findableByChain[chain];
     set.byOriginZ.addFindable(particle.originZ, hit);
     if (hit) {
       ++set.found;
       ++set.foundByKind[kind];
-      ++set.foundByPt[binOf(particle.pt, kTrackPtEdges)];
+      ++set.foundByPt[clampedBin(kTrackPtEdges, particle.pt, kTrackPtBins)];
       ++foundByIteration[particle.foundBy];
-      ++set.foundByCot[binOf(particle.cotTheta, kCotThetaEdges)];
+      ++set.foundByCot[clampedBin(kCotThetaEdges, particle.cotTheta, kCotThetaBins)];
       ++set.foundByChain[chain];
       set.clones += particle.good - 1U;
       continue;
@@ -2601,33 +2555,19 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
     if (!survived.has_value()) {
       continue;
     }
-    Loss loss = kSelectionElse;
-    switch (firstLoss(survived->longest, minLayers, false)) {
-      case FunnelStage::kTracklets:
-        loss = kTracklets;
-        addLostPairs(*survived, set.trackletLossPairs, set.trackletLossNone);
-        set.byOriginZ.addTrackletLoss(particle.originZ);
-        break;
-      case FunnelStage::kTriplets:
-        loss = kTriplets;
-        break;
-      case FunnelStage::kNeighbours:
-        loss = kNeighbours;
-        break;
-      case FunnelStage::kRoads:
-        loss = kRoads;
-        set.lostAtRoadsRaised += survived->roadLoss == RoadLoss::kRaised || survived->roadLoss == RoadLoss::kRaisedBelow || survived->roadLoss == RoadLoss::kRaisedUnlinked ? 1U : 0U;
-        break;
-      case FunnelStage::kFit:
-        loss = kFit;
-        break;
-      default:
-        if (heldByOwnFake.contains(id)) {
-          loss = kSelectionOwnFake;
-        } else if (heldByOtherFake.contains(id)) {
-          loss = kSelectionOtherFake;
-        }
-        break;
+    const auto lostAt = firstLoss(survived->longest, minLayers, false);
+    auto loss = static_cast<std::size_t>(lostAt);
+    if (lostAt == FunnelStage::kTracklets) {
+      addLostPairs(*survived, set.trackletLossPairs, set.trackletLossNone);
+      set.byOriginZ.addTrackletLoss(particle.originZ);
+    } else if (lostAt == FunnelStage::kRoads) {
+      set.lostAtRoadsRaised += survived->roadLoss == RoadLoss::kRaised || survived->roadLoss == RoadLoss::kRaisedBelow || survived->roadLoss == RoadLoss::kRaisedUnlinked ? 1U : 0U;
+    } else if (lostAt == FunnelStage::kTrackSelection) {
+      if (heldByOwnFake.contains(id)) {
+        loss = kToOwnFake;
+      } else if (heldByOtherFake.contains(id)) {
+        loss = kToOtherFake;
+      }
     }
     ++set.losses[loss];
   }
@@ -2746,13 +2686,8 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
   // A split -- the clone inside or beyond the first -- by the first stage of
   // the first iteration whose longest surviving chain of the particle is
   // shorter than the two tracks together: there the particle's chain broke.
-  enum Split : std::uint8_t { kSplitTracklets,
-                              kSplitTriplets,
-                              kSplitNeighbours,
-                              kSplitRoads,
-                              kSplitFit,
-                              kSplitElse,
-                              kSplitBelowFirst,
+  // Those without such a stage come after the stages.
+  enum Split : std::uint8_t { kSplitBelowFirst = kFunnelStages,
                               kSplitNotFindable,
                               kSplits };
   std::array<std::uint64_t, kSplits> splits{};
@@ -2802,33 +2737,18 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
         const auto need = tracks.layerRows(a, scratch) + tracks.layerRows(b, scratch);
         const auto stage = funnel != nullptr ? funnel->stages(id, 0U) : std::nullopt;
         const auto splitParticle = particles.find(id);
-        Split split = kSplitElse;
-        if (splitParticle == particles.end() || !splitParticle->second.findable || !stage.has_value()) {
-          split = kSplitNotFindable;
-        } else if (static_cast<double>(splitParticle->second.pt) < first.windows.minPtGeV) {
+        std::size_t split = kSplitNotFindable;
+        if (splitParticle != particles.end() && splitParticle->second.findable && stage.has_value()) {
           // The first iteration's windows admit a softer particle's short
           // fragment; the iteration it belongs to then finds the rest.
-          split = kSplitBelowFirst;
-        } else {
-          switch (firstLoss(stage->longest, need, false)) {
-            case FunnelStage::kTracklets:
-              split = kSplitTracklets;
+          if (static_cast<double>(splitParticle->second.pt) < first.windows.minPtGeV) {
+            split = kSplitBelowFirst;
+          } else {
+            const auto brokeAt = firstLoss(stage->longest, need, false);
+            split = static_cast<std::size_t>(brokeAt);
+            if (brokeAt == FunnelStage::kTracklets) {
               addLostPairs(*stage, splitLostPairs, splitLostNone);
-              break;
-            case FunnelStage::kTriplets:
-              split = kSplitTriplets;
-              break;
-            case FunnelStage::kNeighbours:
-              split = kSplitNeighbours;
-              break;
-            case FunnelStage::kRoads:
-              split = kSplitRoads;
-              break;
-            case FunnelStage::kFit:
-              split = kSplitFit;
-              break;
-            default:
-              break;
+            }
           }
         }
         ++splits[split];
@@ -2852,11 +2772,12 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
     }
   }
   LOGP(info, "  clones by their clusters:{}", cloneCounts);
+  const auto at = [](const auto& tally, FunnelStage stage) { return tally[static_cast<std::size_t>(stage)]; };
   LOGP(info,
        "  split clones (inside or beyond the first), by the first stage of the first iteration whose longest chain of the particle is "
        "shorter than both tracks together: tracklets {}, triplets {}, neighbours {}, roads {}, road fit {}, none {}; "
        "below the first iteration's pT_min {}; not findable {}",
-       splits[kSplitTracklets], splits[kSplitTriplets], splits[kSplitNeighbours], splits[kSplitRoads], splits[kSplitFit], splits[kSplitElse], splits[kSplitBelowFirst], splits[kSplitNotFindable]);
+       at(splits, FunnelStage::kTracklets), at(splits, FunnelStage::kTriplets), at(splits, FunnelStage::kNeighbours), at(splits, FunnelStage::kRoads), at(splits, FunnelStage::kFit), at(splits, FunnelStage::kTrackSelection), splits[kSplitBelowFirst], splits[kSplitNotFindable]);
   LOGP(info, "    the tracklet splits' consecutive pairs' links the first iteration took and did not keep, by the furthest test:{}", describeLostPairs(splitLostPairs, splitLostNone));
   for (std::size_t index = 0; index < sets.size(); ++index) {
     const auto& set = sets[index];
@@ -2866,7 +2787,7 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
          "  missed {} above the first iteration's pT_min {} ({:.2f}% of their findable): the first stage without a chain of {} clusters "
          "entirely theirs -- tracklets {}, triplets {}, neighbours {}, roads {} ({} raised by another's predecessor), fit {}; lost in the "
          "selection to a fake of their own {}, to another's fake {}, otherwise {}; missed below it {}",
-         kSetNames[index], missed, percent(missed, set.findableAboveFirst), minLayers, losses[kTracklets], losses[kTriplets], losses[kNeighbours], losses[kRoads], set.lostAtRoadsRaised, losses[kFit], losses[kSelectionOwnFake], losses[kSelectionOtherFake], losses[kSelectionElse], set.missedBelowFirst);
+         kSetNames[index], missed, percent(missed, set.findableAboveFirst), minLayers, at(losses, FunnelStage::kTracklets), at(losses, FunnelStage::kTriplets), at(losses, FunnelStage::kNeighbours), at(losses, FunnelStage::kRoads), set.lostAtRoadsRaised, at(losses, FunnelStage::kFit), losses[kToOwnFake], losses[kToOtherFake], at(losses, FunnelStage::kTrackSelection), set.missedBelowFirst);
     LOGP(info, "    the tracklet losses' adjacent-layer pairs of their own the first iteration did not keep, by the first test:{}", describeLostPairs(set.trackletLossPairs, set.trackletLossNone));
     set.byOriginZ.report(kSetNames[index]);
   }
@@ -2905,7 +2826,7 @@ std::unique_ptr<study::HitFile> openHits(const std::string& path, const std::str
 class MeasurementSinkTask : public Task
 {
  public:
-  MeasurementSinkTask(bool useMC, bool withVertices, TrackerProducts products, std::shared_ptr<workflow::Conditions<Det, true>> conditions)
+  MeasurementSinkTask(bool useMC, bool withVertices, TrackerProducts products, std::shared_ptr<workflow::Conditions<Det>> conditions)
     : mUseMC(useMC),
       mWithVertices(withVertices),
       mTrackerProducts(products),
@@ -2998,7 +2919,12 @@ class MeasurementSinkTask : public Task
     mConditions->init(ic);
   }
 
-  void finaliseCCDB(ConcreteDataMatcher& matcher, void* obj) final { mConditions->finaliseCCDB(matcher, obj); }
+  void finaliseCCDB(ConcreteDataMatcher& matcher, void* obj) final
+  {
+    if (!workflow::ModelConditions<Det>::finaliseCCDB(matcher, obj, mInterface)) {
+      mConditions->finaliseCCDB(matcher, obj);
+    }
+  }
 
   /// The study's observers on the tracker, again whenever the interface
   /// builds one (TrackingInterface.h's `configureFor`).
@@ -3034,15 +2960,19 @@ class MeasurementSinkTask : public Task
 
   void run(ProcessingContext& pc) final
   {
-    mConditions->checkUpdates(pc);
+    workflow::Conditions<Det>::checkUpdates(pc);
+    workflow::ModelConditions<Det>::checkUpdates(pc, mInterface);
     LOGP(info, "{}: the timeframe at orbit {}", Det::name, pc.services().get<o2::framework::TimingInfo>().firstTForbit);
-    // The tracking's timeframe ends on every way out of this one.
-    const auto ended = mInterface.endTimeframeOnExit();
     // The trackers are built for the timeframe's beam line and grid, again when they change.
     const auto input = workflow::readTimeframe<Det>(pc, mWithVertices);
-    if (mInterface.configureFor(*mConditions, input.shipped)) {
+    if (mInterface.configureFor(*mConditions, input.shipped, *input.material)) {
       observeTracker();
     }
+    // The true crossings' material and the truth's fits walk the LUT itself.
+    if (!mMaterialLut) {
+      mMaterialLut = workflow::takeMaterialLut<Det>(pc);
+    }
+    const auto& materialLut = *mMaterialLut;
     const auto& columns = input.columns;
     const auto offsets = input.offsets;
 
@@ -3089,6 +3019,8 @@ class MeasurementSinkTask : public Task
     }
 
     const Frame frame{view, geometry, offsets, &input.shipped.shapes};
+    // The tracking's timeframe ends on every way out, before the frame and its rows go.
+    const auto ended = mInterface.endTimeframeOnExit();
     // The shipped bounds, the frame's as the producer took them, compared
     // with a scan of the rows.
     const auto& bounds = input.shipped.bounds;
@@ -3159,7 +3091,7 @@ class MeasurementSinkTask : public Task
         .timeframe = mTimeframe,
         .frame = &frame,
         .geometry = &mInterface.tracking(),
-        .material = &mInterface.material(),
+        .material = &materialLut,
         .propagator = mInterface.propagator(),
         .beamLine = mInterface.beamLine(),
         .rows = comparisonRows,
@@ -3207,10 +3139,10 @@ class MeasurementSinkTask : public Task
     // against the truth, from its first slice, and with MC the stage funnel.
     mObservers.summaries.clear();
     if (mTruthReports) {
-      mObservers.openStage = [&](const Controller& tracker, std::uint32_t iteration, std::optional<StageTruth>& stage) { stage.emplace(frame, tracker, iteration, param, propagator, truePairs, comparisonRows, comparisonParticles, mInterface.linkMaterial(), &mInterface.material(), crossingsOf); };
+      mObservers.openStage = [&](const Controller& tracker, std::uint32_t iteration, std::optional<StageTruth>& stage) { stage.emplace(frame, tracker, iteration, param, propagator, truePairs, comparisonRows, comparisonParticles, mInterface.linkMaterial(), &materialLut, crossingsOf); };
     }
     if (!comparisonRows.empty() && mTruthReports) {
-      reportTrueRoadChi2(frame, param, mInterface.tracker(), truePairs, comparisonParticles, mInterface.tracking(), mInterface.material(), propagator, crossingsOf, mInterface.linkMaterial());
+      reportTrueRoadChi2(frame, param, mInterface.tracker(), truePairs, comparisonParticles, mInterface.tracking(), materialLut, propagator, crossingsOf, mInterface.linkMaterial());
     }
     // O2's tracks of this timeframe as rows, once, for the comparison and
     // the QA, with MC.
@@ -3252,7 +3184,7 @@ class MeasurementSinkTask : public Task
             return;
           }
           const auto& funnel = mObservers.funnel;
-          reportFakeAnatomy(frame, param, comparisonRows, comparisonParticles, funnel.has_value() ? &*funnel : nullptr, mInterface.tracker(), tracks, mInterface.tracking(), mInterface.material(), propagator, mInterface.trackerLabel().c_str());
+          reportFakeAnatomy(frame, param, comparisonRows, comparisonParticles, funnel.has_value() ? &*funnel : nullptr, mInterface.tracker(), tracks, mInterface.tracking(), propagator, mInterface.trackerLabel().c_str());
         };
       }
       if (mO2Tracks && !mUseMC) {
@@ -3272,7 +3204,7 @@ class MeasurementSinkTask : public Task
       }
       funnel.emplace(frame, comparisonRows, comparisonParticles, findableRule(), seedingVertex(beamSpot), std::move(minPtGeV));
       // The refused roads refitted for their reason, as the bench's funnel.
-      funnel->setRoadFit(mInterface.tracking(), mInterface.material(), propagator);
+      funnel->setRoadFit(mInterface.tracking(), materialLut, propagator);
     };
     const auto funnelOf = [](const std::optional<Funnel>& funnel) { return funnel.has_value() ? &*funnel : nullptr; };
     // --compare-tracks: the device's products against this tracker's, before
@@ -3289,7 +3221,7 @@ class MeasurementSinkTask : public Task
       };
     };
     makeFunnel(mObservers.funnel);
-    measureTracks(frame, bounds, param, beamSpot, seeds, comparisonRows, comparisonParticles, funnelOf(mObservers.funnel), findableRule(), mInterface, withDevice(withStudies(withQA(comparisons()))), crossingsOf);
+    measureTracks(frame, bounds, param, beamSpot, seeds, comparisonRows, comparisonParticles, funnelOf(mObservers.funnel), findableRule(), mInterface, materialLut, withDevice(withStudies(withQA(comparisons()))), crossingsOf);
     if (mTruthOutput) {
       // The first iteration's.
       if (!mObservers.summaries.empty()) {
@@ -3843,7 +3775,7 @@ class MeasurementSinkTask : public Task
   {
     constexpr double kNSPerPS = 1.e-3;
     const double startNS = static_cast<double>(orbit) * o2::constants::lhc::LHCOrbitNS;
-    const double endNS = startNS + (kNSPerPS * static_cast<double>(workflow::timeframeDurationPS(workflow::Conditions<Det, true>::orbitsPerTimeframe())));
+    const double endNS = startNS + (kNSPerPS * static_cast<double>(workflow::timeframeDurationPS(workflow::Conditions<Det>::orbitsPerTimeframe())));
     ParticleTable particles = measured;
     std::unordered_set<std::uint64_t> collisions;
     const auto& records = mContext->getEventRecords();
@@ -4008,13 +3940,6 @@ class MeasurementSinkTask : public Task
     if constexpr (std::same_as<Det, detectors::ITS> || std::same_as<Det, detectors::ITS3>) {
       states = mO2Tracks->innerStates(static_cast<std::int64_t>(mTimeframe));
     }
-    const auto binOf = [](const auto& edges, double value) {
-      std::size_t bin = 0U;
-      while (bin + 2U < edges.size() && value >= edges[bin + 1U]) {
-        ++bin;
-      }
-      return bin;
-    };
     for (std::size_t theirIndex = 0; theirIndex < theirs.size(); ++theirIndex) {
       const auto& track = theirs[theirIndex];
       const auto clusters = static_cast<std::uint32_t>(track.size());
@@ -4048,8 +3973,8 @@ class MeasurementSinkTask : public Task
         }
         const auto q2pt = std::abs(static_cast<double>(state.getParam(4)));
         const auto pt = q2pt > 0. ? 1. / q2pt : std::numeric_limits<double>::infinity();
-        ++fullByPt[binOf(kO2PtEdges, pt)][outcome];
-        ++fullByTgl[binOf(kO2TglEdges, std::abs(static_cast<double>(state.getParam(3))))][outcome];
+        ++fullByPt[clampedBin(kO2PtEdges, pt, fullByPt.size())][outcome];
+        ++fullByTgl[clampedBin(kO2TglEdges, std::abs(static_cast<double>(state.getParam(3))), fullByTgl.size())][outcome];
       }
       if (best >= kSharedToMatch) {
         ++o2Found[n];
@@ -4324,7 +4249,7 @@ class MeasurementSinkTask : public Task
     SolenoidJacobian jacobian;
     BoundTrackState predicted;
     const auto status = jacobianAnalytic(propagator, state, surface, plane, PropagationDirection::kBackward, jacobian, &predicted);
-    if (status != PropagationStatus::kOk && status != PropagationStatus::kOutOfBounds) {
+    if (status != PropagationStatus::kOk) {
       return;
     }
     const auto variance = [&](const Scalar* h) {
@@ -4366,7 +4291,7 @@ class MeasurementSinkTask : public Task
     SolenoidJacobian mcJacobian;
     BoundTrackState mcPredicted;
     const auto mcStatus = jacobianAnalytic(propagator, mc, surface, plane, PropagationDirection::kBackward, mcJacobian, &mcPredicted);
-    if (mcStatus == PropagationStatus::kOk || mcStatus == PropagationStatus::kOutOfBounds) {
+    if (mcStatus == PropagationStatus::kOk) {
       entry.dcaTrue = {mcPredicted.loc0(), static_cast<float>(static_cast<double>(mcPredicted.loc1()) - header.GetZ())};
     }
   }
@@ -4519,7 +4444,8 @@ class MeasurementSinkTask : public Task
   workflow::TrackingInterface<Det> mInterface;               ///< the tracking: geometry, material, tracker, seeding vertexer (TrackingInterface.h)
   std::unique_ptr<o2::steer::DigitizationContext> mContext;
   std::unique_ptr<o2::steer::MCKinematicsReader> mKinematics;
-  std::shared_ptr<workflow::Conditions<Det, true>> mConditions; ///< the run's field, geometry, MeanVertex and material LUT (Conditions.h)
+  std::shared_ptr<workflow::Conditions<Det>> mConditions;       ///< the run's field, geometry and frames (Conditions.h)
+  std::unique_ptr<const o2::base::MatLayerCylSet> mMaterialLut; ///< from the first timeframe on, for the walks through it
   std::ofstream mTruthOutput;
   std::unique_ptr<o2::utils::TreeStreamRedirector> mQAOutput; ///< --qa-output's file; none without it
   /// The tracker's observers over one timeframe: the open iteration's stage
@@ -4568,14 +4494,16 @@ DataProcessorSpec getMeasurementSinkSpec<Det>(bool useMC, bool withVertices, Tra
     inputs.emplace_back("deviceSeedingVertices", workflow::gDataOrigin, workflow::description<Det>(workflow::kSeedingVertices), 0, Lifetime::Timeframe);
     inputs.emplace_back("deviceSeedingContributors", workflow::gDataOrigin, workflow::description<Det>(workflow::kSeedingVertexContributors), 0, Lifetime::Timeframe);
   }
-  const auto conditions = std::make_shared<workflow::Conditions<Det, true>>(inputs);
+  const auto conditions = std::make_shared<workflow::Conditions<Det>>(inputs);
+  inputs.push_back(workflow::materialLutInput<Det>());
+  workflow::ModelConditions<Det>::declare(inputs);
 
   DataProcessorSpec spec{
     .name = workflow::deviceName<Det>("measurement-sink"),
     .inputs = inputs,
     .outputs = Outputs{},
     .algorithm = AlgorithmSpec{adaptFromTask<MeasurementSinkTask>(useMC, withVertices, products, conditions)},
-    .options = Options{{"collision-context", VariantType::String, "collisioncontext.root", {"collision context and MC-event mapping"}}, {"input-dir", VariantType::String, "none", {"input directory"}}, {"tracklet-truth-output", VariantType::String, "gtrk_tracklet_truth.csv", {"per-link pT and cot(theta) truth breakdown; empty disables"}}, {"dump-tracking-input", VariantType::String, "", {"write one timeframe's tracking input here, for o2-gtrk-track-bench"}}, {"dump-timeframe", VariantType::Int, 0, {"which timeframe --dump-tracking-input writes, counting from 0"}}, {"dump-only", VariantType::Bool, false, {"with --dump-tracking-input, the dumped timeframe is not tracked"}}, {"qa-output", VariantType::String, "", {"the MC truth QA as ROOT trees; empty disables"}}, {"outward-momenta", VariantType::Bool, false, {"with --qa-output and MC hits, the momenta tree: |p| along the outward leg of every findable electron and every 16th pion"}}, {"truth-study", VariantType::String, "", {"truth studies, <module>:<source>:<path> separated by ',': module gsf, species, clusters, overlaps, overlapFit, decaycensus, decayfit, decayprecision, primaryvertex, decaycandidates or decayfinder, source truth (the particles' own rows) or tracks (the good tracks' rows), a .csv or .root path; with MC and its hits"}}, {"truth-select", VariantType::String, "", {"the truth studies' particles: key=value items separated by ';' -- origins=primary+decay+material, pdg=11+211, minPt=<GeV>, minRows=<n>, layers=<mask>, findable"}}, {"no-truth-reports", VariantType::Bool, false, {"with MC, no truth reports in the log (stages, true roads' chi2, fake anatomy): for the QA alone"}}, {"findable-min-pt", VariantType::Double, 0.1, {"the findable rule's pT floor [GeV]: the QA, the comparisons, the funnel"}}, {"o2-tracks", VariantType::String, "", {"O2's tracks of the same clusters (o2trac_its.root, mfttracks.root), compared under one set of truth rules"}}, {"mc-hits", VariantType::String, hitFileName(), {"O2's MC hits, for the pulls, the true kinks and the QA's outward legs"}}},
+    .options = Options{{"collision-context", VariantType::String, "collisioncontext.root", {"collision context and MC-event mapping"}}, {"input-dir", VariantType::String, "none", {"input directory"}}, {"tracklet-truth-output", VariantType::String, "gtrk_tracklet_truth.csv", {"per-link pT and cot(theta) truth breakdown; empty disables"}}, {"dump-tracking-input", VariantType::String, "", {"write one timeframe's tracking input here, for o2-gtrk-track-bench"}}, {"dump-timeframe", VariantType::Int, 0, {"which timeframe --dump-tracking-input writes, counting from 0"}}, {"dump-only", VariantType::Bool, false, {"with --dump-tracking-input, the dumped timeframe is not tracked"}}, {"qa-output", VariantType::String, "", {"the MC truth QA as ROOT trees; empty disables"}}, {"outward-momenta", VariantType::Bool, false, {"with --qa-output and MC hits, the momenta tree: |p| along the outward leg of every findable electron and every 16th pion"}}, {"truth-study", VariantType::String, "", {"truth studies, <module>:<source>:<path> separated by ',': module gsf, species, clusters, overlaps, overlapFit, decaycensus, decayfit, primaryvertex, decaycandidates or decayfinder, source truth (the particles' own rows) or tracks (the good tracks' rows), a .csv or .root path; with MC and its hits"}}, {"truth-select", VariantType::String, "", {"the truth studies' particles: key=value items separated by ';' -- origins=primary+decay+material, pdg=11+211, minPt=<GeV>, minRows=<n>, layers=<mask>, findable"}}, {"no-truth-reports", VariantType::Bool, false, {"with MC, no truth reports in the log (stages, true roads' chi2, fake anatomy): for the QA alone"}}, {"findable-min-pt", VariantType::Double, 0.1, {"the findable rule's pT floor [GeV]: the QA, the comparisons, the funnel"}}, {"o2-tracks", VariantType::String, "", {"O2's tracks of the same clusters (o2trac_its.root, mfttracks.root), compared under one set of truth rules"}}, {"mc-hits", VariantType::String, hitFileName(), {"O2's MC hits, for the pulls, the true kinks and the QA's outward legs"}}},
   };
   if constexpr (kAlice3Tracker) {
     spec.options.push_back({"mc-ft3-hits", VariantType::String, "sgn_HitsFT3.root", {"O2's MC hits of FT3's discs, with --mc-hits TRK's"}});

@@ -39,6 +39,7 @@
 #endif
 
 #include <cstdint>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -60,11 +61,11 @@ struct RecoSettings {
 
   // The grid's cells are derived from the iterations' queries with the
   // material LUT's scattering, with no key of their own (GridSizing.h).
-  /// Added in quadrature to every cluster's local errors [cm], for what the
-  /// cluster shape does not know: the alignment's residuals on real data. O2
-  /// adds 10 um per layer in its async reconstruction (ITSCATrackerParam.sysErrY2,
-  /// sysErrZ2 = 100e-8 cm^2); 0, the default, is the MC's dictionary error alone.
-  double clusterSystematicSigmaCM = 0.;
+  /// Added in quadrature to both local errors of a layer's clusters [cm], for
+  /// what the cluster shape does not know: the alignment's residuals on real
+  /// data (O2's ITSCATrackerParam.sysErrY2 and sysErrZ2, which are variances).
+  /// One entry per layer, or none for the dictionary's errors alone.
+  std::vector<double> clusterSystematicSigmaCM;
   /// The windows' and the cuts' nSigma, the run's (every iteration's, and the
   /// seeding vertexer's transverse cut in a candidate's own error).
   double windowNSigma = 3.;
@@ -227,6 +228,19 @@ struct RecoSettings {
   /// iterationFollow; iterationMinClustersAfterFollow applies to the
   /// iteration's own tracks only.
   std::vector<std::int32_t> iterationFollowEarlier;
+
+  /// The CCDB path of the trained model whose scores every iteration's
+  /// selection takes its records by, refusing what it scores below the cut
+  /// (ModelConditions.h), `ITS/Calib/TrackSelectionModel` say; on the
+  /// host and on CUDA. Empty, the default, the quality order.
+  std::string mlTrackSelectionModel;
+  /// The CCDB folder of the cluster judge's trained models, trained together:
+  /// `Clusters`, `Tracks` and, for a layout with inactive layers, `InactiveRows`
+  /// in it (ModelConditions.h), `TRK/Calib/ClusterJudge` say. Each iteration's
+  /// tracks are then judged cluster by cluster after the follow (ClusterJudge.h),
+  /// in place of its trim, iterationMinClustersAfterFollow and
+  /// the pT floors. On the host and on CUDA. Empty, the default, these.
+  std::string mlClusterJudge;
 
   /// Requested width of one time slice [ps]. The actual width is rounded up
   /// to whole grid blocks, and zero means one slice over the timeframe.

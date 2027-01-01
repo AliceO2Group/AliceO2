@@ -20,7 +20,6 @@
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Base/Geometry.h"
 #include "GenericTracking/Base/LayerLinks.h"
-#include "GenericTracking/Tracking/CpuBackend.h"
 #include "GenericTracking/Tracking/Follow.h"
 #include "GenericTracking/Tracking/Iteration.h"
 #include "GenericTracking/Tracking/SensorCells.h"
@@ -50,15 +49,9 @@ namespace o2::gtrk
 namespace
 {
 using toybarrel8::fittedRows;
+using toybarrel8::followParameters;
 using toybarrel8::HeldOccupancy;
 using toybarrel8::toyCells;
-
-template <DetectorLayout Det>
-IterationParameters<Det> parameters()
-{
-  const auto settings = toybarrel8::iterationSettings();
-  return iterationParameters<Det>(settings, VertexConstraint{}, noMaterial<Det>());
-}
 
 Scalar phiDifference(Scalar a, Scalar b) { return o2::gpu::CAMath::Abs(o2::math_utils::detail::toPMPi<Scalar>(a - b)); }
 
@@ -77,38 +70,6 @@ ToyTracks fittedTrack(const toybarrel8::Fixture& fixture, std::uint32_t firstLay
 
 std::array<std::uint32_t, toybarrel8::kLayers> widthBounds(const toybarrel8::Fixture& fixture) { return frameBounds(*fixture.frame).widthPS; }
 
-/// An iteration that follows, \a holes allowed, the beam constraint with
-/// \a beamLine.
-IterationParameters<toybarrel8::Det> followParameters(std::int32_t holes = 0, bool beamLine = false)
-{
-  auto settings = toybarrel8::iterationSettings();
-  settings.follow = true;
-  settings.followHoles = holes;
-  settings.beamConstraint = beamLine;
-  return iterationParameters<toybarrel8::Det>(settings, VertexConstraint{}, noMaterial<toybarrel8::Det>());
-}
-
-/// Track \a track of \a tracks followed (`FollowStage`), inward too with \a inward; serially, or on \a threads in chunks of
-/// \a chunkSize.
-template <bool BeamLine = false>
-ToyProposal followTrack(const toybarrel8::Fixture& fixture, const ToyTracks& tracks, const std::vector<std::uint8_t>& used, const IterationParameters<toybarrel8::Det>& parameters, bool inward = true, std::int32_t threads = 0, std::uint32_t chunkSize = 1U)
-{
-  const auto widths = widthBounds(fixture);
-  std::vector<ToyProposal> proposals(tracks.size());
-  const FollowStage<toybarrel8::Det, BeamLine> stage{&parameters, fixture.frame.get(), &toybarrel8::trackingGeometry(), Propagator{}, tracks.view(), used.data(), widths.data(), toyCells().view(), proposals.data(), inward, 0U};
-  if (threads == 0) {
-    for (std::uint32_t track = 0; track < tracks.size(); ++track) {
-      stage(track);
-    }
-  } else {
-    detail::TaskArena cpuArena{threads};
-    CpuStage<TrackletT> cpu{cpuArena};
-    cpu.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-    cpu.forEachElement(tracks.size(), chunkSize, stage);
-  }
-  return proposals.front();
-}
-
 bool sameProposal(const ToyProposal& a, const ToyProposal& b) { return a.outwardCount == b.outwardCount && a.inwardCount == b.inwardCount && std::ranges::equal(a.outward, b.outward) && std::ranges::equal(a.inward, b.inward); }
 
 /// The follow's passes over \a tracks (`Follow::run`), serially.
@@ -119,38 +80,20 @@ StageStatus followAll(const toybarrel8::Fixture& fixture, const IterationParamet
 }
 
 template <DetectorLayout Det>
-SensorID crossedSensor(const TrackingGeometry<Det>& geometry, const Propagator& propagator, const BoundTrackState& state, LayerID target, PropagationDirection direction)
-{
-  const auto& from = geometry.surface(state.surface);
-  const SensorID begin = firstSensorOfLayer<Det>(target);
-  const SensorID end = firstSensorOfLayer<Det>(static_cast<LayerID>(target + 1U));
-  for (SensorID sensor = begin; sensor < end; ++sensor) {
-    BoundTrackState probe = state;
-    if (propagate(propagator, probe, from, geometry.surface(sensor), direction).status == PropagationStatus::kOk) {
-      return sensor;
-    }
-  }
-  return kInvalidSensorID;
-}
-
-template <DetectorLayout Det>
-void checkAgainstSensor(const TrackingGeometry<Det>& geometry, const IterationParameters<Det>& iteration, const Propagator& propagator, BoundTrackState state, LayerID target, PropagationDirection direction)
+void checkAgainstSensor(const TrackingGeometry<Det>& geometry, const IterationParameters<Det>& iteration, const Propagator& propagator, BoundTrackState state, LayerID target)
 {
   const auto source = geometry.surface(state.surface).layer;
-  const auto link = direction == PropagationDirection::kForward ? linkOf<Det>(source, target) : linkOf<Det>(target, source);
+  const auto link = linkOf<Det>(source, target);
   // Tested explicitly, not with BOOST_REQUIRE: the windows are read at it.
   if (link >= nLinks<Det>) {
     BOOST_ERROR("no link between layers " << static_cast<std::int32_t>(source) << " and " << static_cast<std::int32_t>(target));
     return;
   }
-  const auto prediction = predictLayerCrossing(propagator, iteration, geometry.surface(state.surface), state, target, direction);
+  const auto prediction = predictLayerCrossing(propagator, iteration, geometry.surface(state.surface), state, target, PropagationDirection::kForward);
   BOOST_REQUIRE(prediction.status == PropagationStatus::kOk);
-  const auto sensor = crossedSensor(geometry, propagator, state, target, direction);
-  BOOST_REQUIRE(sensor != kInvalidSensorID);
-  const auto propagated = propagate(propagator, state, geometry.surface(state.surface), geometry.surface(sensor), direction);
-  BOOST_REQUIRE(propagated.status == PropagationStatus::kOk);
+  BOOST_REQUIRE(test::crossLayer(propagator, geometry, geometry.surface(state.surface), state, target));
   Scalar global[3]{};
-  surfaceToGlobal(geometry.surface(sensor), state.loc0(), state.loc1(), global);
+  surfaceToGlobal(geometry.surface(state.surface), state.loc0(), state.loc1(), global);
   const auto phi = azimuth(global[0], global[1]);
   const auto second = secondCoordinate<Det>(target, hypotOf(global[0], global[1]), global[2]);
   BOOST_TEST(phiDifference(prediction.phi, phi) <= iteration.windows[link].phiHalfWidth);
@@ -206,7 +149,7 @@ BOOST_AUTO_TEST_CASE(ToyBarrelPredictionMatchesTheHelixAndTheCrossedSensor)
   const auto hits = sensorHelixHits(kStartPhi, kSlope, kPt);
   BOOST_REQUIRE(hits.size() == kLayers);
   const auto& geometry = trackingGeometry();
-  const auto iteration = parameters<Det>();
+  const auto iteration = followParameters<Det>();
   const Propagator propagator;
   const auto theta = static_cast<Scalar>(std::atan2(1., kSlope));
   const Scalar sinTheta = std::sin(theta);
@@ -225,7 +168,7 @@ BOOST_AUTO_TEST_CASE(ToyBarrelPredictionMatchesTheHelixAndTheCrossedSensor)
   const auto nominal = helixAt(kStartPhi, kSlope, kPt, 1);
   BOOST_TEST(phiDifference(prediction.phi, nominal.phi) < 2.e-6F);
   BOOST_TEST(o2::gpu::CAMath::Abs(prediction.second - nominal.z) < 2.e-5F);
-  checkAgainstSensor(geometry, iteration, propagator, state, 1, PropagationDirection::kForward);
+  checkAgainstSensor(geometry, iteration, propagator, state, 1);
 }
 
 BOOST_AUTO_TEST_CASE(BarrelAndDiscPredictionsMatchCrossedSensors)
@@ -235,7 +178,7 @@ BOOST_AUTO_TEST_CASE(BarrelAndDiscPredictionsMatchCrossedSensors)
   // On the heap: its material tables are too large for the stack.
   const auto geometryOwner = std::make_unique<const TrackingGeometry<Mixed>>(detector);
   const TrackingGeometry<Mixed>& geometry = *geometryOwner;
-  const auto iteration = parameters<Mixed>();
+  const auto iteration = followParameters<Mixed>();
   const Propagator propagator;
 
   BoundTrackState barrel;
@@ -244,7 +187,7 @@ BOOST_AUTO_TEST_CASE(BarrelAndDiscPredictionsMatchCrossedSensors)
   barrel.par[kPhi] = o2::gpu::CAMath::ATan2(barrelSurface.origin[1], barrelSurface.origin[0]);
   barrel.par[kTheta] = 1.4F;
   barrel.par[kQOverP] = 0.2F;
-  checkAgainstSensor(geometry, iteration, propagator, barrel, 1, PropagationDirection::kForward);
+  checkAgainstSensor(geometry, iteration, propagator, barrel, 1);
 
   constexpr LayerID kDisc = 8;
   constexpr LayerID kNextDisc = 9;
@@ -255,7 +198,7 @@ BOOST_AUTO_TEST_CASE(BarrelAndDiscPredictionsMatchCrossedSensors)
   disc.par[kPhi] = o2::gpu::CAMath::ATan2(discSurface.origin[1], discSurface.origin[0]);
   disc.par[kTheta] = o2::gpu::CAMath::ATan2(radius, discSurface.origin[2]);
   disc.par[kQOverP] = 0.2F;
-  checkAgainstSensor(geometry, iteration, propagator, disc, kNextDisc, PropagationDirection::kForward);
+  checkAgainstSensor(geometry, iteration, propagator, disc, kNextDisc);
 }
 
 /// A track at eta ~ 0 reaches a forward disc only after looping round many
@@ -269,7 +212,7 @@ BOOST_AUTO_TEST_CASE(PredictionRefusesACrossingPastHalfATurn)
   // On the heap: its material tables are too large for the stack.
   const auto geometryOwner = std::make_unique<const TrackingGeometry<Mixed>>(detector);
   const TrackingGeometry<Mixed>& geometry = *geometryOwner;
-  const auto iteration = parameters<Mixed>();
+  const auto iteration = followParameters<Mixed>();
   const Propagator propagator;
 
   constexpr LayerID kBarrel = 0;
@@ -327,10 +270,8 @@ BOOST_AUTO_TEST_CASE(UpdateRefusesAnIndefiniteCovariance)
   for (std::uint32_t i = 0; i < kNBoundParams; ++i) {
     state.variance(i) = 1.e-4F;
   }
-  const auto sensor = crossedSensor(geometry, propagator, state, 1, PropagationDirection::kForward);
-  BOOST_REQUIRE(sensor != kInvalidSensorID);
   BoundTrackState atTarget = state;
-  BOOST_REQUIRE(propagate(propagator, atTarget, start, geometry.surface(sensor), PropagationDirection::kForward).status == PropagationStatus::kOk);
+  BOOST_REQUIRE(test::crossLayer(propagator, geometry, start, atTarget, 1));
   const Measurement measurement{
     .loc0 = atTarget.loc0(),
     .loc1 = atTarget.loc1(),
@@ -340,7 +281,7 @@ BOOST_AUTO_TEST_CASE(UpdateRefusesAnIndefiniteCovariance)
     .covLoc01 = 0.F,
     .varLoc1 = 1.e-6F,
     .clusterIndex = 0U,
-    .surface = sensor,
+    .surface = atTarget.surface,
   };
 
   BoundTrackState output;
@@ -418,8 +359,8 @@ BOOST_AUTO_TEST_CASE(InwardStaysOffWithSharedInnermostRows)
   BOOST_TEST(proposal.inwardCount == 0U);
 }
 
-/// Inward from the beam line's update: the
-/// same rows on a track from the origin.
+/// Inward from the beam line's update, which narrows the start's transverse
+/// position: the same rows on a track from the origin.
 BOOST_AUTO_TEST_CASE(InwardFromTheBeamLineTakesTheSameRows)
 {
   using namespace toybarrel8;
@@ -429,7 +370,9 @@ BOOST_AUTO_TEST_CASE(InwardFromTheBeamLineTakesTheSameRows)
   const auto pool = std::make_shared<BoundedMemoryResource>();
   const auto tracks = fittedTrack(fixture, 3U, 7U, pool);
   const auto plain = followTrack(fixture, tracks, used, followParameters());
-  const auto beam = followTrack<true>(fixture, tracks, used, followParameters(0, true));
+  const auto constrained = followParameters(0, true);
+  BOOST_TEST(inwardStarts(fixture, tracks, constrained).front().variance(0) < tracks.view().state[0].variance(0));
+  const auto beam = followTrack(fixture, tracks, used, constrained);
   BOOST_REQUIRE(plain.inwardCount == 3U);
   BOOST_TEST(sameProposal(beam, plain));
 }

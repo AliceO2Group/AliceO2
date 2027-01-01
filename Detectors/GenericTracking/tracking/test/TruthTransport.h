@@ -126,9 +126,6 @@ class Transport
  public:
   Transport(const AnalyticDetector& detector, const Particle& particle, const Settings& settings) : mDetector(&detector), mParticle(particle), mSettings(settings) {}
 
-  [[nodiscard]] const Particle& particle() const { return mParticle; }
-  [[nodiscard]] const Settings& settings() const { return mSettings; }
-
   /// The next step's length from \a s: to the next volume boundary, at most
   /// a volume's crossing over `stepsPerCrossing` inside one, at most
   /// `maxStep`.
@@ -217,9 +214,6 @@ class Transport
     mSpanX2X0 = mTraversedX2X0;
     return walk(start, geometry, layers, hits, rng);
   }
-
-  /// The x/X0 the last chain traversed.
-  [[nodiscard]] double traversedX2X0() const { return mTraversedX2X0; }
 
   /// The signed distance of \a x from \a surface's plane along its normal.
   [[nodiscard]] static double height(const TrackingSurface& surface, const std::array<double, 3>& x)

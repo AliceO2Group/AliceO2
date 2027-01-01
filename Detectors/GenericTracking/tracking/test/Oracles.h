@@ -74,14 +74,13 @@ GPUhdi() GPUAlwaysInline() void expandJacobian(const SolenoidJacobian& jac, Scal
     dense[kPhi * kNBoundParams + j] = jac.phi[j];
   }
   dense[kTheta * kNBoundParams + kTheta] = 1.F;
-  dense[kQOverP * kNBoundParams + kQOverP] = 1.F;
+  dense[kQOverP * kNBoundParams + kQOverP] = jac.qOverP;
 }
 
 /// Transport a packed covariance through a general dense Jacobian, in place.
 ///
-/// Assuming nothing about the field.
-/// This is the reference the factored transport is checked
-/// against, and it is what a field-map propagator will need.
+/// Assuming nothing about the field: it is what a field-map propagator will
+/// need.
 GPUhdi() GPUAlwaysInline() void transportCovarianceDense(const Scalar jac[kJacobianSize], Scalar cov[kBoundCovSize])
 {
   Scalar m[kJacobianSize] = {}; // m = F P
@@ -111,9 +110,12 @@ GPUhdi() GPUAlwaysInline() void transportCovarianceDense(const Scalar jac[kJacob
   }
 }
 
-/// A step's predicted covariance, F (P + Q_before) F^T + Q_after, formed in
-/// double from the float inputs: the oracle `transportFactors` is held to.
-/// \a predicted is packed as `cov`.
+/// A step's predicted covariance, F P F^T + Q, formed in double from the
+/// float inputs: the oracle `transportFactors` is held to. The nearer noise,
+/// a kick e of phi or theta at the fraction 1 - lever of the step, reaches the
+/// end as e + lever (F e - e), and the spread of its place about there as
+/// sqrt(spread) (F e - e), uncorrelated; the farther noise and the
+/// straggling add there. \a predicted is packed as `cov`.
 GPUhdi() GPUAlwaysInline() void predictCovarianceExact(const SolenoidJacobian& jac, const StepNoise& noise, const Scalar (&cov)[kBoundCovSize], ExactScalar (&predicted)[kBoundCovSize])
 {
   Scalar dense[kJacobianSize];
@@ -124,8 +126,6 @@ GPUhdi() GPUAlwaysInline() void predictCovarianceExact(const SolenoidJacobian& j
       p[i][j] = static_cast<ExactScalar>(cov[covIndex(i, j)]);
     }
   }
-  p[kPhi][kPhi] += static_cast<ExactScalar>(noise.phiBefore);
-  p[kTheta][kTheta] += static_cast<ExactScalar>(noise.thetaBefore);
   for (std::uint32_t i = 0; i < kNBoundParams; ++i) {
     for (std::uint32_t j = 0; j <= i; ++j) {
       ExactScalar sum = 0.;
@@ -135,6 +135,22 @@ GPUhdi() GPUAlwaysInline() void predictCovarianceExact(const SolenoidJacobian& j
         }
       }
       predicted[covIndex(i, j)] = sum;
+    }
+  }
+  const std::uint32_t kicked[2] = {kPhi, kTheta};
+  const ExactScalar variance[2] = {static_cast<ExactScalar>(noise.phiBefore), static_cast<ExactScalar>(noise.thetaBefore)};
+  for (std::uint32_t kick = 0; kick < 2; ++kick) {
+    ExactScalar added[kNBoundParams];   // F e - e
+    ExactScalar arrived[kNBoundParams]; // e + lever (F e - e)
+    for (std::uint32_t i = 0; i < kNBoundParams; ++i) {
+      const ExactScalar itself = i == kicked[kick] ? 1. : 0.;
+      added[i] = static_cast<ExactScalar>(dense[(i * kNBoundParams) + kicked[kick]]) - itself;
+      arrived[i] = itself + (static_cast<ExactScalar>(noise.lever) * added[i]);
+    }
+    for (std::uint32_t i = 0; i < kNBoundParams; ++i) {
+      for (std::uint32_t j = 0; j <= i; ++j) {
+        predicted[covIndex(i, j)] += variance[kick] * ((arrived[i] * arrived[j]) + (static_cast<ExactScalar>(noise.spread) * added[i] * added[j]));
+      }
     }
   }
   predicted[covIndex(kPhi, kPhi)] += static_cast<ExactScalar>(noise.phiAfter);
@@ -506,35 +522,6 @@ template <DetectorLayout Det>
   bool valid = false;
   const auto& material = *parameters.material;
   return neighbourCompatible(parameters, linkOf(material, layers[0], layers[1]), linkOf(material, layers[1], layers[2]), linkOf(material, layers[2], layers[3]), a, b, c, d, bcd, made, valid, fit, 1.F, 1.F);
-}
-
-/// A plane through \a origin with unit normal \a normal (any orientation) and
-/// orthonormal in-plane axes, as an aligned sensor's: the building block of
-/// the tilted-plane tests below.
-inline TrackingSurface tiltedPlane(const double origin[3], const double normal[3], SensorID id)
-{
-  TrackingSurface s;
-  const double norm = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
-  const double n[3] = {normal[0] / norm, normal[1] / norm, normal[2] / norm};
-  // axis1 along the beam projected into the plane where the plane allows it
-  // (a barrel plane), else along x (a disc)
-  const double hint[3] = {std::abs(n[2]) > 0.5 ? 1. : 0., 0., std::abs(n[2]) > 0.5 ? 0. : 1.};
-  const double along = hint[0] * n[0] + hint[1] * n[1] + hint[2] * n[2];
-  double a1[3] = {hint[0] - along * n[0], hint[1] - along * n[1], hint[2] - along * n[2]};
-  const double a1n = std::sqrt(a1[0] * a1[0] + a1[1] * a1[1] + a1[2] * a1[2]);
-  for (double& c : a1) {
-    c /= a1n;
-  }
-  const double a0[3] = {a1[1] * n[2] - a1[2] * n[1], a1[2] * n[0] - a1[0] * n[2], a1[0] * n[1] - a1[1] * n[0]};
-  for (std::int32_t i = 0; i < 3; ++i) {
-    s.origin[i] = static_cast<Scalar>(origin[i]);
-    s.axis0[i] = static_cast<Scalar>(a0[i]);
-    s.axis1[i] = static_cast<Scalar>(a1[i]);
-    s.normal[i] = static_cast<Scalar>(n[i]);
-  }
-  s.bounds = SurfaceBounds{.halfX = 1e6F, .halfY = 1e6F};
-  s.id = id;
-  return s;
 }
 
 } // namespace o2::gtrk

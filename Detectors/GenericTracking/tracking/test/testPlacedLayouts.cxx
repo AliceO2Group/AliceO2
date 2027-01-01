@@ -41,6 +41,8 @@
 #include <vector>
 namespace o2::gtrk
 {
+extern template class Tracker<detectors::ITS>;
+extern template class Tracker<detectors::MFT>;
 using detectors::ITS;
 using detectors::MFT;
 using detectors::ToyBarrel3;

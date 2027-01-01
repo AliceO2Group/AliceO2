@@ -110,6 +110,8 @@ DeviceContext::DeviceContext(o2::gpu::GPUReconstruction& reconstruction) : mReco
 
 DeviceContext::~DeviceContext() = default;
 
+std::int32_t DeviceContext::device() const { return mReconstruction->GetDeviceId(); }
+
 DeviceContext::Borrowed::Borrowed(o2::gpu::GPUReconstruction& reconstruction, std::uint64_t tag) : mReconstruction(&reconstruction), mTag(tag)
 {
   mReconstruction->PushNonPersistentMemory(mTag);

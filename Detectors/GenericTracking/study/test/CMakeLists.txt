@@ -21,7 +21,7 @@ endfunction()
 
 gtrk_study_test(mc-truth testMCTruth.cxx)
 gtrk_study_test(track-comparison testTrackComparison.cxx)
-gtrk_study_test(stage-funnel testStageFunnel.cxx)
+gtrk_study_test(stage-funnel testStageFunnel.cxx O2::GTrkToyBarrel8Tracker)
 gtrk_study_test(tracking-qa testTrackingQA.cxx)
 gtrk_study_test(tracking-truth testTrackingTruth.cxx)
 gtrk_study_test(decay-candidates testDecayCandidates.cxx)

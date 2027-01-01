@@ -12,7 +12,7 @@
 /// \file DeviceSecondaryVertexFitter.cuh
 /// \brief DeviceSecondaryVertexFitter<Det, Material> on one backend: a
 ///        timeframe's arrays kept, a batch of candidates uploaded, their
-///        workspaces sized and the candidates fitted, one thread each, in
+///        workspaces placed and the candidates fitted, one thread each, in
 ///        launches that fit the arena (`secondary_fit_device::Fit`, each
 ///        variant's kernel in its own unit).
 
@@ -42,15 +42,9 @@
 namespace o2::gtrk::gpu::GTRK_BACKEND_NAMESPACE
 {
 
-namespace secondary_fit_device
-{
-
-/// The workspaces' alignment in a launch's scratch: every candidate's starts
-/// at a multiple of it (the fitter's own alignment divides it).
-inline constexpr std::uint64_t kSliceAlignment = kSecondaryFitSliceAlignment;
-static_assert(kSliceAlignment % kArenaAlignment == 0U);
-
-} // namespace secondary_fit_device
+// A launch's scratch starts at the arena's alignment, each workspace a multiple
+// of the slices' after it: aligned as the scratch.
+static_assert(kSecondaryFitSliceAlignment % kArenaAlignment == 0U);
 
 template <DetectorLayout Det, typename Material>
 class DeviceSecondaryVertexFitterImpl final : public DeviceSecondaryVertexFitter<Det, Material>
@@ -125,7 +119,6 @@ class DeviceSecondaryVertexFitterImpl final : public DeviceSecondaryVertexFitter
   template <DecayShape Shape>
   [[nodiscard]] bool fitAs(DecayFitVariant variant, std::span<const SecondaryFitInput> inputs, const SecondaryFitRows& rows, std::span<const std::uint64_t> sizes, std::span<SecondaryFitOutput> outputs, Timing& timing)
   {
-    using namespace secondary_fit_device;
     timing = {};
     const auto count = static_cast<std::uint32_t>(inputs.size());
     if (count == 0U) {
@@ -166,11 +159,10 @@ class DeviceSecondaryVertexFitterImpl final : public DeviceSecondaryVertexFitter
       offsets.assign(1U, 0U);
       std::uint32_t last = first;
       for (; last < count; ++last) {
-        const std::uint64_t slice = ((sizes[last] + kSliceAlignment - 1U) / kSliceAlignment) * kSliceAlignment;
-        const std::uint64_t total = offsets.back() + slice;
-        const std::uint64_t offsetBytes = ((offsets.size() + 1U) * sizeof(std::uint64_t)) + kSliceAlignment;
-        const std::uint64_t outputBytes = (offsets.size() * sizeof(SecondaryFitOutput)) + kSliceAlignment;
-        if (total + offsetBytes + outputBytes + kSliceAlignment > available) {
+        const std::uint64_t total = offsets.back() + secondaryFitSlice(sizes[last]);
+        const std::uint64_t offsetBytes = ((offsets.size() + 1U) * sizeof(std::uint64_t)) + kSecondaryFitSliceAlignment;
+        const std::uint64_t outputBytes = (offsets.size() * sizeof(SecondaryFitOutput)) + kSecondaryFitSliceAlignment;
+        if (total + offsetBytes + outputBytes + kSecondaryFitSliceAlignment > available) {
           break;
         }
         offsets.push_back(total);

@@ -35,6 +35,7 @@
 #include <format>
 #include <functional>
 #include <map>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -47,6 +48,33 @@ namespace o2::gtrk::tools
 {
 
 std::int32_t fillThreads(std::int32_t threads) { return std::max(threads < 0 ? o2::base::MatLayerCylSet::getNThreadsFromEnv() : threads, 1); }
+
+void appendShells(const o2::base::MatLayerCylSet& lut, double rMin, double rMax, double zHalf, o2::base::MatLayerCylSet& part)
+{
+  for (std::int32_t i = 0; i < lut.getNLayers(); ++i) {
+    const auto& shell = lut.getLayer(i);
+    if (!(static_cast<double>(shell.getRMax()) > rMin) || !(static_cast<double>(shell.getRMin()) < rMax)) {
+      continue;
+    }
+    // The same number of cells off either end: a shell is centred on z = 0.
+    const auto off = static_cast<std::int32_t>(std::max(0., (static_cast<double>(shell.getZMax()) - zHalf) / static_cast<double>(shell.getDZ())));
+    const std::int32_t nZ = shell.getNZBins() - (2 * off);
+    const std::int32_t nPhi = shell.getNPhiBins();
+    const float z = shell.getZMax() - (static_cast<float>(off) * shell.getDZ());
+    // A shell truncates its extent over the cell size asked for to its number
+    // of cells: half a cell more, so that no rounding takes one off.
+    part.addLayer(shell.getRMin(), shell.getRMax(), z, 2.F * z / (static_cast<float>(nZ) + 0.5F), std::numbers::pi_v<float> * (shell.getRMin() + shell.getRMax()) / (static_cast<float>(nPhi) + 0.5F));
+    auto& copy = part.getLayer(part.getNLayers() - 1);
+    if (copy.getNZBins() != nZ || copy.getNPhiBins() != nPhi) {
+      throw std::logic_error(std::format("the material LUT's shell {} of {} x {} cells came out as {} x {}", i, nPhi, nZ, copy.getNPhiBins(), copy.getNZBins()));
+    }
+    for (std::int32_t phi = 0; phi < nPhi; ++phi) {
+      for (std::int32_t iz = 0; iz < nZ; ++iz) {
+        copy.getCellPhiBin(phi, iz).set(shell.getCellPhiBin(phi, iz + off));
+      }
+    }
+  }
+}
 
 void forEachOnNavigators(std::size_t count, std::int32_t threads, const std::function<void(std::size_t, TGeoNavigator*)>& work)
 {

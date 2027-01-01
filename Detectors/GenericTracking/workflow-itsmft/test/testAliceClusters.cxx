@@ -11,19 +11,23 @@
 
 /// \file testAliceClusters.cxx
 /// \brief The dictionary-free half of the O2 cluster conversion: readout
-///        frames, times and the sensor frame (GenericTracking/Alice/Clusters.h).
+///        frames, times and the sensor frame (GenericTracking/Alice/Clusters.h),
+///        and the output's clock layer (ROFTiming.h).
 ///
 /// The dictionary half is held to O2 on real clusters by
 /// `o2-gtrk-cluster-closure`.
 
 #define BOOST_TEST_DYN_LINK
 #define BOOST_TEST_MODULE Test GTRK ALICE clusters
+#include "GenericTracking/Base/FrameTiming.h"
 #include "GenericTracking/Base/TimeEstPS.h"
 #include "GenericTracking/WorkflowITSMFT/Clusters.h"
 #include "GenericTracking/WorkflowITSMFT/Placement.h"
 
+#include "../src/ROFTiming.h"
 #include "CommonConstants/LHCConstants.h"
 #include "DataFormatsITSMFT/ROFRecord.h"
+#include "ITSMFTTracking/ROFViews.h"
 
 #include <boost/test/unit_test.hpp>
 
@@ -66,6 +70,10 @@ BOOST_AUTO_TEST_CASE(FrameLengthIsTheRecordsSpacing)
   auto uneven = frames(4, 198, 0, 0U, 0);
   uneven.back().getBCData() += 1;
   BOOST_CHECK_THROW(static_cast<void>(alice::readoutFrames(uneven)), std::runtime_error);
+  // Held to the run's length where there is a spacing.
+  BOOST_CHECK_NO_THROW(alice::checkFrameLength(frames(40, 198, 64, 0U, 0), 198, "layer"));
+  BOOST_CHECK_NO_THROW(alice::checkFrameLength(frames(1, 198, 0, 0U, 0), 198, "layer"));
+  BOOST_CHECK_THROW(alice::checkFrameLength(frames(2, 198, 0, 0U, 0), 891, "layer"), std::runtime_error);
 }
 
 BOOST_AUTO_TEST_CASE(ClustersTakeTheirFrameAsTimeBoxAndOurSensorFrame)
@@ -103,9 +111,33 @@ BOOST_AUTO_TEST_CASE(FramesMustCoverTheClustersInOrder)
   const std::vector<alice::LocalCluster> local(4);
   BOOST_CHECK_THROW(static_cast<void>(alice::toClusters(local, frames(1, 198, 0, 0U, 2), {.lengthBC = 198}, 0U, alice::kActiveCentreX)), std::runtime_error);
   BOOST_CHECK_THROW(static_cast<void>(alice::toClusters(local, frames(3, 198, 0, 0U, 2), {.lengthBC = 198}, 0U, alice::kActiveCentreX)), std::runtime_error);
+  // Clusters without a frame; no clusters need none.
+  BOOST_CHECK_THROW(static_cast<void>(alice::toClusters(local, frames(0, 198, 0, 0U, 0), {.lengthBC = 198}, 0U, alice::kActiveCentreX)), std::runtime_error);
+  BOOST_TEST(alice::toClusters({}, frames(0, 198, 0, 0U, 0), {.lengthBC = 198}, 0U, alice::kActiveCentreX).empty());
   // A frame before the timeframe's first orbit.
   BOOST_CHECK_THROW(static_cast<void>(alice::toClusters(local, frames(2, 198, 0, 0U, 2), {.lengthBC = 198}, 1U, alice::kActiveCentreX)), std::runtime_error);
   BOOST_CHECK_NO_THROW(static_cast<void>(alice::toClusters(local, frames(2, 198, 0, 1U, 2), {.lengthBC = 198}, 1U, alice::kActiveCentreX)));
+}
+
+/// The output clock is the layer O2 takes on the same frames (`getClock`): the
+/// most frames per orbit, the first of equals, also where a later layer's
+/// frames are shorter.
+BOOST_AUTO_TEST_CASE(TheOutputClockIsO2s)
+{
+  const std::vector<std::vector<std::int32_t>> lengths{{198, 198, 198}, {594, 198, 891}, {198, 195}, {594, 198, 195}, {200, 198}};
+  const std::vector<std::uint32_t> expected{0U, 1U, 0U, 1U, 1U};
+  for (std::uint32_t i = 0; i < lengths.size(); ++i) {
+    std::vector<FrameTiming> timings;
+    std::vector<o2::itsmft::tracking::ROFTimingLayer> layers;
+    for (const auto length : lengths[i]) {
+      timings.push_back({.lengthBC = length, .firstStartBC = 0});
+      layers.push_back({.mNROFsTF = static_cast<std::uint32_t>(o2::constants::lhc::LHCMaxBunches / length), .mROFLength = static_cast<std::uint32_t>(length)});
+    }
+    const o2::itsmft::tracking::ROFOverlapView<std::int32_t, std::int32_t> o2View{.mLayers = layers.data(), .mLayerCount = static_cast<std::int32_t>(layers.size())};
+    BOOST_TEST_INFO("lengths " << i);
+    BOOST_TEST(workflow::clockLayer(timings) == expected[i]);
+    BOOST_TEST(static_cast<std::int32_t>(workflow::clockLayer(timings)) == o2View.getClock());
+  }
 }
 
 } // namespace o2::gtrk

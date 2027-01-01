@@ -249,18 +249,65 @@ template <typename T, typename Point>
   return nullptr;
 }
 
-/// The MC particles' crossings of the chips in a hit file, each event's
-/// indexed by (track, chip) in file order at its first use: a signal cluster
+/// A signal cluster and its particle's crossing of the chip, unrolled: the
+/// cluster's position and the crossing's two ends (across, along, depth).
+struct SignalMatch {
+  Vec2D cluster{};
+  std::array<Vec3D, 2> ends{};
+};
+
+/// The signal clusters against the crossings of the chips in a hit file, each
+/// event's indexed by (track, chip) in file order at its first use: a cluster
 /// looks up its particle's crossings of its chip without scanning its event
 /// (Pb-Pb events are large).
-class ChipCrossings
+class SignalMatcher
 {
  public:
-  explicit ChipCrossings(study::HitFile& hits) : mHits(&hits), mIndex(static_cast<std::size_t>(hits.nEvents())) {}
+  explicit SignalMatcher(study::HitFile& hits) : mHits(&hits), mIndex(static_cast<std::size_t>(hits.nEvents())) {}
 
+  /// \a cluster, number \a at of \a labels, on its sensor in \a geometry with
+  /// the crossing of the chip by the particle of its first signal label, the
+  /// one whose middle is nearest (a looper's crosses several times); none
+  /// without such a label or a crossing.
+  template <typename Geometry>
+  [[nodiscard]] std::optional<SignalMatch> match(const o2::dataformats::MCTruthContainer<o2::MCCompLabel>& labels, std::uint32_t at, const Cluster& cluster, const Geometry& geometry)
+  {
+    const auto* label = firstSignalLabel(labels, at);
+    if (label == nullptr) {
+      return std::nullopt;
+    }
+    ++mSignal;
+    const auto& sensor = geometry.sensor(cluster.chipID);
+    const auto& spec = geometry.specOf(cluster.chipID);
+    const Vec2D position{static_cast<double>(cluster.xLocal), static_cast<double>(cluster.yLocal)};
+    std::optional<SignalMatch> nearest;
+    double best = std::numeric_limits<double>::max();
+    for (const auto* segment : crossings(label->getEventID(), label->getTrackID(), cluster.chipID)) {
+      std::array<Vec3D, 2> ends{};
+      for (std::size_t end = 0; end < 2; ++end) {
+        double hitFrame[3];
+        tools::toLocal(sensor, end == 0 ? segment->start.data() : segment->end.data(), hitFrame);
+        tools::frameToUnrolled(spec, hitFrame, ends[end].data());
+      }
+      const double distance = std::hypot(position[0] - (0.5 * (ends[0][0] + ends[1][0])), position[1] - (0.5 * (ends[0][1] + ends[1][1])));
+      if (distance < best) {
+        best = distance;
+        nearest = {.cluster = position, .ends = ends};
+      }
+    }
+    mNoHit += nearest ? 0U : 1U;
+    return nearest;
+  }
+
+  /// The clusters asked for with a signal label, and those of them without a
+  /// crossing.
+  [[nodiscard]] std::uint32_t signal() const { return mSignal; }
+  [[nodiscard]] std::uint32_t noHit() const { return mNoHit; }
+
+ private:
   /// The crossings of chip \a chip by track \a track of event \a event;
   /// none for an event outside the file.
-  [[nodiscard]] std::span<const study::HitSegment* const> of(std::int32_t event, std::int32_t track, std::uint32_t chip)
+  [[nodiscard]] std::span<const study::HitSegment* const> crossings(std::int32_t event, std::int32_t track, std::uint32_t chip)
   {
     if (event < 0 || event >= mHits->nEvents()) {
       return {};
@@ -276,45 +323,20 @@ class ChipCrossings
     return found == index->end() ? std::span<const study::HitSegment* const>{} : std::span<const study::HitSegment* const>{found->second};
   }
 
- private:
   using Index = std::unordered_map<std::uint64_t, std::vector<const study::HitSegment*>>;
   study::HitFile* mHits = nullptr;
   std::vector<std::optional<Index>> mIndex;
+  std::uint32_t mSignal = 0U;
+  std::uint32_t mNoHit = 0U;
 };
 
-/// Of a particle's \a crossings of a chip (`ChipCrossings`), the one whose
-/// middle is nearest the cluster at the unrolled position \a cluster (a
-/// looper's crosses several times): its two ends unrolled on \a spec, the
-/// chip's, from \a sensor's frame (across, along, depth); none without a
-/// crossing.
-template <typename Sensor, typename Spec>
-[[nodiscard]] std::optional<std::array<Vec3D, 2>> nearestCrossing(std::span<const study::HitSegment* const> crossings, const Sensor& sensor, const Spec& spec, const Vec2D& cluster)
+/// The cluster of \a match less its crossing at the unrolled depth \a depth;
+/// on the segment: a particle that starts or stops in the silicon crosses no
+/// deeper plane than its own end.
+[[nodiscard]] Vec2D residualAt(const SignalMatch& match, double depth)
 {
-  std::optional<std::array<Vec3D, 2>> nearest;
-  double best = std::numeric_limits<double>::max();
-  for (const auto* segment : crossings) {
-    std::array<Vec3D, 2> ends{};
-    for (std::size_t end = 0; end < 2; ++end) {
-      double hitFrame[3];
-      tools::toLocal(sensor, end == 0 ? segment->start.data() : segment->end.data(), hitFrame);
-      tools::frameToUnrolled(spec, hitFrame, ends[end].data());
-    }
-    const double distance = std::hypot(cluster[0] - (0.5 * (ends[0][0] + ends[1][0])), cluster[1] - (0.5 * (ends[0][1] + ends[1][1])));
-    if (distance < best) {
-      best = distance;
-      nearest = ends;
-    }
-  }
-  return nearest;
-}
-
-/// The unrolled \a cluster less the crossing from \a ends[0] to \a ends[1]
-/// (`nearestCrossing`) at the unrolled depth \a depth; on the segment: a
-/// particle that starts or stops in the silicon crosses no deeper plane than
-/// its own end.
-[[nodiscard]] Vec2D residualAt(const Vec2D& cluster, const std::array<Vec3D, 2>& ends, double depth)
-{
-  const auto& [a, b] = ends;
+  const auto& cluster = match.cluster;
+  const auto& [a, b] = match.ends;
   const double t = std::abs(b[2] - a[2]) > 1e-9 ? std::clamp((depth - a[2]) / (b[2] - a[2]), 0., 1.) : 0.5;
   return Vec2D{cluster[0] - (a[0] + (t * (b[0] - a[0]))), cluster[1] - (a[1] + (t * (b[1] - a[1])))};
 }
@@ -516,7 +538,7 @@ std::int32_t runTRK(const Options& options)
   auto& trkTree = clusterTree(options.clusters, trkFile);
   auto& ft3Tree = clusterTree(options.ft3Clusters, ft3File);
   study::HitFile hits(options.hits, study::Chips::kTRK, options.ft3Hits);
-  ChipCrossings crossings(hits);
+  SignalMatcher matcher(hits);
 
   Deviation exact;
   Deviation narrow;
@@ -526,18 +548,14 @@ std::int32_t runTRK(const Options& options)
   std::uint32_t outsideTime = 0;
   std::uint32_t badFrames = 0;
   std::uint32_t unlabelled = 0;
-  std::uint32_t signal = 0;
-  std::uint32_t noHit = 0;
-  // Every signal cluster with its particle's hit on its chip: the cluster's
-  // unrolled position, the hit's two ends unrolled (across, along, depth),
-  // its sub-detector and its spans.
+  // Every signal cluster with its particle's hit on its chip, its
+  // sub-detector and its spans.
   struct Match {
+    SignalMatch signal;
     std::int32_t layer = 0;
     std::int32_t subDet = 0;
     std::int32_t rowSpan = 0;
     std::int32_t colSpan = 0;
-    Vec2D cluster{};
-    std::array<Vec3D, 2> ends{};
   };
   std::vector<Match> matches;
   std::cout << "TRKFT3 layer | clusters | frames: records' length, configured length@first start\n";
@@ -599,25 +617,9 @@ std::int32_t runTRK(const Options& options)
 
       // The residual to the MC hit of its first signal label, its
       // particle's crossing of the chip, in the unrolled frame.
-      const auto* label = firstSignalLabel(labels, i);
-      if (label == nullptr) {
-        continue;
+      if (const auto match = matcher.match(labels, i, cluster, *geometry)) {
+        matches.push_back({.signal = *match, .layer = layer, .subDet = o2Cluster.subDetID, .rowSpan = pattern[0], .colSpan = pattern[1]});
       }
-      ++signal;
-      Match match{
-        .layer = layer,
-        .subDet = o2Cluster.subDetID,
-        .rowSpan = pattern[0],
-        .colSpan = pattern[1],
-        .cluster = {static_cast<double>(cluster.xLocal), static_cast<double>(cluster.yLocal)},
-      };
-      const auto ends = nearestCrossing(crossings.of(label->getEventID(), label->getTrackID(), cluster.chipID), geometry->sensor(cluster.chipID), spec, match.cluster);
-      if (!ends) {
-        ++noHit;
-        continue;
-      }
-      match.ends = *ends;
-      matches.push_back(match);
     }
   };
   for (std::int32_t layer = 0; layer < kLayers; ++layer) {
@@ -636,7 +638,7 @@ std::int32_t runTRK(const Options& options)
                  "  wrong layer {}, outside the active area {}, outside the timeframe {}, layers with other frames than configured {}, "
                  "layers whose labels do not match {}\n",
                  wrongLayer, outside, outsideTime, badFrames, unlabelled)
-            << std::format("  signal clusters {}, without their particle's hit on the chip {}\n", signal, noHit);
+            << std::format("  signal clusters {}, without their particle's hit on the chip {}\n", matcher.signal(), matcher.noHit());
 
   // The residuals, cluster minus the particle's crossing of the plane at
   // its layer's measurement depth -- the dictionaries', the converter's
@@ -658,7 +660,7 @@ std::int32_t runTRK(const Options& options)
   std::array<std::array<std::array<Spread, kSpans>, 2>, kSubDets> residuals{};
   for (const auto& match : matches) {
     const auto subDet = static_cast<std::uint32_t>(match.subDet);
-    const auto residual = residualAt(match.cluster, match.ends, geometry->measurementDepth(static_cast<LayerID>(match.layer)));
+    const auto residual = residualAt(match.signal, geometry->measurementDepth(static_cast<LayerID>(match.layer)));
     const std::array<std::int32_t, 2> spans{match.rowSpan, match.colSpan};
     for (std::uint32_t axis = 0; axis < 2; ++axis) {
       residuals[subDet][axis][0].values.push_back(residual[axis]);
@@ -711,7 +713,7 @@ std::int32_t runITS3(const Options& options)
   const auto clusters = alice::toClusters(local, file.rofs, frames, tfFirstOrbit, 0.);
   const double durationNS = static_cast<double>(hbf.getNOrbitsPerTF()) * o2::constants::lhc::LHCOrbitNS;
   study::HitFile hits(options.hits, study::Chips::kITS3);
-  ChipCrossings crossings(hits);
+  SignalMatcher matcher(hits);
 
   // O2's local positions, decoded again in step with the patterns.
   std::vector<o2::math_utils::Point3D<double>> o2Local;
@@ -737,18 +739,11 @@ std::int32_t runITS3(const Options& options)
   std::uint32_t outsideTime = 0;
   std::uint32_t badSpans = 0;
   std::uint32_t badErrors = 0;
-  std::uint32_t defaultErrors = 0; // the dictionary's entry without errors, O2's default taken
-  std::uint32_t signal = 0;
-  std::uint32_t noHit = 0;
+  std::uint32_t defaultErrors = 0;             // the dictionary's entry without errors, O2's default taken
   std::array<std::uint32_t, 2> tileClusters{}; // by class: group or invalid, common
   std::array<std::uint32_t, 2> offDepth{};     // O2's depth more than 0.1 um from the layer's, by class
   std::vector<std::uint32_t> perLayer(static_cast<std::size_t>(Detector<Det>::nLayers), 0U);
-  struct Match {
-    bool common = false;
-    Vec2D cluster{};
-    std::array<Vec3D, 2> ends{};
-  };
-  std::vector<Match> matches;
+  std::array<std::vector<SignalMatch>, 2> matches; // the tiles', by class
   for (std::uint32_t i = 0; i < clusters.size(); ++i) {
     const auto& cluster = clusters[i];
     const auto chip = static_cast<std::int32_t>(cluster.chipID);
@@ -794,19 +789,11 @@ std::int32_t runITS3(const Options& options)
     ++perLayer[layer];
 
     // The tile's signal clusters against their particle's crossing of the tile.
-    const auto* label = tile ? firstSignalLabel(file.labels, i) : nullptr;
-    if (label == nullptr) {
-      continue;
+    if (tile) {
+      if (const auto match = matcher.match(file.labels, i, cluster, *geometry)) {
+        matches[common[i]].push_back(*match);
+      }
     }
-    ++signal;
-    Match match{.common = common[i] != 0U, .cluster = {static_cast<double>(cluster.xLocal), static_cast<double>(cluster.yLocal)}};
-    const auto ends = nearestCrossing(crossings.of(label->getEventID(), label->getTrackID(), cluster.chipID), geometry->sensor(cluster.chipID), spec, match.cluster);
-    if (!ends) {
-      ++noHit;
-      continue;
-    }
-    match.ends = *ends;
-    matches.push_back(match);
   }
 
   std::cout << std::format("{}: {} clusters in {} readout frames of {} BC, first TF orbit {}\n  per layer:", Det::name, clusters.size(), file.rofs.size(), frames.lengthBC, tfFirstOrbit);
@@ -818,7 +805,7 @@ std::int32_t runITS3(const Options& options)
             << std::format("  wrong layer {}, outside the active area {}, outside the timeframe {}, spans that cannot hold their pixels {}, errors not positive {}\n", wrongLayer, outside, outsideTime, badSpans, badErrors)
             << std::format("  clusters whose dictionary entry has no errors (O2's default taken) {}\n", defaultErrors)
             << std::format("  tile clusters: common topologies {} ({} off the layer's depth), groups and invalid IDs {} ({} off it)\n", tileClusters[1], offDepth[1], tileClusters[0], offDepth[0])
-            << std::format("  tile signal clusters {}, without their particle's hit on the tile {}\n", signal, noHit);
+            << std::format("  tile signal clusters {}, without their particle's hit on the tile {}\n", matcher.signal(), matcher.noHit());
   std::cout << "  each layer's measurement depth (our unrolled z) [um]:";
   for (std::int32_t layer = 0; layer < Detector<Det>::nLayers; ++layer) {
     std::cout << std::format(" {}:{:.1f}", layer, 1e4 * geometry->measurementDepth(static_cast<LayerID>(layer)));
@@ -828,11 +815,8 @@ std::int32_t runITS3(const Options& options)
     const double at = depthUM * 1e-4;
     for (const bool commonClass : {true, false}) {
       std::array<Spread, 2> spread{};
-      for (const auto& match : matches) {
-        if (match.common != commonClass) {
-          continue;
-        }
-        const auto residual = residualAt(match.cluster, match.ends, at);
+      for (const auto& match : matches[commonClass ? 1U : 0U]) {
+        const auto residual = residualAt(match, at);
         spread[0].values.push_back(residual[0]);
         spread[1].values.push_back(residual[1]);
       }

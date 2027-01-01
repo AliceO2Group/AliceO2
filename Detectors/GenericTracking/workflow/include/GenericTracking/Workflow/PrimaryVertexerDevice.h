@@ -11,8 +11,7 @@
 
 /// \file PrimaryVertexerDevice.h
 /// \brief The primary vertexer's task (PrimaryVertexerSpec.h), instantiated
-///        by ALICE 3's units (PrimaryVertexerTRKFT3.cxx,
-///        PrimaryVertexerTRKFT3TOF.cxx).
+///        by ALICE 3's units (PrimaryVertexer.cxx.in).
 ///
 /// Per timeframe: the conditions; the track model -- the tracking geometry
 /// and its link material, as the tracker builds its own -- on the first
@@ -78,7 +77,7 @@ template <DetectorLayout Det>
 class PrimaryVertexerTask : public o2::framework::Task
 {
  public:
-  using RunConditions = Conditions<Det, true>;
+  using RunConditions = Conditions<Det>;
   /// With the TOF's layers the vertices take the tracks' fine times.
   static constexpr bool kFineTime = kPrimaryVertexFineTime<Det>;
 
@@ -99,7 +98,7 @@ class PrimaryVertexerTask : public o2::framework::Task
     using o2::framework::Output;
     using Clock = std::chrono::steady_clock;
     static_assert(o2::framework::is_messageable<PrimaryVertex>::value, "a primary vertex goes as its bytes");
-    mConditions->checkUpdates(pc);
+    RunConditions::checkUpdates(pc);
     const auto orbit = pc.services().get<o2::framework::TimingInfo>().firstTForbit;
     auto& vertexMessage = pc.outputs().make<std::vector<PrimaryVertex>>(Output{gDataOrigin, description<Det>(kPrimaryVertices), 0});
     auto& contributorMessage = pc.outputs().make<std::vector<std::uint32_t>>(Output{gDataOrigin, description<Det>(kPrimaryVertexContributors), 0});
@@ -118,7 +117,7 @@ class PrimaryVertexerTask : public o2::framework::Task
       return;
     }
     const auto input = readTimeframe<Det>(pc, false);
-    mModel.configureFor(input.shipped.beamLine, *mConditions);
+    mModel.configureFor(input.shipped.beamLine, *input.material, *mConditions);
     const TimeFrame<Det> frame{measurementView(input.columns), input.shipped.grid, input.offsets, &input.shipped.shapes};
     const Propagator prop{.bzKiloGauss = static_cast<Scalar>(nominalBzKiloGauss())};
     HitTimeResolution<Det> resolution{}; // NOLINT(misc-const-correctness): written under if constexpr (kFineTime), which the check does not see
@@ -172,7 +171,7 @@ class PrimaryVertexerTask : public o2::framework::Task
   }
 
  private:
-  std::shared_ptr<RunConditions> mConditions; ///< the run's field, geometry and material LUT (Conditions.h)
+  std::shared_ptr<RunConditions> mConditions; ///< the run's field and geometry (Conditions.h)
   TrackModel<Det> mModel;                     ///< what the tracks are carried through
   /// Every per-timeframe array, released at the timeframe's end, bounded by
   /// GTRKReco<DET>.memoryLimitGB as the tracker's.
@@ -189,7 +188,7 @@ o2::framework::DataProcessorSpec getPrimaryVertexerSpec(bool useMC)
   inputs.emplace_back("tracks", gDataOrigin, description<Det>(kTracks), 0, Lifetime::Timeframe);
   inputs.emplace_back("trackOffsets", gDataOrigin, description<Det>(kTrackOffsets), 0, Lifetime::Timeframe);
   inputs.emplace_back("trackReferences", gDataOrigin, description<Det>(kTrackReferences), 0, Lifetime::Timeframe);
-  const auto conditions = std::make_shared<Conditions<Det, true>>(inputs);
+  const auto conditions = std::make_shared<Conditions<Det>>(inputs);
   std::vector<OutputSpec> outputs{{gDataOrigin, description<Det>(kPrimaryVertices), 0, Lifetime::Timeframe},
                                   {gDataOrigin, description<Det>(kPrimaryVertexContributors), 0, Lifetime::Timeframe},
                                   {gDataOrigin, description<Det>(kPrimaryVertexAssociations), 0, Lifetime::Timeframe},

@@ -163,7 +163,7 @@ template <DetectorLayout Det>
     if (!refitRow(ref)) {
       continue;
     }
-    const TimeEstPS row{.start = rows.timePS[ref.row], .width = rows.widthPS[ref.row]};
+    const auto row = timeBoxAt(rows, ref.row);
     if constexpr (requires { Det::kInnerTOFLayer; }) {
       const auto layer = geometry.surface(rows.surface[ref.row]).layer;
       if (layer == Det::kInnerTOFLayer) {
@@ -194,7 +194,7 @@ struct TrackTruth {
   if (!label.isSet()) {
     return -1;
   }
-  return static_cast<std::int64_t>((static_cast<std::uint64_t>(label.getSourceID()) << o2::MCCompLabel::nbitsEvID) | static_cast<std::uint64_t>(label.getEventID()));
+  return static_cast<std::int64_t>(collisionOf(label));
 }
 
 } // namespace pv_association
@@ -246,7 +246,7 @@ void pvAssociationStudy(const PVAssociationStudyOptions& options, const Publishe
   std::array<std::vector<PrimaryVertexTrackTime>, kTimeRows> times;
   std::array<std::uint32_t, kTimeRows> timed{};
   if constexpr (kFineTime) {
-    const auto resolution = workflow::Conditions<Det, true>::hitTimeResolutionPS();
+    const auto resolution = workflow::Conditions<Det>::hitTimeResolutionPS();
     const auto maxChi2 = primary_vertex_timing::hypothesisMaxChi2(settings.timeOutlierNSigma);
     const auto rowsPS = frame.measurements();
     for (auto& perRows : times) {
@@ -329,7 +329,7 @@ void pvAssociationStudy(const PVAssociationStudyOptions& options, const Publishe
   BoundedVector<PrimaryVertexTrackTime> vertexerTimes(&pool);
   if constexpr (kFineTime) {
     const auto usable = usablePrimaryVertexTracks(std::span<const PrimaryVertexTrack>{perigees}, beamLine, settings.maxD0NSigma, pool);
-    vertexerTimes = primaryVertexTrackTimes<Det>(prop, geometry, frame, tracks, offsets, references, usable, beamLine, workflow::Conditions<Det, true>::hitTimeResolutionPS(),
+    vertexerTimes = primaryVertexTrackTimes<Det>(prop, geometry, frame, tracks, offsets, references, usable, beamLine, workflow::Conditions<Det>::hitTimeResolutionPS(),
                                                  primary_vertex_timing::hypothesisMaxChi2(settings.timeOutlierNSigma), arena, pool);
   }
   start = Clock::now();

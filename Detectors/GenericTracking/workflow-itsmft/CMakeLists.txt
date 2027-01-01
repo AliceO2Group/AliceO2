@@ -11,9 +11,8 @@
 
 # The ITS's and the MFT's workflows: their chips as our sensors, O2's clusters
 # as ours, their conditions and readout frames, the converter, the measurement
-# producer and the tracker of each (the tracker's unit instantiating the
-# tracker), the ITS's frame selection, the adaptor into O2's formats, and
-# their tracking inside the GPU reconstruction.
+# producer and the tracking device of each, the ITS's frame selection, the
+# adaptor into O2's formats, and their tracking inside the GPU reconstruction.
 set(trackerUnits src/TrackerITS.cxx src/TrackerMFT.cxx)
 o2_add_library(GTrkWorkflowITSMFT
                SOURCES src/Clusters.cxx src/Placement.cxx src/ITS.cxx src/MFT.cxx src/ITSROFSelection.cxx src/AdaptorITS.cxx
@@ -24,8 +23,8 @@ o2_add_library(GTrkWorkflowITSMFT
                                       ROOT::Geom ROOT::RIO ROOT::Tree
                TARGETVARNAME targetName)
 
-# The tracker's units instantiate the header tracker (GTRK_TRACKER_OPTIMIZATION).
-set_source_files_properties(${trackerUnits} PROPERTIES COMPILE_OPTIONS "${GTRK_TRACKER_OPTIMIZATION}")
+# The tracking devices' units compile the seeding vertexer (GTRK_TRACKER_OPTIONS).
+set_source_files_properties(${trackerUnits} PROPERTIES COMPILE_OPTIONS "${GTRK_TRACKER_OPTIONS}")
 
 gtrk_install_headers(${targetName})
 
@@ -39,5 +38,9 @@ o2_add_executable(mft-reco-workflow
                   SOURCES src/gtrk-mft-reco-workflow.cxx
                   COMPONENT_NAME gtrk
                   PUBLIC_LINK_LIBRARIES O2::GTrkWorkflowITSMFT O2::DetectorsRaw O2::ITSMFTWorkflow O2::ITSMFTCAWriter)
+
+# The tracking's settings per detector and collision system, which the
+# production scripts read (prodtests/full-system-test/dpl-workflow.sh).
+install(FILES keys/its-async-pp.keys keys/its-async-pbpb.keys keys/mft-async-pp.keys keys/mft-async-pbpb.keys DESTINATION share/Detectors/GenericTracking/keys)
 
 add_subdirectory(test)

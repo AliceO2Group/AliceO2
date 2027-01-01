@@ -13,23 +13,19 @@
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Tracking/Propagator.h"
 
+#include "PropagationProbe.h"
+#include "TestPlanes.h"
+
+#include <boost/random/mersenne_twister.hpp>
+#include <boost/random/uniform_real_distribution.hpp>
+#include <boost/test/unit_test.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 namespace o2::gtrk::propagation_precision
 {
-
-inline TrackingSurface plane(double x, double y, double z, double angle, bool disc, SensorID id)
-{
-  const Scalar origin[3]{static_cast<Scalar>(x), static_cast<Scalar>(y), static_cast<Scalar>(z)};
-  const auto sinAngle = static_cast<Scalar>(std::sin(angle));
-  const auto cosAngle = static_cast<Scalar>(std::cos(angle));
-  TrackingSurface result = disc ? discPlane(origin, sinAngle, cosAngle) : radialPlane(origin, sinAngle, cosAngle);
-  result.id = id;
-  result.bounds = {.halfX = 1.e5F, .halfY = 1.e5F};
-  return result;
-}
 
 /// Slide \a surface's origin by \a offset0 and \a offset1 along its own
 /// axes: the same plane, its centre elsewhere.
@@ -91,6 +87,75 @@ struct Worst {
 
   void report(const char* label) const { std::cout << label << ": checked=" << checked << " position um=" << value.position / kUm << " plane um=" << value.plane / kUm << " azimuth urad=" << value.azimuth * 1.e6 << '\n'; }
 };
+
+inline constexpr std::int32_t kSweepTrials = 1000000;
+
+/// \a use(probe) for a million trials of steps over the accepted geometry,
+/// both charges and both fields, less those that turn too far.
+template <typename Use>
+void sweep(const Use& use)
+{
+  boost::random::mt19937_64 rng(20260928);
+  const boost::random::uniform_real_distribution<double> uniform(0., 1.);
+  const auto sample = [&](double low, double high) { return low + (high - low) * uniform(rng); };
+  for (std::int32_t trial = 0; trial < kSweepTrials; ++trial) {
+    const double phi = sample(-kPi<double>, kPi<double>);
+    const double theta = sample(0.01, kPi<double> - 0.01);
+    const double pt = std::exp(sample(std::log(0.03), std::log(10000.)));
+    const double charge = trial % 2 == 0 ? 1. : -1.;
+    const double radius = sample(0., 90.);
+    const double azimuth = sample(-kPi<double>, kPi<double>);
+    PropagationProbe probe;
+    probe.from = planeAt(radius * std::cos(azimuth), radius * std::sin(azimuth), sample(-300., 300.), sample(-kPi<double>, kPi<double>), trial % 3 == 0, 1);
+    auto& state = probe.before;
+    state.surface = probe.from.id;
+    state.par[kLoc0] = static_cast<Scalar>(sample(-1.5, 1.5));
+    state.par[kLoc1] = static_cast<Scalar>(sample(-3.5, 3.5));
+    state.par[kPhi] = static_cast<Scalar>(phi);
+    state.par[kTheta] = static_cast<Scalar>(theta);
+    state.par[kQOverP] = static_cast<Scalar>(charge * std::sin(theta) / pt);
+    probe.prop.bzKiloGauss = trial % 5 == 0 ? -20.F : 20.F;
+    if (trial % 17 == 0) {
+      probe.prop.bzKiloGauss = 0.F; // a straight track, and the second root at infinity
+    }
+
+    // Put the target on a point of the track, so that the sweep asks for
+    // crossings that exist rather than for mostly misses.
+    const double path = sample(0.001, 300.) * (trial % 7 == 0 ? -1. : 1.);
+    probe.direction = path > 0. ? PropagationDirection::kForward : PropagationDirection::kBackward;
+    const double turn = static_cast<double>(state.qOverP()) * static_cast<double>(probe.prop.bzKiloGauss) * static_cast<double>(constants::math::B2C) * path;
+    if (std::abs(turn) > 3.1) {
+      continue; // beyond a half turn the root policy, not the arithmetic, decides
+    }
+    ExactScalar origin[3]{};
+    surfaceToGlobal(probe.from, static_cast<ExactScalar>(state.loc0()), static_cast<ExactScalar>(state.loc1()), origin);
+    const double transverse = path * std::sin(static_cast<double>(state.theta()));
+    const double along = transverse * sinc(turn);
+    const double across = transverse * versine(turn);
+    const double endX = origin[0] + along * std::cos(static_cast<double>(state.phi())) - across * std::sin(static_cast<double>(state.phi()));
+    const double endY = origin[1] + along * std::sin(static_cast<double>(state.phi())) + across * std::cos(static_cast<double>(state.phi()));
+    const double endZ = origin[2] + path * std::cos(static_cast<double>(state.theta()));
+    probe.to = planeAt(endX, endY, endZ, sample(-kPi<double>, kPi<double>), trial % 3 == 1, 2);
+    // Slide the target's origin inside its own plane. The plane is unchanged,
+    // but the crossing is no longer at its centre -- and the offset along the
+    // line is what a grazing crossing amplifies, so a sweep that always lands
+    // on the origin never asks the question.
+    const double offset[2] = {sample(-5., 5.), sample(-5., 5.)};
+    slideOrigin(probe.to, offset[0], offset[1]);
+    use(probe);
+  }
+}
+
+/// A propagation closed on its own helix within 1 um over the sweep, and
+/// most of the sweep's trials reached their target.
+inline void checkSweep(const Worst& worst, const char* label)
+{
+  worst.report(label);
+  BOOST_TEST(worst.checked > kSweepTrials / 2);
+  BOOST_TEST(worst.value.position < kUm);
+  BOOST_TEST(worst.value.plane < kUm);
+  BOOST_TEST(worst.value.azimuth < 1.e-6);
+}
 
 } // namespace o2::gtrk::propagation_precision
 #endif

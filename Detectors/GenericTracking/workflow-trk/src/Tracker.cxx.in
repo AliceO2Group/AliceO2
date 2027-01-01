@@ -9,16 +9,19 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-/// \file PrimaryVertexerTRKFT3TOF.cxx
-/// \brief TRKFT3TOF's primary vertexer device (PrimaryVertexerDevice.h).
+/// \file Tracker@LAYOUT@.cxx
+/// \brief @LAYOUT@'s tracking device (TrackerDevice.h), generated from
+///        Tracker.cxx.in (workflow-trk/CMakeLists.txt).
 
-#include "GenericTracking/Detectors/TRKFT3TOF.h"
-#include "GenericTracking/Workflow/PrimaryVertexerDevice.h"
+#include "GenericTracking/Detectors/@LAYOUT@.h"
+#include "GenericTracking/Tracking/Tracker.h"
+#include "GenericTracking/Workflow/TrackerDevice.h"
 #include "GenericTracking/WorkflowTRK/ConditionsTRK.h"
 
 namespace o2::gtrk
 {
 
-template o2::framework::DataProcessorSpec workflow::getPrimaryVertexerSpec<detectors::TRKFT3TOF>(bool);
+extern template class Tracker<detectors::@LAYOUT@>;
+template o2::framework::DataProcessorSpec workflow::getTrackerSpec<detectors::@LAYOUT@>(bool withVertices);
 
 } // namespace o2::gtrk

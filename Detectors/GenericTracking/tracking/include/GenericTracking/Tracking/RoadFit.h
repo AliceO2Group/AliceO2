@@ -57,8 +57,10 @@ struct ClusterList {
 /// road order -- a function of the set, the link table being acyclic -- and
 /// its chi2; and the outward pass's end state, which the refit of a selected
 /// road takes instead of running that pass again, and runs only the inward one.
+/// An element's proxy holds references, as a measurement's (Measurement.h).
+// NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members)
 template <std::size_t K>
-struct SelectionRecordOf {
+struct TrackSelectionRecordOf {
   template <template <class> class C>
   struct RecordT {
     // NOLINTNEXTLINE(readability-identifier-naming): the columns are named after the fields
@@ -76,6 +78,7 @@ struct SelectionRecordOf {
     C<BoundTrackState> outwardState; ///< the outward pass's, on the outermost surface
   };
 };
+// NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
 
 /// A road's measurements by their rows in the frame's columns: the fit reads
 /// one when it needs it instead of copying the road's worth into the element.
@@ -228,10 +231,11 @@ class RoadRows
 /// and the device trackers instantiate it for such an iteration. A road the
 /// fit refuses -- no common time, the fit, the floor, the beam line -- is
 /// tried again without its innermost cluster, then without two, down to the
-/// iteration's `innerTrim` of them and its `minClusters`, and the first the
-/// fit takes is the road's record (a decay daughter's chain walked on below
-/// it into a triplet of another's cluster). With \a Size, for an iteration
-/// with `roadSize`, the rows' cluster spans join the chi2 after the floor:
+/// iteration's `innerTrim` of them and its shortest road (`minRoadStartLevel`),
+/// and the first the fit takes is the road's record (a decay daughter's chain
+/// walked on below it into a triplet of another's cluster). With \a Size, for
+/// an iteration with `roadSize`, the rows' cluster spans join the chi2 after
+/// the floor:
 /// -2 log of each row's size ratio (`logSizeRatioAlong`, the frame's
 /// shares; nothing without them), the row crossed along the chord between
 /// its neighbours (its one neighbour at the road's ends), the sum held to
@@ -245,7 +249,7 @@ class RoadRowsFit
 {
  public:
   static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
-  using Record = memlayout::Wrapper<SelectionRecordOf<kMaxClusters>::template RecordT, memlayout::value>;
+  using Record = memlayout::Wrapper<TrackSelectionRecordOf<kMaxClusters>::template RecordT, memlayout::value>;
 
   /// Every argument is only stored: the inputs may be a device's copies.
   RoadRowsFit(const IterationParameters<Det>* parameters, const TimeFrame<Det>* frame, const TrackingGeometry<Det>* geometry, const Propagator& propagator)
@@ -261,7 +265,7 @@ class RoadRowsFit
   template <typename Emitter>
   GPUhdi() void operator()(const std::uint32_t* rows, std::uint32_t count, Emitter& emitter) const
   {
-    const std::uint32_t shortest = mParameters->minClusters;
+    const std::uint32_t shortest = mParameters->minRoadStartLevel + 2U;
     const std::uint32_t trims = count > shortest ? o2::gpu::CAMath::Min(std::uint32_t{mParameters->innerTrim}, count - shortest) : 0U;
     for (std::uint32_t dropped = 0; dropped <= trims; ++dropped) {
       if (dropped != 0U) {

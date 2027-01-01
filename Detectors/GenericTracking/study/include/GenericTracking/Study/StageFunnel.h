@@ -98,7 +98,7 @@ enum class FunnelStage : std::uint8_t { kTracklets,
                                         kNeighbours,
                                         kRoads,
                                         kFit,
-                                        kSelection,
+                                        kTrackSelection,
                                         kFound,
                                         kCount };
 inline constexpr std::size_t kFunnelStages = static_cast<std::size_t>(FunnelStage::kCount);
@@ -325,7 +325,7 @@ inline constexpr std::size_t kAfterFits = static_cast<std::size_t>(AfterFit::kCo
 inline constexpr std::array<const char*, kAfterFits> kAfterFitNames{"not selected, no selected record on its rows", "lost to a fake", "lost to a fake mostly its own", "lost to another's good record", "refit failed", "dropped, too few rows after the follow", "dropped, below the pT floor for its rows", "kept with a row not its own", "kept, its own rows"};
 
 /// The first stage a particle's chains fall short of \a minimum at, from the
-/// longest chain of each stage; kSelection if all reach it, kFound if found.
+/// longest chain of each stage; kTrackSelection if all reach it, kFound if found.
 [[nodiscard]] inline FunnelStage firstLoss(const std::array<std::uint32_t, 5>& longest, std::uint32_t minimum, bool found)
 {
   if (found) {
@@ -336,7 +336,7 @@ inline constexpr std::array<const char*, kAfterFits> kAfterFitNames{"not selecte
       return static_cast<FunnelStage>(stage);
     }
   }
-  return FunnelStage::kSelection;
+  return FunnelStage::kTrackSelection;
 }
 
 /// The longest chain in nodes ending at each node of \a edges that one ends
@@ -780,7 +780,7 @@ class StageFunnel
   /// for a chain raised from below, the fit of its own part.
   /// None where nothing was lost; none at all for a particle not findable.
   struct ParticleVerdict {
-    FunnelStage lostAt = FunnelStage::kSelection;
+    FunnelStage lostAt = FunnelStage::kTrackSelection;
     std::optional<PairLoss> pairLoss;
     std::optional<RoadLoss> roadLoss;
     std::optional<FitLoss> fitLoss;
@@ -1024,7 +1024,7 @@ class StageFunnel
       if (stage != FunnelStage::kFound) {
         ++row.fakes[static_cast<std::size_t>(fake)];
       }
-      if (stage == FunnelStage::kSelection) {
+      if (stage == FunnelStage::kTrackSelection) {
         auto furthest = AfterFit::kNotSelected;
         for (const auto& record : particle.afterFit) {
           furthest = std::max(furthest, record.fate);
@@ -1122,7 +1122,7 @@ class StageFunnel
         fakeLine += std::format(" {} {:.1f}", kFakeKindNames[kind], percent(row.fakes[kind], missed));
       }
       lines.push_back(fakeLine);
-      const auto atSelection = row.byStage[static_cast<std::size_t>(FunnelStage::kSelection)];
+      const auto atSelection = row.byStage[static_cast<std::size_t>(FunnelStage::kTrackSelection)];
       if (atSelection != 0U) {
         std::string afterLine = std::format("    lost at the selection, of {}, by the furthest of their records:", atSelection);
         for (std::size_t fate = 0; fate < kAfterFits; ++fate) {

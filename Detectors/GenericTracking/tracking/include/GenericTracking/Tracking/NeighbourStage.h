@@ -90,11 +90,6 @@ class NeighbourStage
       return;
     }
     const Index last = mTriplets.second[element];
-    // Only triplets on a triplet path of minClusters, and only their
-    // neighbours on one too.
-    if (!mPaths.onPath(shared, last)) {
-      return;
-    }
     const std::uint32_t secondLink = mTracklets.link[shared];
     const Scalar curvature = mTriplets.curvature[element];
     const Scalar varCurvature = mTriplets.varCurvature[element];
@@ -127,6 +122,7 @@ class NeighbourStage
         if (mReadyLevels != nullptr && mReadyLevels[from] != stratum) {
           continue;
         }
+        // Only neighbours on a triplet path of minClusters together.
         if (std::uint32_t{mPaths.prefix[mTriplets.first[from]]} + 1U + mPaths.suffix[last] < mPaths.minClusters) {
           continue;
         }

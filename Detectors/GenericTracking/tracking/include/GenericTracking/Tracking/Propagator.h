@@ -520,7 +520,7 @@ GPUhdi() bool solveOntoPlane(const PlaneSolve<Solve>& p, const TrackingSurface& 
 /// is reported rather than enforced: a fit may want the intersection, a
 /// search will not.
 template <typename Solve = ExactScalar>
-GPUdi() PropagationResult propagate(const Propagator& prop, BoundParameters& state, const TrackingSurface& from, const TrackingSurface& to, PropagationDirection dir, detail::PropagationTrig* referenceTrig = nullptr)
+GPUdi() GPUAlwaysInline() PropagationResult propagate(const Propagator& prop, BoundParameters& state, const TrackingSurface& from, const TrackingSurface& to, PropagationDirection dir, detail::PropagationTrig* referenceTrig = nullptr)
 {
   using Math = o2::gpu::GPUCommonMath;
   PropagationResult res;

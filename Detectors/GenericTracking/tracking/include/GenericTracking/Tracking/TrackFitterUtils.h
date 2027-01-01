@@ -623,7 +623,7 @@ GPUdi() void transportDiffuse(const SolenoidJacobian& jac, const StepNoise& nois
 /// coordinate's term of -2 ln of the diffuse likelihood (de Jong; Koopman
 /// and Durbin), which compares filters that differ in their P_inf.
 template <bool Density = false>
-GPUdi() bool diffuseUpdate(DiffuseFactors& c, const Scalar (&h)[kNBoundParams], Scalar r, Scalar v, BoundTrackState& state, [[maybe_unused]] Scalar* density = nullptr)
+GPUdi() GPUAlwaysInline() bool diffuseUpdate(DiffuseFactors& c, const Scalar (&h)[kNBoundParams], Scalar r, Scalar v, BoundTrackState& state, [[maybe_unused]] Scalar* density = nullptr)
 {
   constexpr std::int32_t kRank = DiffuseFactors::kMaxRank;
   // g = S^T h, K = S g / |g|^2.

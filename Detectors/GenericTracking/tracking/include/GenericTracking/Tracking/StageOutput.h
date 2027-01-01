@@ -137,9 +137,8 @@ class StageOutput
 
   /// Size the placed output to \a total records, which completes it once
   /// every record is placed. The columns only grow: rows past \a total are
-  /// kept, so that a run no smaller than an earlier one zeroes nothing it then
-  /// overwrites; grown, they are rebuilt at
-  /// \a total, as the place writes them all. The output is `size()` rows.
+  /// kept; grown, they are rebuilt at \a total, as the place writes them all.
+  /// The output is `size()` rows.
   void resizeOutput(Index total)
   {
     if (mOutput.size() < total) {

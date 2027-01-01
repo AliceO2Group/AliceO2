@@ -190,7 +190,7 @@ template <DetectorLayout Det>
     .slots = slots.data(),
     .taken = taken.data(),
   };
-  const auto deduplicated = algorithms::sweepToFixedPoint<1U>(runtime, arena, stream, acceptedCount + 1U, [&](Index* changed) {
+  const auto deduplicated = algorithms::sweepToFixedPoint(runtime, arena, stream, acceptedCount + 1U, [&](Index* changed) {
     algorithms::forEach(runtime, stream, acceptedCount, Reopen{deduplication});
     algorithms::forEach(runtime, stream, acceptedCount, Bid{deduplication});
     algorithms::forEach(runtime, stream, acceptedCount, Decide{deduplication, changed});
@@ -368,7 +368,7 @@ template <DetectorLayout Det>
   std::vector<RoundStorage> rounds;
   bool outOfMemory = false;
   // The rounds to the fixed point.
-  const auto swept = algorithms::sweepToFixedPoint<1U>(runtime, arena, stream, count + 1U, [&](Index* changed) {
+  const auto swept = algorithms::sweepToFixedPoint(runtime, arena, stream, count + 1U, [&](Index* changed) {
     if (outOfMemory) {
       return;
     }
@@ -479,7 +479,7 @@ template <DetectorLayout Det>
     };
     algorithms::forEach(runtime, stream, count, CoreStart{selection, std::as_const(centres).data(), static_cast<float>(window)});
     algorithms::forEach(runtime, stream, vertexSlots, Moments{selection});
-    const auto grown = algorithms::sweepToFixedPoint<1U>(runtime, arena, stream, count + 1U, [&](Index* changed) {
+    const auto grown = algorithms::sweepToFixedPoint(runtime, arena, stream, count + 1U, [&](Index* changed) {
       algorithms::forEach(runtime, stream, count, Grow{selection, settings.clipNSigma, changed});
       algorithms::forEach(runtime, stream, vertexSlots, Moments{selection});
     });
@@ -518,7 +518,7 @@ template <DetectorLayout Det>
     download(claimedZChi2Sum, zChi2Sum.data(), vertexSlots, stream);
   }
   stream.synchronize();
-  std::uint32_t mostInFrame = 0U;
+  std::uint32_t mostRounds = 0U; // of a frame, listed or not
   for (Index f = 0; f < frames; ++f) {
     struct Found {
       SeedingVertex seed;
@@ -527,7 +527,11 @@ template <DetectorLayout Det>
     std::vector<Found> inFrame;
     for (Index r = 0; r < found; ++r) {
       const Index at = (r * frames) + f;
-      if (bestIndex[at] == kNoIndex || !zChi2Listed(static_cast<std::uint64_t>(zChi2Sum[at]), contributors[at], settings.maxZChi2Ndf) || !dcaListed(displacedCount[at], contributors[at])) {
+      if (bestIndex[at] == kNoIndex) {
+        continue;
+      }
+      mostRounds = std::max(mostRounds, r + 1U);
+      if (!zChi2Listed(static_cast<std::uint64_t>(zChi2Sum[at]), contributors[at], settings.maxZChi2Ndf) || !dcaListed(displacedCount[at], contributors[at])) {
         continue;
       }
       const SeedingVertexClaim sums{
@@ -540,14 +544,13 @@ template <DetectorLayout Det>
       };
       inFrame.push_back({.seed = seedingVertexOf(sums, beamSpot), .contributors = contributors[at]});
     }
-    mostInFrame = std::max(mostInFrame, static_cast<std::uint32_t>(inFrame.size()));
     std::ranges::stable_sort(inFrame, {}, [](const Found& vertex) { return vertex.seed.z; });
     for (const auto& vertex : inFrame) {
       result.vertices.push_back(vertex.seed);
       result.contributors.push_back(vertex.contributors);
     }
   }
-  result.rounds = mostInFrame + 1U;
+  result.rounds = mostRounds + 1U; // the last round found nothing
   return StageStatus::kComplete;
 }
 

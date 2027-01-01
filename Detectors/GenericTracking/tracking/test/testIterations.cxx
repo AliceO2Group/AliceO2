@@ -32,7 +32,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -50,44 +49,23 @@ namespace
 {
 
 using namespace toybarrel8;
+using namespace toybarrel8::iterated;
 
-/// Twelve tracks over 1.1 us: the even ones stiff, 2 to 3 GeV, the odd ones
-/// soft, 0.4 to 0.7 GeV -- below the first iteration's 1 GeV, above the
-/// second's 0.3.
-constexpr std::uint32_t kTracks = 12U;
-constexpr double kDurationNS = 1100.;
-
-bool stiff(std::uint32_t track) { return track % 2U == 0U; }
-
-std::vector<Hit> hits()
+/// The event's tracks (`iterated`), track i from the origin at
+/// \a startNS(i), \a count of them.
+template <typename StartNS>
+std::vector<Hit> hitsFrom(std::uint32_t count, const StartNS& startNS)
 {
   std::vector<Hit> result;
-  for (std::uint32_t track = 0; track < kTracks; ++track) {
-    const auto k = static_cast<double>(track);
-    const double pt = stiff(track) ? 2. + (0.2 * static_cast<double>(track % 5U)) : 0.4 + (0.06 * static_cast<double>(track % 5U));
-    const auto one = sensorHelixHits(std::fmod(0.3 + (0.9 * k), kTwoPi<double>), 0.03 * std::cos(1.3 * k), pt, 37. + (83. * k));
+  for (std::uint32_t track = 0; track < count; ++track) {
+    const auto one = trackHits(track, startNS(track));
     BOOST_REQUIRE(one.size() == kLayers);
     result.insert(result.end(), one.begin(), one.end());
   }
   return result;
 }
 
-std::vector<IterationSettings> iterations()
-{
-  const auto first = iterationSettings();
-  auto second = iterationSettings();
-  second.windows.minPtGeV = 0.3;
-  return {first, second};
-}
-
-/// A track as the test compares it: its iteration, its rows and its chi2's
-/// bits.
-struct Found {
-  std::uint8_t iteration = 0U;
-  std::vector<std::uint32_t> rows;
-  std::uint32_t chi2 = 0U;
-  bool operator==(const Found&) const = default;
-};
+std::vector<Hit> hits() { return hitsFrom(kTracks, startNSOf); }
 
 struct Outcome {
   std::vector<Found> tracks;
@@ -115,22 +93,6 @@ std::unique_ptr<Tracker<Det>> makeTracker(std::vector<IterationSettings> setting
   auto tracker = std::make_unique<Tracker<Det>>(settings, Fixture::kBeamConstraint, noMaterial<Det>(), std::make_shared<BoundedMemoryResource>(), 2U, threads);
   tracker->setTrackModel(trackingGeometry(), Propagator{});
   return tracker;
-}
-
-std::vector<Found> found(const Tracker<Det>::TimeframeResult& result)
-{
-  std::vector<Found> tracks;
-  tracks.reserve(result.store->size());
-  const auto view = result.store->tracks().view();
-  for (std::uint32_t i = 0; i < result.store->size(); ++i) {
-    const auto rows = result.store->rows(i);
-    tracks.push_back({
-      .iteration = view.iteration[i],
-      .rows = {rows.begin(), rows.end()},
-      .chi2 = std::bit_cast<std::uint32_t>(view.chi2[i]),
-    });
-  }
-  return tracks;
 }
 
 Outcome track(const Fixture& fixture, std::int32_t widthBlocks, std::int32_t threads)
@@ -375,32 +337,6 @@ BOOST_AUTO_TEST_CASE(TheIterationObserverSeesEveryIterationsSelection)
   BOOST_TEST((seen == std::vector<std::uint32_t>{0U, 1U}));
 }
 
-namespace
-{
-
-std::vector<IterationSettings> iterations(VertexSource source)
-{
-  auto settings = iterations();
-  for (auto& one : settings) {
-    one.vertexSource = source;
-  }
-  return settings;
-}
-
-/// One vertex per track, at its start time on the beam axis: a point box.
-std::vector<SeedingVertex> trackVertices()
-{
-  std::vector<SeedingVertex> vertices;
-  vertices.reserve(kTracks);
-  for (std::uint32_t track = 0; track < kTracks; ++track) {
-    const std::uint32_t timePS = 37'000U + (83'000U * track);
-    vertices.push_back({.timePS = timePS, .widthPS = 0U, .z = 0.F, .varZ = 4.e-4F, .varTransverse = 1.e-6F});
-  }
-  return vertices;
-}
-
-} // namespace
-
 /// A plan run is the run that plans for itself, beam line and seeding-vertex list.
 BOOST_AUTO_TEST_CASE(APlannedRunGivesThePlanningRunsTracks)
 {
@@ -452,6 +388,8 @@ BOOST_AUTO_TEST_CASE(AResumedRunIsTheWholeRun)
   // The checkpoint's tracks committed again, the resumed iterations' after them.
   BOOST_TEST(result.store->holds(resumed->workingTracks()));
   BOOST_TEST(result.store->references().recordCount() == expected.store->references().recordCount());
+  // Nothing goes on from a run of every iteration.
+  BOOST_CHECK_THROW(static_cast<void>(whole->checkpoint(expected)), std::invalid_argument);
 }
 
 /// The plan holds the frame's bounds and one slice list for every iteration:
@@ -704,18 +642,10 @@ TimeEstPS frameOf(const Hit& hit, std::int64_t marginBC)
   return frameBox(start, start + length, marginBC);
 }
 
-std::vector<Hit> framedHits()
+/// The event's tracks at \a crossings [BC].
+std::vector<Hit> framedHits(const std::array<std::int64_t, 12>& crossings = kCrossingBC)
 {
-  std::vector<Hit> result;
-  for (std::uint32_t track = 0; track < kCrossingBC.size(); ++track) {
-    const auto k = static_cast<double>(track);
-    const double pt = stiff(track) ? 2. + (0.2 * static_cast<double>(track % 5U)) : 0.4 + (0.06 * static_cast<double>(track % 5U));
-    const double startNS = (static_cast<double>(kCrossingBC[track]) * kBunchNS) + 5.;
-    const auto one = sensorHelixHits(std::fmod(0.3 + (0.9 * k), kTwoPi<double>), 0.03 * std::cos(1.3 * k), pt, startNS);
-    BOOST_REQUIRE(one.size() == kLayers);
-    result.insert(result.end(), one.begin(), one.end());
-  }
-  return result;
+  return hitsFrom(static_cast<std::uint32_t>(crossings.size()), [&](std::uint32_t track) { return (static_cast<double>(crossings[track]) * kBunchNS) + 5.; });
 }
 
 struct FramedRun {
@@ -733,7 +663,7 @@ FramedRun trackFramed(const Fixture& fixture, std::int32_t widthBlocks, const st
   const auto view = result.store->tracks().view();
   for (std::uint32_t i = 0; i < result.store->size(); ++i) {
     const auto index = fixture.frame->measurement(result.store->rows(i)[0]).clusterIndex / kLayers;
-    run.times[index] = {.start = view.timePS[i], .width = view.widthPS[i]};
+    run.times[index] = timeBoxAt(view, i);
   }
   return run;
 }
@@ -825,14 +755,7 @@ BOOST_AUTO_TEST_CASE(ANarrowBoxLayerBetweenLayersOfTheSameFrames)
         const auto t = std::llround(hit.timeNS * 1000.);
         return TimeEstPS{.start = static_cast<std::uint32_t>(t - narrowPS), .width = static_cast<std::uint32_t>(narrowPS)};
       };
-      std::vector<Hit> hits;
-      for (std::uint32_t track = 0; track < kCrossings.size(); ++track) {
-        const auto k = static_cast<double>(track);
-        const double pt = stiff(track) ? 2. + (0.2 * static_cast<double>(track % 5U)) : 0.4 + (0.06 * static_cast<double>(track % 5U));
-        const auto one = sensorHelixHits(std::fmod(0.3 + (0.9 * k), 2 * std::numbers::pi_v<double>), 0.03 * std::cos(1.3 * k), pt, (static_cast<double>(kCrossings[track]) * kBunchNS) + 5.);
-        BOOST_REQUIRE(one.size() == kLayers);
-        hits.insert(hits.end(), one.begin(), one.end());
-      }
+      const auto hits = framedHits(kCrossings);
       const Fixture fixture{hits, kFramedDurationNS, params, boxOf};
       const auto bounds = frameBounds(*fixture.frame);
       BOOST_TEST(!bounds.rowsAreFrames[narrow]);

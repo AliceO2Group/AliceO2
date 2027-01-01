@@ -25,6 +25,7 @@
 #include "GenericTracking/Tracking/TrackingSurface.h"
 
 #include "Oracles.h"
+#include "TestPlanes.h"
 
 #include <boost/random/mersenne_twister.hpp>
 #include <boost/random/normal_distribution.hpp>
@@ -41,24 +42,6 @@
 
 namespace o2::gtrk
 {
-
-static TrackingSurface barrelPlane(double x, SensorID id)
-{
-  const Scalar origin[3]{static_cast<Scalar>(x), 0.F, 0.F};
-  TrackingSurface s = radialPlane(origin, 0.F, 1.F);
-  s.bounds = SurfaceBounds{.halfX = 1e6F, .halfY = 1e6F};
-  s.id = id;
-  return s;
-}
-
-static TrackingSurface discAt(double z, SensorID id)
-{
-  const Scalar origin[3]{0.F, 0.F, static_cast<Scalar>(z)};
-  TrackingSurface s = discPlane(origin, 0.F, 1.F);
-  s.bounds = SurfaceBounds{.halfX = 1e6F, .halfY = 1e6F};
-  s.id = id;
-  return s;
-}
 
 static BoundTrackState makeState(SensorID id, double phi, double theta, double qOverP)
 {
@@ -117,7 +100,7 @@ BOOST_AUTO_TEST_CASE(JacobianPublishesItsCrossingWithoutChangingTheResult)
 
 /// Propagate many samples drawn from a diagonal source covariance and compare
 /// the sample covariance at the target with F P F^T.
-static void checkMonteCarloClosure(const TrackingSurface& from, const TrackingSurface& to, const BoundTrackState& seed, double tolerance, bool analytic = false)
+static void checkMonteCarloClosure(const TrackingSurface& from, const TrackingSurface& to, const BoundTrackState& seed, double tolerance)
 {
   const Propagator prop;
   constexpr std::int32_t kSamples = 20000;
@@ -129,20 +112,12 @@ static void checkMonteCarloClosure(const TrackingSurface& from, const TrackingSu
     st.variance(i) = sigma[i] * sigma[i];
   }
 
-  Scalar step[kNBoundParams] = {};
-  defaultDifferenceSteps(step);
   BoundTrackState transported = st;
-  if (analytic) {
-    SolenoidJacobian jac;
-    BOOST_TEST((jacobianAnalytic(prop, st, from, to, PropagationDirection::kForward, jac) == PropagationStatus::kOk));
-    auto factors = factorCovariance(st.cov);
-    BOOST_REQUIRE(transportFactors(jac, StepNoise{}, factors));
-    covarianceFromFactors(factors, transported.cov);
-  } else {
-    Scalar jac[kJacobianSize] = {};
-    BOOST_TEST((jacobianFiniteDifference(prop, st, from, to, PropagationDirection::kForward, step, jac) == PropagationStatus::kOk));
-    transportCovarianceDense(jac, transported.cov);
-  }
+  SolenoidJacobian jac;
+  BOOST_TEST((jacobianAnalytic(prop, st, from, to, PropagationDirection::kForward, jac) == PropagationStatus::kOk));
+  auto factors = factorCovariance(st.cov);
+  BOOST_REQUIRE(transportFactors(jac, StepNoise{}, factors));
+  covarianceFromFactors(factors, transported.cov);
   BOOST_TEST((propagate(prop, transported, from, to, PropagationDirection::kForward).status == PropagationStatus::kOk));
 
   boost::random::mt19937 rng(20260919);
@@ -226,18 +201,6 @@ static std::optional<JacobianReference> jacobianReference(const Propagator& prop
   BOOST_TEST((jacobianAnalytic<ExactScalar>(prop, st, from, to, PropagationDirection::kForward, exactSol) == PropagationStatus::kOk));
   expandJacobian(exactSol, result.exact);
   return result;
-}
-
-BOOST_AUTO_TEST_CASE(TransportedCovarianceMatchesAMonteCarloInTheBarrel) { checkMonteCarloClosure(barrelPlane(3.4, 1), barrelPlane(17.2, 2), makeState(1, 0.1, 1.2, 1. / 2.), 0.05); }
-
-BOOST_AUTO_TEST_CASE(TransportedCovarianceMatchesAMonteCarloAtHighEta)
-{
-  // sin(theta) = 0.05 puts the track on the outermost disc at r = 7.6 cm, the
-  // inner ring. This case matters because the curvature carries a
-  // 1/sin(theta), so theta and q/p are amplified twentyfold and strongly
-  // correlated exactly here -- and nowhere near mid-rapidity, where a
-  // barrel-only test would never see it.
-  checkMonteCarloClosure(discAt(0., 1), discAt(152., 2), makeState(1, 0.3, 0.05, 1. / 5.), 0.05);
 }
 
 BOOST_AUTO_TEST_CASE(AnalyticJacobianAgreesWithTheReferenceAcrossTheAcceptance)
@@ -371,8 +334,13 @@ BOOST_AUTO_TEST_CASE(TheAnalyticJacobianAlsoClosesAgainstTheMonteCarlo)
   // The reference and the analytic form can only agree with each other by
   // accident if they share a mistake; agreeing with propagated samples as well
   // rules that out.
-  checkMonteCarloClosure(barrelPlane(3.4, 1), barrelPlane(17.2, 2), makeState(1, 0.1, 1.2, 1. / 2.), 0.05, true);
-  checkMonteCarloClosure(discAt(0., 1), discAt(152., 2), makeState(1, 0.3, 0.05, 1. / 5.), 0.05, true);
+  checkMonteCarloClosure(barrelPlane(3.4, 1), barrelPlane(17.2, 2), makeState(1, 0.1, 1.2, 1. / 2.), 0.05);
+  // sin(theta) = 0.05 puts the track on the outermost disc at r = 7.6 cm, the
+  // inner ring. This case matters because the curvature carries a
+  // 1/sin(theta), so theta and q/p are amplified twentyfold and strongly
+  // correlated exactly here -- and nowhere near mid-rapidity, where a
+  // barrel-only test would never see it.
+  checkMonteCarloClosure(discAt(0., 1), discAt(152., 2), makeState(1, 0.3, 0.05, 1. / 5.), 0.05);
 }
 
 BOOST_AUTO_TEST_CASE(HighlandReproducesASensorByHand)
@@ -413,7 +381,8 @@ BOOST_AUTO_TEST_CASE(ScatteringProjectsOntoTheTwoAngles)
 /// The factored prediction is the double one, F (P + Q_before) F^T +
 /// Q_after, to float precision on every element, over the planes and momenta
 /// of the structured transport's test, for full covariances and every kind of
-/// noise, straggling included.
+/// noise, straggling included, the nearer one's place and its spread along the
+/// step and the loss's change of q/p too.
 BOOST_AUTO_TEST_CASE(FactoredPredictionMatchesTheDoubleOne)
 {
   const Propagator prop;
@@ -458,7 +427,10 @@ BOOST_AUTO_TEST_CASE(FactoredPredictionMatchesTheDoubleOne)
             .phiAfter = pick(1e-6),
             .thetaAfter = pick(1e-6),
             .qOverPAfter = pick(1e-5),
+            .lever = trial % 3 == 0 ? 1.F : static_cast<Scalar>(positive(rng)),
+            .spread = pick(1. / 12.), // at most a uniform place's along the step
           };
+          jac.qOverP = trial % 2 == 0 ? 1.F : static_cast<Scalar>(1. + (0.1 * unit(rng)));
 
           auto factors = factorCovariance(cov);
           BOOST_REQUIRE(transportFactors(jac, noise, factors));

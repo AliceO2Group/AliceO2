@@ -383,7 +383,7 @@ struct Find {
           continue;
         }
         const RowChain<Det> chain{.frame = &frame, .rows = rows.index};
-        const TimeEstPS box{.start = tracks.timePS[track], .width = tracks.widthPS[track]};
+        const auto box = timeBoxAt(tracks, track);
         // The candidates: free rows passing the gate from either side.
         std::uint32_t found[2 * kMaxClusters];
         std::uint32_t nFound = 0U;
@@ -460,7 +460,7 @@ struct Find {
             continue;
           }
           const BoundTrackState& state = tracks.outwardState[track];
-          const TimeEstPS box{.start = tracks.timePS[track], .width = tracks.widthPS[track]};
+          const auto box = timeBoxAt(tracks, track);
           const auto factors = factorCovariance(state.cov);
           CandidateWindow window;
           detail::StepMaterial traversed;
@@ -579,6 +579,7 @@ struct Apply {
     // The double solve: the fit is written as the track.
     const auto fit = refitRows<ExactScalar>(*iteration, *timeFrame, *trackingGeometry, propagator, detail::LinkSteps{}, rows.index, count, tracks.kinks[track]);
     writeFit(tracks, track, fit, rows, count, trackTimeBox(timeFrame->measurements(), rows.index, count));
+    countAddedRow(tracks, track, choice.at);
     used[choice.row] = kExclusive;
   }
 };
@@ -662,6 +663,16 @@ class InactiveRows
 
   /// The last run's tracks that took a row, ascending.
   [[nodiscard]] std::span<const std::uint32_t> changed() const { return mChanged; }
+  /// The rows they took into \a rows, by track; \a candidates the last run's.
+  /// Allocates in the pool: the caller's to guard.
+  void taken(std::span<const std::uint32_t> candidates, BoundedVector<TrackRow>& rows) const
+  {
+    resizeBoundedVector(rows, mChanged.size(), mMemoryPool.get());
+    for (std::uint32_t i = 0; i < rows.size(); ++i) {
+      rows[i] = {.track = candidates[mOrder[i]], .row = mChoices[mOrder[i]].row};
+    }
+    std::ranges::sort(rows);
+  }
 
  private:
   std::shared_ptr<BoundedMemoryResource> mMemoryPool;

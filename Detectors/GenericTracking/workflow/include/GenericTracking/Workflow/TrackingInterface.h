@@ -13,11 +13,12 @@
 /// \brief One detector's tracking on a timeframe of measurements, for the
 ///        device that holds the run's conditions.
 ///
-/// It owns what the tracking is made of: the geometry, the material's budgets
-/// and scattering table, the tracking geometry, the tracker and the
-/// seeding vertexer. It borrows the run's conditions (`TrackingConditions`): the
-/// field, the measurement depths and the material LUT stay the enclosing
-/// device's, which requests them; the interface makes no request of its own.
+/// It owns what the tracking is made of: the geometry, the tracking geometry
+/// with its link material, the tracker and the seeding vertexer. The run's
+/// conditions (`TrackingConditions`), the field and the measurement depths,
+/// are the enclosing device's, which requests them; the beam line, the grid
+/// and the link material come with the measurements (DataSpecs.h). The
+/// interface makes no request of its own.
 ///
 /// Per timeframe, in this order:
 /// - `configureFor`: `configure` on the first timeframe and for a new shipped
@@ -39,23 +40,24 @@
 #include "GenericTracking/Base/FrameTiming.h"
 #include "GenericTracking/Base/Geometry.h"
 #include "GenericTracking/Base/LayerSpec.h"
+#include "GenericTracking/Tracking/ClusterJudge.h"
+#include "GenericTracking/Tracking/GPU/DeviceTrackSelectionModel.h"
 #include "GenericTracking/Tracking/GPU/DeviceTracker.h"
-#include "GenericTracking/Tracking/LinkMaterialFill.h"
+#include "GenericTracking/Tracking/LinkMaterial.h"
 #include "GenericTracking/Tracking/PairCut.h"
 #include "GenericTracking/Tracking/SeedingVertexPass.h"
 #include "GenericTracking/Tracking/StageOutput.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
+#include "GenericTracking/Tracking/TrackSelectionInputs.h"
+#include "GenericTracking/Tracking/TrackSelectionModel.h"
 #include "GenericTracking/Tracking/Tracker.h"
 #include "GenericTracking/Tracking/TrackingSurface.h"
 #include "GenericTracking/Workflow/BeamLine.h"
 #include "GenericTracking/Workflow/GeometryProvider.h"
 #include "GenericTracking/Workflow/GridConfig.h"
-#include "GenericTracking/Workflow/MaterialLUT.h"
 #include "GenericTracking/Workflow/RecoParam.h"
 #include "GenericTracking/GPU/DeviceBackend.h"
 #include "GenericTracking/GPU/DeviceContext.h"
-
-#include "DetectorsBase/MatLayerCylSet.h"
 
 #include <fairlogger/Logger.h>
 #include <fmt/format.h>
@@ -91,27 +93,24 @@ template <class Columns>
 /// reports the NaN that makes.
 [[nodiscard]] inline bool measurementVariancesValid(Scalar varLoc0, Scalar covLoc01, Scalar varLoc1) { return isFiniteOf(varLoc0) && isFiniteOf(covLoc01) && isFiniteOf(varLoc1) && varLoc0 > 0.F && varLoc1 > 0.F && covLoc01 * covLoc01 < varLoc0 * varLoc1; }
 
-/// What the tracking borrows from the device that holds the run's conditions.
+/// What the tracking takes from the device that holds the run's conditions.
 struct TrackingConditions {
-  double bzKiloGauss = 0.;                            ///< the run's nominal field
-  std::vector<double> depthsCM;                       ///< each layer's measurement depth; empty for 0 on every layer
-  const o2::base::MatLayerCylSet* material = nullptr; ///< the run's material LUT (MaterialLUT.h)
+  double bzKiloGauss = 0.;      ///< the run's nominal field
+  std::vector<double> depthsCM; ///< each layer's measurement depth; empty for 0 on every layer
 };
 
-/// The view of \a conditions (Conditions.h's, any detector's, with the
-/// material LUT: `Conditions<Det, true>`), once in for the timeframe.
+/// Those of \a conditions (Conditions.h's, any detector's), once in for the
+/// timeframe.
 template <class Conditions>
-  requires requires(const Conditions& conditions) { conditions.materialLut(); }
 [[nodiscard]] TrackingConditions trackingConditions(const Conditions& conditions)
 {
-  return {.bzKiloGauss = nominalBzKiloGauss(), .depthsCM = conditions.measurementDepthsCM(), .material = conditions.materialLut()};
+  return {.bzKiloGauss = nominalBzKiloGauss(), .depthsCM = conditions.measurementDepthsCM()};
 }
 
 template <DetectorLayout Det>
 class TrackingInterface
 {
  public:
-  using Material = o2::base::MatLayerCylSet;
   using Controller = Tracker<Det>;
   using SeedingVertexing = SeedingVertexPass<Det>;
   using Frame = TimeFrame<Det>;
@@ -160,21 +159,89 @@ class TrackingInterface
   void releaseDevice() noexcept
   {
     mDevice.reset();
+    mDeviceTrackSelectionModel.reset();
+    mDeviceClusterJudgeModels.reset();
     mContext.reset();
+  }
+
+  /// The model \a onnx, an ONNX file's bytes, for the selections of the
+  /// tracker that runs, the host's or the device's: of the one there is and of
+  /// every one configured after. After initDevice.
+  void loadTrackSelectionModel(std::span<const char> onnx)
+  {
+    if (mContext) {
+      setDeviceTrackSelectionModel(loadDeviceTrackSelectionModel(onnx, kNTrackSelectionInputs<Det>, mContext->backend().backend(), mContext->device()));
+    } else {
+      setTrackSelectionModel(gtrk::loadTrackSelectionModel(onnx, kNTrackSelectionInputs<Det>));
+    }
+  }
+  /// One of the cluster judge's models, an ONNX file's bytes \a onnx, for the
+  /// next `loadClusterJudge`.
+  void setClusterJudgeFile(ClusterJudgeRole role, std::span<const char> onnx)
+  {
+    mClusterJudgeFiles[static_cast<std::size_t>(role)].assign(onnx.begin(), onnx.end());
+    mClusterJudgeFilesNew = true;
+  }
+  /// The judge's models of the files set, for the tracker there is and every one
+  /// configured after; nothing where none is new. After initDevice.
+  void loadClusterJudge()
+  {
+    if (!mClusterJudgeFilesNew) {
+      return;
+    }
+    if (mContext) {
+      setDeviceClusterJudge(loadDeviceClusterJudgeModels(mClusterJudgeFiles, kNClusterJudgeInputs<Det>, kNJudgedTrackInputs<Det>, Detector<Det>::inactiveLayers != 0U, mContext->backend().backend(), mContext->device()));
+    } else {
+      loadHostClusterJudge();
+    }
+    mClusterJudgeFilesNew = false;
+  }
+  /// The files' models for the host tracker, whichever tracker runs: a device
+  /// run's reference.
+  void loadHostClusterJudge()
+  {
+    mClusterJudgeModels = loadClusterJudgeModels(mClusterJudgeFiles, kNClusterJudgeInputs<Det>, kNJudgedTrackInputs<Det>, Detector<Det>::inactiveLayers != 0U);
+    if (mTracker) {
+      mTracker->setClusterJudge(mClusterJudgeModels);
+    }
+  }
+  /// The device tracker's (`DeviceTracker::setClusterJudge`).
+  void setDeviceClusterJudge(std::shared_ptr<const DeviceClusterJudgeModels> models)
+  {
+    mDeviceClusterJudgeModels = std::move(models);
+    if (mDevice) {
+      mDevice->setClusterJudge(mDeviceClusterJudgeModels);
+    }
+  }
+  /// The host tracker's model (`Tracker::setTrackSelectionModel`), and the device
+  /// tracker's (`DeviceTracker::setTrackSelectionModel`), as above.
+  void setTrackSelectionModel(std::shared_ptr<const TrackSelectionModel> model)
+  {
+    mTrackSelectionModel = std::move(model);
+    if (mTracker) {
+      mTracker->setTrackSelectionModel(mTrackSelectionModel);
+    }
+  }
+  void setDeviceTrackSelectionModel(std::shared_ptr<DeviceTrackSelectionModel> model)
+  {
+    mDeviceTrackSelectionModel = std::move(model);
+    if (mDevice) {
+      mDevice->setTrackSelectionModel(mDeviceTrackSelectionModel);
+    }
   }
 
   [[nodiscard]] bool configured() const { return mTracker != nullptr; }
 
-  /// `configure` from \a conditions (Conditions.h's, with the material LUT)
-  /// if the trackers are not built for \a shipped: on the first timeframe,
-  /// and for a new beam line. Whether it did.
+  /// `configure` from \a conditions (Conditions.h's) if the trackers are not
+  /// built for \a shipped, \a material its link material: on the first
+  /// timeframe, and for a new beam line. Whether it did.
   template <class Conditions>
-  bool configureFor(const Conditions& conditions, const MeasurementGeometry<Det>& shipped)
+  bool configureFor(const Conditions& conditions, const MeasurementGeometry<Det>& shipped, const LinkMaterial<Det>& material)
   {
     if (mTracker && shipped.beamLine == mBeamLine) {
       return false;
     }
-    configure(trackingConditions(conditions), shipped);
+    configure(trackingConditions(conditions), shipped, material);
     return true;
   }
 
@@ -187,26 +254,24 @@ class TrackingInterface
     }
   }
 
-  /// On the first call the geometry, the material's budgets and scattering
-  /// table and the tracking geometry, from \a conditions; on every call the
-  /// trackers, for \a shipped's beam line and grid.
-  void configure(const TrackingConditions& conditions, const MeasurementGeometry<Det>& shipped)
+  /// On the first call the geometry and the tracking geometry, from \a
+  /// conditions; on every call the trackers, for \a shipped's beam line and
+  /// grid, on a copy of \a material, that beam line's (`fillRunLinkMaterial`).
+  void configure(const TrackingConditions& conditions, const MeasurementGeometry<Det>& shipped, const LinkMaterial<Det>& material)
   {
     const auto& param = recoParam<Det>();
     LOGP(info, "the field: nominal Bz {} kG, from the run's GRPMagField", conditions.bzKiloGauss);
     mBzKiloGauss = conditions.bzKiloGauss;
-    const bool first = mMaterial == nullptr;
     initGeometry(conditions.depthsCM);
     // The beam line and the grid the measurements are relative to, the producer's.
     mBeamLine = shipped.beamLine;
+    // None until the new one is complete: a failure leaves nothing configured.
+    mTracker.reset();
     LOGP(info, "the beam line, the trackers' constraint: {}", describe(mBeamLine));
     mGrid.emplace(shipped.grid);
     mFrames.clear();
     for (std::uint32_t layer = 0; layer < GridGeometry<Det>::kLayerCount; ++layer) {
       mFrames.push_back(shipped.grid.frames(static_cast<LayerID>(layer)));
-    }
-    if (first) {
-      configureMaterial(conditions.material);
     }
     const auto beamSpot = beamSpotConstraint(mBeamLine, param);
     const auto chunkSize = static_cast<Controller::Index>(kHostChunkSize);
@@ -225,13 +290,13 @@ class TrackingInterface
       return;
     }
     mSeedingVertexing.reset();
-    // The road fit and the refit: the sensors, the material LUT, the field.
+    // The seeding, the follow and the fits: the sensors, the link material, the field.
     if (!mTracking) {
       mTracking = std::make_unique<TrackingGeometry<Det>>(*mGeometry);
     }
-    configureLinkMaterial(param, beamSpot);
-    // One pool for the seeding vertexer and the tracker: memoryLimitGB bounds what
-    // both hold at once (the seeding vertexer's pass stays while the tracking runs).
+    mTracking->material() = material;
+    // One pool for the seeding vertexer and the tracker: memoryLimitGB bounds
+    // what both hold.
     mPool = trackerMemoryPool(param);
     if (param.seedingVertexer) {
       mSeedingVertexing = std::make_unique<SeedingVertexing>(seedingVertexPassSettings(param), seedingVertexerSettings(param), beamSpot, mTracking->material(), mPool, chunkSize, std::max(param.threads, 0));
@@ -239,14 +304,25 @@ class TrackingInterface
     }
     mTrackerSource = iterationSettings(param, 0).vertexSource;
     mTrackerLabel = sourceLabel(settings);
-    mTracker = std::make_unique<Controller>(settings, beamSpot, mTracking->material(), mPool, chunkSize, std::max(param.threads, 0));
+    auto tracker = std::make_unique<Controller>(settings, beamSpot, mTracking->material(), mPool, chunkSize, std::max(param.threads, 0));
     if (param.memoryLimitGB > 0.) {
       LOGP(info, "the tracker's memory, its seeding vertexer's included, limited to {:.3f} GB (GTRKReco<DET>.memoryLimitGB)", param.memoryLimitGB);
     }
-    mTracker->setTrackModel(*mTracking, propagator());
-    if (mContext) {
-      configureDevice(settings);
+    tracker->setTrackModel(*mTracking, propagator());
+    if (!param.mlTrackSelectionModel.empty() && !mTrackSelectionModel && !mDeviceTrackSelectionModel) {
+      LOGP(fatal, "GTRKReco<DET>.mlTrackSelectionModel is {}, and this device loaded none", param.mlTrackSelectionModel);
+      return;
     }
+    tracker->setTrackSelectionModel(mTrackSelectionModel);
+    if (!param.mlClusterJudge.empty() && !mClusterJudgeModels && !mDeviceClusterJudgeModels) {
+      LOGP(fatal, "GTRKReco<DET>.mlClusterJudge is {}, and this device loaded no models", param.mlClusterJudge);
+      return;
+    }
+    tracker->setClusterJudge(mClusterJudgeModels);
+    if (mContext) {
+      configureDevice(*tracker, settings);
+    }
+    mTracker = std::move(tracker);
   }
 
   /// The input's checks: every column \a columns as long as the others, the
@@ -274,7 +350,8 @@ class TrackingInterface
 
   /// The timeframe's seeding-vertex list: \a input, or the seeding vertexer's on \a frame,
   /// whose bounds are \a bounds (the producer's), which keeps its triplets'
-  /// claims with \a keepClaims. Valid until endTimeframe.
+  /// claims with \a keepClaims. Valid until endTimeframe, as \a frame must be: a
+  /// device keeps it for the tracking.
   struct Vertices {
     std::span<const SeedingVertex> seeds;
     const SeedingVertexerResult* found = nullptr;   ///< the seeding vertexer's list and contributors, host or device; none without it
@@ -290,7 +367,7 @@ class TrackingInterface
     }
     const auto& param = recoParam<Det>();
     const auto start = std::chrono::steady_clock::now();
-    mSeedingVertexed = true;
+    mVertexFrame = &frame;
     if (mDevice) {
       // The run's every iteration, the pass last, with an empty list.
       mDevicePlan = planTimeframe<Det>(frame, bounds, mDeviceIterations, mDeviceWindows, mTracker->beamLine(), {}, frame.grid().geometry().blocksPerSlice(param.sliceWidthPS));
@@ -307,6 +384,10 @@ class TrackingInterface
     }
     mPass.emplace(mSeedingVertexing->find(frame, bounds, frame.grid().geometry().blocksPerSlice(param.sliceWidthPS), keepClaims));
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    // The result is a copy: the pass's storage goes back to the pool before
+    // the tracking takes its own.
+    mSeedingVertexing->endTimeframe();
+    mVertexFrame = nullptr;
     if (mPass->status != StageStatus::kComplete) {
       return {.seeds = {}, .pass = &*mPass, .seconds = seconds, .dropped = dropOrFail(mPass->status, "the seeding-vertex pass")};
     }
@@ -340,9 +421,9 @@ class TrackingInterface
     return tracked;
   }
 
-  /// The end of the timeframe: what began, the seeding vertexer's and the tracker's
-  /// storage, back to the pool, the staging learnt. Its results are invalid
-  /// after.
+  /// The end of the timeframe: what began, the seeding vertexer's (on the host
+  /// `vertices` has released it, unless the vertexer threw) and the tracker's
+  /// storage, back to the pool. Its results are invalid after.
   void endTimeframe() noexcept
   {
     mLastArenaPeak = 0U;
@@ -356,16 +437,16 @@ class TrackingInterface
       mDeviceTrackingPlan = {};
       mDeviceFound = {};
       mDeviceTimeframe = false;
-      mSeedingVertexed = false;
+      mVertexFrame = nullptr;
     }
     if (mTracked) {
       mTracker->endTimeframe();
       mTracked = false;
     }
-    if (mSeedingVertexed && !mDevice) {
+    if (mVertexFrame != nullptr && !mDevice) {
       mSeedingVertexing->endTimeframe();
     }
-    mSeedingVertexed = false;
+    mVertexFrame = nullptr;
     mPass.reset();
   }
 
@@ -402,7 +483,6 @@ class TrackingInterface
   [[nodiscard]] const Controller& tracker() const { return *mTracker; }
   [[nodiscard]] const Geometry<Det>& geometry() const { return *mGeometry; }
   [[nodiscard]] const TrackingGeometry<Det>& tracking() const { return *mTracking; }
-  [[nodiscard]] const Material& material() const { return *mMaterial; }
   [[nodiscard]] const LinkMaterial<Det>& linkMaterial() const { return mTracking->material(); }
   [[nodiscard]] const BeamLine& beamLine() const { return mBeamLine; }
   [[nodiscard]] const GridGeometry<Det>& grid() const
@@ -420,43 +500,24 @@ class TrackingInterface
   [[nodiscard]] Propagator propagator() const { return {.bzKiloGauss = static_cast<Scalar>(mBzKiloGauss)}; }
 
  private:
-  /// The material LUT, once per run.
-  void configureMaterial(const Material* material)
-  {
-    mMaterial = material;
-    if (mMaterial == nullptr) {
-      LOGP(fatal, "no material LUT from the CCDB ({})", materialLutPath<Det>());
-    }
-  }
-
-  /// The seeding's, the follow's and the fits' material (LinkMaterial.h) from
-  /// the LUT and the placed layers, over the vertices' z every iteration and
-  /// the seeding vertexer reach about \a beamSpot: on every beam line.
-  void configureLinkMaterial(const RecoSettings& param, const VertexConstraint& beamSpot)
-  {
-    const auto filling = std::chrono::steady_clock::now();
-    const auto vertexZ = fillRunLinkMaterial<Det>(mTracking->material(), param, beamSpot, *mMaterial);
-    LOGP(info, "the link material: {} layers, {} links, vertices at z {:.2f} .. {:.2f} cm, {:.1f} MB, filled in {:.2f} s", LinkMaterial<Det>::kLayers, LinkMaterial<Det>::kLinks, vertexZ.low, vertexZ.high, sizeof(LinkMaterial<Det>) / 1e6, std::chrono::duration<double>(std::chrono::steady_clock::now() - filling).count());
-    const auto bands = detail::lutBands<Det>(*mMaterial);
-    LOGP(info, "its layers' bands in the LUT's cells:\n{}", describeBands(bands, Detector<Det>::nBarrelLayers));
-  }
-
   /// The device tracker, made once, and the run it is configured with every
   /// timeframe (beginDeviceTimeframe): the host tracker's iterations, \a
   /// settings their windows, with the pass last if the seeding vertexer runs. On
   /// the first timeframe and on every new beam line.
-  void configureDevice(const std::vector<IterationSettings>& settings)
+  void configureDevice(const Controller& tracker, const std::vector<IterationSettings>& settings)
   {
     if (!mDevice) {
       mDevice = mContext->backend().makeTracker<Det>(DeviceBlock{});
       mDevicePool = trackerMemoryPool(recoParam<Det>());
       mDeviceTracks.setMemoryResource(mDevicePool.get());
       mDeviceStore.setMemoryPool(mDevicePool);
+      mDevice->setTrackSelectionModel(mDeviceTrackSelectionModel);
+      mDevice->setClusterJudge(mDeviceClusterJudgeModels);
     }
     mDeviceIterations.clear();
     mDeviceWindows.clear();
-    for (std::uint32_t iteration = 0; iteration < mTracker->iterationCount(); ++iteration) {
-      mDeviceIterations.push_back(mTracker->iteration(iteration));
+    for (std::uint32_t iteration = 0; iteration < tracker.iterationCount(); ++iteration) {
+      mDeviceIterations.push_back(tracker.iteration(iteration));
       mDeviceWindows.push_back(settings[iteration].windows);
     }
     if (mSeedingVertexing) {
@@ -484,7 +545,10 @@ class TrackingInterface
   /// the tracking's plan from \a seeds.
   [[nodiscard]] Tracked trackOnDevice(const Frame& frame, const HaloBounds<Det>& bounds, std::span<const SeedingVertex> seeds, std::int32_t blocksPerSlice, std::chrono::steady_clock::time_point start)
   {
-    const bool replaced = mSeedingVertexed;
+    const bool replaced = mVertexFrame != nullptr;
+    if (replaced && mVertexFrame != &frame) {
+      throw std::invalid_argument("the tracking on another frame than the seeding vertexer's, which the device holds");
+    }
     const std::uint32_t iterations = mTracker->iterationCount();
     // After the device's seeding vertexer, its plan of this frame with the vertices.
     if (replaced) {
@@ -547,12 +611,14 @@ class TrackingInterface
   bool mWithVertices = false;
   double mBzKiloGauss = 0.;
   std::unique_ptr<const Geometry<Det>> mGeometry;
-  const Material* mMaterial = nullptr; ///< the condition's (MaterialLUT.h)
   std::unique_ptr<TrackingGeometry<Det>> mTracking;
-  /// The LUT the tracking geometry's material tables were filled from.
-  BeamLine mBeamLine;                     ///< the producer's, the trackers were built for
-  std::optional<GridGeometry<Det>> mGrid; ///< the grid's layout, the producer's (MeasurementGeometry)
-  std::vector<FrameTiming> mFrames;       ///< each layer's readout frames, the grid's
+  BeamLine mBeamLine;                                              ///< the producer's, the trackers were built for
+  std::optional<GridGeometry<Det>> mGrid;                          ///< the grid's layout, the producer's (MeasurementGeometry)
+  std::vector<FrameTiming> mFrames;                                ///< each layer's readout frames, the grid's
+  ClusterJudgeFiles mClusterJudgeFiles;                            ///< as delivered
+  bool mClusterJudgeFilesNew = false;                              ///< since the last `loadClusterJudge`
+  std::shared_ptr<const ClusterJudgeModels> mClusterJudgeModels;   ///< the host tracker's; null, the follow's trim
+  std::shared_ptr<const TrackSelectionModel> mTrackSelectionModel; ///< the host tracker's; null, the quality order
   std::shared_ptr<BoundedMemoryResource> mPool;
   std::unique_ptr<Controller> mTracker;                ///< each iteration from its configured source (GTRKReco<DET>.iterationVertexSource)
   std::unique_ptr<SeedingVertexing> mSeedingVertexing; ///< the seeding vertexer before the tracking (GTRKReco<DET>.seedingVertexer); none without
@@ -560,11 +626,13 @@ class TrackingInterface
   VertexSource mTrackerSource = VertexSource::kBeamLine;
   std::string mTrackerLabel;
   TrackingDevice mDeviceOptions;
-  std::unique_ptr<DeviceContext> mContext;                 ///< the GPU, on a GPU backend: its reconstruction, the arena's block and the runtime
-  DeviceBlock mBlock;                                      ///< the device memory each timeframe attaches
-  std::unique_ptr<Device> mDevice;                         ///< the device tracker, on the context; released before it
-  std::vector<IterationParameters<Det>> mDeviceIterations; ///< as configured on the device: the host tracker's, then the pass
-  std::vector<SearchWindowParams> mDeviceWindows;          ///< the same iterations' windows
+  std::unique_ptr<DeviceContext> mContext;                                   ///< the GPU, on a GPU backend: its reconstruction, the arena's block and the runtime
+  DeviceBlock mBlock;                                                        ///< the device memory each timeframe attaches
+  std::shared_ptr<DeviceTrackSelectionModel> mDeviceTrackSelectionModel;     ///< the device tracker's, in memory of the context's device; null, the quality order
+  std::shared_ptr<const DeviceClusterJudgeModels> mDeviceClusterJudgeModels; ///< likewise; null, the follow's trim
+  std::unique_ptr<Device> mDevice;                                           ///< the device tracker, on the context; released before it
+  std::vector<IterationParameters<Det>> mDeviceIterations;                   ///< as configured on the device: the host tracker's, then the pass
+  std::vector<SearchWindowParams> mDeviceWindows;                            ///< the same iterations' windows
   /// The timeframe's, which the device reads until endTimeframe: the plan
   /// of the seeding vertexer's pass, the tracking's plan, the seeding vertexer's list, the
   /// tracks downloaded into the pool, the calls' report.
@@ -579,9 +647,9 @@ class TrackingInterface
   std::vector<TrackRow> mDeviceMatches; ///< the device's matches (`DeviceTracker::downloadMatches`)
   std::vector<TrackRow> mDeviceLegs;    ///< the device's looper legs (`DeviceTracker::downloadLooperLegs`)
   Device::TimeframeReport mDeviceReport;
-  bool mDeviceTimeframe = false; ///< the device holds a timeframe
-  bool mSeedingVertexed = false; ///< the seeding vertexer ran this timeframe
-  bool mTracked = false;         ///< the tracker ran this timeframe
+  bool mDeviceTimeframe = false;       ///< the device holds a timeframe
+  const Frame* mVertexFrame = nullptr; ///< the one the seeding vertexer's storage is held for; null where none is
+  bool mTracked = false;               ///< the tracker ran this timeframe
   std::uint32_t mDropped = 0U;
   std::size_t mLastArenaPeak = 0U;
 };

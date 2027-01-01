@@ -143,13 +143,6 @@ struct OnPath {
   TrackletPathBounds paths;
   GPUdi() bool operator()(Index edge) const { return paths.onPath(triplets.first[edge], triplets.second[edge]); }
 };
-
-struct LayerTriplets {
-  const Index* layerElements;
-  const Index* offsets;
-  Index* layerTriplets;
-  GPUdi() void operator()(Index layer) const { layerTriplets[layer] = offsets[layerElements[layer]]; }
-};
 } // namespace path_detail
 
 } // namespace o2::gtrk::gpu::GTRK_BACKEND_NAMESPACE::glue

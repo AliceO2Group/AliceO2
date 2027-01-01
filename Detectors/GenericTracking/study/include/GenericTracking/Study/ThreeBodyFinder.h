@@ -68,7 +68,7 @@ struct ThreeBodyFinderCandidateRecord {
   std::uint32_t trackPositive = 0U;
   std::uint32_t trackNegative = 0U;
   std::uint32_t trackThird = 0U;
-  /// Before the fit (`startSeed`, `startThreeBody`): the seed's mass and qT,
+  /// Before the fit (`startLegs`, `startThreeBody`): the seed's mass and qT,
   /// the three's mass and the third's qT [GeV].
   float seedMass = kNaN;
   float seedQT = kNaN;

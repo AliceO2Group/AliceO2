@@ -21,6 +21,8 @@
 #include "GenericTracking/Tracking/BetheHeitler.h"
 #include "GenericTracking/Tracking/MeasurementUpdate.h"
 
+#include "RandomCovariance.h"
+
 #include <boost/math/special_functions/gamma.hpp>
 #include <boost/random/mersenne_twister.hpp>
 #include <boost/random/normal_distribution.hpp>
@@ -104,28 +106,8 @@ struct Mixture {
   }
 };
 
-std::array<double, kBoundCovSize> randomCovariance(boost::random::mt19937& rng)
-{
-  boost::random::normal_distribution<double> gauss;
-  const double scale[kNBoundParams] = {1e-2, 3e-2, 1e-3, 2e-3, 5e-2};
-  double b[kNBoundParams][kNBoundParams];
-  for (auto& row : b) {
-    for (double& x : row) {
-      x = gauss(rng);
-    }
-  }
-  std::array<double, kBoundCovSize> cov{};
-  for (std::uint32_t i = 0; i < kNBoundParams; ++i) {
-    for (std::uint32_t j = 0; j <= i; ++j) {
-      double sum = i == j ? 0.5 : 0.;
-      for (std::int32_t k = 0; k < kNBoundParams; ++k) {
-        sum += b[i][k] * b[j][k];
-      }
-      cov[covIndex(i, j)] = sum * scale[i] * scale[j];
-    }
-  }
-  return cov;
-}
+/// The scales of a fit's covariance.
+constexpr std::array<double, kNBoundParams> kCovarianceScale{1e-2, 3e-2, 1e-3, 2e-3, 5e-2};
 
 } // namespace
 
@@ -135,9 +117,8 @@ BOOST_AUTO_TEST_CASE(TheRankOneUpdateIsTheDenseSum)
   boost::random::normal_distribution<double> gauss;
   double worst = 0.;
   for (std::int32_t trial = 0; trial < 200; ++trial) {
-    const auto start = randomCovariance(rng);
     double cov[kBoundCovSize];
-    std::ranges::copy(start, cov);
+    test::randomCovariance(rng, kCovarianceScale, cov);
     double upper[kBoundUpperSize];
     double diagonal[kNBoundParams];
     detail::factorUD(cov, upper, diagonal);
@@ -149,7 +130,7 @@ BOOST_AUTO_TEST_CASE(TheRankOneUpdateIsTheDenseSum)
     double expected[kBoundCovSize];
     for (std::uint32_t i = 0; i < kNBoundParams; ++i) {
       for (std::uint32_t j = 0; j <= i; ++j) {
-        expected[covIndex(i, j)] = start[covIndex(i, j)] + (c * a[i] * a[j]);
+        expected[covIndex(i, j)] = cov[covIndex(i, j)] + (c * a[i] * a[j]);
       }
     }
     detail::rankOneUpdateUD(upper, diagonal, c, a);
@@ -239,12 +220,9 @@ BOOST_AUTO_TEST_CASE(ALossComponentScalesQOverPAndItsCovariance)
   const boost::random::uniform_real_distribution<double> uniform;
   double worst = 0.;
   for (std::int32_t trial = 0; trial < 200; ++trial) {
-    const auto cov = randomCovariance(rng);
     BoundTrackState state;
+    test::randomCovariance(rng, kCovarianceScale, state.cov);
     state.par[kQOverP] = static_cast<Scalar>((uniform(rng) < 0.5 ? -1. : 1.) / (0.05 + uniform(rng)));
-    for (std::uint32_t i = 0; i < kBoundCovSize; ++i) {
-      state.cov[i] = static_cast<Scalar>(cov[i]);
-    }
     auto factors = factorCovariance(state.cov);
     const BetheHeitlerComponent component{.weight = 1.F, .mean = static_cast<Scalar>(0.2 + (0.8 * uniform(rng))), .variance = static_cast<Scalar>(0.05 * uniform(rng))};
     const bool along = trial % 2 == 0;
@@ -279,12 +257,9 @@ BOOST_AUTO_TEST_CASE(ALossComponentScalesQOverPAndItsCovariance)
 BOOST_AUTO_TEST_CASE(AnUnspreadLossIsUndoneAgainstTheMomentum)
 {
   boost::random::mt19937 rng(10500);
-  const auto cov = randomCovariance(rng);
   BoundTrackState state;
+  test::randomCovariance(rng, kCovarianceScale, state.cov);
   state.par[kQOverP] = -2.5F;
-  for (std::uint32_t i = 0; i < kBoundCovSize; ++i) {
-    state.cov[i] = static_cast<Scalar>(cov[i]);
-  }
   auto factors = factorCovariance(state.cov);
   const auto before = factors;
   const BetheHeitlerComponent component{.weight = 1.F, .mean = 0.37F, .variance = 0.F};

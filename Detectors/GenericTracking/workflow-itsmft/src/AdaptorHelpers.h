@@ -197,16 +197,6 @@ class ExportRows
   return result;
 }
 
-/// O2's output clock is the layer with the most frames per timeframe. Equal
-/// lengths retain the first layer, independently of the input's occupancy.
-[[nodiscard]] inline std::uint32_t clockLayer(std::span<const FrameTiming> timings)
-{
-  if (timings.empty() || std::ranges::any_of(timings, [](const auto& timing) { return timing.lengthBC <= 0; })) {
-    throw std::invalid_argument("output clock needs positive per-layer frame lengths");
-  }
-  return static_cast<std::uint32_t>(std::ranges::min_element(timings, {}, &FrameTiming::lengthBC) - timings.begin());
-}
-
 /// Frame records carry the delay, whereas frame intervals also carry the bias.
 /// Normalise a delayed record across an orbit boundary.
 template <typename Records>

@@ -14,7 +14,7 @@
 ///        and the TRK's readout frames, and on to FT3's discs.
 ///
 /// The chains are made as testDiscChainPulls.cxx makes its own: a straight
-/// line from the origin picks the first VD sensor, then the helix crosses the
+/// line from the beam axis picks the first VD sensor, then the helix crosses the
 /// barrel layer by layer at 2 T -- or, forward, the VD, the ML layers it still
 /// reaches and the +z discs: each step goes to the layer it crosses first --
 /// scattering on each step's material as the fit takes it
@@ -47,7 +47,6 @@
 #include "BandMaterial.h"
 #include "BetweenBoundCheck.h"
 #include "PullStatistics.h"
-#include "ScatteringKick.h"
 #include "UniformMaterial.h"
 
 #include "CommonUtils/ConfigurableParam.h"
@@ -81,7 +80,16 @@ namespace
 
 using detectors::TRKFT3;
 
-const char* geometryFile() { return std::getenv("GTRK_ALICE3_GEOMETRY"); }
+/// The geometry of the file `GTRK_ALICE3_GEOMETRY` names; null without it.
+std::unique_ptr<const Geometry<TRKFT3>> loadGeometry()
+{
+  const char* file = std::getenv("GTRK_ALICE3_GEOMETRY");
+  if (file == nullptr) {
+    return nullptr;
+  }
+  o2::base::GeometryManager::loadGeometry(file);
+  return std::make_unique<const Geometry<TRKFT3>>(alice::placeChecked<TRKFT3>());
+}
 
 constexpr Scalar kBzKiloGauss = 20.F;
 constexpr double kX2X0PerCm = 1e-3;
@@ -205,6 +213,13 @@ struct BarrelChain : test::pulls::SensorChain<TRKFT3, BarrelChain> {
     const double depth = std::max(envelope.position - envelope.rMin, envelope.rMax - envelope.position);
     const double chord = 2. * std::sqrt((envelope.rMax * envelope.rMax) - (envelope.rMin * envelope.rMin)) / sinTheta;
     const double reach = reachOf(layer, std::min(depth / std::abs(radial), chord));
+    return nearestCrossing(state, from, layer, point, reach);
+  }
+
+  /// The state on the first sensor of \a layer the helix reaches inside its
+  /// bounds, of those whose centre lies within \a reach of \a point.
+  [[nodiscard]] std::optional<BoundTrackState> nearestCrossing(const BoundTrackState& state, const TrackingSurface& from, LayerID layer, const Scalar point[3], double reach) const
+  {
     std::optional<BoundTrackState> best;
     Scalar bestPath = std::numeric_limits<Scalar>::infinity();
     for (const auto& candidate : sensorsOfLayer[layer]) {
@@ -249,20 +264,7 @@ struct BarrelChain : test::pulls::SensorChain<TRKFT3, BarrelChain> {
     // As on a barrel layer (`cross`), the disc's band along z.
     const auto& envelope = PlacedEnvelopes<TRKFT3>::all()[layer];
     const double reach = reachOf(layer, std::max(std::abs(envelope.position - envelope.zMin), std::abs(envelope.zMax - envelope.position)) / std::abs(std::cos(static_cast<double>(atPlane.theta()))));
-    std::optional<BoundTrackState> best;
-    Scalar bestPath = std::numeric_limits<Scalar>::infinity();
-    for (const auto& candidate : sensorsOfLayer[layer]) {
-      if (candidate.beyond(point, reach)) {
-        continue;
-      }
-      BoundTrackState probe = state;
-      const auto result = propagate(propagator, probe, from, tracking->surface(candidate.id), PropagationDirection::kForward);
-      if (result.status == PropagationStatus::kOk && result.pathLength > 0.F && result.pathLength < bestPath) {
-        bestPath = result.pathLength;
-        best = probe;
-      }
-    }
-    return best;
+    return nearestCrossing(state, from, layer, point, reach);
   }
 
   /// truth[0] on the VD sensor of layer 0 a straight line from (0, 0, z0)
@@ -320,7 +322,7 @@ struct BarrelChain : test::pulls::SensorChain<TRKFT3, BarrelChain> {
     truth.resize(1);
     std::uint32_t next = 0;
     while (next < layers.size()) {
-      BoundTrackState outgoing = truth.back();
+      const BoundTrackState outgoing = truth.back();
       const auto here = globalOf(outgoing);
       std::optional<BoundTrackState> unkicked;
       auto chosen = static_cast<std::uint32_t>(layers.size());
@@ -343,23 +345,11 @@ struct BarrelChain : test::pulls::SensorChain<TRKFT3, BarrelChain> {
       }
       const LayerID layer = layers[chosen];
       next = chosen + 1;
-      TrackingSurface from = tracking->planeOf(outgoing);
-      Scalar theta0Farther = 0.F;
-      if (scatter) {
-        const auto farther = kickStep(outgoing, from, *unkicked, spanX2X0, gauss, rng);
-        if (!farther) {
-          break;
-        }
-        theta0Farther = *farther;
-      }
-      auto crossed = cross(outgoing, from, layer);
-      if (!crossed) {
+      const auto arrived = scatter ? scattered(outgoing, *unkicked, spanX2X0, gauss, rng, [&](const BoundTrackState& state, const TrackingSurface& from) { return cross(state, from, layer); }) : unkicked;
+      if (!arrived) {
         break;
       }
-      if (scatter) {
-        test::scatteringKickKickedTheta(*crossed, theta0Farther, gauss, rng);
-      }
-      truth.push_back(*crossed);
+      truth.push_back(*arrived);
     }
     if (truth.size() < minMeasurements) {
       return false;
@@ -393,20 +383,18 @@ PullPoint pullsAt(BarrelChain& chain, double ptGeV, double eta, bool withMateria
 }
 
 /// From where a 2 T track still crosses the ML (0.2 GeV curls at 33 cm), to
-/// where it is nearly straight; at |eta| the OT still covers.
+/// where it is nearly straight.
 constexpr std::array<double, 5> kPtScan{0.2, 0.5, 1., 5., 20.};
+/// Barrel: |eta| the OT still covers.
 constexpr Vec3D kEtas{0., 0.6, 1.1};
 /// Forward: through the VD and the inner ML onto FT3's +z discs (their |eta|
 /// 1.5-3.2). At high momentum there a float covariance cannot hold the track
 /// (VD to VD at |eta| 3 moves loc1 by 71 cm per radian of theta); the fit
 /// carries it as factors.
-constexpr std::array<double, 5> kForwardPtScan{0.2, 0.5, 1., 5., 20.};
 constexpr Vec3D kForwardEtas{2., 2.5, 3.};
-/// The widths of n unit-Gaussian pulls scatter by 1 / sqrt(2 n) (plain) and
-/// about 1.6 times that (robust, the median's): at 2000, 1.6 % and 2.6 %, so
-/// 15 % is beyond 5 sigma of either over the scan's 600 widths.
+/// The widths of 2000 unit-Gaussian pulls scatter by 1.6 % (plain) and 2.6 %
+/// (robust).
 constexpr std::int32_t kTrials = 2000;
-constexpr double kTolerance = 0.15;
 
 struct Scans {
   std::vector<PullPoint> clean;
@@ -419,11 +407,10 @@ struct Scans {
 const Scans* scans()
 {
   static const std::unique_ptr<const Scans> result = []() -> std::unique_ptr<const Scans> {
-    if (geometryFile() == nullptr) {
+    const auto geometry = loadGeometry();
+    if (!geometry) {
       return nullptr;
     }
-    o2::base::GeometryManager::loadGeometry(geometryFile());
-    const auto geometry = std::make_unique<const Geometry<TRKFT3>>(alice::placeChecked<TRKFT3>());
     // The link material is the chains' medium's (`SensorChain::hold`).
     const auto tracking = std::make_unique<TrackingGeometry<TRKFT3>>(*geometry);
     tracking->material() = noMaterial<TRKFT3>();
@@ -440,7 +427,7 @@ const Scans* scans()
       }
       auto& forward = withMaterial ? out->forwardScattered : out->forwardClean;
       for (const double eta : kForwardEtas) {
-        for (const double pt : kForwardPtScan) {
+        for (const double pt : kPtScan) {
           forward.push_back(pullsAt(chain, pt, eta, withMaterial, kTrials, forwardSeed++));
         }
       }
@@ -454,22 +441,17 @@ const Scans* scans()
   return result.get();
 }
 
-void checkUnit(std::span<const PullPoint> points) { test::pulls::checkUnit(points, kTolerance); }
-
 } // namespace
 
-/// A tangent plane is right-handed, radial and touches its sensor where its
-/// angle says, at loc0 = radius * angle.
 /// Every one of the 12 VD sensors: the plane a measurement's unrolled
 /// coordinates name contains that point of the sensor.
 BOOST_AUTO_TEST_CASE(EveryPetalPlacesItsMeasurements)
 {
-  if (geometryFile() == nullptr) {
+  const auto geometry = loadGeometry();
+  if (!geometry) {
     BOOST_TEST_MESSAGE("GTRK_ALICE3_GEOMETRY not set: the TRK is not loaded");
     return;
   }
-  o2::base::GeometryManager::loadGeometry(geometryFile());
-  const auto geometry = std::make_unique<const Geometry<TRKFT3>>(alice::placeChecked<TRKFT3>());
   const auto tracking = std::make_unique<const TrackingGeometry<TRKFT3>>(*geometry);
   std::int32_t petals = 0;
   for (SensorID id = 0; id < static_cast<SensorID>(TRKFT3::nSensors); ++id) {
@@ -529,12 +511,11 @@ BOOST_AUTO_TEST_CASE(DiscPullsWithScatteringAreUnit)
 /// would refuse too.
 BOOST_AUTO_TEST_CASE(NoPairsKinkExceedsItsLinksBound)
 {
-  if (geometryFile() == nullptr) {
+  const auto geometry = loadGeometry();
+  if (!geometry) {
     BOOST_TEST_MESSAGE("GTRK_ALICE3_GEOMETRY not set: the TRK is not loaded");
     return;
   }
-  o2::base::GeometryManager::loadGeometry(geometryFile());
-  const auto geometry = std::make_unique<const Geometry<TRKFT3>>(alice::placeChecked<TRKFT3>());
   SearchWindowParams windows;
   windows.minPtGeV = 0.1;
   windows.bzKiloGauss = 20.;

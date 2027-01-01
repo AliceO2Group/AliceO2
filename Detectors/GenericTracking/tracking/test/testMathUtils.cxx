@@ -216,6 +216,11 @@ BOOST_AUTO_TEST_CASE(TheSincFamilyIsAccurate)
 {
   checkAccuracy<float>("float");
   checkAccuracy<double>("double");
+  // At 0, where both are their limits, and past the arguments above.
+  BOOST_TEST(std::abs(sinc(0.) - 1.) < 1e-15);
+  BOOST_TEST(std::abs(versine(0.)) < 1e-15);
+  BOOST_TEST(std::abs(sinc(3.) - (std::sin(3.) / 3.)) < 1e-12);
+  BOOST_TEST(std::abs(versine(3.) - ((1. - std::cos(3.)) / 3.)) < 1e-9);
 }
 
 BOOST_AUTO_TEST_CASE(DualSincAndAsinChainTheScalarOnes)

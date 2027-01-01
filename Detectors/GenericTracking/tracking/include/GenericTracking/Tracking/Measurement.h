@@ -216,7 +216,7 @@ template <typename Row>
   return {.start = row.timePS, .width = row.widthPS};
 }
 
-/// The same for row \a row of \a columns, reading only the two columns it holds.
+/// The same for row \a row of \a columns, the measurements' or the tracks', reading only the two columns it holds.
 template <typename Columns>
 [[nodiscard]] GPUhdi() GPUAlwaysInline() TimeEstPS timeBoxAt(const Columns& columns, std::uint32_t row)
 {

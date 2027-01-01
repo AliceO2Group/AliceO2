@@ -347,6 +347,8 @@ struct ParticleLayers {
 /// Each particle the rows carry, with its rows in ascending order: every row
 /// among whose labels it is.
 [[nodiscard]] std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> rowsOfParticles(std::span<const TruthRow> rows);
+/// The same for the particles \a rowsOf holds alone: their rows, into it.
+void fillRowsOf(std::span<const TruthRow> rows, std::unordered_map<std::uint64_t, std::vector<std::uint32_t>>& rowsOf);
 
 /// The layers of the rows \a own (of \a rows) and their longest chain.
 [[nodiscard]] ParticleLayers chainLayers(std::span<const TruthRow> rows, std::span<const std::uint32_t> own, const ComparisonSettings& settings);

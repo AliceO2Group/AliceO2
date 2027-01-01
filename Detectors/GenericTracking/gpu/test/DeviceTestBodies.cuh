@@ -65,6 +65,7 @@ struct FlatSynthetic {
   std::int32_t skew = 0;
   std::uint32_t* contexts = nullptr;
   std::uint32_t sourceBegin = 0U;
+  [[nodiscard]] FlatSynthetic walk() const { return *this; }
   [[nodiscard]] GPUdi() std::uint32_t count(std::uint32_t element) const { return counter(element); }
   template <typename Sink>
   GPUdi() void fill(std::uint32_t element, std::uint32_t position, Sink& sink) const
@@ -129,8 +130,7 @@ struct SelectByMask {
 /// One pass of the chain: value i rises to value i-1 plus one.
 struct ChainStep {
   std::uint32_t* values = nullptr;
-  std::uint32_t threshold = 0U;
-  std::uint32_t* flags = nullptr;
+  std::uint32_t* changed = nullptr;
   GPUdi() void operator()(std::uint32_t element) const
   {
     const std::uint32_t index = element + 1U;
@@ -141,10 +141,7 @@ struct ChainStep {
     const std::uint32_t raised = previous + 1U;
     if (*static_cast<const volatile std::uint32_t*>(values + index) < raised) {
       o2::gpu::CAMath::AtomicMax(values + index, raised);
-      o2::gpu::CAMath::AtomicMax(flags, 1U);
-    }
-    if (raised > threshold) {
-      o2::gpu::CAMath::AtomicMax(flags + 1, 1U);
+      o2::gpu::CAMath::AtomicMax(changed, 1U);
     }
   }
 };

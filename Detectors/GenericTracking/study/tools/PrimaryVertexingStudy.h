@@ -114,9 +114,6 @@ struct PrimaryVertexStudyOptions {
 namespace primary_vertex_study
 {
 
-/// \a value as an index column: -1 for none (the type's largest).
-inline std::int64_t index(std::uint32_t value) { return value == std::numeric_limits<std::uint32_t>::max() ? std::int64_t{-1} : std::int64_t{value}; }
-
 /// The collision context at \a path. Throws std::runtime_error when it cannot
 /// be read.
 inline std::unique_ptr<o2::steer::DigitizationContext> loadCollisionContext(const std::string& path)
@@ -187,8 +184,9 @@ inline void writeTruthCollisions(const std::string& path, const o2::steer::Digit
 
 /// Each track's time boxes, layers, TOF rows and particle, and each
 /// particle's kinematics; each track's particle returned (kNoTrackParticle
-/// for a fake). A track's particle is the good one of its rows off the TOF's
-/// layers (`goodParticle`), each TOF row correct when its cluster carries it;
+/// for a fake). A track's rows are those the vertexing takes (`refitRow`);
+/// its particle is the good one of them off the TOF's layers
+/// (`goodParticle`), each TOF row correct when its cluster carries it;
 /// its silicon box the intersection of those rows' boxes, empty when they
 /// disagree. A TOF row's time is its box's end, the hit's.
 template <DetectorLayout Det>
@@ -210,7 +208,7 @@ std::vector<std::uint64_t> writeTrackTruth(const std::string& prefix, std::span<
     std::uint64_t layers = 0;
     TimeEstPS silicon{.start = 0U, .width = std::numeric_limits<std::uint32_t>::max()};
     for (const auto& ref : references.subspan(offsets[t], offsets[t + 1U] - offsets[t])) {
-      if (ref.source != kOwnRows || (ref.role & static_cast<std::uint8_t>(ReferenceRole::kOutlier)) != 0U) {
+      if (!refitRow(ref)) {
         continue;
       }
       const auto layer = geometry.surface(rows.surface[ref.row]).layer;
@@ -226,7 +224,7 @@ std::vector<std::uint64_t> writeTrackTruth(const std::string& prefix, std::span<
         }
       }
       siliconRows.push_back(ref.row);
-      const TimeEstPS box{.start = rows.timePS[ref.row], .width = rows.widthPS[ref.row]};
+      const auto box = timeBoxAt(rows, ref.row);
       if (silicon.isCompatible(box)) {
         silicon += box;
       } else {
@@ -272,7 +270,7 @@ PrimaryVertexingResult primaryVertexStudy(const PrimaryVertexStudyOptions& optio
   const std::span<const TrackReferenceRecord<Det>> references{published.references};
   HitTimeResolution<Det> resolution{};
   if constexpr (kFineTime) {
-    resolution = workflow::Conditions<Det, true>::hitTimeResolutionPS();
+    resolution = workflow::Conditions<Det>::hitTimeResolutionPS();
   }
   detail::TaskArena arena(std::max(recoParam<Det>().threads, 0));
   std::vector<PrimaryVertexCandidateRecord> candidates;
@@ -395,7 +393,7 @@ PrimaryVertexingResult primaryVertexStudy(const PrimaryVertexStudyOptions& optio
       // first fit, no first fit.
       const auto seed = c.parent == std::numeric_limits<std::uint32_t>::max() ? std::format("{},{},{},{},{},{}", c.seedZ, c.seedBC, c.seedTracks, c.seedWeight, c.plateau, c.round) : std::string{",,,,,"};
       const auto first = c.firstContributors > 0U ? std::format("{},{},{},{},{}", c.firstZ, c.firstVarianceZ, c.firstContributors, c.firstSeedTracks, c.firstBC) : std::string{",,,,"};
-      out << std::format("{},{},{},{},{},{},{}\n", i, seed, first, index(c.suppressedBy), index(c.parent), c.finalContributors, index(c.output));
+      out << std::format("{},{},{},{},{},{},{}\n", i, seed, first, pv_anatomy::index(c.suppressedBy), pv_anatomy::index(c.parent), c.finalContributors, pv_anatomy::index(c.output));
     }
   }
   if (options.densities) {

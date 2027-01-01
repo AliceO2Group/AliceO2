@@ -167,7 +167,7 @@ struct Choose {
     const auto& from = geometry.planeOf(state);
     Scalar here[3]{};
     surfaceToGlobal(from, state.loc0(), state.loc1(), here);
-    const TimeEstPS box{.start = tracks.timePS[track], .width = tracks.widthPS[track]};
+    const auto box = timeBoxAt(tracks, track);
     const auto factors = factorCovariance(state.cov);
     std::uint32_t slot = 0U;
     for (std::uint64_t left = Detector<Det>::inactiveLayers; left != 0U; left &= left - 1U, ++slot) {
@@ -207,9 +207,7 @@ struct Choose {
       if (best.row == kNoIndex) {
         continue;
       }
-      Scalar point[3]{};
-      follow::crossingPoint(parameters, layer, prediction, point);
-      best.distance2 = ((point[0] - here[0]) * (point[0] - here[0])) + ((point[1] - here[1]) * (point[1] - here[1])) + ((point[2] - here[2]) * (point[2] - here[2]));
+      best.distance2 = follow::crossingDistance2(parameters, layer, prediction, here);
       mine[slot] = best;
     }
   }

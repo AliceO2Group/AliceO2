@@ -77,6 +77,8 @@ class DeviceContext
   DeviceContext& operator=(DeviceContext&&) = delete;
 
   [[nodiscard]] DeviceBackend& backend() const noexcept { return *mBackend; }
+  /// The backend's index of the device the reconstruction selected.
+  [[nodiscard]] std::int32_t device() const;
   /// Block \a index, in the order of the constructor's sizes; not on a
   /// borrowed reconstruction (std::logic_error).
   [[nodiscard]] DeviceBlock block(std::uint32_t index) const;

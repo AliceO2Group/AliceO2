@@ -49,6 +49,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory_resource>
 #include <new>
 #include <span>
 #include <vector>
@@ -80,6 +81,10 @@ struct VertexFitDiagnostics {
 class WorkspaceBuffer
 {
  public:
+  WorkspaceBuffer() = default;
+  /// Its memory from \a pool.
+  explicit WorkspaceBuffer(std::pmr::memory_resource& pool) : mWords(&pool) {}
+
   /// \a bytes of it.
   [[nodiscard]] std::span<std::byte> take(std::size_t bytes)
   {
@@ -91,7 +96,7 @@ class WorkspaceBuffer
   }
 
  private:
-  std::vector<std::max_align_t> mWords;
+  std::pmr::vector<std::max_align_t> mWords;
 };
 
 } // namespace o2::gtrk
@@ -137,31 +142,29 @@ inline constexpr std::uint32_t kTrackParameters = 6;
 
 /// A track's measurement: its state carried to \a plane, the perigee plane
 /// about its vertex; the inverse covariance packed.
-template <typename S>
 struct TrackMeasurement {
   TrackingSurface plane;
   std::array<double, 5> value{};
-  std::array<S, kBoundCovSize> weight{};
+  std::array<double, kBoundCovSize> weight{};
 };
 
 /// \a state on \a plane as a measurement into \a m, and ln det of its
 /// covariance into \a logDet if given; false if the covariance is not
 /// positive definite.
-template <typename S>
-[[nodiscard]] GPUd() bool measurementOf(const BoundTrackState& state, const TrackingSurface& plane, TrackMeasurement<S>& m, double* logDet = nullptr)
+[[nodiscard]] GPUdi() bool measurementOf(const BoundTrackState& state, const TrackingSurface& plane, TrackMeasurement& m, double* logDet = nullptr)
 {
   using namespace decay_fit_detail;
-  std::array<S, kBoundCovSize> factor{};
-  Cholesky<S> llt{.l = factor.data()};
-  if (!llt.factor(covarianceOf<S>(state).data(), 5)) {
+  std::array<double, kBoundCovSize> factor{};
+  Cholesky llt{.l = factor.data()};
+  if (!llt.factor(covarianceOf(state).data(), 5)) {
     return false;
   }
   m.plane = plane;
   for (std::uint32_t r = 0; r < 5; ++r) {
-    m.value[r] = static_cast<S>(state.par[r]);
+    m.value[r] = static_cast<double>(state.par[r]);
   }
   if (logDet != nullptr) {
-    *logDet = static_cast<double>(llt.logDeterminant());
+    *logDet = llt.logDeterminant();
   }
   llt.inverse(m.weight.data());
   return true;
@@ -170,8 +173,8 @@ template <typename S>
 /// \a state carried from \a surface to \a plane with \a propagator's mass
 /// and \a material's material between (`carryStateInward`), its measurement
 /// there into \a m; kCarryFailed or kSingular where either fails.
-template <typename Material, typename S>
-[[nodiscard]] GPUd() VertexFitStatus carriedMeasurement(const Propagator& propagator, const Material& material, const TrackingSurface& surface, const TrackingSurface& plane, BoundTrackState& state, TrackMeasurement<S>& m)
+template <typename Material>
+[[nodiscard]] GPUd() VertexFitStatus carriedMeasurement(const Propagator& propagator, const Material& material, const TrackingSurface& surface, const TrackingSurface& plane, BoundTrackState& state, TrackMeasurement& m)
 {
   if (detail::hypothesis::carryStateInward(propagator, material, surface, plane, state) != PropagationStatus::kOk) {
     return VertexFitStatus::kCarryFailed;
@@ -181,62 +184,60 @@ template <typename Material, typename S>
 
 /// A track's term in the normal equations over its six parameters
 /// (`kTrackParameters`): the lower triangle of H^T W H, packed, and H^T W r.
-template <typename S>
 struct TrackTerm {
-  std::array<S, covSize(kTrackParameters)> normal{};
-  std::array<S, kTrackParameters> gradient{};
+  std::array<double, covSize(kTrackParameters)> normal{};
+  std::array<double, kTrackParameters> gradient{};
 };
 
 /// The track of measurement \a m at \a at (its six parameters): its chi2
 /// added to \a chi2, the inputs' rounding in its metric to \a rounding
 /// (`minimiseFrozen`), and with \a term its term; \a fieldScale Bz B2C, 0 for
 /// a neutral track's line. False if the helix misses the plane.
-template <typename M, typename S>
-[[nodiscard]] GPUd() bool trackTerm(const TrackMeasurement<S>& m, double fieldScale, const std::array<double, kTrackParameters>& at, double& chi2, double& rounding, TrackTerm<S>* term)
+[[nodiscard]] GPUdi() bool trackTerm(const TrackMeasurement& m, double fieldScale, const std::array<double, kTrackParameters>& at, double& chi2, double& rounding, TrackTerm* term)
 {
   using namespace decay_fit_detail;
-  using D = Dual<kTrackParameters, M>;
-  FreeState<kTrackParameters, M> from{};
+  using D = Dual<kTrackParameters>;
+  FreeState<kTrackParameters> from{};
   for (std::uint32_t c = 0; c < kTrackParameters; ++c) {
-    from[c] = dual::variable<kTrackParameters, M, decay_fit_detail::Derivative>(static_cast<M>(at[c]), c);
+    from[c] = dual::variable<kTrackParameters, double, decay_fit_detail::Derivative>(at[c], c);
   }
-  FreeState<kTrackParameters, M> to{};
+  FreeState<kTrackParameters> to{};
   std::array<D, 2> local{};
   if (!crossToPlane(from, m.plane, fieldScale, to, local)) {
     return false;
   }
   const std::array<D, 5> predicted{local[0], local[1], to[3], to[4], to[5]};
-  std::array<M, 5> residual{};
+  std::array<double, 5> residual{};
   for (std::uint32_t r = 0; r < 5; ++r) {
-    residual[r] = static_cast<M>(m.value[r]) - predicted[r].v;
+    residual[r] = m.value[r] - predicted[r].v;
   }
   residual[2] = toPMPiOf(residual[2]);
   const auto& weight = m.weight;
   for (std::uint32_t r = 0; r < 5; ++r) {
-    rounding += roundingOf(m.value[r]) * static_cast<double>(weight[covIndex(r, r)]);
+    rounding += roundingOf(m.value[r]) * weight[covIndex(r, r)];
   }
-  // W r in double: the chi2 is a sum in double
+  // W r
   std::array<double, 5> weighted{};
   for (std::uint32_t r = 0; r < 5; ++r) {
     for (std::uint32_t c = 0; c < 5; ++c) {
-      weighted[r] += static_cast<double>(weight[covIndex(r, c)]) * static_cast<double>(residual[c]);
+      weighted[r] += weight[covIndex(r, c)] * residual[c];
     }
-    chi2 += static_cast<double>(residual[r]) * weighted[r];
+    chi2 += residual[r] * weighted[r];
   }
   if (term == nullptr) {
     return true;
   }
   for (std::uint32_t a = 0; a < kTrackParameters; ++a) {
-    S g = 0.;
+    double g = 0.;
     for (std::uint32_t r = 0; r < 5; ++r) {
-      g += static_cast<S>(predicted[r].d[a]) * static_cast<S>(weighted[r]);
+      g += static_cast<double>(predicted[r].d[a]) * weighted[r];
     }
     term->gradient[a] = g;
     for (std::uint32_t b = 0; b <= a; ++b) {
-      S h = 0.;
+      double h = 0.;
       for (std::uint32_t r = 0; r < 5; ++r) {
         for (std::uint32_t c = 0; c < 5; ++c) {
-          h += static_cast<S>(predicted[r].d[a]) * weight[covIndex(r, c)] * static_cast<S>(predicted[c].d[b]);
+          h += static_cast<double>(predicted[r].d[a]) * weight[covIndex(r, c)] * static_cast<double>(predicted[c].d[b]);
         }
       }
       term->normal[covIndex(a, b)] = h;
@@ -257,15 +258,14 @@ struct MinimiserState {
 };
 
 /// The Gauss-Newton minimum under a fixed model -- the carried measurements,
-/// the material along a trajectory --: smooth; the model evaluated in M, the
-/// solves in S, the parameters, chi2, merit and the stopping test in double.
+/// the material along a trajectory --: smooth; all of it in double.
 ///
 /// Converged when the Gauss-Newton step's predicted gain, step^T N step +
 /// mu |c|_1 - lambda.c (the merit's halved first-order decrease), is no larger
 /// than what the inputs resolve: they are floats, each measured value m known
 /// to epsilon_float |m|, which moves the solution by R = sum (epsilon_float
 /// |m|)^2 w in the same metric (the evaluation's `rounding`); plus the model
-/// arithmetic's rounding of the chi2, epsilon_M (chi2 + ndf). The merit is the
+/// arithmetic's rounding of the chi2, epsilon_double (chi2 + ndf). The merit is the
 /// chi2 plus 2 mu |c|_1, mu the largest |lambda| of the Gauss-Newton steps seen
 /// (the exact penalty: the constrained step is a descent direction of it for
 /// mu >= |lambda|_inf); without constraints the chi2.
@@ -300,18 +300,18 @@ struct MinimiserState {
 /// - `bool evaluate(p, chi2, rounding, bool normal)`: the chi2 at p, with
 ///   `normal` the normal equations there; false if a helix misses its plane;
 /// - `bool constrained()`;
-/// - `VertexFitStatus newton(p, S* step, double& mu, double& violation,
+/// - `VertexFitStatus newton(p, double* step, double& mu, double& violation,
 ///   double& lambdaC)`: the Gauss-Newton step from the last evaluation, at p
 ///   (its constraints' values there, mu raised to its multipliers' largest,
 ///   |c|_1 and lambda.c);
-/// - `bool damped(double tau, bool curved, S* d)`: the step of N + tau D,
+/// - `bool damped(double tau, bool curved, double* d)`: the step of N + tau D,
 ///   with \a curved of N + S + tau D; false if that matrix is singular (with
 ///   S: not positive definite);
-/// - `double quadratic(const S* v, double start)`: start + v^T N v;
-/// - `void forms(const S* v, double& gd, double& dNd, double& dDd, double& dSd)`;
+/// - `double quadratic(const double* v, double start)`: start + v^T N v;
+/// - `void forms(const double* v, double& gd, double& dNd, double& dDd, double& dSd)`;
 /// - `void restart()`: S = 0;
 /// - `void keep()`: the gradient kept before a step's trials;
-/// - `void secant(const S* d, double scale)`: S updated along the step taken,
+/// - `void secant(const double* d, double scale)`: S updated along the step taken,
 ///   scale d, from the kept gradient and the normal equations at its end;
 /// - `bool trial(p, chi2, rounding, violation)`: the chi2, the rounding and
 ///   |c|_1 at a trial point, with the normal equations there: those of the
@@ -320,8 +320,8 @@ struct MinimiserState {
 /// \a state: mu, the iterations, and this minimisation's steps, its last
 /// step's gain and bound and its first step's gain (`MinimiserState`).
 /// \a trial, \a step and \a dampedStep are n each.
-template <typename M, typename S, typename System>
-[[nodiscard]] GPUd() VertexFitStatus minimiseFrozen(System& system, std::uint32_t n, std::int32_t ndf, std::span<double> parameters, double* trial, S* step, S* dampedStep, double& chi2, MinimiserState& state)
+template <typename System>
+[[nodiscard]] GPUd() VertexFitStatus minimiseFrozen(System& system, std::uint32_t n, std::int32_t ndf, std::span<double> parameters, double* trial, double* step, double* dampedStep, double& chi2, MinimiserState& state)
 {
   double& mu = state.mu;
   double& metric = state.metric;
@@ -357,7 +357,7 @@ template <typename M, typename S, typename System>
     if (iteration == 0) {
       state.shift = metric;
     }
-    const double resolvable = (static_cast<double>(std::numeric_limits<M>::epsilon()) * (chi2 + o2::gpu::CAMath::Max(ndf, 0))) + rounding;
+    const double resolvable = (std::numeric_limits<double>::epsilon() * (chi2 + o2::gpu::CAMath::Max(ndf, 0))) + rounding;
     state.bound = resolvable;
     if (metric <= resolvable) {
       return VertexFitStatus::kOk;
@@ -365,7 +365,7 @@ template <typename M, typename S, typename System>
     const double merit = chi2 + (2. * mu * violation);
     // The step d, of N + S while curved, damped while tau > 0; its quadratic
     // forms and predicted gain, by both models.
-    S* d = step;
+    double* d = step;
     if (curved || damping > 0.) {
       d = dampedStep;
       if (!system.damped(damping, curved, d)) {
@@ -387,7 +387,7 @@ template <typename M, typename S, typename System>
     double dDd = 0.;
     double dSd = 0.;
     double gaussNewton = 0.;
-    const auto formsOf = [&](const S* v) {
+    const auto formsOf = [&](const double* v) {
       system.forms(v, gd, dNd, dDd, dSd);
       gaussNewton = (2. * gd) - dNd + (constrained ? 2. * mu * violation : 0.);
       return curved ? gaussNewton - dSd : gaussNewton;
@@ -406,7 +406,7 @@ template <typename M, typename S, typename System>
     double scale = 1.;
     for (std::int32_t halving = 0; halving < decay_fit_detail::kMaxSteps && !taken; ++halving, scale *= 0.5) {
       for (std::uint32_t j = 0; j < n; ++j) {
-        trialPoint[j] = parameters[j] + (scale * static_cast<double>(d[j]));
+        trialPoint[j] = parameters[j] + (scale * d[j]);
       }
       double trialChi2 = 0.;
       double trialRounding = 0.;

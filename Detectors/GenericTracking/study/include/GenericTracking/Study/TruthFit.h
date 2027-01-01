@@ -107,9 +107,7 @@ enum class TruthFitVariant : std::uint8_t { kPion,
                                             kTrueLoss,
                                             kTrueInward,
                                             kElectronInward,
-                                            kHypothesis,
-                                            kCount };
-inline constexpr std::size_t kTruthFitVariants = static_cast<std::size_t>(TruthFitVariant::kCount);
+                                            kHypothesis };
 
 /// \a variant's fit (one of the first six) of the \a n rows of \a chain, with
 /// \a base's field and tolerances and \a species, the particle's; \a outward
@@ -144,10 +142,9 @@ template <DetectorLayout Det, typename Material, typename Chain>
     case TruthFitVariant::kElectronInward:
       return fitInward(with(electron, electron, 1.F), geometry, material, chain, n, outward);
     case TruthFitVariant::kHypothesis:
-    case TruthFitVariant::kCount:
       break;
   }
-  throw std::invalid_argument("truthFit: kHypothesis is refitWithHypothesis's, kCount no variant");
+  throw std::invalid_argument("truthFit: kHypothesis is refitWithHypothesis's");
 }
 
 } // namespace o2::gtrk::study

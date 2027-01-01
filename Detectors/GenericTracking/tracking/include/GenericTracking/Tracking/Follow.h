@@ -62,9 +62,11 @@
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS
 #include "GenericTracking/Base/BoundedAllocator.h"
+#include "GenericTracking/Tracking/FollowedTrackInputs.h"
 #include "GenericTracking/Tracking/Profile.h"
 
 #include <memory>
+#include <vector>
 #endif
 
 namespace o2::gtrk
@@ -247,13 +249,26 @@ struct StepContext<Det, true> : StepContext<Det, false> {
   return determinant > 0.F && density > 0.F && chi2 + logOf(determinant) - (2.F * logSize) > -2.F * logOf(kTwoPi<Scalar> * density);
 }
 
+/// `logSizeRatioAlong` for \a row on \a layer along the direction (\a phi,
+/// \a theta), with \a frame's shares; 0 without them.
+template <DetectorLayout Det>
+[[nodiscard]] GPUhdi() GPUAlwaysInline() Scalar logSizeRatioOf(const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, std::uint32_t row, LayerID layer, Scalar phi, Scalar theta)
+{
+  if (frame.shapes() == nullptr) {
+    return 0.F;
+  }
+  Scalar direction[3]{};
+  unitDirectionOf(phi, theta, direction);
+  return logSizeRatioAlong<Det>(*frame.shapes(), geometry, frame.measurements(), row, layer, direction);
+}
+
 /// Whether \a row, passing a step's gate with \a chi2 and the innovation
 /// covariance's determinant \a determinant [cm^4] into the updated direction
 /// (\a phi, \a theta), is less likely the track's than a chance row of
 /// \a layer, whose rows in the step's time window have the density \a rho
 /// [1/cm2] (`layerDensity`): its Gaussian density
 /// g = exp(-chi2 / 2) / (2 pi sqrt(det)) times its size ratio r along the
-/// direction (`logSizeRatioAlong`, the frame's shares; 1 without them) below
+/// direction (`logSizeRatioOf`) below
 /// rho (`gaussianBelow`). A determinant that is not positive, or an empty
 /// layer, decides nothing.
 template <DetectorLayout Det>
@@ -262,13 +277,7 @@ template <DetectorLayout Det>
   if (!(determinant > 0.F) || !(rho > 0.F)) {
     return false;
   }
-  Scalar size = 0.F;
-  if (frame.shapes() != nullptr) {
-    Scalar dir[3]{};
-    unitDirectionOf(phi, theta, dir);
-    size = logSizeRatioAlong<Det>(*frame.shapes(), geometry, frame.measurements(), row, layer, dir);
-  }
-  return gaussianBelow(chi2, determinant, size, rho);
+  return gaussianBelow(chi2, determinant, logSizeRatioOf(frame, geometry, row, layer, phi, theta), rho);
 }
 
 /// What the rows' rate adds to a stage of its variant: with \a Rate the
@@ -285,9 +294,10 @@ struct RateInputs<true> {
 };
 
 /// What the nominal step from a state sees of one row on its layer
-/// (`FollowStage::rowEvidence`): whether the window could be made, the free
-/// rows passing the gate, and the row's own update -- its chi2 and the
-/// innovation covariance's determinant [cm^4] -- where it passes.
+/// (`FollowStage::rowEvidence`): whether the window could be made, how many
+/// rows pass the gate, the free ones and the row itself, and the row's own
+/// update -- its chi2 and the innovation covariance's determinant [cm^4] --
+/// where it passes.
 struct RowEvidence {
   bool window = false;
   bool found = false;
@@ -304,14 +314,20 @@ struct RowEvidence {
 [[nodiscard]] GPUhdi() GPUAlwaysInline() Scalar* determinantOf(Child& /*child*/) { return nullptr; }
 [[nodiscard]] GPUhdi() GPUAlwaysInline() Scalar* determinantOf(DensityChild& child) { return &child.determinant; }
 
+/// The rows a search sees though the mask holds them (`visitInline`): none.
+struct NoHeldRow {
+  GPUhdi() GPUAlwaysInline() constexpr bool operator()(std::uint32_t /*row*/) const { return false; }
+};
+
 /// One search of a step: each row of \a layer the grid holds in \a window, in
 /// the grid's order, through the step's tests in the order `StepOutcome`
-/// names them: free, inside the window's spatial bounds, its segment from
-/// (\a r, \a z) -- where the track stands -- crossing none of \a holes (0: no
-/// test, LinkHoles.h), and the update of \a state (its covariance \a factors)
-/// with it under the gate (`updateCandidate`), every row's step taking
-/// \a traversed, the window's material (`predictedWindow`). With
-/// \a Determinant a candidate holds its update's determinant.
+/// names them: free, or held by the mask and \a heldToo(row), inside the
+/// window's spatial bounds, its segment from (\a r, \a z) -- where the track
+/// stands -- crossing none of \a holes (0: no test, LinkHoles.h), and the
+/// update of \a state (its covariance \a factors) with it under the gate
+/// (`updateCandidate`), every row's step taking \a traversed, the window's
+/// material (`predictedWindow`). With \a Determinant a candidate holds its
+/// update's determinant.
 /// \a report(row, outcome, chi2) sees every row; \a counter counts the
 /// updates made.
 ///
@@ -331,8 +347,8 @@ struct RowEvidence {
 /// layer in \a window (`unlikelyRow`, StepOutcome::kRate); its candidate then
 /// holds the update's determinant. The body, inlined where it is called; the
 /// follow calls `visit`.
-template <bool Determinant = false, bool Inlined = false, bool Shape = false, bool Rate = false, DetectorLayout Det, typename Group, typename Report, typename Step>
-GPUhdi() GPUAlwaysInline() void visitInline(const StepContext<Det, Rate>& context, const BoundParameters& state, const CovarianceFactors& factors, Scalar r, Scalar z, LayerID layer, PropagationDirection direction, const CandidateWindow& window, const detail::StepMaterial& traversed, std::uint64_t holes, WorkCounter counter, const Group& group, const Report& report, const Step& step)
+template <bool Determinant = false, bool Inlined = false, bool Shape = false, bool Rate = false, DetectorLayout Det, typename Group, typename Report, typename Step, typename HeldToo = NoHeldRow>
+GPUhdi() GPUAlwaysInline() void visitInline(const StepContext<Det, Rate>& context, const BoundParameters& state, const CovarianceFactors& factors, Scalar r, Scalar z, LayerID layer, PropagationDirection direction, const CandidateWindow& window, const detail::StepMaterial& traversed, std::uint64_t holes, WorkCounter counter, const Group& group, const Report& report, const Step& step, const HeldToo& heldToo = {})
 {
   constexpr bool kDeterminant = Determinant || Rate;
   const auto& parameters = *context.parameters;
@@ -344,7 +360,7 @@ GPUhdi() GPUAlwaysInline() void visitInline(const StepContext<Det, Rate>& contex
   [[maybe_unused]] bool densityTaken = false; // NOLINT(misc-const-correctness): as rho
   // The tests before the update, each reported where it refuses the row.
   const auto reaches = [&](std::uint32_t row) {
-    if (context.used[row] != kFree) {
+    if (context.used[row] != kFree && !heldToo(row)) {
       report(row, StepOutcome::kUsed, 0.F);
       return false;
     }
@@ -500,6 +516,23 @@ struct Witness {
 /// the order the rows come in.
 [[nodiscard]] GPUhdi() GPUAlwaysInline() bool beats(std::uint32_t row, Scalar chi2, const Witness& best) { return best.row == std::numeric_limits<std::uint32_t>::max() || chi2 < best.chi2 || (!(best.chi2 < chi2) && row < best.row); }
 
+/// The sum of the lanes' \a own, below 2^32, on every lane of \a group: bit by
+/// bit, each counted over the lanes.
+template <typename Group>
+[[nodiscard]] GPUhdi() GPUAlwaysInline() std::uint32_t sumOf(const Group& group, std::uint32_t own)
+{
+  if constexpr (Group::kLanes == 1U) {
+    static_cast<void>(group);
+    return own;
+  } else {
+    std::uint32_t sum = 0U;
+    for (std::uint32_t bit = 0; bit < 32U && group.ballot((own >> bit) != 0U) != 0U; ++bit) {
+      sum += o2::gpu::CAMath::Popcount64(group.ballot(((own >> bit) & 1U) != 0U)) << bit;
+    }
+    return sum;
+  }
+}
+
 /// The best of the lanes' \a own witnesses (`beats`), on every lane of
 /// \a group.
 template <typename Group>
@@ -559,6 +592,52 @@ struct Target {
   LayerCrossingPrediction prediction;
 };
 
+/// \a target put into \a targets, the \a count of them from \a first on being
+/// in order: nearest first, at the same distance the lower layer.
+GPUhdi() GPUAlwaysInline() void insertTarget(Target* targets, std::uint32_t first, std::uint32_t& count, const Target& target)
+{
+  std::uint32_t slot = count++;
+  while (slot > first && (target.distance2 < targets[slot - 1U].distance2 || (!(targets[slot - 1U].distance2 < target.distance2) && target.layer < targets[slot - 1U].layer))) {
+    targets[slot] = targets[slot - 1U];
+    --slot;
+  }
+  targets[slot] = target;
+}
+
+/// Where a track's inward follow starts in an iteration with the beam
+/// constraint: \a inner updated with the beam line, \a innermost the track's
+/// innermost row -- the nominal update, or, where the iteration has a kink
+/// allowance and the nominal update is above the gate, the update with the
+/// scattering inside scaled by it, as `clearsBeamLine` admitted the road.
+template <DetectorLayout Det>
+[[nodiscard]] GPUhdi() BoundTrackState beamLineStart(const Propagator& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const TimeFrame<Det>& frame, const BoundTrackState& inner, std::uint32_t innermost)
+{
+  const auto prediction = predictBeamLine(propagator, parameters, geometry.planeOf(inner), pairPointAt(frame.measurements(), innermost), inner);
+  BoundTrackState constrained;
+  static_cast<void>(updateWithBeamLineAllowance(parameters, prediction, inner, constrained));
+  return constrained;
+}
+
+/// `beamLineStart` of each track followed, before its follow.
+template <DetectorLayout Det>
+struct StartAtBeamLine {
+  const IterationParameters<Det>* parameters = nullptr;
+  const TimeFrame<Det>* frame = nullptr;
+  const TrackingGeometry<Det>* geometry = nullptr;
+  Propagator propagator;
+  ColumnsConstView<TrackOf<maxChainLayers<Det>>::template RecordT> tracks;
+  BoundTrackState* starts = nullptr;
+  std::uint32_t trackOffset = 0U;
+
+  GPUhdi() void operator()(std::uint32_t element) const
+  {
+    const std::uint32_t track = trackOffset + element;
+    if (tracks.status[track] == PropagationStatus::kOk) {
+      starts[element] = beamLineStart(propagator, *parameters, *geometry, *frame, tracks.state[track], tracks.clusters[track].index[0]);
+    }
+  }
+};
+
 } // namespace follow
 
 /// One track's follow: outward from its outward
@@ -585,9 +664,10 @@ struct Target {
 ///    drops its last row, which nothing confirms. Inward it ends on its last row: a particle
 ///    produced after that sensor left nothing there.
 ///
-/// Inward starts from the inner state updated with the beam line where the
-/// iteration has the beam constraint (\a BeamLine, its own instantiation),
-/// and does not run where the iteration shares innermost rows (\a inward).
+/// Inward starts from \a inwardStarts, one state per track followed: the inner
+/// states, or, where the iteration has the beam constraint, those updated with
+/// the beam line (`follow::StartAtBeamLine`). It does not run where the
+/// iteration shares innermost rows (\a inward).
 /// The directions share one capacity, the longest chain less the track's
 /// rows.
 ///
@@ -607,7 +687,7 @@ struct Target {
 /// passing the gate that is less likely the track's than a chance row of its
 /// layer in the track's time box (`follow::unlikelyRow`, \a occupancy's
 /// density): the step selects among the rest, a hole where none is left.
-template <DetectorLayout Det, bool BeamLine = false, bool Shape = false, bool Rate = false>
+template <DetectorLayout Det, bool Shape = false, bool Rate = false>
 class FollowStage : private follow::RateInputs<Rate>
 {
  public:
@@ -617,7 +697,7 @@ class FollowStage : private follow::RateInputs<Rate>
   using Branch = follow::Branch<kMaxClusters>;
   using Child = follow::DensityChild;
 
-  FollowStage(const IterationParameters<Det>* parameters, const TimeFrame<Det>* frame, const TrackingGeometry<Det>* geometry, const Propagator& propagator, TrackView tracks, const std::uint8_t* used, const std::uint32_t* maxCandidateWidthPS, SensorCellsView cells, Proposal* proposals, bool inward, std::uint32_t trackOffset, follow::LayerOccupancy occupancy = {})
+  GPUhdi() FollowStage(const IterationParameters<Det>* parameters, const TimeFrame<Det>* frame, const TrackingGeometry<Det>* geometry, const Propagator& propagator, TrackView tracks, const std::uint8_t* used, const std::uint32_t* maxCandidateWidthPS, SensorCellsView cells, Proposal* proposals, bool inward, const BoundTrackState* inwardStarts, std::uint32_t trackOffset, follow::LayerOccupancy occupancy = {})
     : follow::RateInputs<Rate>(occupancy),
       mParameters(parameters),
       mFrame(frame),
@@ -629,6 +709,7 @@ class FollowStage : private follow::RateInputs<Rate>
       mCells(cells),
       mProposals(proposals),
       mInward(inward),
+      mInwardStarts(inwardStarts),
       mTrackOffset(trackOffset)
   {
   }
@@ -648,7 +729,7 @@ class FollowStage : private follow::RateInputs<Rate>
       proposal.inward[i] = ClusterList<kMaxClusters>::kNoCluster;
     }
     if (mTracks.status[input] == PropagationStatus::kOk) {
-      follow(mTracks.state[input], mTracks.outwardState[input], mTracks.clusters[input], mTracks.count[input], proposal, follow::NoObserver{}, group);
+      follow(mTracks.state[input], mTracks.outwardState[input], mInwardStarts[track], mTracks.clusters[input], mTracks.count[input], proposal, follow::NoObserver{}, group);
     }
     if (group.lane() == 0U) {
       mProposals[track] = proposal;
@@ -656,12 +737,12 @@ class FollowStage : private follow::RateInputs<Rate>
   }
 
   /// A track's follow from \a inner and \a outer, its inner and outward
-  /// states, its \a count rows \a rows giving the time box, into
-  /// \a proposal's rows (empty before),
-  /// \a observe seeing every decision: what `operator()` does for a track,
-  /// for the bench's replay too. The lanes of \a group follow it together.
+  /// states, inward from \a inwardStart, its \a count rows \a rows giving the
+  /// time box, into \a proposal's rows (empty before), \a observe seeing every
+  /// decision: what `operator()` does for a track, for the bench's replay too.
+  /// The lanes of \a group follow it together.
   template <typename Observer, typename Group = SoloGroup>
-  GPUhdi() void follow(const BoundTrackState& inner, const BoundTrackState& outer, const ClusterList<kMaxClusters>& rows, std::uint32_t count, Proposal& proposal, const Observer& observe, const Group& group = {}) const
+  GPUhdi() void follow(const BoundTrackState& inner, const BoundTrackState& outer, const BoundTrackState& inwardStart, const ClusterList<kMaxClusters>& rows, std::uint32_t count, Proposal& proposal, const Observer& observe, const Group& group = {}) const
   {
     // A track as long as a chain can be is not followed, nor one below the
     // follow's momentum minimum (`follow::kMinMomentumGeV`).
@@ -670,28 +751,33 @@ class FollowStage : private follow::RateInputs<Rate>
     }
     const auto capacity = kMaxClusters - count;
     auto box = trackTimeBox(mFrame->measurements(), rows.index, count);
-    const std::uint64_t heldLayers = heldInactive(rows, count);
+    const std::uint64_t heldLayers = Detector<Det>::inactiveLayers == 0U ? 0U : rowLayers(mFrame->measurements(), *mGeometry, rows.index, count);
     // The road's rows next to each end, whose steps into the end rows a kink
     // step there takes (`walk`).
     const auto& measurements = mFrame->measurements();
     const LayerID beforeOuter = mGeometry->surface(measurements.surface[rows.index[count - 2U]]).layer;
     const LayerID beforeInner = mGeometry->surface(measurements.surface[rows.index[1]]).layer;
     proposal.outwardCount = walk(outer, beforeOuter, PropagationDirection::kForward, proposal.outward, capacity, box, heldLayers, observe, group);
-    walkInward(inner, rows.index[0], beforeInner, capacity - proposal.outwardCount, box, heldLayers, proposal, observe, group);
+    if (const auto left = capacity - proposal.outwardCount; mInward && left != 0U) {
+      proposal.inwardCount = walk(inwardStart, beforeInner, PropagationDirection::kBackward, proposal.inward, left, box, heldLayers, observe, group);
+    }
   }
 
   /// What a nominal step from \a state, its covariance \a factors, in
   /// \a direction within the time \a box would see on \a layer: the free rows
-  /// passing the gate and \a row's own update among them
-  /// (`follow::TrimAmbiguous`). No window where no link of the layout leads
-  /// from the state's layer to \a layer, or the window cannot be made.
-  [[nodiscard]] GPUhdi() GPUAlwaysInline() follow::RowEvidence rowEvidence(const BoundParameters& state, const CovarianceFactors& factors, LayerID layer, const TimeEstPS& box, PropagationDirection direction, std::uint32_t row) const
+  /// passing the gate and \a row's own update among them, free or held by the
+  /// mask, as a row of the track itself is. No window where no link of the
+  /// layout leads from the state's layer to \a layer, or the window cannot be
+  /// made. The lanes of \a group search the window each its own rows, and each
+  /// has the whole evidence after it.
+  template <typename Group = SoloGroup>
+  [[nodiscard]] GPUhdi() GPUAlwaysInline() follow::RowEvidence rowEvidence(const BoundParameters& state, const CovarianceFactors& factors, LayerID layer, const TimeEstPS& box, PropagationDirection direction, std::uint32_t row, const Group& group = {}) const
   {
     follow::RowEvidence evidence;
     follow::Target targets[follow::maxDegree<Det>];
     const std::uint32_t nTargets = targetsOf(state, direction, targets);
     for (std::uint32_t t = 0; t < nTargets; ++t) {
-      const auto& target = targets[t];
+      const auto& target = targets[t]; // NOLINT(clang-analyzer-security.ArrayBound): `targetsOf` fills at most maxDegree<Det>, which the analyzer does not follow
       if (target.layer != layer) {
         continue;
       }
@@ -703,9 +789,9 @@ class FollowStage : private follow::RateInputs<Rate>
       evidence.window = true;
       const FollowSearchScope searchCounts{FollowSearch::kTrim, target.layer, direction, evidence.box.phiHalfWidth, evidence.box.secondHalfWidth};
       follow::visitInline<true, true, Shape, Rate>(
-        context(), state, factors, 0.F, 0.F, target.layer, direction, evidence.box, traversed, 0U, WorkCounter::kFollowTrimUpdates, SoloGroup{}, [](std::uint32_t /*row*/, StepOutcome /*outcome*/, Scalar /*chi2*/) {},
+        context(), state, factors, 0.F, 0.F, target.layer, direction, evidence.box, traversed, 0U, WorkCounter::kFollowTrimUpdates, group, [](std::uint32_t /*row*/, StepOutcome /*outcome*/, Scalar /*chi2*/) {},
         [&](const follow::DensityChild& candidate) {
-          ++evidence.passing;
+          evidence.passing += candidate.row != ClusterList<kMaxClusters>::kNoCluster ? 1U : 0U;
           if (candidate.row == row) {
             evidence.found = true;
             evidence.chi2 = candidate.chi2;
@@ -713,39 +799,26 @@ class FollowStage : private follow::RateInputs<Rate>
             evidence.phi = candidate.state.phi();
             evidence.theta = candidate.state.theta();
           }
-        });
+        },
+        [row](std::uint32_t at) { return at == row; });
+      evidence.passing = follow::sumOf(group, evidence.passing);
+      if constexpr (Group::kLanes > 1U) {
+        // One lane had the row itself, where it passes.
+        if (const auto had = group.ballot(evidence.found); had != 0U) {
+          struct Update {
+            Scalar chi2, determinant, phi, theta;
+          };
+          const auto update = group.broadcast(Update{evidence.chi2, evidence.determinant, evidence.phi, evidence.theta}, o2::gpu::CAMath::Ctz64(had));
+          evidence.found = true;
+          evidence.chi2 = update.chi2;
+          evidence.determinant = update.determinant;
+          evidence.phi = update.phi;
+          evidence.theta = update.theta;
+        }
+      }
       return evidence;
     }
     return evidence;
-  }
-
-  /// The walk inward after the outward one, from \a inner (`inwardStart`)
-  /// over \a capacity rows at most, where the stage follows inward and rows
-  /// are left; \a heldLayers as `walk`'s.
-  template <typename Observer, typename Group>
-  GPUhdi() GPUAlwaysInline() void walkInward(const BoundTrackState& inner, std::uint32_t innermostRow, LayerID before, std::uint32_t capacity, TimeEstPS& box, std::uint64_t heldLayers, Proposal& proposal, const Observer& observe, const Group& group) const
-  {
-    if (mInward && capacity != 0U) {
-      proposal.inwardCount = walk(inwardStart(inner, innermostRow), before, PropagationDirection::kBackward, proposal.inward, capacity, box, heldLayers, observe, group);
-    }
-  }
-
-  /// Where the inward follow starts: \a inner, with \a BeamLine updated with
-  /// the beam line, \a innermost the track's innermost row -- the nominal
-  /// update, or, where the iteration has a kink allowance and the nominal
-  /// update is above the gate, the update with the scattering inside scaled
-  /// by it, as `clearsBeamLine` admitted the road.
-  [[nodiscard]] GPUhdi() BoundTrackState inwardStart(const BoundTrackState& inner, std::uint32_t innermost) const
-  {
-    if constexpr (BeamLine) {
-      const auto prediction = predictBeamLine(mPropagator, *mParameters, mGeometry->planeOf(inner), pairPointAt(mFrame->measurements(), innermost), inner);
-      BoundTrackState constrained;
-      static_cast<void>(updateWithBeamLineAllowance(*mParameters, prediction, inner, constrained));
-      return constrained;
-    } else {
-      static_cast<void>(innermost);
-      return inner;
-    }
   }
 
   /// One direction of a follow from \a start: at most \a capacity rows into
@@ -785,7 +858,7 @@ class FollowStage : private follow::RateInputs<Rate>
       if (stepFound && branch.uncertain) {
         std::uint32_t next = ClusterList<kMaxClusters>::kNoCluster;
         Scalar witness = 0.F;
-        stepFound = confirmation(branch, box, direction, child, next, witness, WorkCounter::kFollowUpdates, group);
+        stepFound = confirmation(branch, box, direction, child, next, witness, group);
         if (!stepFound) {
           end = FollowEnd::kHoles;
           break;
@@ -816,7 +889,7 @@ class FollowStage : private follow::RateInputs<Rate>
         std::uint32_t next = ClusterList<kMaxClusters>::kNoCluster;
         Scalar witness = 0.F;
         const bool found = widenForKink(retry, box, targets[0], direction) && nominal(retry, box, direction, targets, nTargets, kinked, follow::NoObserver{}, group);
-        bool confirmed = found && confirmation(retry, box, direction, kinked, next, witness, WorkCounter::kFollowUpdates, group);
+        bool confirmed = found && confirmation(retry, box, direction, kinked, next, witness, group);
         if (found && !confirmed && direction == PropagationDirection::kBackward) {
           Branch ahead = retry;
           auto aheadBox = box;
@@ -1004,7 +1077,6 @@ class FollowStage : private follow::RateInputs<Rate>
     const auto* indices = forward ? mParameters->allOutLinkIndices : mParameters->allInLinkIndices;
     // The state's part of every link's crossing, once.
     const auto start = layerCrossingStart(mPropagator, mGeometry->planeOf(state), state);
-    const Scalar* here = start.position;
     std::uint32_t nTargets = 0U;
     for (auto at = offsets[current]; at < offsets[current + 1U]; ++at) {
       const auto link = indices[at];
@@ -1013,25 +1085,16 @@ class FollowStage : private follow::RateInputs<Rate>
       if (prediction.status != PropagationStatus::kOk) {
         continue;
       }
-      Scalar point[3]{};
-      follow::crossingPoint(*mParameters, layer, prediction, point);
-      const Scalar dx = point[0] - here[0];
-      const Scalar dy = point[1] - here[1];
-      const Scalar dz = point[2] - here[2];
-      const follow::Target target{.distance2 = (dx * dx) + (dy * dy) + (dz * dz), .layer = layer, .prediction = prediction};
+      const follow::Target target{.distance2 = follow::crossingDistance2(*mParameters, layer, prediction, start.position), .layer = layer, .prediction = prediction};
       // With one link there is nothing to sort; compiling the loop out also
       // spares GCC's -Warray-bounds a subscript it cannot prove unreachable.
       // The link tables are `outLinks<Det>`/`inLinks<Det>`'s (Iteration.h), so
       // a layer's links never outnumber `maxDegree<Det>`, the targets' size.
       if constexpr (follow::maxDegree<Det> > 1U) {
-        std::uint32_t slot = nTargets++;
-        while (slot > 0U && (target.distance2 < targets[slot - 1U].distance2 || (!(targets[slot - 1U].distance2 < target.distance2) && target.layer < targets[slot - 1U].layer))) {
-          targets[slot] = targets[slot - 1U];
-          --slot;
-        }
-        targets[slot] = target;
+        follow::insertTarget(targets, 0U, nTargets, target);
       } else {
-        targets[nTargets++] = target;
+        targets[0] = target;
+        nTargets = 1U;
       }
     }
     return nTargets;
@@ -1104,38 +1167,16 @@ class FollowStage : private follow::RateInputs<Rate>
           if (listed) {
             continue;
           }
-          std::uint32_t slot = n++;
-          while (slot > t + 1U && more[k].distance2 < list[slot - 1U].distance2) {
-            list[slot] = list[slot - 1U];
-            --slot;
-          }
-          list[slot] = more[k];
+          follow::insertTarget(list, t + 1U, n, more[k]);
         }
       }
     }
     return false;
   }
 
-  /// The inactive layers (\a Det's `inactiveLayers`) \a rows' first \a count
-  /// lie on: a walk's tail adds no row there.
-  [[nodiscard]] GPUhdi() std::uint64_t heldInactive(const ClusterList<kMaxClusters>& rows, std::uint32_t count) const
-  {
-    if constexpr (Detector<Det>::inactiveLayers == 0U) {
-      return 0U;
-    } else {
-      std::uint64_t held = 0U;
-      const auto& measurements = mFrame->measurements();
-      const auto add = [&](std::uint32_t row) { held |= std::uint64_t{1} << mGeometry->surface(measurements.surface[row]).layer; };
-      for (std::uint32_t i = 0; i < count; ++i) {
-        add(rows.index[i]);
-      }
-      return held & Detector<Det>::inactiveLayers;
-    }
-  }
-
   /// The inactive layers' tail of \a branch's walk (\a Det's
   /// `inactiveLayers`, those of the follow's layers): the inactive layers neither it nor the track
-  /// (\a heldLayers, `heldInactive`) holds a row on and its state crosses
+  /// (\a heldLayers, `rowLayers`) holds a row on and its state crosses
   /// ahead, nearest first, searched as a nominal step is (`nominal`), the
   /// holes not counted. Whether it found a row, into \a child.
   template <typename Observer, typename Group>
@@ -1159,15 +1200,7 @@ class FollowStage : private follow::RateInputs<Rate>
       if (prediction.status != PropagationStatus::kOk) {
         continue;
       }
-      Scalar point[3]{};
-      follow::crossingPoint(*mParameters, layer, prediction, point);
-      const Scalar d2 = ((point[0] - here[0]) * (point[0] - here[0])) + ((point[1] - here[1]) * (point[1] - here[1])) + ((point[2] - here[2]) * (point[2] - here[2]));
-      std::uint32_t slot = nTargets++;
-      while (slot > 0U && d2 < targets[slot - 1U].distance2) {
-        targets[slot] = targets[slot - 1U];
-        --slot;
-      }
-      targets[slot] = {.distance2 = d2, .layer = layer, .prediction = prediction};
+      follow::insertTarget(targets, 0U, nTargets, {.distance2 = follow::crossingDistance2(*mParameters, layer, prediction, here), .layer = layer, .prediction = prediction});
     }
     if (nTargets == 0U) {
       return false;
@@ -1242,16 +1275,16 @@ class FollowStage : private follow::RateInputs<Rate>
   /// The nominal pass of a step of \a branch as a confirmation sees it
   /// (`overTargets`): the first target with a row in the gate gives
   /// \a witness, its smallest chi2, the row breaking ties. Whether it found
-  /// one; its updates count on \a counter. The lanes of \a group search a
+  /// one; its updates count as the follow's. The lanes of \a group search a
   /// window each its own rows, and agree on the best after it.
   template <typename Group>
-  [[nodiscard]] GPUhdi() bool witnessOf(Branch& branch, const TimeEstPS& box, PropagationDirection direction, const follow::Target* targets, std::uint32_t nTargets, follow::Witness& witness, WorkCounter counter, const Group& group) const
+  [[nodiscard]] GPUhdi() bool witnessOf(Branch& branch, const TimeEstPS& box, PropagationDirection direction, const follow::Target* targets, std::uint32_t nTargets, follow::Witness& witness, const Group& group) const
   {
     return overTargets(branch, box, direction, targets, nTargets, follow::NoObserver{}, [&](const follow::Target& target, const CandidateWindow& window, const detail::StepMaterial& traversed, [[maybe_unused]] bool& refused) {
       follow::Witness own;
       const FollowSearchScope searchCounts{FollowSearch::kWitness, target.layer, direction, window.phiHalfWidth, window.secondHalfWidth};
       follow::visit<false, Shape, Rate>(
-        context(), branch.state, branch.factors, 0.F, 0.F, target.layer, direction, window, traversed, 0U, counter, group,
+        context(), branch.state, branch.factors, 0.F, 0.F, target.layer, direction, window, traversed, 0U, WorkCounter::kFollowUpdates, group,
         [&](std::uint32_t /*row*/, [[maybe_unused]] StepOutcome outcome, Scalar /*chi2*/) {
           if constexpr (Rate) {
             refused = refused || outcome == StepOutcome::kRate;
@@ -1288,7 +1321,7 @@ class FollowStage : private follow::RateInputs<Rate>
   {
     std::uint32_t next = ClusterList<kMaxClusters>::kNoCluster;
     Scalar witness = 0.F;
-    const bool confirmed = confirmation(branch, box, direction, taken, next, witness, WorkCounter::kFollowUpdates, group);
+    const bool confirmed = confirmation(branch, box, direction, taken, next, witness, group);
     const Scalar key = confirmed ? taken.chi2 + witness : taken.chi2;
     observe.lookaheadConfirmation(taken.row, taken.chi2, next, witness);
     const bool better = best.child.row == ClusterList<kMaxClusters>::kNoCluster || (confirmed != best.confirmed ? confirmed : follow::beats(taken.row, key, follow::Witness{.row = best.child.row, .chi2 = best.key}));
@@ -1301,10 +1334,10 @@ class FollowStage : private follow::RateInputs<Rate>
 
   /// What confirms \a taken, a row passing the gate from \a branch: the
   /// next step's row by the nominal pass from past it, into \a next and
-  /// \a chi2, its updates counted on \a counter. Whether it does. The lanes
+  /// \a chi2, its updates counted as the follow's. Whether it does. The lanes
   /// of \a group together.
   template <typename Group>
-  [[nodiscard]] GPUhdi() GPUAlwaysInline() bool confirmation(const Branch& branch, const TimeEstPS& box, PropagationDirection direction, const Child& taken, std::uint32_t& next, Scalar& chi2, WorkCounter counter, const Group& group) const
+  [[nodiscard]] GPUhdi() GPUAlwaysInline() bool confirmation(const Branch& branch, const TimeEstPS& box, PropagationDirection direction, const Child& taken, std::uint32_t& next, Scalar& chi2, const Group& group) const
   {
     Branch probe = branch;
     auto probeBox = box;
@@ -1315,7 +1348,7 @@ class FollowStage : private follow::RateInputs<Rate>
       return false;
     }
     follow::Witness witness;
-    if (!witnessOf(probe, probeBox, direction, targets, nTargets, witness, counter, group)) {
+    if (!witnessOf(probe, probeBox, direction, targets, nTargets, witness, group)) {
       return false;
     }
     next = witness.row;
@@ -1395,6 +1428,7 @@ class FollowStage : private follow::RateInputs<Rate>
   SensorCellsView mCells;
   Proposal* mProposals = nullptr;
   bool mInward = true;
+  const BoundTrackState* mInwardStarts;
   std::uint32_t mTrackOffset = 0U;
 };
 
@@ -1457,6 +1491,28 @@ struct Resolve {
   }
 };
 
+/// The \a count rows \a track of a track with the first \a outward outward and
+/// the first \a inward inward rows of \a proposal, innermost first.
+template <std::size_t K>
+[[nodiscard]] GPUhdi() ClusterList<K> joinedRows(const std::uint32_t* track, std::uint32_t count, const FollowProposal<K>& proposal, std::uint32_t outward, std::uint32_t inward)
+{
+  ClusterList<K> joined;
+  std::uint32_t n = 0U;
+  for (std::uint32_t i = inward; i-- > 0U;) {
+    joined.index[n++] = proposal.inward[i];
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    joined.index[n++] = track[i];
+  }
+  for (std::uint32_t i = 0; i < outward; ++i) {
+    joined.index[n++] = proposal.outward[i];
+  }
+  while (n < K) {
+    joined.index[n++] = ClusterList<K>::kNoCluster;
+  }
+  return joined;
+}
+
 template <std::size_t K>
 struct Combine {
   const ClusterList<K>* original = nullptr;
@@ -1470,30 +1526,42 @@ struct Combine {
   {
     const std::uint32_t track = trackOffset + element;
     const auto& proposal = proposals[element];
-    ClusterList<K> combined;
-    for (std::uint32_t i = 0; i < K; ++i) {
-      combined.index[i] = ClusterList<K>::kNoCluster;
-    }
-    for (std::uint32_t i = 0; i < proposal.inwardCount; ++i) {
-      combined.index[i] = proposal.inward[proposal.inwardCount - i - 1U];
-    }
     const std::uint32_t kept = originalCount[track];
-    for (std::uint32_t i = 0; i < kept; ++i) {
-      combined.index[static_cast<std::uint32_t>(proposal.inwardCount) + i] = original[track].index[i];
-    }
-    for (std::uint32_t i = 0; i < proposal.outwardCount; ++i) {
-      combined.index[static_cast<std::uint32_t>(proposal.inwardCount) + kept + i] = proposal.outward[i];
-    }
-    rows[element] = combined;
+    rows[element] = joinedRows(original[track].index, kept, proposal, proposal.outwardCount, proposal.inwardCount);
     counts[element] = static_cast<std::uint8_t>(kept + proposal.inwardCount + proposal.outwardCount);
   }
 };
 
+/// The second chance of a follow's rows whose refit on their track was
+/// refused: \a accept(rows, count, outward, inward) tries the track's
+/// \a trackCount rows \a track with the first \a outward outward and the
+/// first \a inward inward rows of \a proposal, innermost first, for the
+/// proposal's prefixes in the walks' order -- the outward rows first, then
+/// the inward ones -- the longest first, the whole proposal left out. The
+/// first it accepts is kept: \a proposal's counts become its. Whether one
+/// was; without, \a proposal is as it was.
+template <std::size_t K, typename Accept>
+[[nodiscard]] GPUhdi() GPUAlwaysInline() bool keepPrefix(const std::uint32_t* track, std::uint32_t trackCount, FollowProposal<K>& proposal, const Accept& accept)
+{
+  const std::uint32_t outwardAdded = proposal.outwardCount;
+  const std::uint32_t inwardAdded = proposal.inwardCount;
+  for (std::uint32_t length = outwardAdded + inwardAdded; length-- > 1U;) {
+    const auto outward = length < outwardAdded ? length : outwardAdded;
+    const auto inward = length - outward;
+    const auto prefix = joinedRows(track, trackCount, proposal, outward, inward);
+    if (accept(prefix, static_cast<std::uint8_t>(trackCount + length), static_cast<std::uint8_t>(outward), static_cast<std::uint8_t>(inward))) {
+      proposal.outwardCount = static_cast<std::uint8_t>(outward);
+      proposal.inwardCount = static_cast<std::uint8_t>(inward);
+      return true;
+    }
+  }
+  return false;
+}
+
 /// The extended refit of each followed track. A refit the cut refuses or
-/// that fails is tried again on the follow's rows' prefixes in the walks'
-/// order -- the outward rows first, then the inward ones -- the longest
-/// first, and the first the refit accepts is kept; the rows beyond it stay
-/// free. How short a track may end is the cuts after the follow's.
+/// that fails is tried again on shorter lists of the follow's rows
+/// (`keepPrefix`); the rows beyond the one kept stay free. How short a track
+/// may end is the cuts after the follow's.
 template <DetectorLayout Det>
 struct Refit {
   static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
@@ -1519,14 +1587,18 @@ struct Refit {
       return;
     }
     const std::uint8_t count = counts[element];
-    if (!accept(track, rows[element], count, proposal.outwardCount, proposal.inwardCount)) {
-      if (keepPrefix(element, track, proposal, count)) {
-        return;
-      }
-      countWork(earlier ? WorkCounter::kFollowEarlierRefitRejected : WorkCounter::kFollowRefitRejected, added);
+    const auto& combined = rows[element];
+    if (accept(track, combined, count, proposal.outwardCount, proposal.inwardCount)) {
+      return;
+    }
+    // The combined rows are the inward ones innermost first, the track's, the
+    // outward ones.
+    const bool shorter = keepPrefix(combined.index + proposal.inwardCount, count - added, proposal, [&](const ClusterList<kMaxClusters>& prefix, std::uint8_t n, std::uint8_t outward, std::uint8_t inward) { return accept(track, prefix, n, outward, inward); });
+    if (!shorter) {
       proposal.outwardCount = 0U;
       proposal.inwardCount = 0U;
     }
+    countWork(earlier ? WorkCounter::kFollowEarlierRefitRejected : WorkCounter::kFollowRefitRejected, added - proposal.outwardCount - proposal.inwardCount);
   }
 
  private:
@@ -1546,41 +1618,6 @@ struct Refit {
     tracks.addedOutward[track] = static_cast<std::uint8_t>(tracks.addedOutward[track] + outward);
     tracks.addedInward[track] = static_cast<std::uint8_t>(tracks.addedInward[track] + inward);
     return true;
-  }
-
-  /// The second chance: the combined rows are the inward ones innermost
-  /// first, the track's, the outward ones; a prefix of \a outward outward and
-  /// \a inward inward rows is the track's rows with the first of each.
-  /// Whether one was kept, its counts then the proposal's.
-  [[nodiscard]] GPUhdi() GPUAlwaysInline() bool keepPrefix(std::uint32_t element, std::uint32_t track, FollowProposal<kMaxClusters>& proposal, std::uint8_t count) const
-  {
-    const auto outwardAdded = static_cast<std::uint32_t>(proposal.outwardCount);
-    const auto inwardAdded = static_cast<std::uint32_t>(proposal.inwardCount);
-    const std::uint32_t kept = count - outwardAdded - inwardAdded;
-    const auto& combined = rows[element];
-    for (std::uint32_t length = outwardAdded + inwardAdded; length-- > 1U;) {
-      const auto outward = length < outwardAdded ? length : outwardAdded;
-      const auto inward = length - outward;
-      ClusterList<kMaxClusters> prefix{};
-      std::uint32_t n = 0U;
-      for (std::uint32_t i = inward; i-- > 0U;) {
-        prefix.index[n++] = proposal.inward[i];
-      }
-      for (std::uint32_t i = 0; i < kept; ++i) {
-        prefix.index[n++] = combined.index[inwardAdded + i];
-      }
-      for (std::uint32_t i = 0; i < outward; ++i) {
-        prefix.index[n++] = proposal.outward[i];
-      }
-      if (!accept(track, prefix, static_cast<std::uint8_t>(n), static_cast<std::uint8_t>(outward), static_cast<std::uint8_t>(inward))) {
-        continue;
-      }
-      countWork(earlier ? WorkCounter::kFollowEarlierRefitRejected : WorkCounter::kFollowRefitRejected, outwardAdded + inwardAdded - length);
-      proposal.outwardCount = static_cast<std::uint8_t>(outward);
-      proposal.inwardCount = static_cast<std::uint8_t>(inward);
-      return true;
-    }
-    return false;
   }
 };
 
@@ -1612,7 +1649,7 @@ struct TrimAmbiguous {
 
   /// The search of the step's rows, as a nominal step makes it (with \a Shape,
   /// the iteration's shape test).
-  FollowStage<Det, false, Shape> search;
+  FollowStage<Det, Shape> search;
   const IterationParameters<Det>* GPUrestrict() parameters = nullptr;
   const TimeFrame<Det>* frame = nullptr;
   const TrackingGeometry<Det>* geometry = nullptr;
@@ -1647,15 +1684,7 @@ struct TrimAmbiguous {
     while (added != 0U && count > 1U) {
       const std::uint32_t row = outwardEnd ? rows.index[count - 1U] : rows.index[0];
       const LayerID layer = geometry->surface(frame->measurements().surface[row]).layer;
-      ClusterList<kMaxClusters> shorterRows = rows;
-      if (outwardEnd) {
-        shorterRows.index[count - 1U] = ClusterList<kMaxClusters>::kNoCluster;
-      } else {
-        for (std::uint32_t i = 0; i + 1U < count; ++i) {
-          shorterRows.index[i] = rows.index[i + 1U];
-        }
-        shorterRows.index[count - 1U] = ClusterList<kMaxClusters>::kNoCluster;
-      }
+      const auto shorterRows = withoutRowAt(rows, count, outwardEnd ? count - 1U : 0U);
       const auto shorter = static_cast<std::uint8_t>(count - 1U);
       countWork(WorkCounter::kFollowTrimFits);
       // The double solve: the fit is written as the track (`writeFit`).
@@ -1720,12 +1749,78 @@ class Follow;
 namespace follow
 {
 
+/// A track the trim could leave: the refitted track with the first \a outward
+/// of the rows added outward and the first \a inward of those added inward,
+/// fitted anew, with a trained score's inputs.
+template <DetectorLayout Det>
+struct TrimVersion {
+  std::uint32_t outward = 0U;
+  std::uint32_t inward = 0U;
+  std::uint32_t count = 0U;
+  std::uint32_t passes = 0U; ///< the road's chi2 cut
+  float pt = 0.F;
+  ClusterList<maxChainLayers<Det>> rows{};
+  std::array<float, kNFollowedTrackInputs<Det>> inputs{};
+};
+
+/// Every version of each track the trim is about to read, the whole track
+/// first, for a study's networks.
+template <DetectorLayout Det, bool Shape>
+struct RecordTrimVersions {
+  static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
+
+  TrimAmbiguous<Det, Shape> trim;
+  std::vector<TrimVersion<Det>>* versions = nullptr;
+
+  void operator()(std::uint32_t element) const
+  {
+    const std::uint32_t track = trim.trackOffset + element;
+    auto& own = versions[element];
+    own.clear();
+    if (trim.tracks.status[track] != PropagationStatus::kOk) {
+      return;
+    }
+    const auto& proposal = trim.proposals[element];
+    const std::uint32_t outwardAdded = proposal.outwardCount;
+    const std::uint32_t inwardAdded = proposal.inwardCount;
+    const std::uint32_t count = trim.tracks.count[track];
+    const ClusterList<kMaxClusters> all = trim.tracks.clusters[track];
+    own.reserve(std::size_t{outwardAdded + 1U} * (inwardAdded + 1U));
+    for (std::uint32_t outward = outwardAdded + 1U; outward-- > 0U;) {
+      for (std::uint32_t inward = inwardAdded + 1U; inward-- > 0U;) {
+        auto& version = own.emplace_back();
+        version.outward = outward;
+        version.inward = inward;
+        const std::uint32_t first = inwardAdded - inward;
+        version.count = count - first - (outwardAdded - outward);
+        for (std::uint32_t i = 0; i < kMaxClusters; ++i) {
+          version.rows.index[i] = i < version.count ? all.index[first + i] : ClusterList<kMaxClusters>::kNoCluster;
+        }
+        fit(version);
+      }
+    }
+  }
+
+ private:
+  void fit(TrimVersion<Det>& version) const
+  {
+    const auto fit = fitMeasurements(trim.propagator, *trim.geometry, detail::LinkSteps{}, RowChain<Det>{.frame = trim.frame, .rows = version.rows.index}, static_cast<std::int32_t>(version.count), kinkBudget(*trim.parameters));
+    version.passes = passesRoadChi2(*trim.parameters, fit) ? 1U : 0U;
+    if (fit.status != PropagationStatus::kOk) {
+      return;
+    }
+    const auto box = trackTimeBox(trim.frame->measurements(), version.rows.index, version.count);
+    version.pt = o2::gpu::CAMath::Abs(sinOf(fit.state.theta()) / fit.state.qOverP());
+    followed_track::versionInputs(fit, version.rows, version.count, version.outward, version.inward, box, *trim.frame, *trim.geometry, trim.propagator, version.inputs.data());
+  }
+};
+
 /// What the follow's passes read and write (`runSequence`): the iteration's
 /// parameters as the passes read them and as the host decides on them (one
 /// object on the host, the device's copy and the host's on a device), the
 /// track model, the tracks from \a trackOffset to \a trackCount, the used
 /// mask (\a rowCount rows) and the passes' storage, one element per track
-/// followed -- the end starts only where it decides the end again.
+/// followed -- the inward starts only as many as `ownStarts`.
 template <DetectorLayout Det>
 struct Inputs {
   static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
@@ -1751,7 +1846,10 @@ struct Inputs {
   std::uint32_t* bids = nullptr;
   ClusterList<kMaxClusters>* rows = nullptr;
   std::uint8_t* counts = nullptr;
-  LayerOccupancy occupancy{}; ///< the layers' rows in time (`TrimAmbiguous`)
+  BoundTrackState* starts = nullptr;                 ///< `ownStarts` of them
+  LayerOccupancy occupancy{};                        ///< the layers' rows in time (`TrimAmbiguous`)
+  std::vector<TrimVersion<Det>>* versions = nullptr; ///< one per track, where a study records them (`RecordTrimVersions`)
+  bool trim = true;                                  ///< false where the cluster judge shortens the tracks instead (ClusterJudge.h)
 };
 
 /// The host's launches of the follow's passes: each in its profile zone,
@@ -1782,14 +1880,33 @@ struct HostLaunch {
     const profile::Zone zone{phase(profile::Phase::kFollowPropose)};
     (*forEach)(rows, [bids](std::uint32_t row) { bids[row] = 0U; });
   }
+
+  /// A study's record of each track before the trim (`RecordTrimVersions`).
+  template <typename Record>
+  void record(std::uint32_t count, const Record& record) const
+  {
+    if (record.versions != nullptr) {
+      (*forEach)(count, record);
+    }
+  }
 };
 
+/// How many of \a tracks need an inward start of their own
+/// (`StartAtBeamLine`): all where an iteration of \a choices follows \a inward
+/// with the beam constraint, else none, the inner states being the starts.
+template <DetectorLayout Det>
+[[nodiscard]] std::uint32_t ownStarts(const IterationParameters<Det>& choices, bool inward, std::uint32_t tracks)
+{
+  return inward && choices.beamConstraint ? tracks : 0U;
+}
+
 /// The follow over \a in's tracks, the host's and a device's alike: the bids
-/// cleared, the proposals, then bid, resolve, combine, the refit, the trim of
-/// the ambiguous last rows (on the iteration's own tracks) and the mark. Each choice of the iteration is its own
-/// instantiation. \a launch runs a pass (`pass(phase, count, body)`), the
-/// proposals (`propose(phase, count, stage)`: a device's lanes) and
-/// `clearBids(bids, rows)`.
+/// cleared, the inward starts of their own (`ownStarts`), the proposals, then
+/// bid, resolve, combine, the refit, the trim of the ambiguous last rows (on
+/// the iteration's own tracks) and the mark. The shape test and the rows' rate
+/// are each its own instantiation. \a launch runs a pass (`pass(phase, count,
+/// body)`), the proposals (`propose(phase, count, stage)`: a device's lanes)
+/// and `clearBids(bids, rows)`.
 template <DetectorLayout Det, typename Launch>
 void runSequence(const Launch& launch, const Inputs<Det>& in)
 {
@@ -1798,14 +1915,17 @@ void runSequence(const Launch& launch, const Inputs<Det>& in)
   const IterationParameters<Det>& choices = *in.choices;
   const std::uint32_t elements = in.trackCount - in.trackOffset;
   launch.clearBids(in.bids, in.rowCount);
-  // The beam line starts the inward follow where the iteration has the
-  // constraint; the rows' rate where it weighs them.
+  const BoundTrackState* starts = in.constTracks.state + in.trackOffset;
+  if (ownStarts(choices, in.inward, elements) != 0U) {
+    launch.pass(Phase::kFollowPropose, elements, StartAtBeamLine<Det>{in.parameters, in.frame, in.geometry, in.propagator, in.constTracks, in.starts, in.trackOffset});
+    starts = in.starts;
+  }
   withBools(
-    [&]<bool BeamLine, bool Shape, bool Rate>(std::bool_constant<BeamLine>, std::bool_constant<Shape>, std::bool_constant<Rate>) {
-      const FollowStage<Det, BeamLine, Shape, Rate> stage{in.parameters, in.frame, in.geometry, in.propagator, in.constTracks, in.used, in.maxCandidateWidthPS, in.cells, in.proposals, in.inward, in.trackOffset, in.occupancy};
+    [&]<bool Shape, bool Rate>(std::bool_constant<Shape>, std::bool_constant<Rate>) {
+      const FollowStage<Det, Shape, Rate> stage{in.parameters, in.frame, in.geometry, in.propagator, in.constTracks, in.used, in.maxCandidateWidthPS, in.cells, in.proposals, in.inward, starts, in.trackOffset, in.occupancy};
       launch.propose(Phase::kFollowPropose, elements, stage);
     },
-    choices.beamConstraint, choices.shapeTest, choices.rowRate);
+    choices.shapeTest, choices.rowRate);
   launch.pass(Phase::kFollowResolve, elements, Bid<kMaxClusters>{in.proposals, in.bids, in.trackOffset, in.trackCount});
   launch.pass(Phase::kFollowResolve, elements, Resolve<kMaxClusters>{in.proposals, in.bids, in.trackOffset, in.trackCount, in.earlier});
   launch.pass(Phase::kFollowResolve, elements, Combine<kMaxClusters>{in.constTracks.clusters, in.constTracks.count, in.proposals, in.rows, in.counts, in.trackOffset});
@@ -1814,19 +1934,22 @@ void runSequence(const Launch& launch, const Inputs<Det>& in)
   // tracks, before the marks.
   if (!in.earlier) {
     withBools([&]<bool Shape>(std::bool_constant<Shape>) {
-      const FollowStage<Det, false, Shape> search{in.parameters, in.frame, in.geometry, in.propagator, in.constTracks, in.used, in.maxCandidateWidthPS, in.cells, nullptr, false, in.trackOffset};
-      launch.pass(Phase::kFollowRefit, elements,
-                  TrimAmbiguous<Det, Shape>{
-                    .search = search,
-                    .parameters = in.parameters,
-                    .frame = in.frame,
-                    .geometry = in.geometry,
-                    .propagator = in.propagator,
-                    .tracks = in.tracks,
-                    .proposals = in.proposals,
-                    .trackOffset = in.trackOffset,
-                    .occupancy = in.occupancy,
-                  });
+      const FollowStage<Det, Shape> search{in.parameters, in.frame, in.geometry, in.propagator, in.constTracks, in.used, in.maxCandidateWidthPS, in.cells, nullptr, false, nullptr, in.trackOffset};
+      const TrimAmbiguous<Det, Shape> trim{
+        .search = search,
+        .parameters = in.parameters,
+        .frame = in.frame,
+        .geometry = in.geometry,
+        .propagator = in.propagator,
+        .tracks = in.tracks,
+        .proposals = in.proposals,
+        .trackOffset = in.trackOffset,
+        .occupancy = in.occupancy,
+      };
+      launch.record(elements, RecordTrimVersions<Det, Shape>{.trim = trim, .versions = in.versions});
+      if (in.trim) {
+        launch.pass(Phase::kFollowRefit, elements, trim);
+      }
     },
               choices.shapeTest);
   }
@@ -1868,20 +1991,20 @@ class Follow
   /// tracks (`followEarlier`), counted and timed apart -- within the
   /// caller's `kFollowEarlier` zone, no phase of its own.
   template <typename ForEach>
-  [[nodiscard]] StageStatus run(ForEach forEach, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, Tracks& tracks, std::uint32_t trackOffset, bool inward, bool earlier, std::span<std::uint8_t> used, std::span<const std::uint32_t, kLayerCount> maxCandidateWidthPS, SensorCellsView cells, follow::LayerOccupancy occupancy)
+  [[nodiscard]] StageStatus run(ForEach forEach, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, Tracks& tracks, std::uint32_t trackOffset, bool inward, bool earlier, std::span<std::uint8_t> used, std::span<const std::uint32_t, kLayerCount> maxCandidateWidthPS, SensorCellsView cells, follow::LayerOccupancy occupancy, std::vector<follow::TrimVersion<Det>>* versions = nullptr, bool trim = true)
   {
     using profile::Phase;
     return guardOutOfMemory([&] {
       const auto trackCount = tracks.size();
       const auto elements = trackCount - trackOffset;
+      BoundedVector<BoundTrackState> starts(std::pmr::polymorphic_allocator<BoundTrackState>{mMemoryPool.get()});
       {
         const profile::Zone zone{earlier ? Phase::kNone : Phase::kFollowPropose};
-        // Kept from iteration to iteration and filled by the passes, not
-        // reallocated.
         resizeBoundedVector(mProposals, elements, mMemoryPool.get());
         resizeBoundedVector(mBids, used.size(), mMemoryPool.get());
         resizeBoundedVector(mRows, elements, mMemoryPool.get());
         resizeBoundedVector(mCounts, elements, mMemoryPool.get());
+        resizeBoundedVector(starts, follow::ownStarts(parameters, inward, elements));
       }
       follow::runSequence(follow::HostLaunch<ForEach>{.forEach = &forEach, .earlier = earlier}, follow::Inputs<Det>{
                                                                                                   .parameters = &parameters,
@@ -1903,7 +2026,10 @@ class Follow
                                                                                                   .bids = mBids.data(),
                                                                                                   .rows = mRows.data(),
                                                                                                   .counts = mCounts.data(),
+                                                                                                  .starts = starts.data(),
                                                                                                   .occupancy = occupancy,
+                                                                                                  .versions = versions,
+                                                                                                  .trim = trim,
                                                                                                 });
       return StageStatus::kComplete;
     });
@@ -1911,6 +2037,7 @@ class Follow
 
   /// Each track's proposal after the passes: the rows it took.
   [[nodiscard]] std::span<const Proposal> proposals() const { return mProposals; }
+  [[nodiscard]] std::span<Proposal> proposals() { return mProposals; }
 
   /// Proposal \a first + i taken from proposal kept[i], for every i, as the
   /// tracker drops short tracks in parallel: \a kept ascends

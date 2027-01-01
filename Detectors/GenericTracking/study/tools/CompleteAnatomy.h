@@ -41,9 +41,9 @@
 /// inward: every track's proposal by the follow's own code
 /// (`FollowStage::follow`) from the refit of its road, on the used mask as
 /// the follow found it, with an observer on every decision; then the
-/// bidding and the refit's acceptance, as the follow makes them (not the
-/// refit's prefix second chance, its trim of an ambiguous last row or the
-/// crossing rule). What that gives is checked against what the
+/// bidding and the refit's acceptance with its second chance, as the follow
+/// makes them (not its trim of an ambiguous last row or the crossing rule).
+/// What that gives is checked against what the
 /// iteration kept (`fidelity`), and a short track's stop is the decision
 /// that made it: its particle's next row lost in the bidding, dropped with
 /// the refit (failed or above its chi2), or, at the proposal step, never
@@ -385,13 +385,10 @@ class CompleteAnatomy
       const std::int32_t pdg = found != mTruth->particles.end() ? found->second.pdg : 0;
       // The layers it crossed, its rows on later legs and its
       // overlaps (-1 without a timed path), its last iteration's SeedStage.
-      std::uint64_t crossed = 0U;
       std::int32_t back = -1;
       std::int32_t overlaps = -1;
       const auto& own = rowsOf(mFindable[index]);
-      for (const auto row : own) {
-        crossed |= std::uint64_t{1} << mTruth->rows[row].layer;
-      }
+      const auto crossed = layerMaskOf(mTruth->rows, own);
       if (timedAt(index)) {
         back = 0;
         overlaps = 0;
@@ -458,7 +455,7 @@ class CompleteAnatomy
     // the class's mask -- its road is then the class's whole chain, the
     // barrel-to-the-rest leg included -- else on the first.
     if (mHits && !mWalkDone && iteration.iteration == mWalkIteration) {
-      truthWalk(iteration.iteration, parameters, frame, geometry, material, propagator);
+      truthWalk(iteration.iteration, parameters, frame, geometry, propagator);
       mWalkDone = true;
       phases.walk = seconds(clock, now());
       clock = now();
@@ -485,10 +482,10 @@ class CompleteAnatomy
     // and no proposals: the mask after it, which nothing replays.
     std::vector<std::uint8_t> ownUsed = iteration.followUsed.empty() ? std::vector<std::uint8_t>(iteration.used.begin(), iteration.used.end()) : std::vector<std::uint8_t>(iteration.followUsed.begin(), iteration.followUsed.end());
     mFollowUsedNow = ownUsed;
-    const auto replayed = replayExtension(iteration, iteration.trackOffset, static_cast<std::uint32_t>(tracks), iteration.proposals, ownUsed, false, parameters, frame, geometry, material, propagator);
+    const auto replayed = replayExtension(iteration, iteration.trackOffset, static_cast<std::uint32_t>(tracks), iteration.proposals, ownUsed, false, parameters, frame, geometry, propagator);
     std::vector<Replay> recovered;
     if (!iteration.earlierProposals.empty() && iteration.earlierProposals.size() == mSnapshot.size()) {
-      recovered = replayExtension(iteration, 0U, iteration.trackOffset, iteration.earlierProposals, mSnapshotUsed, true, parameters, frame, geometry, material, propagator);
+      recovered = replayExtension(iteration, 0U, iteration.trackOffset, iteration.earlierProposals, mSnapshotUsed, true, parameters, frame, geometry, propagator);
     }
     phases.replay = seconds(clock, now());
     clock = now();
@@ -532,7 +529,7 @@ class CompleteAnatomy
       const auto good = goodTrack.find(particle);
       mLayersHeld[index] = 0U;
       if (good == goodTrack.end()) {
-        mReason[index] = missedReason(own, holder, particles, iteration.iteration, parameters, frame, geometry, material, propagator);
+        mReason[index] = missedReason(own, holder, particles, iteration.iteration, parameters, frame, geometry, propagator);
         if (mReason[index] == kLostToFake) {
           // The fake holding the first of its road rows: the iteration that
           // made it (whose fakes take the rows).
@@ -556,7 +553,7 @@ class CompleteAnatomy
           const auto found = mTruth->particles.find(particle);
           const double floor = iteration.iteration < mFloors.size() ? mFloors[iteration.iteration] : 0.;
           if (mReason[index] == kRoadChi2 && found != mTruth->particles.end() && static_cast<double>(found->second.pt) >= floor) {
-            describeRefusedRoad(found->second, kink, road, parameters, frame, geometry, material, propagator);
+            describeRefusedRoad(found->second, kink, road, parameters, frame, geometry, propagator);
           }
         }
         continue;
@@ -582,7 +579,7 @@ class CompleteAnatomy
         // The inward states' control: a good refit of a
         // low-momentum track, the follow's rows in it.
         if (const Replay* replay = replayOf(track); mHits && replay != nullptr && replay->refit == kRefitKept && replay->refitCount != 0U && pathPtBin(particle) < 3U) {
-          inwardStudy(kInwardControl, particle, replay->refitRows, parameters, frame, geometry, material, propagator);
+          inwardStudy(kInwardControl, particle, replay->refitRows, parameters, frame, geometry, propagator);
         }
         continue;
       }
@@ -623,14 +620,14 @@ class CompleteAnatomy
             if (step != out.steps.end()) {
               std::array<float, 4> offsets{};
               const auto kind = mOutStop[index] == kWindow ? 0U : 1U;
-              ++mOutWindowAudit[kind][windowAudit(*step, ownRow, gap, parameters, frame, geometry, material, propagator, PropagationDirection::kForward, &offsets)];
+              ++mOutWindowAudit[kind][windowAudit(*step, ownRow, gap, parameters, frame, geometry, propagator, PropagationDirection::kForward, &offsets)];
               mOutWindowOffsets[kind].push_back(offsets);
             }
           }
           if (mOutStop[index] == kRefitFailed) {
             const auto& out = replay->outward.front();
             ++mRefitFailures[std::format("{} / pass {} / layer {}", static_cast<std::int32_t>(out.refitStatus), static_cast<std::int32_t>(out.refitFailedPass), static_cast<std::int32_t>(out.refitFailedLayer))];
-            ++mRefitFailures[std::format("trimmed: {} of {} outward rows kept, chi2 {}", out.refitTrimmedKept, out.kept, out.refitTrimmedChi2 ? "under" : "over")];
+            ++mRefitFailures[std::format("the second chance: {} of {} outward rows kept", out.refitKept, out.kept)];
             std::uint32_t wrong = 0U;
             for (std::uint32_t i = 0; i < out.kept; ++i) {
               wrong += mTruth->rows[out.raw[i]].carries(particle) ? 0U : 1U;
@@ -638,7 +635,7 @@ class CompleteAnatomy
             const char* rows = wrong == 0U ? "own rows" : (wrong == 1U ? "1 wrong row" : "2+ wrong rows");
             ++mRefitReplay[std::format("{} | 1. all", rows)];
             if (mHits && out.refitFailedPass == FitPass::kInward) {
-              inwardStudy(wrong == 0U ? kInwardOwn : kInwardWrong, particle, replay->refitRows, parameters, frame, geometry, material, propagator);
+              inwardStudy(wrong == 0U ? kInwardOwn : kInwardWrong, particle, replay->refitRows, parameters, frame, geometry, propagator);
             }
             const auto& step = out.failedStep;
             if (!step.replayed) {
@@ -740,12 +737,12 @@ class CompleteAnatomy
       if (mStop[index] == kWindow || mStop[index] == kNotQueried) {
         const auto step = std::ranges::find(replay->steps, static_cast<LayerID>(target + 1U), &Step::layer);
         if (step != replay->steps.end()) {
-          ++mWindowAudit[mStop[index] == kWindow ? 0U : 1U][windowAudit(*step, row, target, parameters, frame, geometry, material, propagator, PropagationDirection::kBackward)];
+          ++mWindowAudit[mStop[index] == kWindow ? 0U : 1U][windowAudit(*step, row, target, parameters, frame, geometry, propagator, PropagationDirection::kBackward)];
         }
       }
     }
     pathReport(iteration, goodTrack, replayOf);
-    seedingFunnel(iteration, parameters, frame, geometry, material, propagator, holder, particles, goodTrack);
+    seedingFunnel(iteration, parameters, frame, geometry, propagator, holder, particles, goodTrack);
     phases.diagnosis = seconds(clock, now());
     clock = now();
     progress(iteration.iteration);
@@ -781,8 +778,8 @@ class CompleteAnatomy
     std::array<double, 5> rest{};
     fakeTransitions(iteration, replayed, recovered);
     if (!mMothers.empty()) {
-      clutterStudy(iteration, replayed, parameters, frame, geometry, material, propagator);
-      decisionStudy(iteration, replayed, parameters, frame, geometry, material, propagator, goodTrack);
+      clutterStudy(iteration, replayed, parameters, frame, geometry, propagator);
+      decisionStudy(iteration, replayed, parameters, frame, geometry, propagator, goodTrack);
     }
     blockerStudy(iteration, holder, particles);
     rest[0] = seconds(clock, now());
@@ -795,7 +792,7 @@ class CompleteAnatomy
     clock = now();
     endPolicies(iteration, replayed, parameters);
     if (mEndCsv) {
-      endDecisions(iteration, replayed, parameters, frame, geometry, material, propagator);
+      endDecisions(iteration, replayed, parameters, frame, geometry, propagator);
     }
     if (mHits) {
       holeCalls(iteration, replayed, parameters, geometry, propagator);
@@ -807,7 +804,7 @@ class CompleteAnatomy
     rest[3] = seconds(clock, now());
     clock = now();
     if (parameters.kinkScale2 > 1.F) {
-      roadEndAudit(iteration, parameters, frame, geometry, material, propagator);
+      roadEndAudit(iteration, parameters, frame, geometry, propagator);
     }
     rest[4] = seconds(clock, now());
     std::cout << std::format(
@@ -843,8 +840,8 @@ class CompleteAnatomy
 
   /// `SeedStage` of every class particle in \a iteration, and for the ones
   /// dropped the follow replayed from their record (`replayDropped`).
-  template <typename Observation, typename Material>
-  void seedingFunnel(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator, const std::vector<std::uint32_t>& holder, const std::vector<std::uint64_t>& particles, const std::unordered_map<std::uint64_t, std::uint32_t>& goodTrack)
+  template <typename Observation>
+  void seedingFunnel(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, const std::vector<std::uint32_t>& holder, const std::vector<std::uint64_t>& particles, const std::unordered_map<std::uint64_t, std::uint32_t>& goodTrack)
   {
     const auto it = iteration.iteration;
     if (mSeedStage.size() <= it) {
@@ -899,12 +896,12 @@ class CompleteAnatomy
       one = std::max<std::uint8_t>(one, chosen[record] != 0U ? kSeedSelected : kSeedRecord);
       if (chosen[record] != 0U) {
         selectedRecord[found->second] = record;
-      } else if (auto& best = bestRecord[found->second]; best == kNoTrack || selection::qualityKeyOf(records, record) < selection::qualityKeyOf(records, best)) {
+      } else if (auto& best = bestRecord[found->second]; best == kNoTrack || track_selection::qualityKeyOf(records, record) < track_selection::qualityKeyOf(records, best)) {
         best = record;
       }
     }
     recordLosses(iteration, stage, bestRecord, chosen);
-    beamLineStudy(iteration, stage, parameters, frame, geometry, material, propagator);
+    beamLineStudy(iteration, stage, parameters, frame, geometry, propagator);
     std::vector<std::uint32_t> dropped;
     for (std::uint32_t index = 0; index < mFindable.size(); ++index) {
       const auto good = goodTrack.find(mFindable[index]);
@@ -932,7 +929,7 @@ class CompleteAnatomy
         mFurthest[index] = std::max(mFurthest[index], stage[index]);
       }
     }
-    replayDropped(iteration, dropped, selectedRecord, parameters, frame, geometry, material, propagator);
+    replayDropped(iteration, dropped, selectedRecord, parameters, frame, geometry, propagator);
     // The drops' verdicts, from the replay.
     for (auto i = mFollowLossRows.size(); mKeepFollowLoss && i-- > 0U && mFollowLossRows[i].iteration == iteration.iteration;) {
       if (mFollowLossRows[i].stage == kSeedDropped) {
@@ -941,14 +938,7 @@ class CompleteAnatomy
       }
     }
     if (mKeepFollowLoss) {
-      followOracle(iteration, parameters, frame, geometry, material, propagator);
-    }
-    if (mKeepRetry) {
-      mGoodAtEnd.clear();
-      for (const auto& [particle, track] : goodTrack) {
-        mGoodAtEnd.insert(particle);
-      }
-      retryStudy(iteration, chosen, parameters, frame, geometry, material, propagator);
+      followOracle(iteration, parameters, frame, geometry, propagator);
     }
     if (mPairSample != 0U) {
       pairStudy(stage, floor, parameters, frame);
@@ -983,9 +973,9 @@ class CompleteAnatomy
         continue;
       }
       const auto own = bestRecord[index];
-      const auto ownKey = selection::qualityKeyOf(records, own);
+      const auto ownKey = track_selection::qualityKeyOf(records, own);
       // The selection prunes a record holding a row an earlier iteration's
-      // track took before its first round (`selection::Prune`); read on the
+      // track took before its first round (`track_selection::Prune`); read on the
       // mask the previous iteration left, which misses the rows a
       // followEarlier follow takes before the seeds.
       if (!mSnapshotUsed.empty() && std::ranges::any_of(std::span<const std::uint32_t>{records.clusters[own].index, records.count[own]}, [&](std::uint32_t row) { return mSnapshotUsed[row] != kFree; })) {
@@ -1000,7 +990,7 @@ class CompleteAnatomy
           continue;
         }
         ++shared;
-        if (winner == kNoTrack || selection::qualityKeyOf(records, at->second) < selection::qualityKeyOf(records, winner)) {
+        if (winner == kNoTrack || track_selection::qualityKeyOf(records, at->second) < track_selection::qualityKeyOf(records, winner)) {
           winner = at->second;
         }
       }
@@ -1012,7 +1002,7 @@ class CompleteAnatomy
       const auto good = goodParticle(mTruth->rows, rows);
       const char* kind = good != kNoTrackParticle ? "another's good record" : majorityParticle(mTruth->rows, rows).particle == mFindable[index] ? "a fake mostly its own"
                                                                                                                                                 : "another's fake";
-      const auto winnerKey = selection::qualityKeyOf(records, winner);
+      const auto winnerKey = track_selection::qualityKeyOf(records, winner);
       const char* why = winnerKey > ownKey ? "ranked below it" : records.count[winner] > records.count[own]                                                      ? "longer"
                                                                : records.kinks[winner] + records.allowance[winner] < records.kinks[own] + records.allowance[own] ? "as long, fewer kinks"
                                                                : winnerKey < ownKey                                                                              ? "as long, lower score"
@@ -1062,8 +1052,8 @@ class CompleteAnatomy
   /// The road fit stage refuses a road whose rows share no time before its
   /// fit; this study has no such test: its question is the fit's and the
   /// beam line's.
-  template <typename Observation, typename Material>
-  void beamLineStudy(const Observation& iteration, const std::vector<std::uint8_t>& stage, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  template <typename Observation>
+  void beamLineStudy(const Observation& iteration, const std::vector<std::uint8_t>& stage, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     if (!mKeepBeamLine || !parameters.beamConstraint) {
       return;
@@ -1099,7 +1089,7 @@ class CompleteAnatomy
       entry.pLast = lastHit != nullptr ? static_cast<float>(std::hypot(lastHit->momentum[0], lastHit->momentum[1], lastHit->momentum[2])) : -1.F;
       const auto count = static_cast<std::uint32_t>(road.size());
       const RowChain<Det> chain{.frame = &frame, .rows = road.data()};
-      const auto fit = fitRoad(parameters, propagator, geometry, material, chain, static_cast<std::int32_t>(count));
+      const auto fit = fitRoad(parameters, propagator, geometry, detail::LinkSteps{}, chain, static_cast<std::int32_t>(count));
       entry.roadChi2 = fit.chi2;
       entry.fit = fit.status == RoadFitStatus::kRejected ? 1U : (fit.status == RoadFitStatus::kPropagationFailed ? 2U : 0U);
       if (entry.fit == 0U && !clearsPtFloor(parameters, count, fit)) {
@@ -1109,7 +1099,7 @@ class CompleteAnatomy
         mBeamLineRows.push_back(entry);
         continue;
       }
-      const auto inward = fitInward(propagator, geometry, material, chain, static_cast<std::int32_t>(count), fit.state, kinkBudget(parameters));
+      const auto inward = fitInward(propagator, geometry, detail::LinkSteps{}, chain, static_cast<std::int32_t>(count), fit.state, kinkBudget(parameters));
       entry.inward = static_cast<std::int8_t>(inward.status);
       entry.inwardKinks = static_cast<std::uint8_t>(inward.kinks);
       if (inward.status != PropagationStatus::kOk) {
@@ -1221,8 +1211,9 @@ class CompleteAnatomy
     /// The follow oracle (`followOracle`): the record; what the iteration's
     /// follow left of its track before the length cut -- its rows, of them
     /// not the particle's, and how the cut took it (`OracleOutcome`); whether
-    /// the replay without the oracle took the same rows; each walk's
-    /// outcome, rows added and of them not the particle's, by `OracleWalk`;
+    /// the replay without the oracle left the same rows; each walk's rows
+    /// added and of its track's not the particle's, before the refit, and the
+    /// outcome of the rows the refit leaves, by `OracleWalk`;
     /// and the fit of the particle's own rows of its leg, their count and
     /// outcome. -1: not made.
     std::uint32_t record = 0U;
@@ -1233,7 +1224,7 @@ class CompleteAnatomy
     std::array<std::int8_t, 4> oracleOutcome{-1, -1, -1, -1};
     std::array<std::int8_t, 4> oracleAdded{-1, -1, -1, -1};
     std::array<std::int8_t, 4> oracleWrong{-1, -1, -1, -1};
-    std::uint8_t oracleRefused = 0U; ///< a bit per walk whose extension the refit refused
+    std::uint8_t oracleRefused = 0U; ///< a bit per walk whose extension the refit refused, its second chance too
     /// By `OracleFit`: the verdict on the own leg's rows, its fitted pT over
     /// the true one, and the verdicts on the `kOracleBoth` walk's chain and on
     /// the rows the iteration's follow left, each fitted whole and cut.
@@ -1411,8 +1402,8 @@ class CompleteAnatomy
   /// judged the same. An optimistic diagnostic of what a momentum-aware
   /// follow could keep, not a bound: the oracle knows the true rows' momentum,
   /// not the radiation point between two rows.
-  template <typename Observation, typename Material>
-  void followOracle(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  template <typename Observation>
+  void followOracle(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     std::vector<std::uint32_t> rows;
     for (auto i = static_cast<std::uint32_t>(mFollowLossRows.size()); i-- > 0U && mFollowLossRows[i].iteration == iteration.iteration;) {
@@ -1439,23 +1430,6 @@ class CompleteAnatomy
       }
       return wrong != 0U ? kOracleKeptWrong : kOracleKept;
     };
-    // The verdict on \a chain, \a wrong of its rows not the particle's and
-    // \a kept of them the record's rows it keeps: the extension refitted as
-    // the follow does, all or nothing -- refused, the record stays as it was
-    // (\a record rows, \a recordWrong not the particle's, in \a recordState)
-    // and is cut alone, kOracleRefused if that drops it -- then the cut; and
-    // whether the refit refused the extension.
-    const auto judge = [&](const std::vector<std::uint32_t>& chain, std::uint32_t wrong, std::uint32_t kept, std::uint32_t record, std::uint32_t recordWrong, const BoundTrackState& recordState) {
-      if (chain.size() > kept) {
-        const auto refit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
-        if (!passesRoadChi2(parameters, refit)) {
-          const auto alone = cut(record, recordWrong, recordState);
-          return std::pair{alone == kOracleShort || alone == kOraclePtFloor ? kOracleRefused : alone, true};
-        }
-        return std::pair{cut(static_cast<std::uint32_t>(chain.size()), wrong, refit.state), false};
-      }
-      return std::pair{cut(record, recordWrong, recordState), false};
-    };
     // The fits of `OracleFit`, and the verdict of each on \a chain, \a wrong
     // of its rows not the particle's, fitted whole: failing, above the road's
     // chi2, then the cut; \a ptRatio, if given, gets its fitted pT over
@@ -1470,7 +1444,7 @@ class CompleteAnatomy
     const std::array<RadiationPropagator, kOracleFits - 1U> radiations{radiation(true, false), radiation(false, true), radiation(true, true)};
     const auto fitVerdicts = [&](const std::vector<std::uint32_t>& chain, std::uint32_t wrong, double truePt, std::array<std::int8_t, kOracleFits>& verdicts, std::array<float, kOracleFits>* ptRatio) {
       const auto one = [&](const auto& prop, std::uint32_t model) {
-        const auto fit = fitMeasurements(prop, geometry, material, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
+        const auto fit = fitMeasurements(prop, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
         if (fit.status != PropagationStatus::kOk) {
           verdicts[model] = kOracleFitFailed;
           return;
@@ -1489,17 +1463,15 @@ class CompleteAnatomy
         one(radiations[model - 1U], model);
       }
     };
-    withFollowStage(iteration, parameters, frame, geometry, propagator, iteration.followUsed.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& stage) {
+    withFollow(iteration, parameters, frame, geometry, propagator, iteration.followUsed.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& refollow) {
       o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(rows.size()), 8, [&](std::uint32_t a, std::uint32_t b) {
         for (std::uint32_t i = a; i < b; ++i) {
           auto& row = mFollowLossRows[rows[i]];
           const auto particle = mFindable[row.index];
           const auto record = row.record;
           const auto count = static_cast<std::uint32_t>(records.count[record]);
-          ClusterList<kMaxClusters> road{};
-          for (std::uint32_t k = 0; k < kMaxClusters; ++k) {
-            road.index[k] = k < count ? records.clusters[record].index[k] : kNoRow;
-          }
+          const std::span<const std::uint32_t> recordRows{records.clusters[record].index, count};
+          const auto road = paddedRoad<kMaxClusters>(recordRows);
           const auto notOwn = [&](std::uint32_t r) { return !mTruth->rows[r].carries(particle); };
           const auto truePt = static_cast<double>(mTruth->particles.at(particle).pt);
           // What the iteration's follow left.
@@ -1515,7 +1487,6 @@ class CompleteAnatomy
             row.realOutcome = static_cast<std::int8_t>(cut(n, wrong, iteration.followEndState[at]));
             std::ranges::sort(real);
           }
-          const auto recordWrong = static_cast<std::uint32_t>(std::count_if(road.index, road.index + count, notOwn));
           const auto& own = rowsOf(particle);
           const bool ordered = timedAt(row.index);
           // The fit of the particle's own rows of the record's leg.
@@ -1539,7 +1510,7 @@ class CompleteAnatomy
             }
           }
           const auto& outer = records.outwardState[record];
-          const auto fit = fitInward(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = road.index}, static_cast<std::int32_t>(count), outer, kinkBudget(parameters));
+          const auto fit = fitInward(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = road.index}, static_cast<std::int32_t>(count), outer, kinkBudget(parameters));
           if (fit.status != PropagationStatus::kOk) {
             continue;
           }
@@ -1590,35 +1561,38 @@ class CompleteAnatomy
             if (loss && !ordered) {
               continue;
             }
-            FollowProposal<kMaxClusters> proposal{};
             const auto& inner = start ? innerMC : fit.state;
             const auto& outerStart = start ? outerMC : outer;
-            if (loss) {
-              const LossInjector injector{{}, &ratios, road.index[count - 1U], road.index[0]};
-              stage.follow(inner, outerStart, road, count, proposal, injector);
-            } else {
-              stage.follow(inner, outerStart, road, count, proposal, follow::NoObserver{});
-            }
-            const auto keptOut = proposal.outwardCount;
-            const auto keptIn = proposal.inwardCount;
-            std::vector<std::uint32_t> chain;
-            for (std::uint32_t k = keptIn; k-- > 0U;) {
-              chain.push_back(proposal.inward[k]);
-            }
-            const auto kept = count;
-            chain.insert(chain.end(), road.index, road.index + kept);
-            chain.insert(chain.end(), proposal.outward, proposal.outward + keptOut);
+            auto proposal = loss ? refollow(inner, outerStart, road, count, LossInjector{{}, &ratios, road.index[count - 1U], road.index[0]}) : refollow(inner, outerStart, road, count, follow::NoObserver{});
+            // The record's rows with the ones the proposal holds.
+            const auto chainNow = [&] { return followedChain({proposal.inward, proposal.inwardCount}, recordRows, {proposal.outward, proposal.outwardCount}); };
+            const auto chain = chainNow();
             const auto wrong = static_cast<std::uint32_t>(std::ranges::count_if(chain, notOwn));
-            const auto [outcome, refused] = judge(chain, wrong, kept, count, recordWrong, fit.state);
-            row.oracleOutcome[walk] = static_cast<std::int8_t>(outcome);
-            row.oracleRefused = static_cast<std::uint8_t>(row.oracleRefused | (refused ? 1U << walk : 0U));
-            row.oracleAdded[walk] = static_cast<std::int8_t>(chain.size() - kept);
+            row.oracleAdded[walk] = static_cast<std::int8_t>(chain.size() - count);
             row.oracleWrong[walk] = static_cast<std::int8_t>(wrong);
             if (walk == kOracleBoth) {
               fitVerdicts(chain, wrong, truePt, row.bothFits, nullptr);
             }
+            // The extension refitted as the follow does, whole, then with the
+            // second chance; refused, the record stays as it was and is cut
+            // alone, kOracleRefused if that drops it.
+            auto state = fit.state;
+            bool refused = false;
+            if (chain.size() > count) {
+              const auto refit = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
+              if (passesRoadChi2(parameters, refit)) {
+                state = refit.state;
+              } else if (const auto shorter = secondChance(road.index, count, proposal, parameters, frame, geometry, propagator)) {
+                state = *shorter;
+              } else {
+                refused = true;
+              }
+            }
+            auto left = chainNow();
+            const auto outcome = cut(static_cast<std::uint32_t>(left.size()), static_cast<std::uint32_t>(std::ranges::count_if(left, notOwn)), state);
+            row.oracleOutcome[walk] = static_cast<std::int8_t>(refused && (outcome == kOracleShort || outcome == kOraclePtFloor) ? kOracleRefused : outcome);
+            row.oracleRefused = static_cast<std::uint8_t>(row.oracleRefused | (refused ? 1U << walk : 0U));
             if (walk == kOracleFitted && row.realCount >= 0) {
-              auto left = refused ? std::vector<std::uint32_t>(road.index, road.index + count) : chain;
               std::ranges::sort(left);
               row.replayAgrees = left == real ? 1 : 0;
             }
@@ -1626,205 +1600,6 @@ class CompleteAnatomy
         }
       });
     });
-  }
-
-  /// One record of a retry round (`retryStudy`) and what it became.
-  struct RetryRow {
-    std::uint32_t iteration = 0U;
-    std::uint64_t particle = kNoTrackParticle;       ///< the kept chain's good particle; none for a fake or a cut
-    std::uint64_t recordParticle = kNoTrackParticle; ///< the record's good particle
-    std::int8_t outcome = kOracleFitFailed;          ///< an OracleOutcome
-    bool truncated = false;                          ///< its follow's rows taken by a retried record ranked before it
-  };
-
-  /// A second selection round in \a iteration on the rows its length cut
-  /// released, to measure what one would give: the records the selection
-  /// pruned that conflict with nothing the iteration left (its kept tracks'
-  /// rows and the earlier iterations'), selected greedily by the quality
-  /// key, refitted inward, followed on the mask they and the iteration
-  /// leave, the extension refitted as the follow does, all or nothing, and
-  /// cut by the length and the pT floor. The follow's added rows go to the
-  /// record ranked first; a later record whose walk took one is cut as the
-  /// record alone. Not replayed: the follow's bidding, the refit's prefix
-  /// second chance and trim, the crossing rule; the later iterations run on
-  /// the mask without the round.
-  template <typename Observation, typename Material>
-  void retryStudy(const Observation& iteration, const std::vector<std::uint8_t>& chosen, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
-  {
-    if (!parameters.follow || iteration.followUsed.empty() || iteration.used.empty()) {
-      return;
-    }
-    const auto records = iteration.selection->records();
-    const auto shared = parameters.sharedInnermost;
-    std::vector<std::uint32_t> candidates;
-    for (std::uint32_t record = 0; record < chosen.size(); ++record) {
-      if (chosen[record] == 0U && !selection::conflicts(records.clusters[record], records.count[record], iteration.used.data(), shared)) {
-        candidates.push_back(record);
-      }
-    }
-    const auto key = [&](std::uint32_t record) { return selection::qualityKeyOf(records, record); };
-    std::ranges::stable_sort(candidates, {}, key);
-    std::vector<std::uint8_t> mask(iteration.used.begin(), iteration.used.end());
-    std::vector<std::uint32_t> accepted;
-    for (const auto record : candidates) {
-      if (selection::conflicts(records.clusters[record], records.count[record], mask.data(), shared)) {
-        continue;
-      }
-      accepted.push_back(record);
-      for (std::uint32_t position = 0; position < records.count[record]; ++position) {
-        mask[records.clusters[record].index[position]] = static_cast<std::uint8_t>(selection::shareable(position, shared) ? kShared : kExclusive);
-      }
-    }
-    const auto cut = [&](std::uint32_t count, bool good, const BoundTrackState& state) {
-      const auto verdict = study::followCutOf(parameters, count, state);
-      if (verdict == study::FollowCut::kTooFewRows) {
-        return kOracleShort;
-      }
-      if (verdict == study::FollowCut::kPtFloor) {
-        return kOraclePtFloor;
-      }
-      return good ? kOracleKept : kOracleKeptWrong;
-    };
-    // Per accepted record: its chain after the follow (empty where the
-    // inward fit failed), how many of its rows the record's, its state.
-    struct Walked {
-      std::vector<std::uint32_t> chain;
-      std::uint32_t kept = 0U;
-      BoundTrackState recordState{};
-      BoundTrackState chainState{};
-      bool extensionRefused = false;
-      bool fitted = false;
-    };
-    std::vector<Walked> walked(accepted.size());
-    withFollowStage(iteration, parameters, frame, geometry, propagator, mask.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& stage) {
-      o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(accepted.size()), 64, [&](std::uint32_t a, std::uint32_t b) {
-        for (std::uint32_t i = a; i < b; ++i) {
-          const auto record = accepted[i];
-          const auto count = static_cast<std::uint32_t>(records.count[record]);
-          ClusterList<kMaxClusters> road{};
-          for (std::uint32_t k = 0; k < kMaxClusters; ++k) {
-            road.index[k] = k < count ? records.clusters[record].index[k] : kNoRow;
-          }
-          const auto& outer = records.outwardState[record];
-          const auto fit = fitInward(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = road.index}, static_cast<std::int32_t>(count), outer, kinkBudget(parameters));
-          if (fit.status != PropagationStatus::kOk) {
-            continue;
-          }
-          auto& w = walked[i];
-          w.fitted = true;
-          w.recordState = fit.state;
-          FollowProposal<kMaxClusters> proposal{};
-          stage.follow(fit.state, outer, road, count, proposal, follow::NoObserver{});
-          const auto keptOut = proposal.outwardCount;
-          const auto keptIn = proposal.inwardCount;
-          for (std::uint32_t k = keptIn; k-- > 0U;) {
-            w.chain.push_back(proposal.inward[k]);
-          }
-          w.kept = count;
-          w.chain.insert(w.chain.end(), road.index, road.index + w.kept);
-          w.chain.insert(w.chain.end(), proposal.outward, proposal.outward + keptOut);
-          w.chainState = fit.state;
-          if (w.chain.size() > w.kept) {
-            const auto refit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = w.chain.data()}, static_cast<std::int32_t>(w.chain.size()), kinkBudget(parameters));
-            if (passesRoadChi2(parameters, refit)) {
-              w.chainState = refit.state;
-            } else {
-              w.extensionRefused = true;
-            }
-          }
-        }
-      });
-    });
-    // The follow's rows to the record ranked first, then the cut.
-    std::vector<std::uint8_t> claimed(iteration.used.size(), 0U);
-    for (std::uint32_t i = 0; i < accepted.size(); ++i) {
-      const auto record = accepted[i];
-      const auto count = static_cast<std::uint32_t>(records.count[record]);
-      const std::span<const std::uint32_t> recordRows{records.clusters[record].index, count};
-      RetryRow row{.iteration = static_cast<std::uint32_t>(iteration.iteration), .recordParticle = goodParticle(mTruth->rows, recordRows)};
-      const auto& w = walked[i];
-      if (!w.fitted) {
-        mRetryRows.push_back(row);
-        continue;
-      }
-      const auto added = [&](std::uint32_t r) { return std::ranges::find(recordRows, r) == recordRows.end(); };
-      const bool extended = !w.extensionRefused && w.chain.size() > w.kept;
-      row.truncated = extended && std::ranges::any_of(w.chain, [&](std::uint32_t r) { return added(r) && claimed[r] != 0U; });
-      if (extended && !row.truncated) {
-        const auto good = goodParticle(mTruth->rows, w.chain);
-        row.outcome = static_cast<std::int8_t>(cut(static_cast<std::uint32_t>(w.chain.size()), good != kNoTrackParticle, w.chainState));
-        row.particle = row.outcome == kOracleKept ? good : kNoTrackParticle;
-        if (row.outcome == kOracleKept || row.outcome == kOracleKeptWrong) {
-          for (const auto r : w.chain) {
-            claimed[r] = 1U;
-          }
-        }
-      } else {
-        const auto alone = cut(count, row.recordParticle != kNoTrackParticle, w.recordState);
-        row.outcome = static_cast<std::int8_t>(w.extensionRefused && (alone == kOracleShort || alone == kOraclePtFloor) ? kOracleRefused : alone);
-        row.particle = row.outcome == kOracleKept ? row.recordParticle : kNoTrackParticle;
-      }
-      mRetryRows.push_back(row);
-    }
-    mRetryCandidates.resize(iteration.iteration + 1U, 0U);
-    mRetryCandidates[iteration.iteration] = static_cast<std::uint32_t>(candidates.size());
-  }
-
-  /// Keep `retryStudy`'s rows, for `printRetry`.
-  void keepRetry() { mKeepRetry = true; }
-
-  /// `retryStudy` per iteration and in total: the pruned records the length
-  /// cut freed, those the round selects, what they became; the good ones
-  /// split by whether the run found their particle anyway, those it did not
-  /// by origin and pT, the class's apart.
-  void printRetry() const
-  {
-    if (!mKeepRetry) {
-      return;
-    }
-    static constexpr std::array<const char*, 6> kOutcome{"kept good", "kept, a fake", "short", "extension refused, short", "pT floor", "inward fit failed"};
-    std::map<std::uint32_t, std::array<std::uint32_t, 8>> byIteration; // NOLINT(misc-const-correctness): written in a dependent call the check does not see; outcomes, truncated, recovered
-    std::unordered_set<std::uint64_t> recovered;
-    std::unordered_set<std::uint64_t> anyway;
-    std::uint32_t fakes = 0U;
-    for (const auto& row : mRetryRows) {
-      auto& n = byIteration[row.iteration];
-      ++n[static_cast<std::uint8_t>(row.outcome)];
-      n[6] += row.truncated ? 1U : 0U;
-      fakes += row.outcome == kOracleKeptWrong ? 1U : 0U;
-      if (row.outcome == kOracleKept) {
-        if (mGoodAtEnd.contains(row.particle)) {
-          anyway.insert(row.particle);
-        } else {
-          ++n[7];
-          recovered.insert(row.particle);
-        }
-      }
-    }
-    std::string text = "  retry round on the rows the length cut released (the pruned records free at the iteration's end, greedy by the quality key, followed, refitted, cut; no bidding, prefix, trim or crossing rule; later iterations unchanged):";
-    text += "\n    iteration: freed pruned records | selected | kept good / kept, a fake / short / extension refused, short / pT floor / inward fit failed | follow truncated by an earlier retry | good of a particle the run missed";
-    for (const auto& [it, n] : byIteration) {
-      std::uint32_t selected = 0U;
-      for (std::uint32_t k = 0; k < kOutcome.size(); ++k) {
-        selected += n[k];
-      }
-      text += std::format("\n    {}: {} | {} | {} / {} / {} / {} / {} / {} | {} | {}", it, it < mRetryCandidates.size() ? mRetryCandidates[it] : 0U, selected, n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]);
-    }
-    text += std::format("\n    distinct particles kept good: the run missed {}, found anyway {}; fakes {}", recovered.size(), anyway.size(), fakes);
-    std::map<std::string, std::uint32_t> kinds; // NOLINT(misc-const-correctness): written in a dependent call the check does not see
-    for (const auto particle : recovered) {
-      const auto found = mTruth->particles.find(particle);
-      const auto* const origin = found == mTruth->particles.end() ? "unknown" : found->second.origin == study::ParticleOrigin::kPhysicalPrimary ? "physical primary"
-                                                                              : found->second.origin == study::ParticleOrigin::kDecay           ? "decay daughter"
-                                                                                                                                                : "material";
-      const auto* const inClass = mIndex.contains(particle) ? "the class" : "outside the class";
-      ++kinds[std::format("{} | {} | pT {}", origin, inClass, kPathPtNames[std::min<std::uint32_t>(pathPtBin(particle), kPathPtNames.size() - 1U)])];
-    }
-    text += "\n    the missed particles kept good, by origin | class | pT [GeV]:";
-    for (const auto& [kind, n] : kinds) {
-      text += std::format("\n      {}: {}", kind, n);
-    }
-    std::cout << text << '\n';
   }
 
   /// The follow oracle's columns of \a row (`followOracle`), comma separated.
@@ -2037,8 +1812,8 @@ class CompleteAnatomy
   /// beyond), or the refit dropping what they took. With each, the
   /// particle's second rows on a layer and its own rows free beyond the
   /// record on its leg: what the follow could have added.
-  template <typename Observation, typename Material>
-  void replayDropped(const Observation& iteration, const std::vector<std::uint32_t>& dropped, const std::vector<std::uint32_t>& selectedRecord, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  template <typename Observation>
+  void replayDropped(const Observation& iteration, const std::vector<std::uint32_t>& dropped, const std::vector<std::uint32_t>& selectedRecord, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     auto& lines = mDropped[iteration.iteration];
     lines.clear();
@@ -2053,17 +1828,15 @@ class CompleteAnatomy
     const auto records = iteration.selection->records();
     std::vector<std::string> keys(dropped.size());
     // The stage as the iteration instantiated it (see replayExtension).
-    withFollowStage(iteration, parameters, frame, geometry, propagator, iteration.followUsed.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& stage) {
+    withFollow(iteration, parameters, frame, geometry, propagator, iteration.followUsed.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& refollow) {
       o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(dropped.size()), 64, [&](std::uint32_t a, std::uint32_t b) {
         for (std::uint32_t i = a; i < b; ++i) {
           const auto index = dropped[i];
           const auto particle = mFindable[index];
           const auto record = selectedRecord[index];
-          ClusterList<kMaxClusters> road{};
           const auto count = records.count[record];
-          for (std::uint32_t k = 0; k < kMaxClusters; ++k) {
-            road.index[k] = k < count ? records.clusters[record].index[k] : kNoRow;
-          }
+          const std::span<const std::uint32_t> recordRows{records.clusters[record].index, count};
+          const auto road = paddedRoad<kMaxClusters>(recordRows);
           // The particle's rows: second rows, and own rows free beyond the
           // record's outermost on its leg.
           const auto& own = rowsOf(particle);
@@ -2083,7 +1856,7 @@ class CompleteAnatomy
                 back = back || legOnLayer[layer] != legs[k];
               }
               legOnLayer[layer] = legs[k];
-              if (std::find(road.index, road.index + count, own[k]) != road.index + count) {
+              if (std::ranges::find(recordRows, own[k]) != recordRows.end()) {
                 last = k;
               }
             }
@@ -2096,7 +1869,7 @@ class CompleteAnatomy
           // the inward pass from the record's outward state, which is the
           // track's outward state.
           const auto& outwardState = records.outwardState[record];
-          const auto fit = fitInward(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = road.index}, static_cast<std::int32_t>(count), outwardState, kinkBudget(parameters));
+          const auto fit = fitInward(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = road.index}, static_cast<std::int32_t>(count), outwardState, kinkBudget(parameters));
           std::string why;
           std::string extra = "first wrong row: n/a | cut before it: n/a | own rows taken from later legs: n/a";
           if (fit.status != PropagationStatus::kOk) {
@@ -2104,7 +1877,7 @@ class CompleteAnatomy
           } else {
             Walk outward;
             Walk inward;
-            const auto walkedProposal = recordFollow(stage, fit.state, outwardState, road, count, inward, outward);
+            const auto walkedProposal = recordFollow(refollow, fit.state, outwardState, road, count, inward, outward);
             const auto* outRows = walkedProposal.outward;
             const auto* inRows = walkedProposal.inward;
             const auto walked = walkedProposal.outwardCount;
@@ -2112,12 +1885,7 @@ class CompleteAnatomy
             if (!mDroppedWalks.empty()) {
               mDroppedWalks[i] = {.outward = outward, .inward = inward, .road = road, .roadCount = static_cast<std::uint8_t>(count), .walked = true};
             }
-            std::vector<std::uint32_t> combined;
-            for (std::uint32_t k = inWalked; k-- > 0U;) {
-              combined.push_back(inRows[k]);
-            }
-            combined.insert(combined.end(), road.index, road.index + count);
-            combined.insert(combined.end(), outRows, outRows + walked);
+            const auto combined = followedChain({inRows, inWalked}, recordRows, {outRows, walked});
             const auto need = parameters.minClustersAfterFollow > count ? parameters.minClustersAfterFollow - count : 0U;
             const auto added = static_cast<std::uint32_t>(walked + inWalked);
             std::uint32_t wrong = 0U;
@@ -2178,12 +1946,11 @@ class CompleteAnatomy
                 own0 = sameLeg ? "no own row on its layer, own rows of its leg beyond" : (later ? "past its last on its leg, the way back beyond" : "past its last row");
               }
               firstWrong = std::format("first wrong row: layer {}, {}", static_cast<std::int32_t>(layer), own0);
-              std::vector<std::uint32_t> trimmed(road.index, road.index + count);
-              trimmed.insert(trimmed.end(), outRows, outRows + w);
+              const auto trimmed = followedChain({}, recordRows, {outRows, w});
               if (trimmed.size() < parameters.minClustersAfterFollow) {
                 cut = std::format("cut before it: {} rows, short of the length", trimmed.size());
               } else {
-                const auto refit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = trimmed.data()}, static_cast<std::int32_t>(trimmed.size()), kinkBudget(parameters));
+                const auto refit = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = trimmed.data()}, static_cast<std::int32_t>(trimmed.size()), kinkBudget(parameters));
                 // Kept by the refit and the length: and its rows still free
                 // after the iteration's bids and marks?
                 const bool held = std::any_of(outRows, outRows + w, [&](std::uint32_t row) { return iteration.used[row] != kFree; });
@@ -2221,13 +1988,18 @@ class CompleteAnatomy
                 why = std::format("the walks short, {}: its next row (layer {}) {}", took, static_cast<std::int32_t>(mTruth->rows[next].layer), droppedUnconfirmed ? "taken, dropped after (the unconfirmed drop)" : kShortNames[reason]);
               }
             } else {
-              const auto refit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = combined.data()}, static_cast<std::int32_t>(combined.size()), kinkBudget(parameters));
+              const auto refit = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = combined.data()}, static_cast<std::int32_t>(combined.size()), kinkBudget(parameters));
               if (refit.status != PropagationStatus::kOk) {
                 why = std::format("the walks long enough, {}: the refit failed, status {} in the {} pass", took, static_cast<std::int32_t>(refit.status), refit.failedPass == FitPass::kInward ? "inward" : "outward");
               } else if (!passesRoadChi2(parameters, refit)) {
                 why = std::format("the walks long enough, {}: the refit's chi2 over the cut", took);
               } else {
                 why = std::format("the walks long enough, {}: the refit keeps it (the bid, or the iteration's follow differs)", took);
+              }
+              if (!passesRoadChi2(parameters, refit)) {
+                auto shorter = walkedProposal;
+                static_cast<void>(secondChance(road.index, count, shorter, parameters, frame, geometry, propagator));
+                why += std::format("; its second chance keeps {}", shorter.outwardCount + shorter.inwardCount);
               }
             }
           }
@@ -2308,16 +2080,8 @@ class CompleteAnatomy
       }
       std::string text = "  the not found by the anatomy's reason, against the last iteration's seeding stage:";
       for (std::uint32_t reason = 0; reason < kMissedReasons; ++reason) {
-        std::uint32_t total = 0U;
-        for (const auto n : cross[reason]) {
-          total += n;
-        }
-        if (total == 0U) {
-          continue;
-        }
-        text += std::format("\n    {} ({}):", kMissedNames[reason], total);
-        for (std::uint32_t s = 0; s < kSeedStages; ++s) {
-          text += cross[reason][s] != 0U ? std::format(" {} {};", kSeedStageNames[s], cross[reason][s]) : std::string{};
+        if (const auto total = std::accumulate(cross[reason].begin(), cross[reason].end(), 0U); total != 0U) {
+          text += std::format("\n    {} ({}):{}", kMissedNames[reason], total, filledBins(cross[reason], [](std::uint32_t s) { return kSeedStageNames[s]; }));
         }
       }
       std::cout << text << '\n';
@@ -2564,6 +2328,28 @@ class CompleteAnatomy
     }
     const auto n = mFindable.size();
     const auto pc = [&](std::uint32_t count) { return percent(count, n); };
+    const auto shortName = [](std::uint32_t reason) { return reason < kShortReasons ? kShortNames[reason] : "not replayed"; };
+    const auto missedName = [](std::uint32_t reason) { return kMissedNames[reason]; };
+    // The filled bins of \a counts, as `filledBins`, with their share of the class.
+    const auto shares = [&](const auto& counts, const auto& nameOf) {
+      std::string text;
+      for (std::uint32_t bin = 0; bin < counts.size(); ++bin) {
+        if (counts[bin] != 0U) {
+          text += std::format(" {} {} ({:.2f} %);", nameOf(bin), counts[bin], pc(counts[bin]));
+        }
+      }
+      return text;
+    };
+    // The class's particles \a select picks, by \a kink (`kinkBin`): "a/b/c/d", empty for none.
+    const auto kinkSplit = [&](const std::vector<std::uint8_t>& kink, const auto& select) {
+      std::array<std::uint32_t, 4> bins{};
+      for (std::uint32_t index = 0; index < n; ++index) {
+        if (select(index) && kink[index] < bins.size()) {
+          ++bins[kink[index]];
+        }
+      }
+      return bins == decltype(bins){} ? std::string{} : std::format("{}/{}/{}/{}", bins[0], bins[1], bins[2], bins[3]);
+    };
     std::cout << std::format(
       "complete anatomy: {} physical primaries on every layer of mask {}: complete {} ({:.2f} %), short {} ({:.2f} %), not found {} "
       "({:.2f} %); the replayed follow agrees with the iteration's on {} of {} tracks\n",
@@ -2588,11 +2374,7 @@ class CompleteAnatomy
       }
     }
     std::string line = "  short, by the decision that stopped it:";
-    for (std::uint32_t reason = 0; reason < kShortReasons; ++reason) {
-      if (stops[reason] != 0U) {
-        line += std::format(" {} {} ({:.2f} %);", kShortNames[reason], stops[reason], pc(stops[reason]));
-      }
-    }
+    line += shares(std::span{stops}.first(kShortReasons), shortName);
     std::cout << line << '\n';
     // The blocks of the follow's replay, on a run whose iterations followed
     // (none on the ITS: they would be empty or zero).
@@ -2604,11 +2386,7 @@ class CompleteAnatomy
         ++stopLayers[mStopLayer[index]];
       }
     }
-    for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-      if (stopLayers[layer] != 0U) {
-        line += std::format(" {}:{}", layer, stopLayers[layer]);
-      }
-    }
+    line += filledBins(stopLayers);
     std::cout << line << '\n';
     // What the passing step took instead of the own row,
     // inward; then the short of an outer layer, by the outward step.
@@ -2644,18 +2422,10 @@ class CompleteAnatomy
         }
       }
       line = std::format("  short of an outer layer ({}, {:.2f} %; outward walks replayed {}, {} agree), by the decision at the first it missed:", outShort, pc(outShort), mOutReplayed, mOutAgree);
-      for (std::uint32_t reason = 0; reason <= kShortReasons; ++reason) {
-        if (outStops[reason] != 0U) {
-          line += std::format(" {} {} ({:.2f} %);", reason < kShortReasons ? kShortNames[reason] : "not replayed", outStops[reason], pc(outStops[reason]));
-        }
-      }
+      line += shares(outStops, shortName);
       std::cout << line << '\n';
       line = "  short of an outer layer, by the first it missed:";
-      for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-        if (outLayers[layer] != 0U) {
-          line += std::format(" {}:{}", layer, outLayers[layer]);
-        }
-      }
+      line += filledBins(outLayers);
       std::cout << line << '\n';
       if (followed) {
         takenLine("  short of an outer layer, its own row passing, the row taken instead:", mOutStopTaken, mOutStop);
@@ -2704,11 +2474,7 @@ class CompleteAnatomy
             line += std::format(" [{}] {} {} {} {} {} {};", kKinkNames[kink], kinkBins[kink][0], kinkBins[kink][1], kinkBins[kink][2], kinkBins[kink][3], kinkBins[kink][4], kinkBins[kink][5]);
           }
           line += " outward rows taken:";
-          for (std::uint32_t count = 0; count <= kMaxClusters; ++count) {
-            if (rows[count] != 0U) {
-              line += std::format(" {}:{}", count, rows[count]);
-            }
-          }
+          line += filledBins(rows);
           std::cout << line << '\n';
         }
         for (const auto& [title, group] : {std::pair<const char*, const Increments*>{"refused (refit chi2, all own rows)", &mRefusedIncrements}, std::pair<const char*, const Increments*>{"control (complete, refit kept)", &mKeptIncrements}}) {
@@ -2729,12 +2495,8 @@ class CompleteAnatomy
               ++holders[mOutHolder[index]];
             }
           }
-          line = std::format("  short of an outer layer, {}: the own row on that layer at the end:", reason < kShortReasons ? kShortNames[reason] : "not replayed");
-          for (std::uint32_t kind = 0; kind < kHolderKinds; ++kind) {
-            if (holders[kind] != 0U) {
-              line += std::format(" {} {};", kHolderNames[kind], holders[kind]);
-            }
-          }
+          line = std::format("  short of an outer layer, {}: the own row on that layer at the end:", shortName(reason));
+          line += filledBins(holders, [](std::uint32_t kind) { return kHolderNames[kind]; });
           std::cout << line << '\n';
         }
       }
@@ -2745,16 +2507,13 @@ class CompleteAnatomy
       constexpr std::uint32_t kNextOutcomes = kNotVisited + 1U; // the step outcomes and "not visited"
       constexpr std::array<double, 6> kChi2Edges{0., 15., 25., 50., 100., 1.e300};
       const auto chi2Bins = [&](const std::vector<Scalar>& chi2, auto&& select) {
-        std::array<std::uint32_t, kChi2Edges.size() - 1U> bins{};
+        std::array<std::uint32_t, kChi2Edges.size() + 1U> bins{}; // the first and the last hold no chi2
         for (std::uint32_t index = 0; index < n; ++index) {
           if (select(index)) {
-            for (std::uint32_t bin = 0; bin + 1U < kChi2Edges.size(); ++bin) {
-              const auto value = static_cast<double>(chi2[index]);
-              bins[bin] += value >= kChi2Edges[bin] && value < kChi2Edges[bin + 1U] ? 1U : 0U;
-            }
+            ++bins[binIndex(kChi2Edges, static_cast<double>(chi2[index]))];
           }
         }
-        return std::format("gate-15 {} / 15-25 {} / 25-50 {} / 50-100 {} / >100 {}", bins[0], bins[1], bins[2], bins[3], bins[4]);
+        return std::format("gate-15 {} / 15-25 {} / 25-50 {} / 50-100 {} / >100 {}", bins[1], bins[2], bins[3], bins[4], bins[5]);
       };
       if (followed) {
         for (std::uint32_t outward = 0; outward < 2U; ++outward) {
@@ -2767,11 +2526,7 @@ class CompleteAnatomy
             }
           }
           std::string text = std::format("  {}, unconfirmed drops: the next step with the particle's own row there:", outward == 0U ? "inward" : "outward");
-          for (std::uint32_t outcome = 0; outcome < kNextOutcomes; ++outcome) {
-            if (counts[outcome] != 0U) {
-              text += std::format(" {} {};", outcomeName(outcome), counts[outcome]);
-            }
-          }
+          text += filledBins(counts, outcomeName);
           std::cout << text << '\n';
           std::cout << std::format("    its chi2 where the gate ({:.2f}) refused it: {}\n", static_cast<double>(mLastGate), chi2Bins(nextChi2, [&](std::uint32_t index) { return mFate[index] == kShortFate && next[index] == static_cast<std::uint8_t>(StepOutcome::kChi2); }));
           const auto& own = outward == 0U ? mInChi2 : mOutChi2;
@@ -2779,38 +2534,18 @@ class CompleteAnatomy
           std::cout << std::format("    the own row refused by the gate at the deciding step, its chi2: {}\n", chi2Bins(own, [&](std::uint32_t index) { return mFate[index] == kShortFate && stop[index] == kChi2; }));
           // The particle's true kink over the step that refused its next row:
           // by that step's outcome on the own row.
-          const auto& dropKink = outward == 0U ? mInDropKink : mOutDropKink;
-          std::string kinkText = "    the particle's true kink over that next step, over theta0 (<= 3 / 3-5 / > 5 / no hits), by the step's outcome on the own row:";
-          for (std::uint32_t outcome = 0; outcome < kNextOutcomes; ++outcome) {
-            std::array<std::uint32_t, 4> bins{};
-            for (std::uint32_t index = 0; index < n; ++index) {
-              if (mFate[index] == kShortFate && next[index] == outcome && dropKink[index] < 4U) {
-                ++bins[dropKink[index]];
+          const auto kinkLine = [&](std::string kinks, const std::vector<std::uint8_t>& kink) {
+            for (std::uint32_t outcome = 0; outcome < kNextOutcomes; ++outcome) {
+              if (const auto split = kinkSplit(kink, [&](std::uint32_t index) { return mFate[index] == kShortFate && next[index] == outcome; }); !split.empty()) {
+                kinks += std::format(" {} {};", outcomeName(outcome), split);
               }
             }
-            if (bins[0] + bins[1] + bins[2] + bins[3] != 0U) {
-              kinkText += std::format(" {} {}/{}/{}/{};", outcomeName(outcome), bins[0], bins[1], bins[2], bins[3]);
-            }
-          }
-          std::cout << kinkText << '\n';
+            std::cout << kinks << '\n';
+          };
+          kinkLine("    the particle's true kink over that next step, over theta0 (<= 3 / 3-5 / > 5 / no hits), by the step's outcome on the own row:", outward == 0U ? mInDropKink : mOutDropKink);
           // The same over the step before, the one that took the dropped row
           // (outward: the step from the layer below the gap, mOutStepKink).
-          const auto& stepKink = outward == 0U ? mInStepKink : mOutStepKink;
-          kinkText =
-            "    the particle's true kink over the step before, the one that took the dropped row (<= 3 / 3-5 / > 5 / no hits), by the next step's outcome on "
-            "the own row:";
-          for (std::uint32_t outcome = 0; outcome < kNextOutcomes; ++outcome) {
-            std::array<std::uint32_t, 4> bins{};
-            for (std::uint32_t index = 0; index < n; ++index) {
-              if (mFate[index] == kShortFate && next[index] == outcome && stepKink[index] < 4U) {
-                ++bins[stepKink[index]];
-              }
-            }
-            if (bins[0] + bins[1] + bins[2] + bins[3] != 0U) {
-              kinkText += std::format(" {} {}/{}/{}/{};", outcomeName(outcome), bins[0], bins[1], bins[2], bins[3]);
-            }
-          }
-          std::cout << kinkText << '\n';
+          kinkLine("    the particle's true kink over the step before, the one that took the dropped row (<= 3 / 3-5 / > 5 / no hits), by the next step's outcome on the own row:", outward == 0U ? mInStepKink : mOutStepKink);
         }
       }
       // The outward decisions: the particle's true kink over the step from
@@ -2821,14 +2556,8 @@ class CompleteAnatomy
             "  short of an outer layer, by the decision at the first it missed, the particle's true kink over the step from the layer below (<= 3 / 3-5 / > 5 "
             "theta0 / no hits):";
           for (std::uint32_t reason = 0; reason <= kShortReasons; ++reason) {
-            std::array<std::uint32_t, 4> bins{};
-            for (std::uint32_t index = 0; index < n; ++index) {
-              if (mFate[index] == kShortFate && mStop[index] == kGapInside && mOutStop[index] == reason && mOutStepKink[index] < 4U) {
-                ++bins[mOutStepKink[index]];
-              }
-            }
-            if (bins[0] + bins[1] + bins[2] + bins[3] != 0U) {
-              text += std::format(" {} {}/{}/{}/{};", reason < kShortReasons ? kShortNames[reason] : "not replayed", bins[0], bins[1], bins[2], bins[3]);
+            if (const auto split = kinkSplit(mOutStepKink, [&](std::uint32_t index) { return mFate[index] == kShortFate && mStop[index] == kGapInside && mOutStop[index] == reason; }); !split.empty()) {
+              text += std::format(" {} {};", shortName(reason), split);
             }
           }
           std::cout << text << '\n';
@@ -2843,7 +2572,7 @@ class CompleteAnatomy
               continue;
             }
             const double pt = truePt(mTruth->particles.find(mFindable[index]));
-            if (std::cmp_not_equal(std::ranges::upper_bound(kWalkPtEdges, pt) - kWalkPtEdges.begin(), bin)) {
+            if (binIndex(kWalkPtEdges, pt) != bin) {
               continue;
             }
             ++total;
@@ -2857,17 +2586,9 @@ class CompleteAnatomy
             continue;
           }
           std::string byPt = std::format("  short of an outer layer, pT {} GeV: {} (the own row taken and dropped after, by the unconfirmed drop: {}); by the decision:", kWalkPtNames[bin], total, dropped);
-          for (std::uint32_t reason = 0; reason <= kShortReasons; ++reason) {
-            if (stopsByPt[reason] != 0U) {
-              byPt += std::format(" {} {};", reason < kShortReasons ? kShortNames[reason] : "not replayed", stopsByPt[reason]);
-            }
-          }
+          byPt += filledBins(stopsByPt, shortName);
           byPt += " | by the first layer missed:";
-          for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-            if (layersByPt[layer] != 0U) {
-              byPt += std::format(" {}:{}", layer, layersByPt[layer]);
-            }
-          }
+          byPt += filledBins(layersByPt);
           std::cout << byPt << '\n';
         }
       }
@@ -2900,11 +2621,7 @@ class CompleteAnatomy
       }
     }
     line = "  not found (the last iteration's cuts):";
-    for (std::uint32_t reason = 0; reason < kMissedReasons; ++reason) {
-      if (missed[reason] != 0U) {
-        line += std::format(" {} {} ({:.2f} %);", kMissedNames[reason], missed[reason], pc(missed[reason]));
-      }
-    }
+    line += shares(missed, missedName);
     std::cout << line << '\n';
     // The same above and below the last iteration's pT floor: a
     // road refused by the triplet's curvature below the floor is the floor.
@@ -2926,11 +2643,7 @@ class CompleteAnatomy
           }
         }
         std::string text = std::format("  not found, pT {} the last floor {:.2f} GeV ({} of {}):", above ? "at or above" : "below", floor, total, population);
-        for (std::uint32_t reason = 0; reason < kMissedReasons; ++reason) {
-          if (part[reason] != 0U) {
-            text += std::format(" {} {};", kMissedNames[reason], part[reason]);
-          }
-        }
+        text += filledBins(part, missedName);
         // Of those with no road (made, or its rows sharing no time), the
         // first graph predicate refusing the true rows.
         std::array<std::uint32_t, kGraphReasons + 1U> graph{};
@@ -2941,23 +2654,13 @@ class CompleteAnatomy
           }
         }
         text += " | no road made or its rows sharing no time, by the first predicate refusing the true rows:";
-        for (std::uint32_t reason = 0; reason <= kGraphReasons; ++reason) {
-          if (graph[reason] != 0U) {
-            text += std::format(" {} {};", reason < kGraphReasons ? kGraphNames[reason] : "not audited", graph[reason]);
-          }
-        }
+        text += filledBins(graph, [](std::uint32_t reason) { return reason < kGraphReasons ? kGraphNames[reason] : "not audited"; });
         // The roads refused whole, by their largest true kink over the
         // road's layers.
         for (const auto reason : {kRoadChi2, kBeamLine}) {
-          std::array<std::uint32_t, 4> bins{};
-          for (std::uint32_t index = 0; index < n; ++index) {
-            const double pt = truePt(mTruth->particles.find(mFindable[index]));
-            if ((pt >= floor) == above && mFate[index] == kNotFound && mReason[index] == reason) {
-              ++bins[mMissedKink[index]];
-            }
-          }
-          if (bins[0] + bins[1] + bins[2] + bins[3] != 0U) {
-            text += std::format(" | {} by the road's true kink (<= 3 / 3-5 / > 5 theta0 / no hits): {}/{}/{}/{}", kMissedNames[reason], bins[0], bins[1], bins[2], bins[3]);
+          const auto split = kinkSplit(mMissedKink, [&](std::uint32_t index) { return mFate[index] == kNotFound && mReason[index] == reason && (truePt(mTruth->particles.find(mFindable[index])) >= floor) == above; });
+          if (!split.empty()) {
+            text += std::format(" | {} by the road's true kink (<= 3 / 3-5 / > 5 theta0 / no hits): {}", kMissedNames[reason], split);
           }
         }
         std::cout << text << '\n';
@@ -3212,11 +2915,9 @@ class CompleteAnatomy
     PropagationStatus refitStatus = PropagationStatus::kOk;
     FitPass refitFailedPass = FitPass::kNone;
     LayerID refitFailedLayer = kInvalidLayerID;
-    /// The failed refit tried again without its outermost outward rows, one
-    /// at a time: the outward rows the first fit that succeeds keeps (-1:
-    /// none), and whether its chi2 is under the cut.
-    std::int32_t refitTrimmedKept = -1;
-    bool refitTrimmedChi2 = false;
+    /// Of `kept`, the first rows the refit left on the track: all, or, the
+    /// whole extension refused, its second chance's (`follow::keepPrefix`).
+    std::uint32_t refitKept = 0U;
     FailedStep failedStep;
     /// The refit's inward pass, the chi2 it decides on: each measurement's
     /// increment and layer, in the chain's order.
@@ -3238,6 +2939,27 @@ class CompleteAnatomy
   struct Replay : Walk {
     std::vector<Walk> outward;
   };
+  /// The follow's second chance (`follow::keepPrefix`) for \a proposal, whose
+  /// refit on the \a count rows of \a road was refused: the state of the refit
+  /// that takes the longest shorter list of its rows, \a proposal's counts
+  /// then that list's; without one, none and the counts zero.
+  [[nodiscard]] static std::optional<BoundTrackState> secondChance(const std::uint32_t* road, std::uint32_t count, FollowProposal<kMaxClusters>& proposal, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
+  {
+    std::optional<BoundTrackState> state;
+    const bool kept = follow::keepPrefix(road, count, proposal, [&](const ClusterList<kMaxClusters>& rows, std::uint8_t n, std::uint8_t /*outward*/, std::uint8_t /*inward*/) {
+      const auto refit = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = rows.index}, static_cast<std::int32_t>(n), kinkBudget(parameters));
+      if (!passesRoadChi2(parameters, refit)) {
+        return false;
+      }
+      state = refit.state;
+      return true;
+    });
+    if (!kept) {
+      proposal.outwardCount = 0U;
+      proposal.inwardCount = 0U;
+    }
+    return state;
+  }
   /// The first step of \a walk with \a row among its candidates, and that
   /// candidate; both null where no step had it.
   [[nodiscard]] static std::pair<const Step*, const Candidate*> firstCandidacy(const Walk& walk, std::uint32_t row)
@@ -3378,9 +3100,8 @@ class CompleteAnatomy
       }
     }
     std::vector<Replay> replays(dropped.size());
-    std::vector<ClusterList<kMaxClusters>> roads(dropped.size());
     std::vector<std::uint8_t> agrees(dropped.size(), 0U);
-    withFollowStage(iteration, parameters, frame, geometry, propagator, used.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& stage) {
+    withFollow(iteration, parameters, frame, geometry, propagator, used.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& refollow) {
       o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(dropped.size()), 256, [&](std::uint32_t a, std::uint32_t b) {
         for (auto i = a; i < b; ++i) {
           const auto at = dropped[i];
@@ -3388,12 +3109,8 @@ class CompleteAnatomy
           // The road: the track's rows less the ones its follow added.
           const std::span<const std::uint32_t> rows{iteration.followEndClusters[at].index, iteration.followEndCount[at]};
           const auto road = roadOf(rows, &proposal);
-          auto& list = roads[i];
-          for (std::uint32_t k = 0; k < kMaxClusters; ++k) {
-            list.index[k] = k < road.size() ? road[k] : kNoRow;
-          }
           Walk outward;
-          const auto walked = recordFollow(stage, iteration.followStartInner[at], iteration.followStart[at], list, static_cast<std::uint8_t>(road.size()), replays[i], outward);
+          const auto walked = recordFollow(refollow, iteration.followStartInner[at], iteration.followStart[at], paddedRoad<kMaxClusters>(road), static_cast<std::uint32_t>(road.size()), replays[i], outward);
           // The iteration's proposal is what the bid kept: a prefix of the walk's.
           agrees[i] = walked.inwardCount >= proposal.inwardCount && walked.outwardCount >= proposal.outwardCount && std::equal(proposal.inward, proposal.inward + proposal.inwardCount, walked.inward) && std::equal(proposal.outward, proposal.outward + proposal.outwardCount, walked.outward) ? 1U : 0U;
           replays[i].outward.push_back(std::move(outward));
@@ -3514,11 +3231,10 @@ class CompleteAnatomy
     constexpr std::array<const char*, kSources> kSourceNames{"more than one row passed", "one row passed"};
     // The particle's own rows at the step (StepOutcome's names first, the
     // best outcome of its rows on the layer), and the refinements: no
-    // own row there with own rows further along the particle's path (by
-    // the distance order's distance from its vertex, `ParticleChains`) free or all held, or past
-    // its last one; its own row passing with the taken row's chi2 below,
-    // equal to or above its own (the lookahead's choice); the walk's replay
-    // not agreeing with the rows the iteration kept.
+    // own row there, by its own rows beyond (`ownBeyond`); its own row
+    // passing with the taken row's chi2 below, equal to or above its own
+    // (the lookahead's choice); the walk's replay not agreeing with the rows
+    // the iteration kept.
     enum OwnStatus : std::uint8_t { kOwnNotVisited = kNotVisited,
                                     kOwnGapFree,
                                     kOwnNotReplayed,
@@ -3621,45 +3337,9 @@ class CompleteAnatomy
         }
       }
       std::uint32_t status = kOwnNotVisited;
-      // The step's row in the particle's path order: where
-      // it is the particle's and its rows are timed, the rows beyond it are
-      // the later ones (outward) or the earlier (inward), and those on its
-      // own leg are what the walk could still take.
-      const auto inClassIndex = mIndex.find(particle);
-      const auto fromAt = std::ranges::find(ownRows, step->from);
-      const bool pathKnown = inClassIndex != mIndex.end() && timedAt(inClassIndex->second) && fromAt != ownRows.end();
-      if (!onLayer && pathKnown) {
-        const auto& legs = legsAt(inClassIndex->second);
-        const auto from = static_cast<std::uint32_t>(fromAt - ownRows.begin());
-        bool sameLeg = false;
-        bool otherLeg = false;
-        bool free = false;
-        for (std::uint32_t k = 0; k < ownRows.size(); ++k) {
-          if (outward ? k <= from : k >= from) {
-            continue;
-          }
-          if (legs[k] == legs[from]) {
-            sameLeg = true;
-            free = free || (ownRows[k] < mFollowUsedNow.size() && mFollowUsedNow[ownRows[k]] == kFree);
-          } else {
-            otherLeg = true;
-          }
-        }
-        status = sameLeg ? (free ? std::uint32_t{kOwnGapFree} : std::uint32_t{kOwnGapHeld}) : (otherLeg ? std::uint32_t{kOwnPastLastReturn} : std::uint32_t{kOwnPastLast});
-      } else if (!onLayer) {
-        // Further along the particle's path than the taken row, in the
-        // walk's direction: free at the follow, or all held.
-        const auto distance = distanceFromVertex(found);
-        const double here = distance(row);
-        bool beyond = false;
-        bool free = false;
-        for (const auto own : ownRows) {
-          if (outward ? distance(own) > here : distance(own) < here) {
-            beyond = true;
-            free = free || (own < mFollowUsedNow.size() && mFollowUsedNow[own] == kFree);
-          }
-        }
-        status = !beyond ? std::uint32_t{kOwnPastLast} : (free ? std::uint32_t{kOwnGapFree} : std::uint32_t{kOwnGapHeld});
+      if (!onLayer) {
+        constexpr std::array<OwnStatus, 4> kBeyond{kOwnGapFree, kOwnGapHeld, kOwnPastLastReturn, kOwnPastLast}; // by OwnBeyond
+        status = kBeyond[ownBeyond(particle, step->from, row, outward ? PropagationDirection::kForward : PropagationDirection::kBackward)];
       } else if (best != nullptr) {
         status = static_cast<std::uint32_t>(best->outcome);
         if (best->outcome == StepOutcome::kPasses && taken != seen.end()) {
@@ -3748,119 +3428,73 @@ class CompleteAnatomy
     }
     std::string text = std::format("  fakes after iteration {}, by where they came from (by length):", iteration.iteration);
     for (std::uint32_t kind = 0; kind < kKinds; ++kind) {
-      std::uint32_t total = 0U;
-      std::string lengths;
-      for (std::uint32_t length = 0; length <= kMaxClusters; ++length) {
-        total += kinds[kind][length];
-        if (kinds[kind][length] != 0U) {
-          lengths += std::format(" {}:{}", length, kinds[kind][length]);
-        }
-      }
-      if (total != 0U) {
-        text += std::format("\n    {} {} ({} )", kKindNames[kind], total, lengths);
+      if (const auto total = std::accumulate(kinds[kind].begin(), kinds[kind].end(), 0U); total != 0U) {
+        text += std::format("\n    {} {} ({} )", kKindNames[kind], total, filledBins(kinds[kind]));
       }
     }
     if (std::ranges::any_of(kinds[kRoadFake], [](std::uint32_t count) { return count != 0U; })) {
       text += std::format("\n    own road fakes: wrong rows 1: {}, 2: {}, 3+: {}; their road's wrong rows by layer:", roadWrong[1], roadWrong[2], roadWrong[3]);
-      for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-        if (roadWrongLayer[layer] != 0U) {
-          text += std::format(" {}:{}", layer, roadWrongLayer[layer]);
-        }
-      }
+      text += filledBins(roadWrongLayer);
       text += std::format(
         "; mostly the track of: the class {}, a physical primary missing a layer of the mask {}, one below the pT floor {}, not a primary {}, "
         "unknown {}; its own row on a wrong row's layer: none {}, held {}, free {}",
         roadWhose[0], roadWhose[1], roadWhose[2], roadWhose[3], roadWhose[4], roadOwnThere[0], roadOwnThere[1], roadOwnThere[2]);
       text += "; the road's innermost layer:";
-      for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-        if (roadFakeInner[layer] != 0U) {
-          text += std::format(" {}:{}", layer, roadFakeInner[layer]);
-        }
-      }
+      text += filledBins(roadFakeInner);
     }
     if (std::ranges::any_of(kinds[kFollowFake], [](std::uint32_t count) { return count != 0U; })) {
       text += "\n    own follow fakes: the first wrong row's layer:";
-      for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-        if (followWrongLayer[layer] != 0U) {
-          text += std::format(" {}:{}", layer, followWrongLayer[layer]);
-        }
-      }
+      text += filledBins(followWrongLayer);
       text += "; the road's innermost layer:";
-      for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-        if (followRoadInner[layer] != 0U) {
-          text += std::format(" {}:{}", layer, followRoadInner[layer]);
-        }
-      }
+      text += filledBins(followRoadInner);
     }
     text += "\n    own good tracks, the road's innermost layer:";
-    for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-      if (goodRoadInner[layer] != 0U) {
-        text += std::format(" {}:{}", layer, goodRoadInner[layer]);
+    text += filledBins(goodRoadInner);
+    constexpr std::array<const char*, 2> kWalks{"inward", "outward"};
+    const auto ownLine = [&](const std::string& title, const std::array<std::uint32_t, kOwnStatuses>& counts) {
+      if (const auto total = std::accumulate(counts.begin(), counts.end(), 0U); total != 0U) {
+        text += std::format("\n      {} {} |{}", title, total, filledBins(counts, ownName));
       }
-    }
+    };
     text += "\n    the first wrong row a follow added, by the walk and the step that took it | the particle's own row at that step:";
     for (std::uint32_t walk = 0; walk < 2U; ++walk) {
       for (std::uint32_t source = 0; source < kSources; ++source) {
-        std::uint32_t total = 0U;
-        std::string own;
-        for (std::uint32_t status = 0; status < kOwnStatuses; ++status) {
-          total += sources[walk][source][status];
-          if (sources[walk][source][status] != 0U) {
-            own += std::format(" {} {};", ownName(status), sources[walk][source][status]);
-          }
-        }
-        if (total != 0U) {
-          text += std::format("\n      {}, {} {} |{}", walk == 0U ? "inward" : "outward", kSourceNames[source], total, own);
-        }
+        ownLine(std::format("{}, {}", kWalks[walk], kSourceNames[source]), sources[walk][source]);
       }
     }
     text += "\n    the same by the particle's pT:";
     for (std::uint32_t walk = 0; walk < 2U; ++walk) {
       for (std::uint32_t bin = 0; bin < kPtEdges.size(); ++bin) {
-        std::uint32_t total = 0U;
-        std::string own;
-        for (std::uint32_t status = 0; status < kOwnStatuses; ++status) {
-          total += byPt[walk][bin][status];
-          if (byPt[walk][bin][status] != 0U) {
-            own += std::format(" {} {};", ownName(status), byPt[walk][bin][status]);
-          }
-        }
-        if (total != 0U) {
-          text += std::format("\n      {}, pT {} GeV {} |{}", walk == 0U ? "inward" : "outward", kPtNames[bin], total, own);
-        }
+        ownLine(std::format("{}, pT {} GeV", kWalks[walk], kPtNames[bin]), byPt[walk][bin]);
       }
     }
     text += "\n    the same for the class's particles:";
     for (std::uint32_t walk = 0; walk < 2U; ++walk) {
       for (std::uint32_t source = 0; source < kSources; ++source) {
-        std::uint32_t total = 0U;
-        std::string own;
-        for (std::uint32_t status = 0; status < kOwnStatuses; ++status) {
-          total += classSources[walk][source][status];
-          if (classSources[walk][source][status] != 0U) {
-            own += std::format(" {} {};", ownName(status), classSources[walk][source][status]);
-          }
-        }
-        if (total != 0U) {
-          text += std::format("\n      {}, {} {} |{}", walk == 0U ? "inward" : "outward", kSourceNames[source], total, own);
-        }
+        ownLine(std::format("{}, {}", kWalks[walk], kSourceNames[source]), classSources[walk][source]);
       }
     }
     text += "\n    the class's particles, by the first wrong row's layer | the particle's own row at that step:";
     for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-      std::uint32_t total = 0U;
-      std::string own;
-      for (std::uint32_t status = 0; status < kOwnStatuses; ++status) {
-        total += classByLayer[layer][status];
-        if (classByLayer[layer][status] != 0U) {
-          own += std::format(" {} {};", ownName(status), classByLayer[layer][status]);
-        }
-      }
-      if (total != 0U) {
-        text += std::format("\n      layer {} {} |{}", layer, total, own);
-      }
+      ownLine(std::format("layer {}", layer), classByLayer[layer]);
     }
     mTransitionLines.push_back(text);
+  }
+
+  /// Whether the last step of \a walk had a row of \a particle, and another
+  /// row, within the window but above the gate: one the update was made for
+  /// (a failed update is no evidence).
+  [[nodiscard]] std::array<bool, 2> gatedAtEnd(const Walk& walk, std::uint64_t particle) const
+  {
+    std::array<bool, 2> gated{};
+    if (!walk.steps.empty()) {
+      for (const auto& candidate : walk.steps.back().candidates) {
+        if (candidate.outcome == StepOutcome::kChi2) {
+          gated[mTruth->rows[candidate.row].carries(particle) ? 0U : 1U] = true;
+        }
+      }
+    }
+    return gated;
   }
 
   /// What the unconfirmed drop saw where it removed a row,
@@ -3891,19 +3525,11 @@ class CompleteAnatomy
       const double pt = truePt(found);
       const auto bin = std::min<std::uint32_t>(binIndex(kPtEdges, pt), kPtEdges.size() - 1U);
       const auto one = [&](const Walk& walk, std::uint32_t direction) {
-        // Agreeing walks only; a gated row is one the update was made for
-        // (a failed update is no evidence).
+        // Agreeing walks only.
         if (walk.dropped == kNoRow || walk.steps.empty() || !walk.agrees) {
           return;
         }
-        const auto& last = walk.steps.back();
-        bool ownGated = false;
-        bool otherGated = false;
-        for (const auto& candidate : last.candidates) {
-          if (candidate.outcome == StepOutcome::kChi2) {
-            (mTruth->rows[candidate.row].carries(particle) ? ownGated : otherGated) = true;
-          }
-        }
+        const auto [ownGated, otherGated] = gatedAtEnd(walk, particle);
         const std::uint32_t seen = ownGated ? kSeenOwnGated : (otherGated ? kSeenOtherGated : kSeenNone);
         ++counts[direction][mTruth->rows[walk.dropped].carries(particle) ? 0U : 1U][bin][seen];
       };
@@ -3916,16 +3542,9 @@ class CompleteAnatomy
     for (std::uint32_t direction = 0; direction < 2U; ++direction) {
       for (std::uint32_t own = 0; own < 2U; ++own) {
         for (std::uint32_t bin = 0; bin < kPtEdges.size(); ++bin) {
-          std::uint32_t total = 0U;
-          std::string seen;
-          for (std::uint32_t kind = 0; kind < kSeenKinds; ++kind) {
-            total += counts[direction][own][bin][kind];
-            if (counts[direction][own][bin][kind] != 0U) {
-              seen += std::format(" {} {};", kSeenNames[kind], counts[direction][own][bin][kind]);
-            }
-          }
-          if (total != 0U) {
-            text += std::format("\n    {}, dropped {} row, pT {} GeV {} |{}", direction == 0U ? "inward" : "outward", own == 0U ? "the particle's" : "another's", kPtNames[bin], total, seen);
+          const auto& seen = counts[direction][own][bin];
+          if (const auto total = std::accumulate(seen.begin(), seen.end(), 0U); total != 0U) {
+            text += std::format("\n    {}, dropped {} row, pT {} GeV {} |{}", direction == 0U ? "inward" : "outward", own == 0U ? "the particle's" : "another's", kPtNames[bin], total, filledBins(seen, [&](std::uint32_t kind) { return kSeenNames[kind]; }));
           }
         }
       }
@@ -4145,8 +3764,7 @@ class CompleteAnatomy
   /// last row walked and the row the unconfirmed drop
   /// dropped, each with its layer, chi2 and what it is to the road's particle: its
   /// own, noise, past the end (no own row on that layer; then its own rows
-  /// further along its path in the walk's direction, by the distance from
-  /// its vertex as `attribute` measures it: free at the follow, all held,
+  /// the walk could still take, `ownBeyond`: free at the follow, all held,
   /// none), or a swap (an own row there free at the follow, or held);
   /// whether the last row is on the track the iteration left, the refit's
   /// outcome, and whether the replay agrees with the iteration; then that
@@ -4173,14 +3791,16 @@ class CompleteAnatomy
   /// rest of the track (a fit without it; the dropped row: the track's fit)
   /// and, inward, the beam line's chi2 at the inner state with and without
   /// it; -1 where missing. Parallel over the tracks, written in their order.
-  template <typename Observation, typename Material>
-  void endDecisions(const Observation& iteration, const std::vector<Replay>& replayed, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  template <typename Observation>
+  void endDecisions(const Observation& iteration, const std::vector<Replay>& replayed, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     const auto view = iteration.tracks->view();
     const auto gate = static_cast<double>(parameters.clusterChi2Max);
     constexpr std::array<const char*, 4> kEnds{"noTarget", "holes", "noRow", "capacity"};
     constexpr std::array<const char*, 3> kRefits{"kept", "failedFit", "aboveChi2"};
-    layerOccupancy(frame, geometry);
+    if (!mLayerRows) {
+      mLayerRows.emplace(frame, geometry);
+    }
     std::vector<std::string> text(replayed.size());
     std::vector<std::string> edits(mEditCsv ? replayed.size() : 0U);
     o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(replayed.size()), 256, [&](std::uint32_t a, std::uint32_t b) {
@@ -4192,48 +3812,42 @@ class CompleteAnatomy
         const auto found = particle == kNoTrackParticle ? mTruth->particles.end() : mTruth->particles.find(particle);
         const double pt = truePt(found);
         const bool trackGood = goodParticle(mTruth->rows, rows) != kNoTrackParticle;
-        std::uint64_t trackLayers = 0U;
+        const auto trackLayers = layerMaskOf(mTruth->rows, rows);
         std::uint64_t ownLayers = 0U;
         for (const auto row : rows) {
-          trackLayers |= std::uint64_t{1} << mTruth->rows[row].layer;
           ownLayers |= particle != kNoTrackParticle && mTruth->rows[row].carries(particle) ? std::uint64_t{1} << mTruth->rows[row].layer : 0U;
         }
-        const auto distance = distanceFromVertex(found);
-        // What \a row is to the road's particle, and for a row past its end
-        // its own rows beyond.
-        const auto kindOf = [&](std::uint32_t row, bool outward) -> std::pair<const char*, const char*> {
-          if (particle == kNoTrackParticle) {
-            return {"-", "-"};
+        // What \a row is to the road's particle; "-" without either.
+        const auto kindOf = [&](std::uint32_t row) -> std::string_view {
+          if (row == kNoRow || particle == kNoTrackParticle) {
+            return "-";
           }
           const auto& at = mTruth->rows[row];
           if (at.carries(particle)) {
-            return {"own", "-"};
+            return "own";
           }
           if (at.count == 0U) {
-            return {"noise", "-"};
+            return "noise";
           }
-          const auto& ownRows = rowsOf(particle);
           bool onLayer = false;
-          bool freeOnLayer = false;
-          for (const auto own : ownRows) {
+          for (const auto own : rowsOf(particle)) {
             if (mTruth->rows[own].layer == at.layer) {
+              if (freeAtFollow(own)) {
+                return "swapFree";
+              }
               onLayer = true;
-              freeOnLayer = freeOnLayer || (own < mFollowUsedNow.size() && mFollowUsedNow[own] == kFree);
             }
           }
-          if (onLayer) {
-            return {freeOnLayer ? "swapFree" : "swapHeld", "-"};
+          return onLayer ? "swapHeld" : "past";
+        };
+        // For a row past its end, its own rows beyond at the step that took it.
+        const auto beyondOf = [&](const Walk& walk, std::uint32_t row, bool outward) -> std::string_view {
+          if (kindOf(row) != "past") {
+            return "-";
           }
-          const double here = distance(row);
-          bool beyond = false;
-          bool free = false;
-          for (const auto own : ownRows) {
-            if (outward ? distance(own) > here : distance(own) < here) {
-              beyond = true;
-              free = free || (own < mFollowUsedNow.size() && mFollowUsedNow[own] == kFree);
-            }
-          }
-          return {"past", !beyond ? "none" : (free ? "free" : "held")};
+          const auto step = std::ranges::find(walk.steps, row, &Step::choice);
+          const auto beyond = ownBeyond(particle, step == walk.steps.end() ? kNoRow : step->from, row, outward ? PropagationDirection::kForward : PropagationDirection::kBackward);
+          return beyond == kBeyondFree ? "free" : (beyond == kBeyondHeld ? "held" : "none");
         };
         // The chi2 of \a row at the step that took it.
         const auto chi2Of = [](const Walk& walk, std::uint32_t row) {
@@ -4250,7 +3864,7 @@ class CompleteAnatomy
           if (list.empty()) {
             throw std::logic_error("CompleteAnatomy: a fit of no rows");
           }
-          return fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = list.data()}, static_cast<std::int32_t>(list.size()), kinkBudget(parameters));
+          return fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = list.data()}, static_cast<std::int32_t>(list.size()), kinkBudget(parameters));
         };
         // The beam line's chi2 at the inner state of \a fit, whose innermost row is \a innermost; -1 without.
         const auto beamOf = [&](const auto& fit, std::uint32_t innermost) {
@@ -4288,15 +3902,16 @@ class CompleteAnatomy
             return out;
           }
           const LayerID layer = mTruth->rows[row].layer;
-          const auto taken = oneStep(row, step->state, step->factors, direction, parameters, frame, geometry, material, propagator);
+          const auto taken = oneStep(row, step->state, step->factors, direction, parameters, frame, geometry, propagator);
           out.chi2 = taken.valid ? taken.chi2 : -1.;
           out.sqrtDet = taken.valid ? taken.sqrtDet : -1.;
-          out.floatDet = taken.valid ? taken.floatDet : -1.;
-          out.factorDet = taken.valid ? taken.factorDet : -1.;
+          if (taken.valid) {
+            std::tie(out.floatDet, out.factorDet) = stepDeterminants(row, step->state, step->factors, direction, parameters, frame, geometry, propagator);
+          }
           const auto target = std::ranges::find(step->targets, layer, &TargetSeen::layer);
           if (target != step->targets.end()) {
             const auto& window = target->window;
-            out.rhoWindow = windowRho(parameters, *step, layer, window, gate, taken.valid ? taken.sqrtDet : 0., direction, frame, geometry, material, propagator, [row](std::uint32_t candidate) { return candidate == row; }, -1.);
+            out.rhoWindow = windowRho(*step, layer, window, gate, taken.valid ? taken.sqrtDet : 0., direction, parameters, frame, geometry, propagator, [row](std::uint32_t candidate) { return candidate == row; }).value_or(-1.);
             out.rhoLayer = layerDensity(layer, window);
             out.reach = reachChance(parameters, step->state, step->factors, layer, window, direction, geometry, propagator, row);
           }
@@ -4353,9 +3968,11 @@ class CompleteAnatomy
           const char* verdict = dropped ? "dropped" : (walk.raw.empty() ? "none" : (crossed ? "evidence" : "unconfirmed"));
           const std::uint32_t last = walk.raw.empty() ? kNoRow : walk.raw.back();
           const double lastChi2 = last == kNoRow ? -1. : chi2Of(walk, last);
-          const auto [lastKind, lastBeyond] = last == kNoRow ? std::pair{"-", "-"} : kindOf(last, outward);
+          const auto lastKind = kindOf(last);
+          const auto lastBeyond = beyondOf(walk, last, outward);
           const double droppedChi2 = dropped ? chi2Of(walk, walk.dropped) : -1.;
-          const auto [droppedKind, droppedBeyond] = dropped ? kindOf(walk.dropped, outward) : std::pair{"-", "-"};
+          const auto droppedKind = kindOf(walk.dropped);
+          const auto droppedBeyond = beyondOf(walk, walk.dropped, outward);
           const bool survives = last != kNoRow && std::ranges::find(rows, last) != rows.end();
           wrongLast += survives && particle != kNoTrackParticle && !mTruth->rows[last].carries(particle) ? 1U : 0U;
           // Where a dropped row would go: past the walk's last row, or the road's end where the walk kept none.
@@ -4381,7 +3998,7 @@ class CompleteAnatomy
               const auto fit = fitOf(rest);
               if (fit.status == PropagationStatus::kOk) {
                 const auto& state = outward ? fit.outwardState : fit.state;
-                const auto at = oneStep(last, state, factorCovariance(state.cov), direction, parameters, frame, geometry, material, propagator);
+                const auto at = oneStep(last, state, factorCovariance(state.cov), direction, parameters, frame, geometry, propagator);
                 lastEvidence.rest = at.valid ? at.chi2 : -1.;
                 if (!outward) {
                   lastEvidence.beamWithout = beamOf(fit, rest.front());
@@ -4395,7 +4012,7 @@ class CompleteAnatomy
                 const auto& fit = all();
                 if (fit.status == PropagationStatus::kOk) {
                   const auto& state = outward ? fit.outwardState : fit.state;
-                  const auto at = oneStep(walk.dropped, state, factorCovariance(state.cov), direction, parameters, frame, geometry, material, propagator);
+                  const auto at = oneStep(walk.dropped, state, factorCovariance(state.cov), direction, parameters, frame, geometry, propagator);
                   droppedEvidence.rest = at.valid ? at.chi2 : -1.;
                   if (!outward) {
                     std::vector<std::uint32_t> with{walk.dropped};
@@ -4448,7 +4065,7 @@ class CompleteAnatomy
             for (std::uint32_t s = 0; s < walk.steps.size(); ++s) {
               const auto& step = walk.steps[s];
               const auto referenced = [&](std::uint32_t row) {
-                const auto update = oneStep(row, step.state, step.factors, PropagationDirection::kBackward, parameters, frame, geometry, material, propagator, &parameters);
+                const auto update = oneStep(row, step.state, step.factors, PropagationDirection::kBackward, parameters, frame, geometry, propagator, &parameters);
                 return update.valid ? update.chi2 : -2.;
               };
               const auto bestOther = [&](std::uint32_t besides) {
@@ -4493,7 +4110,6 @@ class CompleteAnatomy
             }
           }
           const auto rowOf = [](std::uint32_t row) { return row == kNoRow ? std::int64_t{-1} : static_cast<std::int64_t>(row); };
-          const auto kindName = [&](std::uint32_t row) { return row == kNoRow ? "-" : kindOf(row, outward).first; };
           // The step that took the last row: each
           // layer it searched, in its order, with what it found -- r the
           // row, h a hole (a sensor crossed without a row), m a miss (no
@@ -4510,7 +4126,7 @@ class CompleteAnatomy
               }
             }
           }
-          const auto beam = std::format("{:.5g},{},{},{},{},{},{},{},{},{},{},{:.5g},{},{},{}", endBeam, endBeamPasses, refRefused, refStep, rowOf(refRow), kindName(refRow), refLast, rowOf(refAlt), kindName(refAlt), rowOf(refNew), kindName(refNew), lastRef, lastRef >= 0. ? (lastRef <= gate ? 1 : 0) : -1, refInvalid, search);
+          const auto beam = std::format("{:.5g},{},{},{},{},{},{},{},{},{},{},{:.5g},{},{},{}", endBeam, endBeamPasses, refRefused, refStep, rowOf(refRow), kindOf(refRow), refLast, rowOf(refAlt), kindOf(refAlt), rowOf(refNew), kindOf(refNew), lastRef, lastRef >= 0. ? (lastRef <= gate ? 1 : 0) : -1, refInvalid, search);
           lines.push_back(std::format("{},{},{},{},{:.6g},{},{},{},{},{},{},{},{},{:.5g},{},{},{},{},{:.5g},{},{},{},{},{},{},{},{:x},{:x},{},{},{},{},{}", track, iteration.iteration, outward ? "out" : "in", particle == kNoTrackParticle ? 0U : particle, pt, kEnds[static_cast<std::uint32_t>(walk.end)], crossed ? 1 : 0, links, verdict, walk.raw.size(), walk.kept, last == kNoRow ? -1 : static_cast<std::int64_t>(last), last == kNoRow ? -1 : static_cast<std::int32_t>(mTruth->rows[last].layer), lastChi2, lastKind, lastBeyond, dropped ? static_cast<std::int64_t>(walk.dropped) : -1, dropped ? static_cast<std::int32_t>(mTruth->rows[walk.dropped].layer) : -1, droppedChi2, droppedKind, droppedBeyond, survives ? 1 : 0, kRefits[replay.refit], walk.agrees ? 1 : 0, trackGood ? 1 : 0, rows.size(), trackLayers, ownLayers, windows, seen, refused, evidence(lastEvidence), evidence(droppedEvidence)) + "," + beam);
           allAgree = allAgree && walk.agrees;
         };
@@ -4650,20 +4266,9 @@ class CompleteAnatomy
       if (!replay.outward.empty() && replay.outward.front().agrees && replay.outward.front().dropped != kNoRow && particle != kNoTrackParticle) {
         const auto& walk = replay.outward.front();
         const bool ownDropped = mTruth->rows[walk.dropped].carries(particle);
-        std::uint32_t near = 0U;
-        if (!walk.steps.empty()) {
-          for (const auto& candidate : walk.steps.back().candidates) {
-            if (candidate.outcome == StepOutcome::kChi2) {
-              near = std::max<std::uint32_t>(near, mTruth->rows[candidate.row].carries(particle) ? 1U : 2U);
-            }
-          }
-        }
         // the particle's near row wins over another's
-        if (near == 2U) {
-          for (const auto& candidate : walk.steps.back().candidates) {
-            near = candidate.outcome == StepOutcome::kChi2 && mTruth->rows[candidate.row].carries(particle) ? 1U : near;
-          }
-        }
+        const auto [ownNear, otherNear] = gatedAtEnd(walk, particle);
+        const std::uint32_t near = ownNear ? 1U : (otherNear ? 2U : 0U);
         ++unconfirmedDrops[ownDropped ? 0U : 1U][near];
         for (const auto& step : walk.steps) {
           if (step.choice != walk.dropped) {
@@ -4781,10 +4386,7 @@ class CompleteAnatomy
       if (chain == nullptr) {
         continue;
       }
-      std::uint64_t rowLayers = 0U;
-      for (const auto row : chain->rows) {
-        rowLayers |= std::uint64_t{1} << layerOf(row);
-      }
+      const auto rowLayers = layerMaskOf(mTruth->rows, chain->rows);
       if ((rowLayers & Detector<Det>::inactiveLayers) == 0U) {
         continue;
       }
@@ -4794,14 +4396,8 @@ class CompleteAnatomy
       }
       const auto found = mTruth->particles.find(particle);
       const auto& walk = replay.outward.front();
-      std::uint64_t roadLayers = 0U;
-      for (std::uint8_t i = 0; i < replay.roadCount; ++i) {
-        roadLayers |= std::uint64_t{1} << layerOf(replay.road.index[i]);
-      }
-      std::uint64_t walkLayers = 0U;
-      for (const auto row : walk.raw) {
-        walkLayers |= std::uint64_t{1} << layerOf(row);
-      }
+      const auto roadLayers = layerMaskOf(mTruth->rows, std::span{replay.road.index, replay.roadCount});
+      const auto walkLayers = layerMaskOf(mTruth->rows, walk.raw);
       const auto tailFrom = std::min(walk.tailFrom, static_cast<std::uint32_t>(walk.steps.size()));
       const std::int64_t tailSteps = walk.tailFrom == std::numeric_limits<std::uint32_t>::max() ? -1 : static_cast<std::int64_t>(walk.steps.size() - tailFrom);
       // The call that ended the walk at a hole: the last hole of its last walk step.
@@ -4948,12 +4544,8 @@ class CompleteAnatomy
       for (const auto* segment : segments) {
         hitLayers |= std::uint64_t{1} << geometry.surface(static_cast<SensorID>(segment->chip)).layer;
       }
-      std::uint64_t rowLayers = 0U;
-      if (const auto* rows = mChains->find(particle); rows != nullptr) {
-        for (const auto row : rows->rows) {
-          rowLayers |= std::uint64_t{1} << mTruth->rows[row].layer;
-        }
-      }
+      const auto* chain = mChains->find(particle);
+      const auto rowLayers = chain != nullptr ? layerMaskOf(mTruth->rows, chain->rows) : 0U;
       const auto distance = distanceFromVertex(mTruth->particles.find(particle));
       const auto tally = [&](const Walk& walk, std::uint32_t direction) {
         if (!walk.agrees) {
@@ -5049,8 +4641,8 @@ class CompleteAnatomy
   /// one with the last step allowed accepts), the beam gate's tail. The
   /// outermost row's chi2: the road less that row fitted (nominal), carried
   /// to the row and updated with it.
-  template <typename Observation, typename Material>
-  void roadEndAudit(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  template <typename Observation>
+  void roadEndAudit(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     const auto view = iteration.tracks->view();
     const auto tracks = iteration.tracks->size();
@@ -5137,8 +4729,8 @@ class CompleteAnatomy
       plainParameters.kinkScale2 = 1.F;
       plainParameters.maxKinks = static_cast<std::uint8_t>(nominalBudget.max);
       plainParameters.kinkChi2Min = nominalBudget.gate;
-      const auto plain = fitRoad(plainParameters, propagator, geometry, material, chain, count);
-      const auto allowed = fitRoad(parameters, propagator, geometry, material, chain, count);
+      const auto plain = fitRoad(plainParameters, propagator, geometry, detail::LinkSteps{}, chain, count);
+      const auto allowed = fitRoad(parameters, propagator, geometry, detail::LinkSteps{}, chain, count);
       if (plain.status != RoadFitStatus::kAccepted && allowed.status == RoadFitStatus::kAccepted) {
         need |= kLastStep;
       }
@@ -5150,24 +4742,17 @@ class CompleteAnatomy
       }
       ++needs[population][need];
       // The outermost row against the rest.
-      const auto inner = fitOutward(propagator, geometry, material, chain, count - 1, parameters.roadChi2MaxByNdf, nominalBudget);
+      const auto inner = fitOutward(propagator, geometry, detail::LinkSteps{}, chain, count - 1, parameters.roadChi2MaxByNdf, nominalBudget);
       BoundTrackState output;
       CovarianceFactors outputFactors;
       Scalar chi2 = 0.F;
       // The follow's step to the outer row's layer: its window's material.
       if (inner.status != RoadFitStatus::kAccepted ||
-          !followUpdateAt(propagator, parameters, geometry, material, inner.state, factorCovariance(inner.state.cov), measurementAt(frame.measurements(), outer), PropagationDirection::kForward, output, outputFactors, chi2)) {
+          !followUpdateAt(propagator, parameters, geometry, inner.state, factorCovariance(inner.state.cov), measurementAt(frame.measurements(), outer), PropagationDirection::kForward, output, outputFactors, chi2)) {
         ++unfitted[population];
         continue;
       }
-      const auto binOf = [&](Scalar value) {
-        std::uint32_t bin = 0U;
-        while (bin < kChi2Edges.size() && static_cast<double>(value) >= kChi2Edges[bin]) {
-          ++bin;
-        }
-        return bin;
-      };
-      ++chi2s[population][binOf(chi2)];
+      ++chi2s[population][binIndex(kChi2Edges, static_cast<double>(chi2))];
     }
     std::string text = std::format("  the road ends after iteration {} (its own roads; the allowance's tests each needs, against its nominal twin):", iteration.iteration);
     constexpr std::array<const char*, 4> kNeedNames{"outer triplet", "inner triplet", "last-step kink", "beam tail"};
@@ -5270,7 +4855,7 @@ class CompleteAnatomy
     {
       keep(index, state, factors, false);
     }
-    void state(PropagationDirection /*direction*/, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors) const { keep(index, state, factors, true); }
+    void state(PropagationDirection /*direction*/, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors, const o2::gtrk::detail::PassReference& /*reference*/) const { keep(index, state, factors, true); }
 
    private:
     void keep(std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors, bool determined) const
@@ -5288,15 +4873,14 @@ class CompleteAnatomy
       }
     }
   };
-  template <typename Material>
-  [[nodiscard]] static InwardRun runRecorded(const BoundTrackState& seed, const std::vector<std::uint32_t>& rows, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator, PropagationDirection direction, bool record)
+  [[nodiscard]] static InwardRun runRecorded(const BoundTrackState& seed, const std::vector<std::uint32_t>& rows, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, PropagationDirection direction, bool record)
   {
     InwardRun out;
     const auto n = static_cast<std::int32_t>(rows.size());
     const RowChain<Det> chain{.frame = &frame, .rows = rows.data()};
     const std::int32_t first = direction == PropagationDirection::kForward ? 0 : n - 1;
     // The fit's material: its span's (`fitInward`).
-    const auto span = o2::gtrk::detail::spanMaterial(geometry, material, chain, n);
+    const auto span = o2::gtrk::detail::spanMaterial(geometry, detail::LinkSteps{}, chain, n);
     out.before = seed;
     if (record) {
       out.history.push_back({.row = rows[static_cast<std::uint32_t>(first)], .state = seed, .chi2 = 0.F, .determined = false, .index = -1});
@@ -5432,21 +5016,20 @@ class CompleteAnatomy
   /// One refit's inward pass against the truth: its states
   /// to the CSV and the tables by step, the pass from other seeds, both roots
   /// of a failing step on a barrel plane.
-  template <typename Material>
-  void inwardStudy(InwardKind kind, std::uint64_t particle, const std::vector<std::uint32_t>& rows, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  void inwardStudy(InwardKind kind, std::uint64_t particle, const std::vector<std::uint32_t>& rows, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     const auto n = static_cast<std::int32_t>(rows.size());
     if (n < 3) {
       return;
     }
     const RowChain<Det> chain{.frame = &frame, .rows = rows.data()};
-    const auto fit = fitMeasurements(propagator, geometry, material, chain, n, kinkBudget(parameters));
+    const auto fit = fitMeasurements(propagator, geometry, detail::LinkSteps{}, chain, n, kinkBudget(parameters));
     if (fit.failedPass == FitPass::kOutward) {
       ++mInwardMismatch[kind];
       return;
     }
     const BoundTrackState seed = fit.outwardState;
-    const auto run = runRecorded(seed, rows, parameters, frame, geometry, material, propagator, PropagationDirection::kBackward, true);
+    const auto run = runRecorded(seed, rows, parameters, frame, geometry, propagator, PropagationDirection::kBackward, true);
     if ((run.status == PropagationStatus::kOk) != (kind == kInwardControl)) {
       ++mInwardMismatch[kind];
       return;
@@ -5593,7 +5176,7 @@ class CompleteAnatomy
           other.par[kTheta] = static_cast<Scalar>(thetaOf(outer->momentum));
         }
       }
-      const auto again = runRecorded(other, rows, parameters, frame, geometry, material, propagator, PropagationDirection::kBackward, false);
+      const auto again = runRecorded(other, rows, parameters, frame, geometry, propagator, PropagationDirection::kBackward, false);
       // [passes, fails at the same step, fails later, fails earlier]
       std::uint32_t outcome = 0U;
       if (again.status != PropagationStatus::kOk) {
@@ -5641,6 +5224,18 @@ class CompleteAnatomy
                               kNoOwnEnded,
                               kNoOwnReasons };
   static constexpr std::array<const char*, kNoOwnReasons> kNoOwnNames{"own row outside the window", "a gap on its leg", "own row on another leg", "turned: rows on later legs only", "past its last row"};
+  /// \a one added to \a sum, an array's elements each.
+  template <typename T>
+  static void addTo(T& sum, const T& one)
+  {
+    if constexpr (std::is_arithmetic_v<T>) {
+      sum += one;
+    } else {
+      for (std::size_t i = 0; i < sum.size(); ++i) {
+        addTo(sum[i], one[i]);
+      }
+    }
+  }
   struct ClutterTally {
     std::uint32_t targets = 0U;
     std::uint32_t empty = 0U;    ///< targets with no row in the window
@@ -5682,6 +5277,31 @@ class CompleteAnatomy
     /// or were refused by the gate: |relative difference| < 1e-4 / 1e-3 /
     /// 1e-2 / more; and the gate decided differently.
     std::array<std::uint32_t, 5> chi2Agreement{};
+
+    ClutterTally& operator+=(const ClutterTally& one)
+    {
+      addTo(targets, one.targets);
+      addTo(empty, one.empty);
+      addTo(measured, one.measured);
+      addTo(expected, one.expected);
+      addTo(expectedLayer, one.expectedLayer);
+      addTo(seen, one.seen);
+      addTo(ownInBox, one.ownInBox);
+      addTo(ownSeen, one.ownSeen);
+      addTo(anyStrangerInGate, one.anyStrangerInGate);
+      addTo(anyPredicted, one.anyPredicted);
+      addTo(sqrtDetV, one.sqrtDetV);
+      addTo(noOwn, one.noOwn);
+      addTo(outsideWhy, one.outsideWhy);
+      addTo(swaps, one.swaps);
+      addTo(swapsTakenLower, one.swapsTakenLower);
+      addTo(swapsEvidenceOwn, one.swapsEvidenceOwn);
+      addTo(swapsVolumeDecides, one.swapsVolumeDecides);
+      addTo(ownOtherTaken, one.ownOtherTaken);
+      addTo(versusGreedy, one.versusGreedy);
+      addTo(chi2Agreement, one.chi2Agreement);
+      return *this;
+    }
   };
   /// \a particle's mother: none for a primary (kNoTrackParticle), nullopt
   /// where it cannot be looked up (another source, an event or track beyond
@@ -5749,25 +5369,100 @@ class CompleteAnatomy
       return barrel ? "barrel" : "discs";
     }
   }
-  /// The positions of a particle's rows (`own`, in its path order) beyond
-  /// \a lastAt in the walk's direction: later along the path outward,
-  /// earlier inward.
-  [[nodiscard]] static std::vector<std::uint32_t> positionsBeyond(std::uint32_t lastAt, std::uint32_t size, PropagationDirection direction)
-  {
-    std::vector<std::uint32_t> out;
-    if (lastAt >= size) {
+  /// A particle's rows in its path order, with their legs where their times
+  /// are known.
+  struct OwnPath {
+    std::uint64_t particle = kNoTrackParticle;
+    std::span<const std::uint32_t> rows;
+    std::span<const std::uint8_t> legs; ///< empty without a timed path
+
+    /// The place of \a row, `rows.size()` where it is not among them.
+    [[nodiscard]] std::uint32_t placeOf(std::uint32_t row) const { return static_cast<std::uint32_t>(std::ranges::find(rows, row) - rows.begin()); }
+    /// The leg of the row at \a place, -1 where it is not known.
+    [[nodiscard]] std::int32_t legAt(std::uint32_t place) const { return place < legs.size() ? static_cast<std::int32_t>(legs[place]) : -1; }
+    /// The places beyond \a last in the walk's direction: later along the
+    /// path outward, earlier inward.
+    [[nodiscard]] std::vector<std::uint32_t> beyond(std::uint32_t last, PropagationDirection direction) const
+    {
+      std::vector<std::uint32_t> out;
+      if (last >= rows.size()) {
+        return out;
+      }
+      if (direction == PropagationDirection::kForward) {
+        for (std::uint32_t k = last + 1U; k < rows.size(); ++k) {
+          out.push_back(k);
+        }
+      } else {
+        for (std::uint32_t k = last; k-- > 0U;) {
+          out.push_back(k);
+        }
+      }
       return out;
     }
-    if (direction == PropagationDirection::kForward) {
-      for (std::uint32_t k = lastAt + 1U; k < size; ++k) {
-        out.push_back(k);
+  };
+  /// \a particle's path; its legs where it is of the class.
+  [[nodiscard]] OwnPath pathOf(std::uint64_t particle) const
+  {
+    const auto index = mIndex.find(particle);
+    return {.particle = particle, .rows = rowsOf(particle), .legs = index != mIndex.end() && timedAt(index->second) ? std::span<const std::uint8_t>{legsAt(index->second)} : std::span<const std::uint8_t>{}};
+  }
+  /// The path of the class particle all the rows of \a road carry, if there
+  /// is one.
+  [[nodiscard]] std::optional<OwnPath> pathOfRoad(std::span<const std::uint32_t> road) const
+  {
+    if (road.empty() || mTruth->rows[road[0]].count == 0U) {
+      return std::nullopt;
+    }
+    const auto particle = mTruth->rows[road[0]].particles[0];
+    if (!mIndex.contains(particle) || !std::ranges::all_of(road, [&](std::uint32_t row) { return mTruth->rows[row].carries(particle); })) {
+      return std::nullopt;
+    }
+    return pathOf(particle);
+  }
+  /// The own rows a walk at a row of the particle could still take, beyond it
+  /// in the walk's direction.
+  enum OwnBeyond : std::uint8_t { kBeyondFree,      ///< one free at the follow
+                                  kBeyondHeld,      ///< all held
+                                  kBeyondLaterLegs, ///< none, but others on later legs
+                                  kBeyondNone };
+  /// `OwnBeyond` of \a particle at the step from the row \a from that took
+  /// \a taken, another's row. Where \a from is the particle's and its rows
+  /// are timed, the rows beyond it in the path order count, those on its leg
+  /// the ones the walk could take; else the rows further from the particle's
+  /// vertex than \a taken (outward, inward nearer).
+  [[nodiscard]] OwnBeyond ownBeyond(std::uint64_t particle, std::uint32_t from, std::uint32_t taken, PropagationDirection direction) const
+  {
+    const auto path = pathOf(particle);
+    const auto last = path.placeOf(from);
+    std::vector<std::uint32_t> beyond;
+    bool laterLegs = false;
+    if (const auto leg = path.legAt(last); leg >= 0) {
+      for (const auto k : path.beyond(last, direction)) {
+        if (path.legAt(k) == leg) {
+          beyond.push_back(path.rows[k]);
+        } else {
+          laterLegs = true;
+        }
       }
     } else {
-      for (std::uint32_t k = lastAt; k-- > 0U;) {
-        out.push_back(k);
-      }
+      const auto distance = distanceFromVertex(mTruth->particles.find(particle));
+      const double here = distance(taken);
+      std::ranges::copy_if(path.rows, std::back_inserter(beyond), [&](std::uint32_t row) { return direction == PropagationDirection::kForward ? distance(row) > here : distance(row) < here; });
     }
-    return out;
+    if (beyond.empty()) {
+      return laterLegs ? kBeyondLaterLegs : kBeyondNone;
+    }
+    return std::ranges::any_of(beyond, [&](std::uint32_t row) { return freeAtFollow(row); }) ? kBeyondFree : kBeyondHeld;
+  }
+  /// Whether the iteration's follow could take \a row.
+  [[nodiscard]] bool freeAtFollow(std::uint32_t row) const { return row < mFollowUsedNow.size() && mFollowUsedNow[row] == kFree; }
+  /// The first of \a path's rows beyond the place \a last on \a layer and
+  /// the leg of \a last; kNoRow without.
+  [[nodiscard]] std::uint32_t nextOwnOn(const OwnPath& path, std::uint32_t last, PropagationDirection direction, LayerID layer) const
+  {
+    const auto beyond = path.beyond(last, direction);
+    const auto at = std::ranges::find_if(beyond, [&](std::uint32_t k) { return mTruth->rows[path.rows[k]].layer == layer && path.legAt(k) == path.legAt(last); });
+    return at == beyond.end() ? kNoRow : path.rows[*at];
   }
   /// A followed road for `clutterStudy`: its walks, the outward one first as
   /// the follow runs them (either may be absent), and its rows.
@@ -5788,29 +5483,26 @@ class CompleteAnatomy
     bool walked = false;
   };
 
-  /// Each layer's rows' time boxes and its sensors' area, as the follow's
-  /// rate reads them (`follow::fillLayerOccupancy`); made once per timeframe.
-  void layerOccupancy(const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry)
+  /// The walks of a kept track's \a replay, and those of the iteration's
+  /// dropped records appended to \a walks.
+  [[nodiscard]] static ClutterWalks walksOf(const Replay& replay, const char* population)
   {
-    if (!mOccupancyOffsets.empty()) {
-      return;
-    }
-    mOccupancyOffsets.assign(kLayers + 1U, 0U);
-    mOccupancyLower.assign(frame.size(), 0U);
-    mOccupancyUpper.assign(frame.size(), 0U);
-    follow::fillLayerOccupancy(frame, geometry, std::span{mOccupancyOffsets}, std::span{mOccupancyLower}, std::span{mOccupancyUpper}, [](std::uint32_t count, const auto& body) {
-      for (std::uint32_t layer = 0; layer < count; ++layer) {
-        body(layer);
-      }
-    });
-    mLayerAreas = follow::layerAreas(geometry);
+    return {.outward = replay.outward.empty() ? nullptr : &replay.outward.front(), .inward = &replay, .road = replay.road, .roadCount = replay.roadCount, .population = population};
   }
+  void appendDroppedWalks(std::vector<ClutterWalks>& walks) const
+  {
+    for (const auto& dropped : mDroppedWalks) {
+      if (dropped.walked) {
+        walks.push_back({.outward = &dropped.outward, .inward = &dropped.inward, .road = dropped.road, .roadCount = dropped.roadCount, .population = "dropped"});
+      }
+    }
+  }
+
   /// \a layer's rows \a window's time test lets through over the layer's
   /// sensors' area [1/cm2]: the follow's own (`follow::layerDensity`).
   [[nodiscard]] double layerDensity(LayerID layer, const CandidateWindow& window) const
   {
-    const follow::LayerOccupancy occupancy{.offsets = mOccupancyOffsets.data(), .lower = mOccupancyLower.data(), .upper = mOccupancyUpper.data(), .area = mLayerAreas.data()};
-    return static_cast<double>(follow::layerDensity(occupancy, layer, window));
+    return static_cast<double>(follow::layerDensity(mLayerRows->view(), layer, window)); // NOLINT(bugprone-unchecked-optional-access): made by the study that asks, or the one before it
   }
 
   /// The innovation of \a measurement against the prediction \a predicted
@@ -5851,54 +5543,33 @@ class CompleteAnatomy
   /// refitted from the step's state; the strangers within the gate against
   /// a uniform-density expectation, the held-out own row, the swaps -- per
   /// population, iteration, pT, walk and layers (`printClutter`).
-  template <typename Observation, typename Material>
-  void clutterStudy(const Observation& iteration, const std::vector<Replay>& replayed, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  template <typename Observation>
+  void clutterStudy(const Observation& iteration, const std::vector<Replay>& replayed, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     const auto gate = static_cast<double>(parameters.clusterChi2Max);
     auto edges = kClutterEdges;
     edges.back() = gate;
-    layerOccupancy(frame, geometry);
+    if (!mLayerRows) {
+      mLayerRows.emplace(frame, geometry);
+    }
     std::vector<ClutterWalks> walks;
     walks.reserve(replayed.size() + mDroppedWalks.size());
     for (const auto& replay : replayed) {
-      walks.push_back({
-        .outward = replay.outward.empty() ? nullptr : &replay.outward.front(),
-        .inward = &replay,
-        .road = replay.road,
-        .roadCount = replay.roadCount,
-        .population = "kept",
-      });
+      walks.push_back(walksOf(replay, "kept"));
     }
-    for (const auto& dropped : mDroppedWalks) {
-      if (dropped.walked) {
-        walks.push_back({.outward = &dropped.outward, .inward = &dropped.inward, .road = dropped.road, .roadCount = dropped.roadCount, .population = "dropped"});
-      }
-    }
+    appendDroppedWalks(walks);
     std::mutex merge;
     o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(walks.size()), 64, [&](std::uint32_t a, std::uint32_t b) {
       std::map<std::string, ClutterTally> local;
       for (std::uint32_t element = a; element < b; ++element) {
         const auto& followed = walks[element];
-        if (followed.roadCount == 0U) {
-          continue;
-        }
         const std::span<const std::uint32_t> road{followed.road.index, followed.roadCount};
-        if (mTruth->rows[road[0]].count == 0U) {
+        const auto path = pathOfRoad(road); // the class's particles: their rows by leg
+        if (!path) {
           continue;
         }
-        const auto particle = mTruth->rows[road[0]].particles[0];
-        if (!std::ranges::all_of(road, [&](std::uint32_t row) { return mTruth->rows[row].carries(particle); })) {
-          continue;
-        }
-        const auto index = mIndex.find(particle);
-        if (index == mIndex.end()) {
-          continue; // the class's particles: their rows by leg
-        }
-        const auto& own = rowsOf(particle);
-        const bool timed = timedAt(index->second);
-        const auto positionOf = [&](std::uint32_t row) -> std::uint32_t { return static_cast<std::uint32_t>(std::ranges::find(own, row) - own.begin()); };
-        const auto legAt = [&](std::uint32_t k) -> std::int32_t { return !timed || k >= own.size() ? -1 : static_cast<std::int32_t>(legsAt(index->second)[k]); };
-        const auto legOf = [&](std::uint32_t row) -> std::int32_t { return legAt(positionOf(row)); };
+        const auto particle = path->particle;
+        const auto legOf = [&](std::uint32_t row) { return path->legAt(path->placeOf(row)); };
         const std::string ptName = kPathPtNames[pathPtBin(particle)];
         bool clean = true;
         std::uint32_t last = road.back();
@@ -5910,14 +5581,11 @@ class CompleteAnatomy
               return;
             }
             const std::int32_t coreLeg = legOf(last);
-            const std::uint32_t lastAt = positionOf(last);
+            const std::uint32_t lastAt = path->placeOf(last);
             for (const auto& target : step.targets) {
               auto& tally = local[std::format("{} | {} | {} | {} | {} | core {}", followed.population, iteration.iteration, ptName, direction == PropagationDirection::kForward ? "outward" : "inward", layerGroupOf(target.layer, parameters), std::min<std::uint32_t>(core, 9U))];
               ++tally.targets;
               const double boxArea = windowArea(parameters, target.layer, target.window);
-              // The window's material, which its candidates take.
-              detail::StepMaterial traversed;
-              const bool windowed = follow::windowMaterial(propagator, parameters, geometry, material, step.state, step.factors, target.layer, direction, traversed);
               struct Seen {
                 std::uint32_t row;
                 double chi2;
@@ -5933,18 +5601,11 @@ class CompleteAnatomy
                 if (!spatiallyCompatible(target.window, measurement.phi, secondCoordinate<Det>(target.layer, measurement.r, measurement.z))) {
                   continue;
                 }
-                const auto at = measurementAt(frame.measurements(), candidate.row);
-                BoundTrackState predicted;
-                CovarianceFactors factors;
-                if (!windowed || !follow::transportCandidate(propagator, geometry, detail::GivenMaterial{traversed}, geometry.planeOf(at), direction, step.state, step.factors, predicted, factors)) {
+                const auto [valid, chi2, stepSqrtDet] = oneStep(candidate.row, step.state, step.factors, direction, parameters, frame, geometry, propagator);
+                if (!valid) {
                   continue;
                 }
-                covarianceFromFactors(factors, predicted.cov);
-                const auto [chi2, det] = innovation(predicted, at);
-                if (!(det > 0.)) {
-                  continue;
-                }
-                inBox.push_back({.row = candidate.row, .chi2 = chi2, .sqrtDet = std::sqrt(det), .outcome = candidate.outcome});
+                inBox.push_back({.row = candidate.row, .chi2 = chi2, .sqrtDet = stepSqrtDet, .outcome = candidate.outcome});
                 if (candidate.outcome == StepOutcome::kPasses || candidate.outcome == StepOutcome::kChi2) {
                   const auto production = static_cast<double>(candidate.chi2);
                   const double relative = std::abs(chi2 - production) / std::max(production, 1e-6);
@@ -5982,10 +5643,9 @@ class CompleteAnatomy
                 bool otherLegHere = false;
                 bool sameLegBeyond = false;
                 bool laterLegs = false;
-                const auto beyond = positionsBeyond(lastAt, static_cast<std::uint32_t>(own.size()), direction);
-                for (const auto k : beyond) {
-                  const bool here = mTruth->rows[own[k]].layer == target.layer;
-                  const bool sameLeg = legAt(k) == coreLeg;
+                for (const auto k : path->beyond(lastAt, direction)) {
+                  const bool here = mTruth->rows[path->rows[k]].layer == target.layer;
+                  const bool sameLeg = path->legAt(k) == coreLeg;
                   sameLegHere = sameLegHere || (here && sameLeg);
                   otherLegHere = otherLegHere || (here && !sameLeg);
                   sameLegBeyond = sameLegBeyond || sameLeg;
@@ -5995,13 +5655,7 @@ class CompleteAnatomy
                 auto& counts = tally.noOwn[why];
                 ++counts[0];
                 if (why == kNoOwnOutside) {
-                  std::uint32_t mine = kNoRow;
-                  for (const auto k : beyond) {
-                    if (mTruth->rows[own[k]].layer == target.layer && legAt(k) == coreLeg) {
-                      mine = own[k];
-                      break;
-                    }
-                  }
+                  const auto mine = nextOwnOn(*path, lastAt, direction, target.layer);
                   const auto visited = std::ranges::find(step.candidates, mine, &Candidate::row);
                   std::uint32_t miss = 0U;
                   if (visited != step.candidates.end()) {
@@ -6024,31 +5678,28 @@ class CompleteAnatomy
               }
               sqrtDet /= static_cast<double>(inBox.size());
               const double ellipse = kPi<double> * gate * sqrtDet;
-              if (boxArea > 1.25 * ellipse) {
+              const auto outside = static_cast<std::uint32_t>(std::ranges::count_if(inBox, [&](const Seen& one) { return one.chi2 > gate && !mTruth->rows[one.row].carries(particle); }));
+              if (const auto rho = clutterRho(boxArea, ellipse, outside, 0.); rho) {
                 // The measured targets: the strangers seen and expected on the same ones.
                 ++tally.measured;
                 tally.sqrtDetV += sqrtDet;
-                std::uint32_t outside = 0U;
                 bool stranger = false;
                 for (const auto& one : inBox) {
-                  const auto line = lineage(one.row);
-                  const bool ownRow = line <= kLineOwnOtherLeg;
                   if (one.chi2 > gate) {
-                    outside += ownRow ? 0U : 1U;
                     continue;
                   }
-                  stranger = stranger || !ownRow;
+                  const auto line = lineage(one.row);
+                  stranger = stranger || line > kLineOwnOtherLeg;
                   for (std::uint32_t e = 0; e < edges.size(); ++e) {
                     tally.seen[line][e] += one.chi2 <= edges[e] ? 1U : 0U;
                   }
                 }
-                const double rho = static_cast<double>(outside) / (boxArea - ellipse);
                 for (std::uint32_t e = 0; e < edges.size(); ++e) {
-                  tally.expected[e] += rho * kPi<double> * edges[e] * sqrtDet;
+                  tally.expected[e] += *rho * kPi<double> * edges[e] * sqrtDet;
                 }
                 tally.expectedLayer += layerDensity(target.layer, target.window) * ellipse;
                 tally.anyStrangerInGate += stranger ? 1U : 0U;
-                tally.anyPredicted += 1. - std::exp(-rho * ellipse);
+                tally.anyPredicted += 1. - std::exp(-*rho * ellipse);
                 if (heldOut != kNoRow) {
                   ++tally.ownInBox;
                   for (std::uint32_t e = 0; e < edges.size(); ++e) {
@@ -6105,46 +5756,7 @@ class CompleteAnatomy
       }
       const std::scoped_lock lock(merge);
       for (const auto& [key, one] : local) {
-        auto& sum = mClutter[key];
-        sum.targets += one.targets;
-        sum.empty += one.empty;
-        sum.measured += one.measured;
-        sum.ownInBox += one.ownInBox;
-        sum.anyStrangerInGate += one.anyStrangerInGate;
-        sum.anyPredicted += one.anyPredicted;
-        sum.sqrtDetV += one.sqrtDetV;
-        sum.expectedLayer += one.expectedLayer;
-        for (std::uint32_t w = 0; w < 3U; ++w) {
-          sum.outsideWhy[w] += one.outsideWhy[w];
-        }
-        for (std::uint32_t e = 0; e < edges.size(); ++e) {
-          sum.expected[e] += one.expected[e];
-          sum.ownSeen[e] += one.ownSeen[e];
-          for (std::uint32_t l = 0; l < kLineages; ++l) {
-            sum.seen[l][e] += one.seen[l][e];
-          }
-        }
-        for (std::uint32_t r = 0; r < kNoOwnReasons; ++r) {
-          for (std::uint32_t c = 0; c < 3U; ++c) {
-            sum.noOwn[r][c] += one.noOwn[r][c];
-          }
-        }
-        for (std::uint32_t h = 0; h < 2U; ++h) {
-          sum.swaps[0][h] += one.swaps[0][h];
-          sum.swaps[1][h] += one.swaps[1][h];
-          sum.swapsTakenLower[h] += one.swapsTakenLower[h];
-          sum.swapsEvidenceOwn[h] += one.swapsEvidenceOwn[h];
-        }
-        sum.swapsVolumeDecides += one.swapsVolumeDecides;
-        sum.ownOtherTaken += one.ownOtherTaken;
-        for (std::uint32_t g = 0; g < 2U; ++g) {
-          for (std::uint32_t r = 0; r < 2U; ++r) {
-            sum.versusGreedy[g][r] += one.versusGreedy[g][r];
-          }
-        }
-        for (std::uint32_t c = 0; c < sum.chi2Agreement.size(); ++c) {
-          sum.chi2Agreement[c] += one.chi2Agreement[c];
-        }
+        mClutter[key] += one;
       }
     });
   }
@@ -6222,14 +5834,12 @@ class CompleteAnatomy
                                  kDecideOwn,
                                  kDecideStop,
                                  kDecisions };
-  static constexpr std::array<const char*, kDecisions> kDecisionNames{"taken", "own", "stop"};
   enum OwnThere : std::uint8_t { kOwnAvailable,
                                  kOwnHeld,
                                  kOwnRefused,
                                  kOwnNotSeen,
                                  kOwnNone,
                                  kOwnTheres };
-  static constexpr std::array<const char*, kOwnTheres> kOwnThereNames{"passing", "held by a track", "refused (gate, update)", "not in the window", "none on the layer and leg"};
   struct DecisionTally {
     std::uint32_t events = 0U;
     std::array<std::uint32_t, kOwnTheres> own{};
@@ -6262,6 +5872,31 @@ class CompleteAnatomy
     std::uint32_t chainAgreesStep = 0U;
     std::uint32_t chains = 0U;
     std::array<std::uint32_t, 3> prefixInherited{};
+
+    DecisionTally& operator+=(const DecisionTally& one)
+    {
+      addTo(events, one.events);
+      addTo(own, one.own);
+      addTo(taken, one.taken);
+      addTo(stepLocal, one.stepLocal);
+      addTo(stepLayer, one.stepLayer);
+      addTo(reach, one.reach);
+      addTo(reachSum, one.reachSum);
+      addTo(refitTaken, one.refitTaken);
+      addTo(refitOwn, one.refitOwn);
+      addTo(ownChains, one.ownChains);
+      addTo(refitPrefix, one.refitPrefix);
+      addTo(prefixLong, one.prefixLong);
+      addTo(particleFound, one.particleFound);
+      addTo(strangerFound, one.strangerFound);
+      addTo(strangerParticles, one.strangerParticles);
+      addTo(chainChoice, one.chainChoice);
+      addTo(chainStable, one.chainStable);
+      addTo(chainAgreesStep, one.chainAgreesStep);
+      addTo(chains, one.chains);
+      addTo(prefixInherited, one.prefixInherited);
+      return *this;
+    }
   };
 
   /// The evidence of \a rows: the outward filter
@@ -6287,8 +5922,7 @@ class CompleteAnatomy
     }
   }
 
-  template <typename Material>
-  [[nodiscard]] double chainEvidence(const std::vector<std::uint32_t>& rows, double scale, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator, std::vector<double>* running = nullptr) const
+  [[nodiscard]] double chainEvidence(const std::vector<std::uint32_t>& rows, double scale, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, std::vector<double>* running = nullptr) const
   {
     const auto nan = std::numeric_limits<double>::quiet_NaN();
     const auto n = static_cast<std::int32_t>(rows.size());
@@ -6314,7 +5948,7 @@ class CompleteAnatomy
       if (k > 0) {
         BoundTrackState next;
         CovarianceFactors nextFactors;
-        if (!follow::transportCandidate(propagator, geometry, material, geometry.planeOf(measurement), PropagationDirection::kForward, state, factors, next, nextFactors)) {
+        if (!follow::transportCandidate(propagator, geometry, detail::LinkSteps{}, geometry.planeOf(measurement), PropagationDirection::kForward, state, factors, next, nextFactors)) {
           return nan;
         }
         state = next;
@@ -6397,65 +6031,19 @@ class CompleteAnatomy
   /// \a beamLine the prediction is first updated with the beam line
   /// (`updateWithBeamLine`, the scattering between the beam and the row): the row
   /// against the beam line as the walk's reference. Without
-  /// it also |V| as the follow's end decisions have it, the product of the
-  /// update's float innovations, and from the carried factors in double
-  /// (the variant's quantity against its oracle).
+  /// it the row against the state.
   struct OneStep {
     bool valid = false;
     double chi2 = 0.;
     double sqrtDet = 0.;
-    double floatDet = -1.;
-    double factorDet = -1.;
   };
-  /// The window's clutter beyond the nominal gate; callers choose which
-  /// rows to exclude and the value for an area too small to measure it.
-  template <typename Material, typename Skip>
-  [[nodiscard]] double windowRho(const IterationParameters<Det>& parameters, const Step& step, LayerID layer, const CandidateWindow& window, double gate, double sqrtDet, PropagationDirection direction, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator, const Skip& skip, double missing) const
-  {
-    const double boxArea = windowArea(parameters, layer, window);
-    std::uint32_t outside = 0U;
-    for (const auto& candidate : step.candidates) {
-      if (candidate.layer != layer || skip(candidate.row)) {
-        continue;
-      }
-      const auto one = oneStep(candidate.row, step.state, step.factors, direction, parameters, frame, geometry, material, propagator);
-      const auto measurement = frame.measurement(candidate.row);
-      outside += one.valid && one.chi2 > gate && spatiallyCompatible(window, measurement.phi, secondCoordinate<Det>(layer, measurement.r, measurement.z)) ? 1U : 0U;
-    }
-    const double ellipse = kPi<double> * gate * sqrtDet;
-    return boxArea > 1.25 * ellipse ? std::max(static_cast<double>(outside), 0.5) / (boxArea - ellipse) : missing;
-  }
-
-  template <typename Material>
-  [[nodiscard]] OneStep oneStep(std::uint32_t row, const BoundTrackState& state, const CovarianceFactors& factors, PropagationDirection direction, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator, const IterationParameters<Det>* beamLine = nullptr) const
+  [[nodiscard]] static OneStep oneStep(std::uint32_t row, const BoundTrackState& state, const CovarianceFactors& factors, PropagationDirection direction, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, const IterationParameters<Det>* beamLine = nullptr)
   {
     const auto measurement = measurementAt(frame.measurements(), row);
     BoundTrackState predicted;
     CovarianceFactors carried;
-    if (!followStepTo(propagator, parameters, geometry, material, state, factors, geometry.planeOf(measurement), direction, predicted, carried)) {
+    if (!followStepTo(propagator, parameters, geometry, state, factors, geometry.planeOf(measurement), direction, predicted, carried)) {
       return {};
-    }
-    double floatDet = -1.;
-    double factorDet = -1.;
-    if (beamLine == nullptr) {
-      BoundTrackState updated = predicted;
-      CovarianceFactors updatedFactors = carried;
-      Scalar determinant = 0.F;
-      static_cast<void>(updateWithMeasurement<true>(updated, updatedFactors, measurement, &determinant));
-      floatDet = static_cast<double>(determinant);
-      const auto covariance = [&](std::uint32_t i, std::uint32_t j) {
-        double sum = 0.;
-        for (std::uint32_t k = std::max(i, j); k < kNBoundParams; ++k) {
-          const double ui = k == i ? 1. : static_cast<double>(carried.upper[o2::gtrk::detail::strictUpperIndex(i, k)]);
-          const double uj = k == j ? 1. : static_cast<double>(carried.upper[o2::gtrk::detail::strictUpperIndex(j, k)]);
-          sum += ui * static_cast<double>(carried.diagonal[k]) * uj;
-        }
-        return sum;
-      };
-      const double w00 = covariance(kLoc0, kLoc0) + static_cast<double>(measurement.varLoc0);
-      const double w11 = covariance(kLoc1, kLoc1) + static_cast<double>(measurement.varLoc1);
-      const double w01 = covariance(kLoc0, kLoc1) + static_cast<double>(measurement.covLoc01);
-      factorDet = (w00 * w11) - (w01 * w01);
     }
     covarianceFromFactors(carried, predicted.cov);
     if (beamLine != nullptr && !updateWithBeamLine(propagator, *beamLine, geometry.planeOf(measurement), pairPointAt(frame.measurements(), row), predicted).ok) {
@@ -6465,11 +6053,67 @@ class CompleteAnatomy
     if (!(det > 0.)) {
       return {};
     }
-    return {.valid = true, .chi2 = chi2, .sqrtDet = std::sqrt(det), .floatDet = floatDet, .factorDet = factorDet};
+    return {.valid = true, .chi2 = chi2, .sqrtDet = std::sqrt(det)};
   }
 
-  template <typename Observation, typename Material>
-  void decisionStudy(const Observation& iteration, const std::vector<Replay>& replayed, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator, const std::unordered_map<std::uint64_t, std::uint32_t>& goodTrack)
+  /// |V| of that update as the follow's end decisions have it, the product of
+  /// the update's float innovations, and from the carried factors in double
+  /// (the variant's quantity against its oracle); -1 where the step fails.
+  [[nodiscard]] static std::pair<double, double> stepDeterminants(std::uint32_t row, const BoundTrackState& state, const CovarianceFactors& factors, PropagationDirection direction, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
+  {
+    const auto measurement = measurementAt(frame.measurements(), row);
+    BoundTrackState predicted;
+    CovarianceFactors carried;
+    if (!followStepTo(propagator, parameters, geometry, state, factors, geometry.planeOf(measurement), direction, predicted, carried)) {
+      return {-1., -1.};
+    }
+    BoundTrackState updated = predicted;
+    CovarianceFactors updatedFactors = carried;
+    Scalar determinant = 0.F;
+    static_cast<void>(updateWithMeasurement<true>(updated, updatedFactors, measurement, &determinant));
+    const auto covariance = [&](std::uint32_t i, std::uint32_t j) {
+      double sum = 0.;
+      for (std::uint32_t k = std::max(i, j); k < kNBoundParams; ++k) {
+        const double ui = k == i ? 1. : static_cast<double>(carried.upper[o2::gtrk::detail::strictUpperIndex(i, k)]);
+        const double uj = k == j ? 1. : static_cast<double>(carried.upper[o2::gtrk::detail::strictUpperIndex(j, k)]);
+        sum += ui * static_cast<double>(carried.diagonal[k]) * uj;
+      }
+      return sum;
+    };
+    const double w00 = covariance(kLoc0, kLoc0) + static_cast<double>(measurement.varLoc0);
+    const double w11 = covariance(kLoc1, kLoc1) + static_cast<double>(measurement.varLoc1);
+    const double w01 = covariance(kLoc0, kLoc1) + static_cast<double>(measurement.covLoc01);
+    return {static_cast<double>(determinant), (w00 * w11) - (w01 * w01)};
+  }
+
+  /// The density [1/cm2] of a window's rows beyond the gate, \a outside of
+  /// them on its \a boxArea less the gate's \a ellipse, none where that is
+  /// too small to measure it. \a least is the fewest rows it counts: half a
+  /// row where the density's logarithm is taken, 0 for an expectation.
+  [[nodiscard]] static std::optional<double> clutterRho(double boxArea, double ellipse, std::uint32_t outside, double least)
+  {
+    return boxArea > 1.25 * ellipse ? std::optional{std::max(static_cast<double>(outside), least) / (boxArea - ellipse)} : std::nullopt;
+  }
+
+  /// That density for the window \a step has on \a layer, without the rows
+  /// \a skip picks, for its logarithm.
+  template <typename Skip>
+  [[nodiscard]] static std::optional<double> windowRho(const Step& step, LayerID layer, const CandidateWindow& window, double gate, double sqrtDet, PropagationDirection direction, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, const Skip& skip)
+  {
+    std::uint32_t outside = 0U;
+    for (const auto& candidate : step.candidates) {
+      if (candidate.layer != layer || skip(candidate.row)) {
+        continue;
+      }
+      const auto one = oneStep(candidate.row, step.state, step.factors, direction, parameters, frame, geometry, propagator);
+      const auto measurement = frame.measurement(candidate.row);
+      outside += one.valid && one.chi2 > gate && spatiallyCompatible(window, measurement.phi, secondCoordinate<Det>(layer, measurement.r, measurement.z)) ? 1U : 0U;
+    }
+    return clutterRho(windowArea(parameters, layer, window), kPi<double> * gate * sqrtDet, outside, 0.5);
+  }
+
+  template <typename Observation>
+  void decisionStudy(const Observation& iteration, const std::vector<Replay>& replayed, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, const std::unordered_map<std::uint64_t, std::uint32_t>& goodTrack)
   {
     const auto gate = static_cast<double>(parameters.clusterChi2Max);
     const auto view = iteration.tracks->view();
@@ -6487,38 +6131,21 @@ class CompleteAnatomy
         wrong += mTruth->rows[view.clusters[track].index[i]].carries(particle) ? 0U : 1U;
       }
       if (wrong == 1U) {
-        walks.push_back({
-          .outward = replay.outward.empty() ? nullptr : &replay.outward.front(),
-          .inward = &replay,
-          .road = replay.road,
-          .roadCount = replay.roadCount,
-          .population = "kept, one wrong row",
-        });
+        walks.push_back(walksOf(replay, "kept, one wrong row"));
       }
     }
-    for (const auto& dropped : mDroppedWalks) {
-      if (dropped.walked) {
-        walks.push_back({.outward = &dropped.outward, .inward = &dropped.inward, .road = dropped.road, .roadCount = dropped.roadCount, .population = "dropped"});
-      }
-    }
+    appendDroppedWalks(walks);
     std::mutex merge;
     o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(walks.size()), 16, [&](std::uint32_t a, std::uint32_t b) {
       std::map<std::string, DecisionTally> local;
       for (std::uint32_t element = a; element < b; ++element) {
         const auto& followed = walks[element];
         const std::span<const std::uint32_t> road{followed.road.index, followed.roadCount};
-        const auto particle = mTruth->rows[road[0]].particles[0];
-        if (!std::ranges::all_of(road, [&](std::uint32_t row) { return mTruth->rows[row].carries(particle); })) {
+        const auto path = pathOfRoad(road);
+        if (!path) {
           continue;
         }
-        const auto index = mIndex.find(particle);
-        if (index == mIndex.end()) {
-          continue;
-        }
-        const auto& own = rowsOf(particle);
-        const bool timed = timedAt(index->second);
-        const auto positionOf = [&](std::uint32_t row) -> std::uint32_t { return static_cast<std::uint32_t>(std::ranges::find(own, row) - own.begin()); };
-        const auto legAt = [&](std::uint32_t k) -> std::int32_t { return !timed || k >= own.size() ? -1 : static_cast<std::int32_t>(legsAt(index->second)[k]); };
+        const auto particle = path->particle;
         // The first wrong row: the outward walk first, as the follow runs.
         const Step* at = nullptr;
         PropagationDirection direction = PropagationDirection::kForward;
@@ -6552,16 +6179,8 @@ class CompleteAnatomy
           continue;
         }
         const std::uint32_t last = direction == PropagationDirection::kForward ? (outwardTaken.empty() ? road.back() : outwardTaken.back()) : (inwardTaken.empty() ? road.front() : inwardTaken.back());
-        const std::uint32_t lastAt = positionOf(last);
-        const std::int32_t coreLeg = legAt(lastAt);
         // The particle's own row on the layer and leg, beyond the core's last.
-        std::uint32_t mine = kNoRow;
-        for (const auto k : positionsBeyond(lastAt, static_cast<std::uint32_t>(own.size()), direction)) {
-          if (mTruth->rows[own[k]].layer == layer && legAt(k) == coreLeg) {
-            mine = own[k];
-            break;
-          }
-        }
+        const auto mine = nextOwnOn(*path, path->placeOf(last), direction, layer);
         auto& tally = local[std::format("{} | {} | {} | {} | {}", followed.population, iteration.iteration, kPathPtNames[pathPtBin(particle)], direction == PropagationDirection::kForward ? "outward" : "inward", layerGroupOf(layer, parameters))];
         ++tally.events;
         ++tally.taken[lineageOf(particle, step.choice)];
@@ -6572,26 +6191,17 @@ class CompleteAnatomy
         }
         ++tally.own[there];
         // T and O from the step's state.
-        struct Alternative {
-          bool valid = false;
-          double chi2 = 0.;
-          double sqrtDet = 0.;
-        };
-        const auto alternative = [&](std::uint32_t row) {
-          const auto one = row == kNoRow ? OneStep{} : oneStep(row, step.state, step.factors, direction, parameters, frame, geometry, material, propagator);
-          return Alternative{.valid = one.valid, .chi2 = one.chi2, .sqrtDet = one.sqrtDet};
-        };
-        const auto taken = alternative(step.choice);
-        const auto ownAlt = there == kOwnNone || there == kOwnNotSeen ? Alternative{} : alternative(mine);
+        const auto taken = oneStep(step.choice, step.state, step.factors, direction, parameters, frame, geometry, propagator);
+        const auto ownAlt = there == kOwnNone || there == kOwnNotSeen ? OneStep{} : oneStep(mine, step.state, step.factors, direction, parameters, frame, geometry, propagator);
         // rho: the window's rows beyond the gate (the clutter test's), and the layer's.
         const auto& window = target->window;
-        const double rhoLocal = windowRho(parameters, step, layer, window, gate, taken.valid ? taken.sqrtDet : 0., direction, frame, geometry, material, propagator, [&](std::uint32_t row) { return mTruth->rows[row].carries(particle); }, std::numeric_limits<double>::quiet_NaN());
+        const double rhoLocal = windowRho(step, layer, window, gate, taken.valid ? taken.sqrtDet : 0., direction, parameters, frame, geometry, propagator, [&](std::uint32_t row) { return mTruth->rows[row].carries(particle); }).value_or(std::numeric_limits<double>::quiet_NaN());
         const double rhoLayer = std::max(layerDensity(layer, window), 1e-12);
         const double p = reachChance(parameters, step.state, step.factors, layer, window, direction, geometry, propagator, step.choice);
         tally.reachSum += p;
         ++tally.reach[p < 0.25 ? 0U : (p < 0.5 ? 1U : (p < 0.9 ? 2U : 3U))];
         const double odds = std::log(p / (1. - p));
-        const auto logG = [](const Alternative& one) { return (-0.5 * one.chi2) - std::log(one.sqrtDet) - std::log(kTwoPi<double>); };
+        const auto logG = [](const OneStep& one) { return (-0.5 * one.chi2) - std::log(one.sqrtDet) - std::log(kTwoPi<double>); };
         const auto choose = [&](double rho) {
           std::array<double, kDecisions> score{-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(), 0.};
           if (taken.valid) {
@@ -6611,23 +6221,15 @@ class CompleteAnatomy
         // The chains, in the fit's order: the inward rows innermost first, the
         // road, the outward rows.
         const auto chainWith = [&](std::uint32_t extra) {
-          std::vector<std::uint32_t> rows;
-          std::vector<std::uint32_t> inward = inwardTaken;
-          if (direction == PropagationDirection::kBackward && extra != kNoRow) {
-            inward.push_back(extra);
+          auto inward = inwardTaken;
+          auto outward = outwardTaken;
+          if (extra != kNoRow) {
+            (direction == PropagationDirection::kForward ? outward : inward).push_back(extra);
           }
-          for (auto k = inward.size(); k-- > 0U;) {
-            rows.push_back(inward[k]);
-          }
-          rows.insert(rows.end(), road.begin(), road.end());
-          rows.insert(rows.end(), outwardTaken.begin(), outwardTaken.end());
-          if (direction == PropagationDirection::kForward && extra != kNoRow) {
-            rows.push_back(extra);
-          }
-          return rows;
+          return followedChain(inward, road, outward);
         };
         const auto accepted = [&](const std::vector<std::uint32_t>& rows) {
-          const auto fit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = rows.data()}, static_cast<std::int32_t>(rows.size()), kinkBudget(parameters));
+          const auto fit = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = rows.data()}, static_cast<std::int32_t>(rows.size()), kinkBudget(parameters));
           return passesRoadChi2(parameters, fit);
         };
         const auto withTaken = chainWith(step.choice);
@@ -6660,14 +6262,14 @@ class CompleteAnatomy
           double alone = std::numeric_limits<double>::quiet_NaN();
           for (std::uint32_t s = 0; s < 3U; ++s) {
             const double scale = s == 0U ? 1. : (s == 1U ? 10. : 100.);
-            const double takenEvidence = chainEvidence(withTaken, scale, frame, geometry, material, propagator, s == 0U ? &running : nullptr);
-            const double stopEvidence = chainEvidence(prefix, scale, frame, geometry, material, propagator, s == 0U ? &prefixRunning : nullptr);
+            const double takenEvidence = chainEvidence(withTaken, scale, frame, geometry, propagator, s == 0U ? &running : nullptr);
+            const double stopEvidence = chainEvidence(prefix, scale, frame, geometry, propagator, s == 0U ? &prefixRunning : nullptr);
             if (s == 0U) {
               withTakenEvidence = takenEvidence;
               alone = stopEvidence;
             }
             score[s][kDecideTaken] = takenEvidence - std::log(rhoLocal) + std::log(p);
-            score[s][kDecideOwn] = ownAlt.valid ? chainEvidence(withOwn, scale, frame, geometry, material, propagator) - std::log(rhoLocal) + std::log(p) : -std::numeric_limits<double>::infinity();
+            score[s][kDecideOwn] = ownAlt.valid ? chainEvidence(withOwn, scale, frame, geometry, propagator) - std::log(rhoLocal) + std::log(p) : -std::numeric_limits<double>::infinity();
             score[s][kDecideStop] = stopEvidence + std::log(1. - p);
             usable = usable && std::isfinite(score[s][kDecideTaken]) && std::isfinite(score[s][kDecideStop]) && (!ownAlt.valid || std::isfinite(score[s][kDecideOwn]));
           }
@@ -6691,39 +6293,7 @@ class CompleteAnatomy
       }
       const std::scoped_lock lock(merge);
       for (const auto& [key, one] : local) {
-        auto& sum = mDecisions[key];
-        sum.events += one.events;
-        sum.reachSum += one.reachSum;
-        sum.refitTaken += one.refitTaken;
-        sum.refitOwn += one.refitOwn;
-        sum.ownChains += one.ownChains;
-        sum.refitPrefix += one.refitPrefix;
-        sum.prefixLong += one.prefixLong;
-        sum.particleFound += one.particleFound;
-        sum.strangerFound += one.strangerFound;
-        sum.strangerParticles += one.strangerParticles;
-        sum.chainAgreesStep += one.chainAgreesStep;
-        sum.chains += one.chains;
-        for (std::uint32_t i = 0; i < kOwnTheres; ++i) {
-          sum.own[i] += one.own[i];
-        }
-        for (std::uint32_t i = 0; i < kLineages; ++i) {
-          sum.taken[i] += one.taken[i];
-        }
-        for (std::uint32_t i = 0; i < kDecisions; ++i) {
-          sum.stepLocal[i] += one.stepLocal[i];
-          sum.stepLayer[i] += one.stepLayer[i];
-          sum.chainChoice[i] += one.chainChoice[i];
-        }
-        for (std::uint32_t i = 0; i < 4U; ++i) {
-          sum.reach[i] += one.reach[i];
-        }
-        for (std::uint32_t i = 0; i < 2U; ++i) {
-          sum.chainStable[i] += one.chainStable[i];
-        }
-        for (std::uint32_t i = 0; i < 3U; ++i) {
-          sum.prefixInherited[i] += one.prefixInherited[i];
-        }
+        mDecisions[key] += one;
       }
     });
   }
@@ -6747,9 +6317,7 @@ class CompleteAnatomy
       for (std::uint32_t i = 0; i < kOwnTheres; ++i) {
         text += std::format(" {}{}", t.own[i], i + 1U < kOwnTheres ? " /" : " |");
       }
-      for (std::uint32_t i = 0; i < kLineages; ++i) {
-        text += t.taken[i] != 0U ? std::format(" {} {};", kLineageNames[i], t.taken[i]) : std::string{};
-      }
+      text += filledBins(t.taken, [](std::uint32_t lineage) { return kLineageNames[lineage]; });
       text += std::format(
         " | {} / {} / {} / {} ({:.2f}) | {} / {} / {}; {} / {} / {} | {} / {} (of {}) / {} ({}) | {} / {} ({}) | {} / {} / {} (of {}), {} / {}, {} | "
         "{} / {} / {}",
@@ -6896,8 +6464,7 @@ class CompleteAnatomy
   }
 
   /// `FailedStep` of the refit \a fit of \a rows, failed.
-  template <typename Material>
-  [[nodiscard]] static FailedStep replayFailure(const std::vector<std::uint32_t>& rows, const TrackFitResult& fit, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  [[nodiscard]] static FailedStep replayFailure(const std::vector<std::uint32_t>& rows, const TrackFitResult& fit, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     FailedStep out;
     const auto n = static_cast<std::int32_t>(rows.size());
@@ -6936,7 +6503,7 @@ class CompleteAnatomy
       const auto measurement = chain[first];
       out.startMiss = std::hypot(seed.loc0() - measurement.loc0, seed.loc1() - measurement.loc1);
     }
-    const auto run = runRecorded(seed, rows, parameters, frame, geometry, material, propagator, direction, true);
+    const auto run = runRecorded(seed, rows, parameters, frame, geometry, propagator, direction, true);
     const std::int32_t previous = failed - increment;
     const BoundTrackState* before = nullptr;
     if (previous == first && failed != first) {
@@ -6964,8 +6531,8 @@ class CompleteAnatomy
   /// them, on the mask \a used as it found it; each
   /// track from the refit of its road, or with \a fromSnapshot from the
   /// previous iteration's track whole (followEarlier).
-  template <typename Observation, typename Proposals, typename Material>
-  [[nodiscard]] std::vector<Replay> replayExtension(const Observation& iteration, std::uint32_t first, std::uint32_t last, const Proposals& proposals, std::vector<std::uint8_t>& used, bool fromSnapshot, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  template <typename Observation, typename Proposals>
+  [[nodiscard]] std::vector<Replay> replayExtension(const Observation& iteration, std::uint32_t first, std::uint32_t last, const Proposals& proposals, std::vector<std::uint8_t>& used, bool fromSnapshot, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     const auto view = iteration.tracks->view();
     std::vector<Replay> replays(last - first);
@@ -6976,7 +6543,7 @@ class CompleteAnatomy
     // choice among passing rows and the end decisions on the last row's
     // density change which rows a walk takes. FollowEnd stays off: its end
     // states are the follow's own.
-    withFollowStage(iteration, parameters, frame, geometry, propagator, used.data(), mMaxWidthPS.data(), mCells.view(), first, [&](const auto& stage) {
+    withFollow(iteration, parameters, frame, geometry, propagator, used.data(), mMaxWidthPS.data(), mCells.view(), first, [&](const auto& refollow) {
       // Each track's walks on its own thread: the stage is read-only, the
       // replay is the track's.
       o2::gtrk::detail::parallelFor(*mArena, first, last, 256, [&](std::uint32_t a, std::uint32_t b) {
@@ -6996,16 +6563,9 @@ class CompleteAnatomy
             start = mSnapshot[track].state;
             outer = mSnapshot[track].outwardState;
           } else {
-            for (std::uint8_t i = 0; i < view.count[track]; ++i) {
-              const auto row = view.clusters[track].index[i];
-              const bool added = std::find(proposal.inward, proposal.inward + proposal.inwardCount, row) != proposal.inward + proposal.inwardCount || std::find(proposal.outward, proposal.outward + proposal.outwardCount, row) != proposal.outward + proposal.outwardCount;
-              if (!added) {
-                road.index[count++] = row;
-              }
-            }
-            for (std::uint32_t i = count; i < kMaxClusters; ++i) {
-              road.index[i] = kNoRow;
-            }
+            const auto rows = roadOf(std::span<const std::uint32_t>{view.clusters[track].index, view.count[track]}, &proposal);
+            road = paddedRoad<kMaxClusters>(rows);
+            count = static_cast<std::uint8_t>(rows.size());
             // The states the follow started from where the tracker kept them,
             // else the road's refit again.
             const auto element = track - first;
@@ -7013,7 +6573,7 @@ class CompleteAnatomy
               start = iteration.followStartInner[iteration.followKept[element]];
               outer = iteration.followStart[iteration.followKept[element]];
             } else {
-              const auto fit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = road.index}, static_cast<std::int32_t>(count), kinkBudget(parameters));
+              const auto fit = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = road.index}, static_cast<std::int32_t>(count), kinkBudget(parameters));
               if (fit.status != PropagationStatus::kOk) {
                 continue;
               }
@@ -7022,7 +6582,7 @@ class CompleteAnatomy
             }
           }
           Walk outward;
-          const auto walked = recordFollow(stage, start, outer, road, count, replay, outward);
+          const auto walked = recordFollow(refollow, start, outer, road, count, replay, outward);
           replay.road = road;
           replay.roadCount = count;
           replay.agrees = walked.inwardCount >= proposal.inwardCount && std::equal(proposal.inward, proposal.inward + proposal.inwardCount, walked.inward);
@@ -7070,33 +6630,20 @@ class CompleteAnatomy
       for (auto track = a; track < b; ++track) {
         auto& replay = replays[track - first];
         const std::uint32_t priority = last - track;
-        replay.kept = static_cast<std::uint32_t>(replay.raw.size());
-        for (std::uint32_t i = 0; i < replay.raw.size(); ++i) {
-          if (slots[replay.raw[i]] != priority) {
-            replay.kept = i;
-            break;
-          }
-        }
-        // The outward walk's bid the same way.
-        const auto& proposal = proposals[track - first];
+        // How many rows the bid leaves a walk: up to its first row lost.
+        const auto keptOf = [&](const std::vector<std::uint32_t>& rows) { return static_cast<std::uint32_t>(std::ranges::find_if(rows, [&](std::uint32_t row) { return slots[row] != priority; }) - rows.begin()); };
+        replay.kept = keptOf(replay.raw);
         for (auto& outward : replay.outward) {
-          outward.kept = static_cast<std::uint32_t>(outward.raw.size());
-          for (std::uint32_t i = 0; i < outward.raw.size(); ++i) {
-            if (slots[outward.raw[i]] != priority) {
-              outward.kept = i;
-              break;
-            }
-          }
+          outward.kept = keptOf(outward.raw);
         }
+        const auto& proposal = proposals[track - first];
         const std::uint32_t outwardKept = replay.outward.empty() ? proposal.outwardCount : replay.outward.front().kept;
         // The extended refit's acceptance (`follow::Refit`): the inward rows
-        // kept, the road, the outward rows kept.
+        // kept, the road, the outward rows kept; and the rows it leaves.
+        FollowProposal<kMaxClusters> left{};
         if (replay.kept + outwardKept != 0U) {
           std::vector<std::uint32_t> combined;
-          for (auto i = replay.kept; i-- > 0U;) {
-            combined.push_back(replay.raw[i]);
-          }
-          if (replay.outward.empty()) {
+          if (replay.outward.empty()) { // no walk replayed, inward neither
             for (std::uint8_t i = 0; i < view.count[track]; ++i) {
               const auto row = view.clusters[track].index[i];
               if (std::find(proposal.inward, proposal.inward + proposal.inwardCount, row) == proposal.inward + proposal.inwardCount) {
@@ -7104,9 +6651,7 @@ class CompleteAnatomy
               }
             }
           } else {
-            combined.insert(combined.end(), replay.road.index, replay.road.index + replay.roadCount);
-            const auto& outward = replay.outward.front().raw;
-            combined.insert(combined.end(), outward.begin(), outward.begin() + outwardKept);
+            combined = followedChain({replay.raw.data(), replay.kept}, {replay.road.index, replay.roadCount}, {replay.outward.front().raw.data(), outwardKept});
           }
           replay.refitRows = combined;
           replay.refitCount = static_cast<std::uint8_t>(std::min(static_cast<std::uint32_t>(combined.size()), kMaxClusters));
@@ -7119,22 +6664,13 @@ class CompleteAnatomy
               replay.refitIncrement[static_cast<std::uint32_t>(index)] = chi2;
             }
           };
-          const auto fit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = combined.data()}, static_cast<std::int32_t>(combined.size()), kinkBudget(parameters), increments);
+          const auto fit = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = combined.data()}, static_cast<std::int32_t>(combined.size()), kinkBudget(parameters), increments);
           if (fit.status != PropagationStatus::kOk) {
             replay.refit = kRefitFailedFit;
             replay.refitStatus = fit.status;
             replay.refitFailedPass = fit.failedPass;
             replay.refitFailedLayer = fit.failedMeasurement >= 0 && static_cast<std::uint16_t>(fit.failedMeasurement) < combined.size() ? mTruth->rows[combined[static_cast<std::uint16_t>(fit.failedMeasurement)]].layer : kInvalidLayerID;
-            replay.failedStep = replayFailure(combined, fit, parameters, frame, geometry, material, propagator);
-            for (auto kept = static_cast<std::int32_t>(outwardKept) - 1; kept >= 0 && !replay.outward.empty(); --kept) {
-              const auto size = combined.size() - (outwardKept - static_cast<std::uint32_t>(kept));
-              const auto trimmed = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = combined.data()}, static_cast<std::int32_t>(size), kinkBudget(parameters));
-              if (trimmed.status == PropagationStatus::kOk) {
-                replay.refitTrimmedKept = kept;
-                replay.refitTrimmedChi2 = passesRoadChi2(parameters, trimmed);
-                break;
-              }
-            }
+            replay.failedStep = replayFailure(combined, fit, parameters, frame, geometry, propagator);
           } else if (!passesRoadChi2(parameters, fit)) {
             replay.refit = kRefitAboveChi2;
           }
@@ -7142,16 +6678,25 @@ class CompleteAnatomy
             replay.refitChi2 = fit.chi2;
             replay.refitChi2Max = parameters.roadChi2MaxByNdf[fit.ndf];
           }
+          left.inwardCount = static_cast<std::uint8_t>(replay.kept);
+          left.outwardCount = static_cast<std::uint8_t>(outwardKept);
+          if (replay.refit != kRefitKept && replay.outward.empty()) {
+            left = {}; // no walk replayed: its road is not known
+          } else if (replay.refit != kRefitKept) {
+            std::copy_n(replay.raw.begin(), replay.kept, left.inward);
+            std::copy_n(replay.outward.front().raw.begin(), outwardKept, left.outward);
+            static_cast<void>(secondChance(replay.road.index, replay.roadCount, left, parameters, frame, geometry, propagator));
+          }
         }
+        replay.refitKept = left.inwardCount;
         for (auto& outward : replay.outward) {
+          outward.refitKept = left.outwardCount;
           outward.refit = replay.refit;
           outward.refitChi2 = replay.refitChi2;
           outward.refitChi2Max = replay.refitChi2Max;
           outward.refitStatus = replay.refitStatus;
           outward.refitFailedPass = replay.refitFailedPass;
           outward.refitFailedLayer = replay.refitFailedLayer;
-          outward.refitTrimmedKept = replay.refitTrimmedKept;
-          outward.refitTrimmedChi2 = replay.refitTrimmedChi2;
           outward.failedStep = replay.failedStep;
           outward.refitIncrement = replay.refitIncrement;
           outward.refitLayer = replay.refitLayer;
@@ -7159,14 +6704,14 @@ class CompleteAnatomy
         }
         // Fidelity: the rows the replay says the iteration kept are the ones it
         // kept.
-        const std::uint32_t replayKept = replay.refit == kRefitKept ? replay.kept : 0U;
+        const std::uint32_t replayKept = replay.refitKept;
         bool agrees = replayKept == proposal.inwardCount;
         for (std::uint32_t i = 0; agrees && i < replayKept; ++i) {
           agrees = replay.raw[i] == proposal.inward[i];
         }
         // A disagreement where the replay refuses the refit and the
         // iteration kept rows inward is one of its own.
-        faithful[track - first] = agrees ? kFaithful : (replay.refit != kRefitKept && proposal.inwardCount != 0U ? kRefusedKept : kUnfaithful);
+        faithful[track - first] = agrees ? kFaithful : (replay.refit != kRefitKept && replayKept == 0U && proposal.inwardCount != 0U ? kRefusedKept : kUnfaithful);
       }
     });
     if (mFidelity.size() <= iteration.iteration) {
@@ -7197,7 +6742,7 @@ class CompleteAnatomy
       }
     }
     if (!text.empty()) {
-      std::cout << "  the replayed follow against the iteration's, per iteration (not replayed: the refit's prefix second chance, its trim of an "
+      std::cout << "  the replayed follow against the iteration's, per iteration (not replayed: the trim of an "
                    "ambiguous last row, the crossing rule):"
                 << text << '\n';
     }
@@ -7359,8 +6904,7 @@ class CompleteAnatomy
   /// over the gate window's half-width (above 1: outside it on that axis);
   /// the azimuth's signed by the track's charge; the azimuth half-width
   /// along r phi [um].
-  template <typename Material>
-  [[nodiscard]] std::uint32_t windowAudit(const Step& step, std::uint32_t row, LayerID target, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator, PropagationDirection direction, std::array<float, 4>* offsets = nullptr) const
+  [[nodiscard]] std::uint32_t windowAudit(const Step& step, std::uint32_t row, LayerID target, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, PropagationDirection direction, std::array<float, 4>* offsets = nullptr) const
   {
     const auto nominal = predictLayerCrossing(propagator, parameters, geometry.planeOf(step.state), step.state, target, direction);
     if (nominal.status != PropagationStatus::kOk) {
@@ -7398,7 +6942,7 @@ class CompleteAnatomy
         .secondCentre = secondCentre,
         .secondHalfWidth = std::numeric_limits<Scalar>::infinity(),
       };
-      follow::predictedWindow(propagator, *scaled, geometry, material, step.state, step.factors, target, direction, nominal, window);
+      follow::predictedWindow(propagator, *scaled, geometry, detail::LinkSteps{}, step.state, step.factors, target, direction, nominal, window);
       if (ratios != nullptr) {
         const Scalar dPhi = toPMPiOf(point.phi - phiCentre);
         (*ratios)[0] = std::abs(dPhi) / window.phiHalfWidth;
@@ -7420,18 +6964,17 @@ class CompleteAnatomy
   /// over it), and the road's barrel rows and its other rows fitted alone,
   /// each where they make a road; binned by the particle's side, species and
   /// true kink.
-  template <typename Material>
-  void describeRefusedRoad(const study::ParticleTruth& particle, float kink, const std::vector<std::uint32_t>& road, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  void describeRefusedRoad(const study::ParticleTruth& particle, float kink, const std::vector<std::uint32_t>& road, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     const auto fitOf = [&](const std::vector<std::uint32_t>& rows) {
       if (rows.size() < 4U) {
         return std::string{"n/a"};
       }
-      const auto fit = fitRoad(parameters, propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = rows.data()}, static_cast<std::int32_t>(rows.size()));
+      const auto fit = fitRoad(parameters, propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = rows.data()}, static_cast<std::int32_t>(rows.size()));
       return std::string{fit.status == RoadFitStatus::kAccepted ? "passes" : (fit.status == RoadFitStatus::kRejected ? "chi2" : "propagation")};
     };
     const auto count = static_cast<std::uint32_t>(road.size());
-    const auto fit = fitRoad(parameters, propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = road.data()}, static_cast<std::int32_t>(count));
+    const auto fit = fitRoad(parameters, propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = road.data()}, static_cast<std::int32_t>(count));
     // Against the kink-free cut: a lower bound of the ratio to the cut the
     // fit applied, whose kink count a refused fit need not report.
     const double ratio = static_cast<double>(fit.chi2) / static_cast<double>(roadChi2Cut(parameters, propagator, count, 0U));
@@ -7449,8 +6992,7 @@ class CompleteAnatomy
   /// layers held by a fake or another particle's track, fewer of them than
   /// the iteration's chains reach (`minClusters`), or the road fit stage's
   /// refusal of them (`roadFitRefusal`, Validation.h, in the stage's order).
-  template <typename Material>
-  [[nodiscard]] std::uint8_t missedReason(const std::vector<std::uint32_t>& own, const std::vector<std::uint32_t>& holder, const std::vector<std::uint64_t>& particles, std::uint32_t iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator) const
+  [[nodiscard]] std::uint8_t missedReason(const std::vector<std::uint32_t>& own, const std::vector<std::uint32_t>& holder, const std::vector<std::uint64_t>& particles, std::uint32_t iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator) const
   {
     const auto road = roadRows(own, iteration);
     bool fake = false;
@@ -7469,7 +7011,7 @@ class CompleteAnatomy
     if (road.empty() || road.size() < parameters.minClusters) {
       return kTooFewRows;
     }
-    switch (roadFitRefusal(parameters, propagator, geometry, material, frame, std::span<const std::uint32_t>{road})) {
+    switch (roadFitRefusal(parameters, propagator, geometry, detail::LinkSteps{}, frame, std::span<const std::uint32_t>{road})) {
       case FitRefusal::kTime:
         return kRoadTime;
       case FitRefusal::kChi2:
@@ -7658,24 +7200,6 @@ class CompleteAnatomy
       if (firstLink == kNoLink || second == kNoLink) {
         return kGraphLambda;
       }
-      // A link admits sources from a z range (`LayerLink::sourceMin/Max`,
-      // traced from the MC transitions): a row outside it makes no pair,
-      // whatever the predicates say.
-      // The source coordinate is the layer's second one: z on a barrel
-      // layer, r on a disc (`TrackletStage`, `secondCoordinate`).
-      const auto inRange = [&](std::uint32_t link, const TimedPoint& source) {
-        const auto z = static_cast<double>(secondCoordinate<Det>(Det::layerLinks[link].from, source.point.r, source.point.z));
-        return z >= Det::layerLinks[link].sourceMin && z <= Det::layerLinks[link].sourceMax;
-      };
-      if (!inRange(firstLink, a) || !inRange(second, b)) {
-        const auto link = inRange(firstLink, a) ? second : firstLink;
-        const auto& source = inRange(firstLink, a) ? b : a;
-        const auto z = static_cast<double>(secondCoordinate<Det>(Det::layerLinks[link].from, source.point.r, source.point.z));
-        if (record) {
-          ++mLinkRangeRefusals[std::format("{}->{} {} [{:.1f}, {:.1f}] by {:.1f}", static_cast<std::int32_t>(Det::layerLinks[link].from), static_cast<std::int32_t>(Det::layerLinks[link].to), z < Det::layerLinks[link].sourceMin ? "below" : "above", Det::layerLinks[link].sourceMin, Det::layerLinks[link].sourceMax, z < Det::layerLinks[link].sourceMin ? Det::layerLinks[link].sourceMin - z : z - Det::layerLinks[link].sourceMax)];
-        }
-        return kGraphLinkRange;
-      }
       // GCC 14 finds a path with `middle` one past the last layer once the
       // half width's helpers are inlined; `second` holds a link
       // out of `middle`, so there is none.
@@ -7765,8 +7289,7 @@ class CompleteAnatomy
   /// road's refit updated once with the beam line, then filtered through the
   /// rows), the clusters-only fit, and the joint reference (the
   /// clusters-only prediction updated at the target with the beam line).
-  template <typename Material>
-  void truthWalk(std::uint32_t iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  void truthWalk(std::uint32_t iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     mWalkGate = parameters.clusterChi2Max;
     std::vector<float> worst(mFindable.size(), 0.F);
@@ -7804,7 +7327,7 @@ class CompleteAnatomy
           }
         }
         // The follow's construction, input along the rows.
-        const auto roadFit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = road.data()}, static_cast<std::int32_t>(road.size()), kinkBudget(parameters));
+        const auto roadFit = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = road.data()}, static_cast<std::int32_t>(road.size()), kinkBudget(parameters));
         if (roadFit.status != PropagationStatus::kOk) {
           continue;
         }
@@ -7839,7 +7362,7 @@ class CompleteAnatomy
           auto& pulls = mine.pulls[direction][layer][ptBin];
           BoundTrackState predicted;
           CovarianceFactors predictedFactors;
-          if (!followStepTo(propagator, parameters, geometry, material, state, stateFactors, plane, dir, predicted, predictedFactors)) {
+          if (!followStepTo(propagator, parameters, geometry, state, stateFactors, plane, dir, predicted, predictedFactors)) {
             ++pulls.fails;
             if (mWalkCsv) {
               csv += std::format("{},{},{},{:.4f},{:.3f},{},{},{},1,0,0,0,0,0,0,0,0,0,{:.3f},{:.3f},{}\n", direction, iteration, particle, pt, eta, pdg, static_cast<std::int32_t>(fromLayer), static_cast<std::int32_t>(layer), static_cast<double>(local), static_cast<double>(upstream), onLayer);
@@ -7901,7 +7424,7 @@ class CompleteAnatomy
             BoundTrackState output;
             CovarianceFactors outputFactors;
             Scalar chi2 = 0.F;
-            if (!follow::updateCandidate(propagator, geometry, material, measurementAt(frame.measurements(), row), PropagationDirection::kForward, state, factors, output, outputFactors, chi2)) {
+            if (!followUpdateAt(propagator, parameters, geometry, state, factors, measurementAt(frame.measurements(), row), PropagationDirection::kForward, output, outputFactors, chi2)) {
               break;
             }
             state = output;
@@ -7919,7 +7442,7 @@ class CompleteAnatomy
             (((parameters.barrelLayers >> mTruth->rows[row].layer) & 1U) != 0U ? barrel : other).push_back(row);
           }
           if (barrel.size() >= 4U && !other.empty()) {
-            const auto barrelFit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = barrel.data()}, static_cast<std::int32_t>(barrel.size()), kinkBudget(parameters));
+            const auto barrelFit = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = barrel.data()}, static_cast<std::int32_t>(barrel.size()), kinkBudget(parameters));
             if (barrelFit.status == PropagationStatus::kOk) {
               BoundTrackState state = barrelFit.outwardState;
               CovarianceFactors factors = factorCovariance(state.cov);
@@ -7931,7 +7454,7 @@ class CompleteAnatomy
                 BoundTrackState output;
                 CovarianceFactors outputFactors;
                 Scalar chi2 = 0.F;
-                if (!follow::updateCandidate(propagator, geometry, material, measurementAt(frame.measurements(), row), PropagationDirection::kForward, state, factors, output, outputFactors, chi2)) {
+                if (!followUpdateAt(propagator, parameters, geometry, state, factors, measurementAt(frame.measurements(), row), PropagationDirection::kForward, output, outputFactors, chi2)) {
                   break;
                 }
                 state = output;
@@ -7959,18 +7482,18 @@ class CompleteAnatomy
             chain.push_back(inner[layer]);
           }
           chain.insert(chain.end(), road.begin(), road.end());
-          const auto clusters = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
+          const auto clusters = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
           std::array<BoundTrackState, 3> predicted{};
           std::array<bool, 3> ok{};
-          CovarianceFactors factors;
-          ok[0] = follow::transportCandidate(propagator, geometry, material, plane, PropagationDirection::kBackward, input, inputFactors, predicted[0], factors);
+          CovarianceFactors predictedFactors;
+          ok[0] = followStepTo(propagator, parameters, geometry, input, inputFactors, plane, PropagationDirection::kBackward, predicted[0], predictedFactors);
           if (ok[0]) {
-            covarianceFromFactors(factors, predicted[0].cov);
+            covarianceFromFactors(predictedFactors, predicted[0].cov);
           }
           if (clusters.status == PropagationStatus::kOk) {
-            ok[1] = follow::transportCandidate(propagator, geometry, material, plane, PropagationDirection::kBackward, clusters.state, factorCovariance(clusters.state.cov), predicted[1], factors);
+            ok[1] = follow::transportCandidate(propagator, geometry, detail::LinkSteps{}, plane, PropagationDirection::kBackward, clusters.state, factorCovariance(clusters.state.cov), predicted[1], predictedFactors);
             if (ok[1]) {
-              covarianceFromFactors(factors, predicted[1].cov);
+              covarianceFromFactors(predictedFactors, predicted[1].cov);
               predicted[2] = predicted[1];
               ok[2] = updateWithBeamLine(propagator, parameters, plane, pairPointAt(frame.measurements(), row), predicted[2]).ok;
             }
@@ -8002,7 +7525,7 @@ class CompleteAnatomy
           BoundTrackState output;
           CovarianceFactors outputFactors;
           Scalar chi2 = 0.F;
-          if (!followUpdateAt(propagator, parameters, geometry, material, input, inputFactors, measurement, PropagationDirection::kBackward, output, outputFactors, chi2)) {
+          if (!followUpdateAt(propagator, parameters, geometry, input, inputFactors, measurement, PropagationDirection::kBackward, output, outputFactors, chi2)) {
             break;
           }
           input = output;
@@ -8321,7 +7844,7 @@ class CompleteAnatomy
     const auto plane = geometry.planeOf(measurement);
     BoundTrackState predicted;
     CovarianceFactors predictedFactors;
-    if (!followStepTo(propagator, parameters, geometry, material, step.state, step.factors, plane, PropagationDirection::kBackward, predicted, predictedFactors)) {
+    if (!followStepTo(propagator, parameters, geometry, step.state, step.factors, plane, PropagationDirection::kBackward, predicted, predictedFactors)) {
       return;
     }
     covarianceFromFactors(predictedFactors, predicted.cov);
@@ -8334,22 +7857,20 @@ class CompleteAnatomy
     // walk takes at most one per step, and `raw` is the walk's result, short
     // of the rows its end dropped (the unconfirmed drop, the end refusals) that this step's
     // state still carries.
-    std::vector<std::uint32_t> chain;
-    for (auto i = std::min(stepIndex, static_cast<std::uint32_t>(replay.steps.size())); i-- > 0U;) {
+    std::vector<std::uint32_t> taken;
+    for (std::uint32_t i = 0; i < stepIndex; ++i) {
       if (replay.steps[i].choice != kNoRow) {
-        chain.push_back(replay.steps[i].choice);
+        taken.push_back(replay.steps[i].choice);
       }
     }
-    for (std::uint8_t i = 0; i < replay.roadCount; ++i) {
-      chain.push_back(replay.road.index[i]);
-    }
-    const auto clusters = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
+    const auto chain = followedChain(taken, {replay.road.index, replay.roadCount}, {});
+    const auto clusters = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
     BoundTrackState noBeam;
     BoundTrackState joint;
     bool references = false;
     if (clusters.status == PropagationStatus::kOk) {
       CovarianceFactors noBeamFactors;
-      references = follow::transportCandidate(propagator, geometry, material, plane, PropagationDirection::kBackward, clusters.state, factorCovariance(clusters.state.cov), noBeam, noBeamFactors);
+      references = follow::transportCandidate(propagator, geometry, detail::LinkSteps{}, plane, PropagationDirection::kBackward, clusters.state, factorCovariance(clusters.state.cov), noBeam, noBeamFactors);
       if (references) {
         covarianceFromFactors(noBeamFactors, noBeam.cov);
         joint = noBeam;
@@ -8576,10 +8097,7 @@ class CompleteAnatomy
   std::vector<DroppedWalks> mDroppedWalks;         ///< the observed iteration's dropped records' walks (`replayDropped`, for `clutterStudy`)
   std::map<std::string, DecisionTally> mDecisions; ///< `decisionStudy`'s, by population, iteration, pT, walk and layers
   std::map<std::string, BlockerTally> mBlockers;   ///< `blockerStudy`'s, the last observed iteration's
-  std::vector<std::uint32_t> mOccupancyOffsets;    ///< per layer its rows' range in the two below, and the count (`layerOccupancy`)
-  std::vector<std::uint32_t> mOccupancyLower;      ///< the rows' time boxes' starts, sorted per layer
-  std::vector<std::uint32_t> mOccupancyUpper;      ///< their ends, sorted per layer
-  std::array<Scalar, kLayers> mLayerAreas{};       ///< per layer its sensors' area [cm2]
+  std::optional<LayerRows<Det>> mLayerRows;        ///< the timeframe's rows by layer, made at the first need
   bool mPathOrdered = false;
   /// The path order's outcome, [not in the class, the class][timed as the distance had it, reordered, kept, first row on a layer changed].
   std::array<std::array<std::uint32_t, 4>, 2> mPathCounts{};
@@ -8592,10 +8110,6 @@ class CompleteAnatomy
   std::uint32_t mPairSample = 0U;                                                          ///< `keepPairLoss`; 0: no pair study
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint8_t>, PairLossRow> mPairLoss; ///< `pairStudy`, by class particle, link and leg
   bool mKeepFollowLoss = false;                                                            ///< `keepFollowLoss`
-  bool mKeepRetry = false;                                                                 ///< `keepRetry`
-  std::vector<RetryRow> mRetryRows;                                                        ///< `retryStudy`, every iteration
-  std::vector<std::uint32_t> mRetryCandidates;                                             ///< per iteration: `retryStudy`'s freed pruned records
-  std::unordered_set<std::uint64_t> mGoodAtEnd;                                            ///< the particles with a good track after the last iteration seen
   std::vector<FollowLossRow> mFollowLossRows;                                              ///< `followLoss`, every iteration
   std::unordered_map<std::uint32_t, std::string> mLastDropWhy;                             ///< per findable: the last verdict of `replayDropped`
   std::vector<std::uint32_t> mMinClusters;                                                 ///< per iteration: its seeds' length

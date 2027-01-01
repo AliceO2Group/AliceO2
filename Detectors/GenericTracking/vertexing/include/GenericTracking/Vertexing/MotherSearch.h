@@ -81,8 +81,8 @@ template <DecayShape Shape>
   if (std::cmp_greater(inputs, kInputs) || fit.covariance.size() != covSize(inputs)) {
     return out;
   }
-  FreeState<kInputs, double, double> from{};
-  const auto vertex = vertexOfInputs<kInputs, double, double>(fit.vertices[w], w);
+  FreeState<kInputs, double> from{};
+  const auto vertex = vertexOfInputs<kInputs, double>(fit.vertices[w], w);
   for (std::uint32_t c = 0; c < 3; ++c) {
     from[c] = vertex[c];
   }
@@ -91,7 +91,7 @@ template <DecayShape Shape>
   for (std::uint32_t i = 0; i < count; ++i) {
     if (topology.under(i, w)) {
       const auto& m = fit.momenta[i];
-      sum.add(momentumOfInputs<kInputs, double, double>(m[0], m[1], m[2], (3 * vertices) + (3 * i), fit.charges[i]).vector);
+      sum.add(momentumOfInputs<kInputs, double>(m[0], m[1], m[2], (3 * vertices) + (3 * i), fit.charges[i]).vector);
       charge += fit.charges[i];
     }
   }
@@ -104,9 +104,9 @@ template <DecayShape Shape>
   from[5] = D{charge} / direction.p;
   const auto& at = fit.vertices[w];
   out.plane = beamLinePlane(static_cast<Scalar>(at[0]), static_cast<Scalar>(at[1]), static_cast<Scalar>(direction.phi.v));
-  FreeState<kInputs, double, double> to{};
+  FreeState<kInputs, double> to{};
   std::array<D, 2> local{};
-  if (!crossToPlane<kInputs, double, double>(from, out.plane, fieldScale, to, local)) {
+  if (!crossToPlane<kInputs, double>(from, out.plane, fieldScale, to, local)) {
     return out;
   }
   const std::array<const D*, kNBoundParams> bound{local.data(), &local[1], &to[3], &to[4], &to[5]};

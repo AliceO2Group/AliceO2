@@ -11,6 +11,7 @@
 
 #include "GenericTracking/Study/StudyChains.h"
 
+#include "GenericTracking/Base/ParseNumber.h"
 #include "GenericTracking/Study/OptionText.h"
 #include "GenericTracking/Study/TruthStudies.h"
 

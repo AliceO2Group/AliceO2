@@ -20,6 +20,7 @@
 #ifndef GTRK_STUDY_TOOLS_ROWRATE_H_
 #define GTRK_STUDY_TOOLS_ROWRATE_H_
 
+#include "GenericTracking/Tracking/ClusterJudge.h"
 #include "GenericTracking/Tracking/Definitions.h"
 #include "GenericTracking/Tracking/Follow.h"
 #include "GenericTracking/Tracking/KFTrackFitter.h"
@@ -32,6 +33,8 @@
 #include "GenericTracking/Study/StudyHelpers.h"
 #include "GenericTracking/Study/TrackComparison.h"
 #include "GenericTracking/Study/TrackingInput.h"
+
+#include "FollowRecord.h"
 
 #include <algorithm>
 #include <array>
@@ -48,24 +51,6 @@
 namespace o2::gtrk::study
 {
 
-/// Each pass's filtered states of a fit, by measurement: what the outward pass
-/// holds after each row (the rows before it and itself), and the inward one.
-struct PassStates {
-  struct Entry {
-    bool set = false;
-    BoundParameters state;
-    CovarianceFactors factors;
-  };
-  mutable std::vector<Entry> outward;
-  mutable std::vector<Entry> inward;
-  void operator()(PropagationDirection /*direction*/, std::int32_t /*index*/, Scalar /*chi2*/) const {}
-  void state(PropagationDirection direction, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors) const
-  {
-    auto& entries = direction == PropagationDirection::kForward ? outward : inward;
-    entries[static_cast<std::uint32_t>(index)] = {.set = true, .state = state, .factors = factors};
-  }
-};
-
 /// For every track of \a store whose iteration is at least \a fromIteration,
 /// every row: from the outward pass's state on the row before it (the rows
 /// before it only) and from the inward pass's state on the row after it (the
@@ -80,7 +65,6 @@ template <DetectorLayout Det, typename ParametersOf>
 void writeRowRate(const std::string& path, const TrackStore<Det>& store, const TrackingTruth& truth, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, ParametersOf parametersOf, std::uint32_t fromIteration, detail::TaskArena& arena)
 {
   constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
-  constexpr auto kLayers = static_cast<std::uint32_t>(Detector<Det>::nLayers);
   auto out = openOutput(path);
   out << "track,iteration,good,count,position,part,layer,truth,rowSpan,colSpan,"
          "outWindow,outFound,outChi2,outDet,outSize,outRho,outPassing,outUnlikely,"
@@ -90,16 +74,8 @@ void writeRowRate(const std::string& path, const TrackStore<Det>& store, const T
   const SensorCells<Det> cells(geometry);
   const auto widths = frameBounds(frame).widthPS;
   const std::vector<std::uint8_t> used(frame.size(), 0U);
-  std::vector<std::uint32_t> offsets(kLayers + 1U);
-  std::vector<std::uint32_t> lower(frame.size());
-  std::vector<std::uint32_t> upper(frame.size());
-  follow::fillLayerOccupancy(frame, geometry, std::span{offsets}, std::span{lower}, std::span{upper}, [](std::uint32_t count, const auto& body) {
-    for (std::uint32_t layer = 0; layer < count; ++layer) {
-      body(layer);
-    }
-  });
-  const auto areas = follow::layerAreas(geometry);
-  const follow::LayerOccupancy occupancy{.offsets = offsets.data(), .lower = lower.data(), .upper = upper.data(), .area = areas.data()};
+  const LayerRows<Det> layerRows(frame, geometry);
+  const auto occupancy = layerRows.view();
   const auto view = store.tracks().view();
   const auto rows = trackRows(store);
   const auto measurements = frame.measurements();
@@ -116,17 +92,18 @@ void writeRowRate(const std::string& path, const TrackStore<Det>& store, const T
       const auto& parameters = parametersOf(iteration);
       const auto majority = majorityParticle(truth.rows, own);
       const bool good = goodParticle(truth.rows, own) != kNoTrackParticle;
-      PassStates states;
-      states.outward.assign(n, {});
-      states.inward.assign(n, {});
+      using States = cluster_judge::PassStates<kMaxClusters>;
+      std::array<typename States::Entry, kMaxClusters> outward{};
+      std::array<typename States::Entry, kMaxClusters> inward{};
+      const States states{.outward = outward.data(), .inward = inward.data()};
       std::array<std::uint32_t, kMaxClusters> chain{};
       std::copy(own.begin(), own.end(), chain.begin());
       static_cast<void>(fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(n), kinkBudget(parameters), states));
       const std::uint32_t addedIn = view.addedInward[track];
       const std::uint32_t addedOut = view.addedOutward[track];
       withBools(
-        [&]<bool BeamLine, bool Shape>(std::bool_constant<BeamLine>, std::bool_constant<Shape>) {
-          const FollowStage<Det, BeamLine, Shape> stage{&parameters, &frame, &geometry, propagator, typename FollowStage<Det, BeamLine, Shape>::TrackView{}, used.data(), widths.data(), cells.view(), nullptr, true, 0U};
+        [&]<bool Shape>(std::bool_constant<Shape>) {
+          const FollowStage<Det, Shape> stage{&parameters, &frame, &geometry, propagator, typename FollowStage<Det, Shape>::TrackView{}, used.data(), widths.data(), cells.view(), nullptr, true, nullptr, 0U};
           for (std::uint32_t i = 0; i < n; ++i) {
             const std::uint32_t row = own[i];
             const LayerID layer = geometry.surface(measurements.surface[row]).layer;
@@ -147,7 +124,7 @@ void writeRowRate(const std::string& path, const TrackStore<Det>& store, const T
             const std::uint32_t part = i < addedIn ? 1U : (i >= n - addedOut ? 2U : 0U);
             const auto spans = measurements.spans[row];
             std::string line = std::format("{},{},{},{},{},{},{},{},{},{}", track, iteration, good ? 1 : 0, n, i, part, static_cast<std::int32_t>(layer), kind, measurementRowSpan(spans), measurementColumnSpan(spans));
-            const auto side = [&](const PassStates::Entry* from, PropagationDirection direction) {
+            const auto side = [&](const States::Entry* from, PropagationDirection direction) {
               if (from == nullptr || !from->set) {
                 line += ",-1,0,0,0,0,0,0,0";
                 return;
@@ -168,7 +145,7 @@ void writeRowRate(const std::string& path, const TrackStore<Det>& store, const T
             text[track] += line + '\n';
           }
         },
-        parameters.beamConstraint, parameters.shapeTest);
+        parameters.shapeTest);
     }
   };
   detail::parallelFor(arena, 0U, count, 64U, work);

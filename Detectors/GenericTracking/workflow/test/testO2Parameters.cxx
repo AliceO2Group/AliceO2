@@ -22,6 +22,8 @@
 #include "GenericTracking/Tracking/TrackingSurface.h"
 #include "GenericTracking/Workflow/O2Parameters.h"
 
+#include "TestPlanes.h"
+
 #include <boost/random/mersenne_twister.hpp>
 #include <boost/random/uniform_real_distribution.hpp>
 #include <boost/test/unit_test.hpp>
@@ -39,45 +41,21 @@ namespace
 
 constexpr double kBz = 5.; // the ITS's and the MFT's 0.5 T [kG]
 
-/// A plane through \a origin with normal \a n (unit) and loc1 along the
-/// component of \a up orthogonal to it.
-TrackingSurface plane(const Vec3D& origin, const double n[3], const double up[3])
-{
-  const Vec3D normal{n[0], n[1], n[2]};
-  const double along = dotOf(up, normal);
-  Vec3D a1{up[0] - (along * n[0]), up[1] - (along * n[1]), up[2] - (along * n[2])};
-  const double norm = std::hypot(a1[0], a1[1], a1[2]);
-  for (auto& v : a1) {
-    v /= norm;
-  }
-  const Vec3D a0 = crossOf(a1, normal); // axis0 x axis1 = normal
-  TrackingSurface s{};
-  for (std::uint32_t i = 0; i < 3; ++i) {
-    s.origin[i] = static_cast<Scalar>(origin[i]);
-    s.axis0[i] = static_cast<Scalar>(a0[i]);
-    s.axis1[i] = static_cast<Scalar>(a1[i]);
-    s.normal[i] = static_cast<Scalar>(n[i]);
-  }
-  s.bounds = SurfaceBounds{.halfX = 1e6F, .halfY = 1e6F};
-  s.id = 1;
-  return s;
-}
-
 /// A barrel sensor at azimuth \a alpha, radius \a r, its normal tilted by
 /// \a tiltPhi in azimuth and \a tiltZ towards z: alignment.
 TrackingSurface barrelSensor(double alpha, double r, double z, double tiltPhi, double tiltZ)
 {
   const double n[3] = {std::cos(alpha + tiltPhi) * std::cos(tiltZ), std::sin(alpha + tiltPhi) * std::cos(tiltZ), std::sin(tiltZ)};
-  const double up[3] = {0., 0., 1.};
-  return plane({r * std::cos(alpha), r * std::sin(alpha), z}, n, up);
+  const double origin[3] = {r * std::cos(alpha), r * std::sin(alpha), z};
+  return tiltedPlane(origin, n, 1);
 }
 
 /// An MFT-like sensor at \a z, its normal +z or -z, tilted by \a tilt.
 TrackingSurface discSensor(double x, double y, double z, double sign, double tilt)
 {
   const double n[3] = {std::sin(tilt), 0., sign * std::cos(tilt)};
-  const double up[3] = {0., 1., 0.};
-  return plane({x, y, z}, n, up);
+  const double origin[3] = {x, y, z};
+  return tiltedPlane(origin, n, 1);
 }
 
 BoundTrackState state(double loc0, double loc1, double phi, double theta, double qOverP)
@@ -282,8 +260,7 @@ BOOST_AUTO_TEST_CASE(BarrelJacobianIsThePropagatorsOntoTheFrame)
     double mom[3];
     globalOf(s, p, r, mom);
     const double e[3] = {std::cos(alpha), std::sin(alpha), 0.};
-    const double up[3] = {0., 0., 1.};
-    const auto target = plane({r[0], r[1], r[2]}, e, up);
+    const auto target = tiltedPlane(r, e, 1);
     bool ok = false;
     detail::Jacobian resolution{};
     const auto numeric = finiteDifferences(s, p, target, [&](const BoundTrackState& at) { return barrelParams(at, target, alpha); }, std::numeric_limits<float>::epsilon(), resolution, ok);
@@ -309,8 +286,7 @@ BOOST_AUTO_TEST_CASE(ForwardJacobianIsThePropagatorsOntoFixedZ)
     double mom[3];
     globalOf(s, p, r, mom);
     const double e[3] = {0., 0., 1.};
-    const double up[3] = {0., 1., 0.};
-    const auto target = plane({r[0], r[1], r[2]}, e, up);
+    const auto target = tiltedPlane(r, e, 1);
     bool ok = false;
     detail::Jacobian resolution{};
     const auto numeric = finiteDifferences(s, p, target, [&](const BoundTrackState& at) { return forwardParams(at, target); }, std::numeric_limits<double>::epsilon(), resolution, ok);

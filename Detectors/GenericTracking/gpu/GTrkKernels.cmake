@@ -44,8 +44,8 @@
 #     caller launches it). The generated sources go to the global property
 #     GTRK_KERNEL_SOURCES_<library>, with GTRK_KERNEL_LARGE set to
 #     GTRK_KERNEL_SOURCES_<library>_LARGE: units whose compile job takes many
-#     times the memory of the others', compiled in O2's job pool for such jobs
-#     (gtrk_large_kernels, gpu/CMakeLists.txt). A name or a kernel given twice
+#     times the memory of the others', compiled in a job pool of their own
+#     (gtrk_kernel_objects, gpu/CMakeLists.txt). A name or a kernel given twice
 #     for one library is an error.
 
 function(gtrk_kernel_parameters csv converter)

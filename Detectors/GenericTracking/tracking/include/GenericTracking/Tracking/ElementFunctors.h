@@ -86,6 +86,15 @@ struct KeptAfterFollow {
   [[nodiscard]] GPUhdi() bool operator()(std::uint32_t track) const { return status[track] == PropagationStatus::kOk && keptAfterFollow(*parameters, count[track], state[track]); }
 };
 
+/// `KeptAfterFollow` where the cluster judge has \a scores of the tracks
+/// (ClusterJudge.h): the refit succeeded and the score is not below \a least.
+struct KeptByScore {
+  const PropagationStatus* status = nullptr;
+  const float* scores = nullptr;
+  float least = 0.F;
+  [[nodiscard]] GPUhdi() bool operator()(std::uint32_t track) const { return status[track] == PropagationStatus::kOk && scores[track] >= least; }
+};
+
 /// Whether the follow changed a track: a row proposed either way.
 template <typename Proposal>
 struct FollowChanged {

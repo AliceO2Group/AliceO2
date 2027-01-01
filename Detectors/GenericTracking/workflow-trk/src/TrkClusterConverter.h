@@ -62,9 +62,9 @@ namespace o2::gtrk::workflow
 /// disc as O2's cluster readers publish them (TRK/COMPCLUSTERS/<layer>,
 /// FT3/COMPCLUSTERS/<disc> and the rest), turned into GTRK/TRKCLUSTERS and
 /// GTRK/TRKCLUSMCTR: each layer's
-/// stream converted with its own readout frames, each cluster with its
-/// position and errors from the topology dictionaries, CCDB conditions,
-/// then the layers
+/// stream converted with its own readout frames, as long as the run's
+/// `TRKAlmiraParam` says, each cluster with its position and errors from the
+/// topology dictionaries, both CCDB conditions, then the layers
 /// concatenated in order, barrel first, so a measurement's cluster index is
 /// its position in that concatenation and the labels follow it. For
 /// TRKFT3TOF the TOF's clusters (TF3/CLUSTERS/0, TRKTOF.h's `tofClusters`)
@@ -82,15 +82,15 @@ class TrkClusterConverterTask : public o2::framework::Task
   [[nodiscard]] static o2::header::DataOrigin originOf(std::int32_t layer) { return layer < kBarrelLayers ? o2::header::DataOrigin{"TRK"} : o2::header::DataOrigin{"FT3"}; }
   [[nodiscard]] static o2::header::DataHeader::SubSpecificationType subspecOf(std::int32_t layer) { return static_cast<o2::header::DataHeader::SubSpecificationType>(layer < kBarrelLayers ? layer : layer - kBarrelLayers); }
 
-  TrkClusterConverterTask(bool useMC, TrkDictionaryConditions dictionaries, std::shared_ptr<o2::base::GRPGeomRequest> geometryRequest)
-    : mUseMC(useMC), mDictionaries(dictionaries), mGeometryRequest(std::move(geometryRequest)) {}
+  TrkClusterConverterTask(bool useMC, TrkReadoutConditions readout, std::shared_ptr<o2::base::GRPGeomRequest> geometryRequest)
+    : mUseMC(useMC), mReadout(readout), mGeometryRequest(std::move(geometryRequest)) {}
 
   void init(o2::framework::InitContext& /*ic*/) final { o2::base::GRPGeomHelper::instance().setRequest(mGeometryRequest); }
 
   void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) final
   {
     if (!o2::base::GRPGeomHelper::instance().finaliseCCDB(matcher, obj)) {
-      mDictionaries.finaliseCCDB(matcher, obj);
+      mReadout.finaliseCCDB(matcher, obj);
     }
   }
 
@@ -100,35 +100,38 @@ class TrkClusterConverterTask : public o2::framework::Task
     // Dictionary coordinates use the VD segmentation's petal count, which
     // GeometryTGeo derives from the loaded geometry in this device's process.
     o2::trk::GeometryTGeo::Instance();
-    TrkDictionaryConditions::checkUpdates(pc);
+    TrkReadoutConditions::checkUpdates(pc);
+    const auto timings = TrkReadoutConditions::frameTiming();
     const auto& timing = pc.services().get<o2::framework::TimingInfo>();
     std::vector<Cluster> clusters;
     o2::dataformats::MCTruthContainer<o2::MCCompLabel> labels;
     for (std::int32_t layer = 0; layer < kLayers; ++layer) {
       const auto patterns = pc.inputs().get<gsl::span<std::uint8_t>>(std::format("patterns_{}", layer));
       const auto rofs = pc.inputs().get<gsl::span<o2::trkft3::ROFRecord>>(std::format("rofs_{}", layer));
-      if (rofs.empty()) {
-        continue;
+      const auto name = std::format("TRKFT3 layer {}", layer);
+      if (!rofs.empty()) {
+        checkFirstOrbit(rofs.front(), timing.firstTForbit, name);
       }
-      checkFirstOrbit(rofs.front(), timing.firstTForbit, std::format("TRKFT3 layer {}", layer));
       const std::span<const std::uint8_t> patternBytes{patterns.data(), patterns.size()};
       const auto local = [&] {
         if (layer < kBarrelLayers) {
           const auto compact = pc.inputs().get<gsl::span<o2::trkft3::TRKCluster>>(std::format("compclusters_{}", layer));
-          return alice::trkLocalClusters(std::span{compact.data(), compact.size()}, patternBytes, *mDictionaries.trk());
+          return alice::trkLocalClusters(std::span{compact.data(), compact.size()}, patternBytes, *mReadout.trk());
         }
         const auto compact = pc.inputs().get<gsl::span<o2::trkft3::FT3Cluster>>(std::format("compclusters_{}", layer));
-        return alice::ft3LocalClusters(std::span{compact.data(), compact.size()}, patternBytes, *mDictionaries.ft3());
+        return alice::ft3LocalClusters(std::span{compact.data(), compact.size()}, patternBytes, *mReadout.ft3());
       }();
       const std::span<const o2::trkft3::ROFRecord> frames{rofs.data(), rofs.size()};
+      const auto lengthBC = timings[static_cast<std::uint32_t>(layer)].lengthBC;
+      alice::checkFrameLength(frames, lengthBC, name);
       // The TRK's and FT3's sensor volume is the active matrix: our origin is
       // O2's (TRK.cxx's placeChips).
-      const auto converted = alice::toClusters(local, frames, alice::readoutFrames(frames), timing.firstTForbit, 0.);
+      const auto converted = alice::toClusters(local, frames, {.lengthBC = lengthBC}, timing.firstTForbit, 0.);
       clusters.insert(clusters.end(), converted.begin(), converted.end());
       if (mUseMC) {
         const auto layerLabels = pc.inputs().get<const o2::dataformats::MCTruthContainer<o2::MCCompLabel>*>(std::format("labels_{}", layer));
         if (layerLabels->getIndexedSize() != converted.size()) {
-          LOGP(fatal, "TRKFT3 layer {}: {} labelled clusters for {} clusters", layer, layerLabels->getIndexedSize(), converted.size());
+          LOGP(fatal, "{}: {} labelled clusters for {} clusters", name, layerLabels->getIndexedSize(), converted.size());
         }
         labels.mergeAtBack(*layerLabels);
       }
@@ -162,15 +165,15 @@ class TrkClusterConverterTask : public o2::framework::Task
         inputs.emplace_back("toflabels", o2::header::gDataOriginTF3, "CLUSTERSMCTR", 0, Lifetime::Timeframe);
       }
     }
-    // Only what the conversion reads: the aligned geometry and the topology
-    // dictionaries, not the tracking's field or readout parameters.
-    const TrkDictionaryConditions dictionaries(inputs);
+    // Only what the conversion reads: the aligned geometry and the readout's
+    // conditions, not the tracking's field.
+    const TrkReadoutConditions readout(inputs);
     const auto geometryRequest = std::make_shared<o2::base::GRPGeomRequest>(false, false, false, false, false, o2::base::GRPGeomRequest::Aligned, inputs);
     return DataProcessorSpec{
       .name = deviceName<Det>("cluster-converter"),
       .inputs = inputs,
       .outputs = clusterConverterOutputs<Det>(useMC),
-      .algorithm = AlgorithmSpec{adaptFromTask<TrkClusterConverterTask>(useMC, dictionaries, geometryRequest)},
+      .algorithm = AlgorithmSpec{adaptFromTask<TrkClusterConverterTask>(useMC, readout, geometryRequest)},
       .options = Options{},
     };
   }
@@ -210,8 +213,7 @@ class TrkClusterConverterTask : public o2::framework::Task
   }
 
   /// The timeframe's first orbit as DPL announces it, \a tfFirstOrbit, held
-  /// to the one the readout frame \a first of \a what implies, as for the
-  /// ITS.
+  /// to the one the readout frame \a first of \a what implies.
   template <typename ROFRecord>
   static void checkFirstOrbit(const ROFRecord& first, std::uint32_t tfFirstOrbit, std::string_view what)
   {
@@ -222,7 +224,7 @@ class TrkClusterConverterTask : public o2::framework::Task
   }
 
   bool mUseMC;
-  TrkDictionaryConditions mDictionaries;
+  TrkReadoutConditions mReadout;
   std::shared_ptr<o2::base::GRPGeomRequest> mGeometryRequest;
   std::optional<alice::TOFPixelFrame> mTOFFrame; ///< TRKFT3TOF's, from the first timeframe's geometry
 };

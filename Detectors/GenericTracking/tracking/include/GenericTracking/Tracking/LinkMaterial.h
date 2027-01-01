@@ -525,7 +525,7 @@ struct LinkMaterial {
   }
 
   /// `step` along the link between \a fromLayer and \a toLayer, either way.
-  [[nodiscard]] GPUhdi() LinkStep linkStep(LayerID fromLayer, LayerID toLayer, const Scalar start[3], const Scalar end[3]) const
+  [[nodiscard]] GPUhdi() GPUAlwaysInline() LinkStep linkStep(LayerID fromLayer, LayerID toLayer, const Scalar start[3], const Scalar end[3]) const
   {
     LinkStep out;
     std::int32_t l = link(fromLayer, toLayer);

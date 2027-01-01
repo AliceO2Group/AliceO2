@@ -29,7 +29,8 @@
 /// The fit (DecayVertexFit.h) of each candidate gives its result and the
 /// observables a finder selects on (DecayObservables.h): the daughters'
 /// invariant mass and its sigma, with a point the mother's flight from it in
-/// sigma (the point's covariance added) and the cosine of its pointing.
+/// sigma (the point's covariance added) and the cosine of its pointing, a
+/// charged mother's along its helix.
 /// Candidates are checked before anything is fitted: a slot whose entry is
 /// of another species or charge, a track taken twice, or a start of another
 /// count is refused with its status.
@@ -37,6 +38,7 @@
 #ifndef GTRK_VERTEXING_DECAYCANDIDATEFIT_H_
 #define GTRK_VERTEXING_DECAYCANDIDATEFIT_H_
 
+#include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Base/FixedVector.h"
 #include "GenericTracking/Base/Species.h"
 #include "GenericTracking/Base/TimeEstPS.h"
@@ -268,7 +270,9 @@ template <DetectorLayout Det>
 /// \a hypotheses, \a source's entries, \a points its reference points,
 /// \a material between each daughter's innermost measurement and its vertex;
 /// the fit's workspace from \a workspace; \a mothers its charged particles'
-/// own rows, if they left any (`DecayMother`: a tracked Xi); with
+/// own rows, if they left any (`DecayMother`: a tracked Xi); a charged
+/// mother's flight is its helix's (`helixFlight`), none where that misses the
+/// point's plane; with
 /// \a production, the mother made there (`DecayConstraints::production`: a
 /// measurement of its helix, with its scattering on the way and the point's
 /// own covariance).
@@ -297,25 +301,22 @@ void fitDecayCandidate(const DecayCandidate& candidate, std::span<const DecayHyp
   if (out.fit.status != VertexFitStatus::kOk) {
     return;
   }
-  std::array<double, decay_fit_detail::kMaxConstrainedDaughters> masses{};
-  for (std::uint32_t i = 0; i < daughters.size(); ++i) {
-    masses[i] = daughters[i].mass;
-  }
-  const std::span<const double> massSpan{masses.data(), daughters.size()};
-  const std::span<const Vec3D> momenta{out.fit.momenta.data(), out.fit.momenta.size()};
-  const std::span<const double> charges{out.fit.charges.data(), out.fit.charges.size()};
-  const auto vertices = out.fit.vertices.size();
-  const auto at = [&](std::uint32_t a, std::uint32_t b) { return out.fit.covarianceAt(a, b); };
-  out.kinematics = fitKinematics(out.fit, massSpan);
+  candidateObservables(span, tree, out);
   if (candidate.point >= 0) {
-    out.flight = fitFlight(out.fit, points[static_cast<std::uint32_t>(candidate.point)], hypothesis.massGeV);
-    out.hasPoint = true;
-  }
-  const std::span<const Vec3D> fitted{out.fit.vertices.data(), out.fit.vertices.size()};
-  for (std::uint32_t k = 0; k < tree.compositeMasses.size(); ++k) {
-    const std::span<const std::int32_t> leaves{tree.compositeLeaves[k].data(), tree.compositeLeaves[k].size()};
-    out.composites.push_back(subsetKinematics(momenta, massSpan, charges, leaves, vertices, at));
-    out.compositeFlights.push_back(compositeFlight(fitted, k + 1, static_cast<std::uint32_t>(tree.topology.parent[k + 1]), momenta, charges, leaves, tree.compositeMasses[k], at));
+    const auto& point = points[static_cast<std::uint32_t>(candidate.point)];
+    const auto root = rootState<kLargestDecayShape>(out.fit);
+    if (exactlyEqual(root.charge, 0.)) {
+      out.flight = fitFlight(out.fit, point, hypothesis.massGeV);
+      out.hasPoint = true;
+    } else {
+      const auto from = pointingState(out.fit, root);
+      const auto fieldScale = source.propagator.template fieldScale<double>(); // double: `helixPointing`'s helix, as the fit's
+      const auto pointed = helixPointing(from.state, from.covariance, from.charge, hypothesis.massGeV, point, fieldScale, material);
+      if (pointed.found) {
+        out.flight = helixFlight(out.fit, root, pointed, point, hypothesis.massGeV, fieldScale, material);
+        out.hasPoint = true;
+      }
+    }
   }
 }
 

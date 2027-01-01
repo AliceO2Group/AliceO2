@@ -67,12 +67,13 @@ struct NoFitObserver {
 
 /// An observer that also takes each pass's filtered state on every
 /// measurement once the pass has determined it -- from the start's last
-/// measurement on (`startPass`) -- with its covariance's factors:
-/// `observer.state(direction, index, state, factors)`. Only such an observer
-/// compiles the call; `NoFitObserver` does not.
+/// measurement on (`startPass`) -- with its covariance's factors and the
+/// pass's reference momentum there:
+/// `observer.state(direction, index, state, factors, reference)`. Only such an
+/// observer compiles the call; `NoFitObserver` does not.
 template <typename Observer>
-concept ObservesFitStates = requires(const Observer& observer, PropagationDirection direction, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors) {
-  observer.state(direction, index, state, factors);
+concept ObservesFitStates = requires(const Observer& observer, PropagationDirection direction, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors, const detail::PassReference& reference) {
+  observer.state(direction, index, state, factors, reference);
 };
 
 /// An observer that also takes the states of a pass's start while a
@@ -268,7 +269,7 @@ GPUdi() PropagationStatus startPass(const Prop& prop, const TrackingGeometry<Det
   }
   factors = c.star;
   if constexpr (ObservesFitStates<Observer>) {
-    observe.state(direction, first + ((taken - 1) * increment), state, factors);
+    observe.state(direction, first + ((taken - 1) * increment), state, factors, reference);
   }
   return PropagationStatus::kOk;
 }
@@ -317,7 +318,7 @@ GPUdi() PropagationStatus runPass(const Prop& prop, const TrackingGeometry<Det>&
     }
     observe(direction, index, chi2 - before);
     if constexpr (ObservesFitStates<Observer>) {
-      observe.state(direction, index, state, factors);
+      observe.state(direction, index, state, factors, reference);
     }
   }
   covarianceFromFactors(factors, state.cov);

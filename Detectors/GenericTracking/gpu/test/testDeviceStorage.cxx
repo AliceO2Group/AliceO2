@@ -22,6 +22,7 @@
 
 #include "DeviceTestFixture.h"
 #include "DeviceTestKernels.h"
+#include "SerialReferences.h"
 #include "StageOutputComparison.h"
 
 #include <boost/random/mersenne_twister.hpp>
@@ -92,32 +93,24 @@ BOOST_AUTO_TEST_CASE(ExclusiveScanIn32And64Bits)
 }
 
 /// A chain reaches its fixed point in at most its length's passes, whatever
-/// the schedule; the second flag is sticky; a bound too tight throws.
+/// the schedule; a bound too tight throws.
 BOOST_AUTO_TEST_CASE(SweepToFixedPointStopsAndChecksItsBound)
 {
   Device device;
   constexpr std::uint32_t kLength = 17U;
   std::vector<std::uint32_t> values;
-  std::array<std::uint32_t, 2> flags{};
   std::uint32_t changing = 0U;
-  BOOST_REQUIRE((kernels().sweepChain(*device.runtime, device.stream, *device.arena, kLength, kLength + 5U, kLength - 1U, values, flags, changing) == StageStatus::kComplete));
+  BOOST_REQUIRE((kernels().sweepChain(*device.runtime, device.stream, *device.arena, kLength, kLength - 1U, values, changing) == StageStatus::kComplete));
   for (std::uint32_t index = 0; index < kLength; ++index) {
     BOOST_TEST(values[index] == index + 1U);
   }
-  BOOST_TEST(flags[0] == 0U);
-  BOOST_TEST(flags[1] == 0U);
   BOOST_TEST(changing >= 1U);
   BOOST_TEST(changing <= kLength - 1U);
 
-  // A value above the threshold, early in the chain: the second flag stays up.
-  BOOST_REQUIRE((kernels().sweepChain(*device.runtime, device.stream, *device.arena, kLength, 3U, kLength - 1U, values, flags, changing) == StageStatus::kComplete));
-  BOOST_TEST(flags[0] == 0U);
-  BOOST_TEST(flags[1] == 1U);
-
   // No changing pass allowed: a chain that needs one throws.
-  BOOST_CHECK_THROW(static_cast<void>(kernels().sweepChain(*device.runtime, device.stream, *device.arena, kLength, kLength + 5U, 0U, values, flags, changing)), std::logic_error);
+  BOOST_CHECK_THROW(static_cast<void>(kernels().sweepChain(*device.runtime, device.stream, *device.arena, kLength, 0U, values, changing)), std::logic_error);
   // A chain of one value never changes: no changing pass needed.
-  BOOST_REQUIRE((kernels().sweepChain(*device.runtime, device.stream, *device.arena, 1U, 5U, 0U, values, flags, changing) == StageStatus::kComplete));
+  BOOST_REQUIRE((kernels().sweepChain(*device.runtime, device.stream, *device.arena, 1U, 0U, values, changing) == StageStatus::kComplete));
   BOOST_TEST(changing == 0U);
 }
 

@@ -180,58 +180,16 @@ BOOST_AUTO_TEST_CASE(LaneGroupsAgreeWhateverTheOtherGroupsOfTheWarpDo)
 }
 
 // Independent double helix evaluation at each device-reported flight length,
-// over the same geometry distribution as the CPU precision sweep. No plane
-// inversion is used by the oracle; both charges/fields, straight trajectories,
-// grazing planes, off-centre targets and forward/backward steps are covered.
+// over the steps of the CPU precision sweep. No plane inversion is used by the
+// oracle; both charges/fields, straight trajectories, grazing planes,
+// off-centre targets and forward/backward steps are covered.
 BOOST_AUTO_TEST_CASE(DevicePropagationClosesWithinOneMicron)
 {
   Device device;
   using namespace propagation_precision;
-  boost::random::mt19937_64 random{20260928U};
-  boost::random::uniform_real_distribution<double> unit{0., 1.};
-  const auto sample = [&](double low, double high) { return low + (high - low) * unit(random); };
   std::vector<PropagationProbe> probes;
-  constexpr std::int32_t kTrials = 1000000;
-  probes.reserve(kTrials);
-  for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-    const double phi = sample(-kPi<double>, kPi<double>);
-    const double theta = sample(0.01, kPi<double> - 0.01);
-    const double pt = std::exp(sample(std::log(0.03), std::log(10000.)));
-    const double charge = trial % 2 == 0 ? 1. : -1.;
-    const double radius = sample(0., 90.);
-    const double azimuth = sample(-kPi<double>, kPi<double>);
-    PropagationProbe probe;
-    probe.from = plane(radius * std::cos(azimuth), radius * std::sin(azimuth), sample(-300., 300.), sample(-kPi<double>, kPi<double>), trial % 3 == 0, 1);
-    auto& state = probe.before;
-    state.surface = probe.from.id;
-    state.par[kLoc0] = static_cast<Scalar>(sample(-1.5, 1.5));
-    state.par[kLoc1] = static_cast<Scalar>(sample(-3.5, 3.5));
-    state.par[kPhi] = static_cast<Scalar>(phi);
-    state.par[kTheta] = static_cast<Scalar>(theta);
-    state.par[kQOverP] = static_cast<Scalar>(charge * std::sin(theta) / pt);
-    probe.prop.bzKiloGauss = trial % 5 == 0 ? -20.F : 20.F;
-    if (trial % 17 == 0) {
-      probe.prop.bzKiloGauss = 0.F;
-    }
-    const double path = sample(0.001, 300.) * (trial % 7 == 0 ? -1. : 1.);
-    probe.direction = path > 0. ? PropagationDirection::kForward : PropagationDirection::kBackward;
-    const double turn = static_cast<double>(state.qOverP()) * static_cast<double>(probe.prop.bzKiloGauss) * static_cast<double>(constants::math::B2C) * path;
-    if (std::abs(turn) > 3.1) {
-      continue;
-    }
-    ExactScalar origin[3]{};
-    surfaceToGlobal(probe.from, static_cast<ExactScalar>(state.loc0()), static_cast<ExactScalar>(state.loc1()), origin);
-    const double transverse = path * std::sin(static_cast<double>(state.theta()));
-    const double along = transverse * sinc(turn);
-    const double across = transverse * versine(turn);
-    const double endX = origin[0] + along * std::cos(static_cast<double>(state.phi())) - across * std::sin(static_cast<double>(state.phi()));
-    const double endY = origin[1] + along * std::sin(static_cast<double>(state.phi())) + across * std::cos(static_cast<double>(state.phi()));
-    const double endZ = origin[2] + path * std::cos(static_cast<double>(state.theta()));
-    probe.to = plane(endX, endY, endZ, sample(-kPi<double>, kPi<double>), trial % 3 == 1, 2);
-    const double offsets[2]{sample(-5., 5.), sample(-5., 5.)};
-    slideOrigin(probe.to, offsets[0], offsets[1]);
-    probes.push_back(probe);
-  }
+  probes.reserve(kSweepTrials);
+  sweep([&](const PropagationProbe& probe) { probes.push_back(probe); });
   // Match the CPU's million-trial coverage without enlarging the device
   // arena: each callback closes its temporary scope before the next batch.
   constexpr std::size_t kBatch = 100000U;
@@ -250,11 +208,7 @@ BOOST_AUTO_TEST_CASE(DevicePropagationClosesWithinOneMicron)
       }
     }
   }
-  worst.report(device.runtime->backend());
-  BOOST_TEST(worst.checked > kTrials / 2);
-  BOOST_TEST(worst.value.position < kUm);
-  BOOST_TEST(worst.value.plane < kUm);
-  BOOST_TEST(worst.value.azimuth < 1.e-6);
+  checkSweep(worst, device.runtime->backend());
 }
 
 } // namespace o2::gtrk
