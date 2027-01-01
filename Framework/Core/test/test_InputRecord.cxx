@@ -21,6 +21,8 @@
 #include <TMemFile.h>
 #include <TNamed.h>
 #include <TObjectTable.h>
+#include <algorithm>
+#include <array>
 
 using namespace o2::framework;
 using DataHeader = o2::header::DataHeader;
@@ -265,6 +267,82 @@ TEST_CASE("TestCCDBObjectCacheExceptionSafety")
   REQUIRE(std::string(record.get<TNamed*>("c")->GetTitle()) == "v3");
   REQUIRE(isAlive(v0) == false);
   REQUIRE(isAlive(cached()));
+}
+
+// Two conditions change for the same timeslice, and the new payload of the second
+// gets the address which the replaced one of the first had.
+TEST_CASE("TestCCDBObjectCacheReusedPayloadAddress")
+{
+  auto makeBlob = [](char const* title) {
+    TMemFile file("ccdb", "RECREATE");
+    TNamed obj("obj", title);
+    file.WriteObjectAny(&obj, TNamed::Class(), "ccdb_object");
+    file.Close();
+    std::vector<char> blob(file.GetSize());
+    file.CopyTo(blob.data(), blob.size());
+    return blob;
+  };
+
+  InputSpec specA{"a", "TST", "CONDA", 0, Lifetime::Condition};
+  InputSpec specB{"b", "TST", "CONDB", 0, Lifetime::Condition};
+  std::vector<InputRoute> schema{InputRoute{specA, 0, "a_source", 0, std::nullopt},
+                                 InputRoute{specB, 1, "b_source", 0, std::nullopt}};
+  // All blobs have the same size, so a payload can be overwritten in place.
+  std::array<std::vector<char>, 3> memory;
+  std::array<std::vector<char>, 2> headers;
+  std::array<char const*, 2> payloads{};
+  auto receive = [&](size_t input, size_t where, char const* title) {
+    auto blob = makeBlob(title);
+    REQUIRE((memory[where].empty() || memory[where].size() == blob.size()));
+    memory[where].resize(blob.size());
+    std::copy(blob.begin(), blob.end(), memory[where].begin());
+    DataHeader dh;
+    dh.dataOrigin = "TST";
+    dh.dataDescription = input == 0 ? o2::header::DataDescription("CONDA") : o2::header::DataDescription("CONDB");
+    dh.subSpecification = 0;
+    dh.payloadSerializationMethod = o2::header::gSerializationMethodCCDB;
+    dh.payloadSize = blob.size();
+    Stack stack{dh, DataProcessingHeader{0, 1}};
+    headers[input].assign((char*)stack.data(), (char*)stack.data() + stack.size());
+    payloads[input] = memory[where].data();
+  };
+  InputSpan span{
+    [](size_t) -> size_t { return 1; },
+    nullptr,
+    [&](size_t i, DataRefIndices) { return DataRef{nullptr, headers[i].data(), payloads[i]}; },
+    [](size_t, DataRefIndices) -> DataRefIndices { return {size_t(-1), size_t(-1)}; },
+    nullptr,
+    2};
+
+  ObjectCache cache;
+  CallbackService callbacks;
+  ServiceRegistry registry;
+  ServiceRegistryRef ref{registry};
+  ref.registerService(ServiceRegistryHelpers::handleForService<ObjectCache>(&cache));
+  ref.registerService(ServiceRegistryHelpers::handleForService<CallbackService>(&callbacks));
+  std::vector<std::string> updates;
+  callbacks.set<CallbackService::Id::CCDBDeserialised>([&](ConcreteDataMatcher&, void* obj) {
+    updates.emplace_back(((TNamed*)obj)->GetTitle());
+  });
+  InputRecord record{schema, span, ref};
+
+  receive(0, 0, "a0");
+  receive(1, 1, "b0");
+  {
+    auto dispatch = cache.use();
+    REQUIRE(std::string(record.get<TNamed*>("a")->GetTitle()) == "a0");
+    REQUIRE(std::string(record.get<TNamed*>("b")->GetTitle()) == "b0");
+  }
+  auto const* replaced = payloads[0];
+  receive(0, 2, "a1");
+  receive(1, 0, "b1");
+  REQUIRE(payloads[1] == replaced);
+  {
+    auto dispatch = cache.use();
+    REQUIRE(std::string(record.get<TNamed*>("a")->GetTitle()) == "a1");
+    REQUIRE(std::string(record.get<TNamed*>("b")->GetTitle()) == "b1");
+  }
+  REQUIRE(updates == std::vector<std::string>{"a0", "b0", "a1", "b1"});
 }
 
 // TODO:

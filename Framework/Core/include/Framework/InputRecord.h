@@ -451,7 +451,7 @@ class InputRecord
           return result;
         }
         // An older timeslice, which still has the previous one.
-        if (auto* old = cache.reuse(id)) {
+        if (auto* old = cache.reuse(path, id)) {
           return std::unique_ptr<ValueT const, Deleter<ValueT const>>((ValueT const*)old, false);
         }
         // The id in the cache is different. Deserialise and run the callbacks first, so that if
@@ -462,7 +462,7 @@ class InputRecord
         callbacks.call<CallbackService::Id::CCDBDeserialised>((ConcreteDataMatcher&)matcher, (void*)obj);
         LOGP(info, "Replacing cached entry {} with {} for {} ({})", entry.id.value, id.value, path, obj);
         if constexpr (isOwned) {
-          cache.retire(entry.id, entry.obj, [](void* obj) { delete reinterpret_cast<ValueT*>(obj); });
+          cache.retire(path, entry.id, entry.obj, [](void* obj) { delete reinterpret_cast<ValueT*>(obj); });
         }
         entry.id = id;
         entry.obj = obj;
@@ -536,7 +536,7 @@ class InputRecord
     }
     // The id in the cache is different. Replace this path's metadata.
     LOGP(info, "Replacing cached entry {} with {} for {}", entry.id.value, id.value, path);
-    cache.retire({0}, entry.metadata.release(), [](void* metadata) { delete static_cast<std::map<std::string, std::string>*>(metadata); });
+    cache.retire(path, {0}, entry.metadata.release(), [](void* metadata) { delete static_cast<std::map<std::string, std::string>*>(metadata); });
     entry.id = id;
     entry.metadata = std::make_unique<std::map<std::string, std::string>>(DataRefUtils::extractCCDBHeaders(ref));
     return *entry.metadata;

@@ -76,6 +76,9 @@ struct ObjectCache {
   /// before is running any more: with a processor labelled reentrant, other
   /// streams may still be using it.
   struct Retired {
+    /// The path it was cached for. The id alone does not identify it: once its
+    /// payload is released, the one of another path can get the same address.
+    std::string path;
     Id id;
     void* obj;
     void (*destroy)(void*);
@@ -101,21 +104,22 @@ struct ObjectCache {
     return std::unique_ptr<ObjectCache, decltype(done)>(this, done);
   }
 
-  /// Destroy @a obj, which was cached as @a id, once no dispatch can use it.
-  void retire(Id id, void* obj, void (*destroy)(void*))
+  /// Destroy @a obj, which was cached as @a id for @a path, once no dispatch can
+  /// use it.
+  void retire(std::string const& path, Id id, void* obj, void (*destroy)(void*))
   {
     std::scoped_lock lock(mutex);
-    retired.push_back({id, obj, destroy, epoch++});
+    retired.push_back({path, id, obj, destroy, epoch++});
     collect();
   }
 
-  /// The object cached as @a id before being replaced, still kept for a
-  /// dispatch of an older timeslice, and now for this one as well; or null.
-  void* reuse(Id id)
+  /// The object cached as @a id for @a path before being replaced, still kept
+  /// for a dispatch of an older timeslice, and now for this one as well; or null.
+  void* reuse(std::string const& path, Id id)
   {
     std::scoped_lock lock(mutex);
     for (auto& r : retired) {
-      if (r.id == id) {
+      if (r.id == id && r.path == path) {
         r.epoch = epoch++;
         return r.obj;
       }
