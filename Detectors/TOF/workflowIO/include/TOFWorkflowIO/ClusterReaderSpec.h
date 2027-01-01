@@ -48,6 +48,7 @@ class ClusterReader : public Task
 
   std::vector<Cluster> mClusters, *mClustersPtr = &mClusters;
   std::vector<int> mClustersMult, *mClustersMultPtr = &mClustersMult;
+  std::vector<float> mEffInRow, *mEffInRowPtr = &mEffInRow;
   o2::dataformats::MCTruthContainer<o2::MCCompLabel> mLabels, *mLabelsPtr = &mLabels;
 };
 
