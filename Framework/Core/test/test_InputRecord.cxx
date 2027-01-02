@@ -345,6 +345,123 @@ TEST_CASE("TestCCDBObjectCacheReusedPayloadAddress")
   REQUIRE(updates == std::vector<std::string>{"a0", "b0", "a1", "b1"});
 }
 
+// A new version of a condition gets the address which an older, released one of the
+// same path had: the address alone does not tell which one is in the payload.
+TEST_CASE("TestCCDBObjectCacheReusedPayloadAddressSamePath")
+{
+  // What the payload has after the object. Only an ETag identifies the content.
+  auto headers = GENERATE(as<std::string>{}, "ETag", "empty ETag", "no ETag", "none");
+  CAPTURE(headers);
+  auto makeBlob = [&headers](std::string const& title) {
+    TMemFile file("ccdb", "RECREATE");
+    TNamed obj("obj", title.c_str());
+    file.WriteObjectAny(&obj, TNamed::Class(), "ccdb_object");
+    file.Close();
+    std::vector<char> blob(file.GetSize());
+    file.CopyTo(blob.data(), blob.size());
+    if (headers == "none") {
+      return blob;
+    }
+    // As CcdbApi::appendFlatHeader does.
+    std::string flat{"Content-Type"};
+    flat += '\0';
+    flat += "application/octet-stream";
+    flat += '\0';
+    if (headers != "no ETag") {
+      flat += "ETag";
+      flat += '\0';
+      flat += headers == "ETag" ? title : "";
+      flat += '\0';
+    }
+    int size = flat.size() + sizeof(int) + sizeof("$HEADER$");
+    flat.append((char const*)&size, sizeof(int));
+    flat.append("$HEADER$", sizeof("$HEADER$"));
+    blob.insert(blob.end(), flat.begin(), flat.end());
+    return blob;
+  };
+
+  InputSpec spec{"c", "TST", "COND", 0, Lifetime::Condition};
+  std::vector<InputRoute> schema{InputRoute{spec, 0, "c_source", 0, std::nullopt}};
+  // All blobs have the same size, so a payload can be overwritten in place.
+  std::array<std::vector<char>, 2> memory;
+  std::vector<char> header;
+  char const* payload = nullptr;
+  auto receive = [&](size_t where, char const* title) {
+    auto blob = makeBlob(title);
+    REQUIRE((memory[where].empty() || memory[where].size() == blob.size()));
+    memory[where].resize(blob.size());
+    std::copy(blob.begin(), blob.end(), memory[where].begin());
+    DataHeader dh;
+    dh.dataOrigin = "TST";
+    dh.dataDescription = "COND";
+    dh.subSpecification = 0;
+    dh.payloadSerializationMethod = o2::header::gSerializationMethodCCDB;
+    dh.payloadSize = blob.size();
+    Stack stack{dh, DataProcessingHeader{0, 1}};
+    header.assign((char*)stack.data(), (char*)stack.data() + stack.size());
+    payload = memory[where].data();
+  };
+  InputSpan span{
+    [](size_t) -> size_t { return 1; },
+    nullptr,
+    [&](size_t, DataRefIndices) { return DataRef{nullptr, header.data(), payload}; },
+    [](size_t, DataRefIndices) -> DataRefIndices { return {size_t(-1), size_t(-1)}; },
+    nullptr,
+    1};
+
+  ObjectCache cache;
+  CallbackService callbacks;
+  ServiceRegistry registry;
+  ServiceRegistryRef ref{registry};
+  ref.registerService(ServiceRegistryHelpers::handleForService<ObjectCache>(&cache));
+  ref.registerService(ServiceRegistryHelpers::handleForService<CallbackService>(&callbacks));
+  std::vector<std::string> updates;
+  callbacks.set<CallbackService::Id::CCDBDeserialised>([&](ConcreteDataMatcher&, void* obj) {
+    updates.emplace_back(((TNamed*)obj)->GetTitle());
+  });
+  InputRecord record{schema, span, ref};
+  auto title = [&record]() { return std::string(record.get<TNamed*>("c")->GetTitle()); };
+  auto checkMetadata = [&](std::string const& expected) {
+    auto const& metadata = record.get<CCDBMetadataExtractor>("c");
+    CHECK((headers != "ETag" || metadata.at("ETag") == expected));
+  };
+
+  SECTION("the version in between was never looked at")
+  {
+    receive(0, "v1");
+    {
+      auto dispatch = cache.use();
+      CHECK(title() == "v1");
+      checkMetadata("v1");
+    }
+    receive(0, "v3");
+    auto dispatch = cache.use();
+    CHECK(title() == "v3");
+    checkMetadata("v3");
+    CHECK(updates == std::vector<std::string>{"v1", "v3"});
+  }
+
+  SECTION("the older version is still kept for the same dispatch")
+  {
+    auto dispatch = cache.use();
+    receive(0, "v1");
+    CHECK(title() == "v1");
+    checkMetadata("v1");
+    receive(1, "v2");
+    CHECK(title() == "v2");
+    checkMetadata("v2");
+    receive(0, "v3");
+    CHECK(title() == "v3");
+    checkMetadata("v3");
+    CHECK(updates == std::vector<std::string>{"v1", "v2", "v3"});
+    // What did not change is not deserialised again, also for an older timeslice.
+    CHECK(title() == "v3");
+    payload = memory[1].data();
+    CHECK(title() == "v2");
+    CHECK(updates.size() == 3);
+  }
+}
+
 // TODO:
 // - test all `get` implementations
 // - create a list of supported types and check that the API compiles
