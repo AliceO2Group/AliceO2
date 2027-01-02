@@ -445,7 +445,7 @@ class InputRecord
         }
         auto& entry = cacheEntry->second;
         // The id in the cache is the same, let's simply return it.
-        if (entry.id.value == id.value) {
+        if (entry.id == id) {
           std::unique_ptr<ValueT const, Deleter<ValueT const>> result((ValueT const*)entry.obj, false);
           LOGP(debug, "Returning cached entry {} for {} ({})", id.value, path, (void*)result.get());
           return result;
@@ -530,7 +530,7 @@ class InputRecord
     }
     auto& entry = cacheEntry->second;
     // The id in the cache is the same, let's simply return it.
-    if (entry.id.value == id.value) {
+    if (entry.id == id) {
       LOGP(debug, "Returning cached CCDB metatada {}: {}", id.value, path);
       return *entry.metadata;
     }

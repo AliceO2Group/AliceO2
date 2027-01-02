@@ -11,13 +11,14 @@
 #ifndef O2_FRAMEWORK_OBJECTCACHE_H_
 #define O2_FRAMEWORK_OBJECTCACHE_H_
 
-#include "Framework/DataRef.h"
+#include "Framework/DataRefUtils.h"
 #include <unordered_map>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace o2::framework
@@ -29,14 +30,23 @@ namespace o2::framework
 struct ObjectCache {
   struct Id {
     int64_t value;
+    /// The address can be the one of an older payload, released since. Hash of the
+    /// flat headers which the fetcher appends to the payload if they have an ETag,
+    /// of the whole payload otherwise.
+    size_t content = 0;
     static Id fromRef(DataRef& ref)
     {
-      return {reinterpret_cast<int64_t>(ref.payload)};
+      using namespace std::string_view_literals;
+      auto blob = DataRefUtils::getCCDBPayloadBlob(ref);
+      std::string_view content{blob.data(), DataRefUtils::getHeader<header::DataHeader*>(ref)->payloadSize};
+      auto headers = content.substr(blob.size());
+      // Without a value, the server did not give any.
+      if (auto etag = headers.find("ETag\0"sv); etag != headers.npos && headers[etag + 5] != 0) {
+        content = headers;
+      }
+      return {reinterpret_cast<int64_t>(ref.payload), std::hash<std::string_view>{}(content)};
     }
-    bool operator==(const Id& other) const
-    {
-      return value == other.value;
-    }
+    bool operator==(const Id& other) const = default;
 
     struct hash_fn {
       std::size_t operator()(const Id& id) const
