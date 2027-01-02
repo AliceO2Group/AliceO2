@@ -46,9 +46,10 @@ void countingErrorHandler(int level, Bool_t abort, const char* location, const c
   previousErrorHandler(level, abort, location, msg);
 }
 
-// True if every branch of the copied tree has all its entries and every
-// written basket a location. A basket lost in a fast copy shows up here.
-bool isCopyComplete(TTree* tree)
+// True if every branch of the tree has all its entries and every basket which
+// is not in memory a size and a location. A basket lost in a fast copy shows
+// up here. Only the metadata is used, no basket is read.
+bool isTreeComplete(TTree* tree)
 {
   bool complete = true;
   TObjArray* branches = tree->GetListOfBranches();
@@ -59,7 +60,7 @@ bool isCopyComplete(TTree* tree)
       complete = false;
     }
     for (int b = 0; b < br->GetWriteBasket(); ++b) {
-      if (br->GetBasketBytes()[b] <= 0 || br->GetBasketSeek(b) <= 0) {
+      if (!br->GetListOfBaskets()->UncheckedAt(b) && (br->GetBasketBytes()[b] <= 0 || br->GetBasketSeek(b) <= 0)) {
         printf("    *** FATAL ***: Basket %d of branch %s of tree %s has %d bytes at %lld\n", b, br->GetName(), tree->GetName(), br->GetBasketBytes()[b], br->GetBasketSeek(b));
         complete = false;
         break;
@@ -317,6 +318,13 @@ int main(int argc, char* argv[])
         foundTrees.push_back(treeName);
 
         auto inputTree = (TTree*)inputFile->Get(Form("%s/%s", dfName, treeName));
+        if (!inputTree || !isTreeComplete(inputTree)) {
+          // Reading it could crash: for a basket of 0 bytes ROOT uses whatever is at its location.
+          printf("    *** FATAL ***: Tree %s in folder %s of input file %s is damaged. Aborting merge!\n", treeName, dfName, line.Data());
+          exitCode = 6;
+          delete inputTree;
+          break;
+        }
         bool fastCopy = (inputTree->GetTotBytes() > 10000000); // Only do this for large enough trees to avoid that baskets are too small
         if (verbosity > 1) {
           printf("    Processing tree %s with %lld entries with total size %lld (fast copy: %d)\n", treeName, inputTree->GetEntries(), inputTree->GetTotBytes(), fastCopy);
@@ -351,6 +359,7 @@ int main(int argc, char* argv[])
         }
 
         auto outputTree = trees[treeName];
+        const auto expectedEntries = inputTree->GetEntries() + (alreadyCopied ? 0 : outputTree->GetEntries());
         // register index and connect VLA columns
         std::vector<std::pair<int*, int>> indexList;
         std::vector<char*> vlaPointers;
@@ -448,7 +457,12 @@ int main(int argc, char* argv[])
           printf("    *** FATAL ***: %d ROOT error(s) while copying tree %s\n", rootErrors - errorsBefore, treeName);
           exitCode = 6;
         }
-        if (!isCopyComplete(outputTree)) {
+        if (!isTreeComplete(outputTree)) {
+          exitCode = 6;
+        }
+        if (outputTree->GetEntries() != expectedEntries) {
+          // E.g. a fast copy of a tree with other columns than the output copies nothing and only warns.
+          printf("    *** FATAL ***: Tree %s has %lld entries after adding folder %s of input file %s, expected %lld\n", treeName, outputTree->GetEntries(), dfName, line.Data(), expectedEntries);
           exitCode = 6;
         }
 
